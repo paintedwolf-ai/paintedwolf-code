@@ -1,11 +1,15 @@
 package command
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/personwait"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // After promotion, a program's waits on a person mark its job; one open at
@@ -71,6 +75,73 @@ func TestWaitedForLabels(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := waitedFor(tc.state).Label(); got != tc.want {
 				t.Fatalf("waitedFor(%+v).Label() = %q, want %q", tc.state, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProgramReceiptReflectsPhaseAdvanceEndReason(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		state         api.CommandProgramState
+		reason        tools.ProgramEndReason
+		wantEndReason tools.ProgramEndReason
+		wantOutcome   string
+		wantStopCode  string
+		wantRefusal   bool
+	}{
+		{
+			name:          "condition met before phase advance",
+			state:         api.CommandProgramStateCompleted,
+			reason:        tools.ProgramEndPhaseAdvanced,
+			wantEndReason: "",
+			wantOutcome:   "",
+			wantStopCode:  "",
+			wantRefusal:   false,
+		},
+		{
+			name:          "unmet wait ended by phase advance",
+			state:         api.CommandProgramStateInterrupted,
+			reason:        tools.ProgramEndPhaseAdvanced,
+			wantEndReason: tools.ProgramEndPhaseAdvanced,
+			wantOutcome:   string(tools.ProgramEndPhaseAdvanced),
+			wantStopCode:  "",
+			wantRefusal:   false,
+		},
+		{
+			name:          "owner interrupt keeps tool owner code",
+			state:         api.CommandProgramStateInterrupted,
+			reason:        "",
+			wantEndReason: "",
+			wantOutcome:   "",
+			wantStopCode:  policycode.ToolOwnerInterrupted.String(),
+			wantRefusal:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := ProgramOutcome{
+				ProgramID: "prog-1",
+				State:     tc.state,
+			}
+			if tc.state == api.CommandProgramStateInterrupted {
+				in.Status = 130
+				in.StopCode = policycode.ToolOwnerInterrupted.String()
+				in.Refusal = &ProgramRefusal{Code: policycode.ToolOwnerInterrupted.String(), Feedback: "interrupted"}
+			}
+			receipt, err := recordedReceiptFor(in, true, tc.state, tc.reason)
+			if err != nil {
+				t.Fatalf("recordedReceiptFor: %v", err)
+			}
+			if receipt.EndReason != tc.wantEndReason {
+				t.Fatalf("EndReason = %q, want %q", receipt.EndReason, tc.wantEndReason)
+			}
+			var decoded ProgramOutcome
+			if err := json.Unmarshal([]byte(receipt.Result), &decoded); err != nil {
+				t.Fatalf("decode receipt: %v", err)
+			}
+			if decoded.Outcome != tc.wantOutcome || decoded.StopCode != tc.wantStopCode || (decoded.Refusal != nil) != tc.wantRefusal {
+				t.Fatalf("decoded receipt = {outcome:%q stop_code:%q refusal:%v}, want {outcome:%q stop_code:%q refusal:%v}",
+					decoded.Outcome, decoded.StopCode, decoded.Refusal != nil, tc.wantOutcome, tc.wantStopCode, tc.wantRefusal)
 			}
 		})
 	}

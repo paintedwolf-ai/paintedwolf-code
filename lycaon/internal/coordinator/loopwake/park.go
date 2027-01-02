@@ -247,10 +247,9 @@ type parkedEvent struct {
 	interrupt bool
 	detach    bool
 	deliver   bool
-	// endedByAdvance ends a parked wait because the workflow advanced to the
-	// next phase. If the program's condition was not met yet, the wait ended
-	// due to phase_advanced rather than TOOL_OWNER_INTERRUPTED or satisfied.
-	endedByAdvance bool
+	// endReason carries why the host ended a parked wait (such as phase_advanced)
+	// so both the program receipt and the wait ending are written from one fact.
+	endReason tools.ProgramEndReason
 	// resume stops the program for the agent it belongs to, which goes on with
 	// the program's partial result.
 	resume bool
@@ -365,14 +364,10 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 			ending.winner = winner
 			detachDelivery = promoted.Delivery
 		} else {
-			ending.winner = receiptWinner(ctx, p.programID, p.interrupt(ctx))
+			ending.winner = p.interruptWinner(ctx, event.endReason)
 		}
 	case event.resume || (event.interrupt && ending.winner.Kind == ""):
-		ending.winner = receiptWinner(ctx, p.programID, p.interrupt(ctx))
-	}
-	if event.endedByAdvance && ending.winner.Outcome == awaitstore.OutcomeInterrupted {
-		ending.winner.Outcome = awaitstore.OutcomePhaseAdvanced
-		ending.winner.Code = ""
+		ending.winner = p.interruptWinner(ctx, event.endReason)
 	}
 	if event.interrupt {
 		ending.status = "interrupted"
@@ -473,6 +468,14 @@ func programWinner(programID string, outcome awaitstore.Outcome, report string) 
 	return awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: programID, Outcome: outcome, Report: report}
 }
 
+func (p *parkedProgram) interruptWinner(ctx context.Context, reason tools.ProgramEndReason) awaitstore.Condition {
+	receipt := p.interrupt(tools.WithProgramEndReason(ctx, reason))
+	if receipt.State == api.CommandProgramStateInterrupted && receipt.EndReason == "" {
+		receipt.EndReason = reason
+	}
+	return receiptWinner(ctx, p.programID, receipt)
+}
+
 // receiptWinner is the winner of a program that its receipt tells of. Only the
 // receipt says that it completed or was interrupted. A receipt without a state is
 // of a program whose end is not known.
@@ -482,13 +485,17 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 	case api.CommandProgramStateCompleted, api.CommandProgramStateFailed, api.CommandProgramStateRejected:
 		winner.Outcome = awaitstore.OutcomeCompleted
 	case api.CommandProgramStateInterrupted:
-		winner.Outcome, winner.Code = awaitstore.OutcomeInterrupted, policycode.ToolOwnerInterrupted.String()
+		if receipt.EndReason == tools.ProgramEndPhaseAdvanced {
+			winner.Outcome = awaitstore.OutcomePhaseAdvanced
+		} else {
+			winner.Outcome, winner.Code = awaitstore.OutcomeInterrupted, policycode.ToolOwnerInterrupted.String()
+		}
 	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
 		// The host lost the program while it ran or waited for a process it had
 		// started, and no end was recorded. It may have finished since.
 		winner.Outcome = awaitstore.OutcomeUnavailable
 	}
-	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
+	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomePhaseAdvanced || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
 		winner.Shown = receipt.Shown
 		return winner
 	}
@@ -550,7 +557,7 @@ func (l *WaitSubscriptions) endParkedProgramForAdvance(ctx context.Context, sess
 	if !ok {
 		return parkIgnored
 	}
-	return l.endParked(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, deliver: true, endedByAdvance: true})
+	return l.endParked(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, deliver: true, endReason: tools.ProgramEndPhaseAdvanced})
 }
 
 func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedProgram, deliver bool) parkAnswer {
