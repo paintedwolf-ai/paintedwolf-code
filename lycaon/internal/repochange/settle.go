@@ -65,6 +65,11 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	if w == nil {
 		return SettleUnwatched
 	}
+	// The loop notes the delivered opening after the delivery ends. Until then
+	// Coverage still calls the root starting.
+	if !w.waitStarted(settleCtx) {
+		return SettleUnsettled
+	}
 	return status
 }
 
