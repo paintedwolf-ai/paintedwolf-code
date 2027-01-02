@@ -264,9 +264,9 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	outDelayed := decodeOutcome(t, rawDelayed)
 	for _, want := range []string{
 		"Rejected: `sed` (`-i`) at 1:1 was refused under launch-time Ask authority.",
-		"Cause: This invocation started while Ask mode was active and kept its launch-time read-only authority across the session upgrade, which blocks `mutation`.",
+		"Cause: This invocation started while Ask mode was active and kept its launch-time read-only authority after the session switched to Agent mode, which blocks `mutation`.",
 		"Fix: Run `sed s/beta/delta/ src/notes.txt` to preview the transformed output on stdout without modifying the file in place.",
-		"Next: Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.",
+		"Next: Agent mode is now active for new calls; if the operation is still needed, issue a fresh Agent-mode call under current permissions.",
 	} {
 		if outDelayed.Refusal == nil || !strings.Contains(outDelayed.Refusal.Feedback, want) {
 			t.Fatalf("delayed refusal feedback missing %q:\n%+v", want, outDelayed.Refusal)
@@ -542,7 +542,7 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedWithForm := decodeOutcome(t, rawMixedWithForm)
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is outside profile **web_research**.",
-		"Fix: Available forms on this surface: find [default-predicates-print].",
+		"Fix: Available forms for this command here: find [default-predicates-print].",
 	} {
 		if outMixedWithForm.Refusal == nil || !strings.Contains(outMixedWithForm.Refusal.Feedback, want) {
 			t.Fatalf("web_research expected_form fallback missing %q:\n%+v", want, outMixedWithForm.Refusal)
