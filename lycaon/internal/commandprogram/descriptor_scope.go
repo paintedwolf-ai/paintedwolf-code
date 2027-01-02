@@ -474,8 +474,9 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 // descriptorOpenFailure retains an ordinary redirect status without running the
 // producer. It is not a permission decision or a host stop.
 type descriptorOpenFailure struct {
-	Status int
-	Cause  error
+	Status      int
+	Cause       error
+	ExecutionID string
 }
 
 func (e *descriptorOpenFailure) Error() string {
@@ -485,7 +486,11 @@ func (e *descriptorOpenFailure) Error() string {
 	return strconv.Itoa(e.Status)
 }
 func (e *descriptorOpenFailure) ProducerResult() toolcontract.ProducerResult {
-	return ordinaryResult(e.Status)
+	res := ordinaryResult(e.Status)
+	if e.ExecutionID != "" {
+		res.Evidence = toolcontract.OperationEvidence{Kind: toolcontract.RedirectOpenFailed, EvidenceRef: e.ExecutionID}
+	}
+	return res
 }
 
 // settle either defers an eligible redirect scope to an enclosing pipeline

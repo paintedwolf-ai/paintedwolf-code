@@ -103,3 +103,31 @@ func TestReceiptListsEveryStatusAFailureEndedWith(t *testing.T) {
 		})
 	}
 }
+
+// A command whose redirect fails to open lists that failure once, not twice
+// (once at the redirect and once at the command that never ran).
+func TestReceiptListsAFailedRedirectOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   int
+	}{
+		{"output redirect into missing folder", "echo hi > missing/sub/out.txt", 1},
+		{"heredoc redirect into missing folder", "cat <<'EOF' > missing/sub/app.txt\nhello\nEOF", 1},
+		{"input redirect from missing file", "cat < missing/in.txt", 1},
+		{"two failed redirects in one program", "echo a > missing/a.txt; echo b > missing/b.txt", 2},
+		{"bad fd redirect", "echo hi >&9", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCheckFixture(t, "exit 0")
+			result := f.check(t, tc.source)
+			if result.Status == 0 {
+				t.Fatalf("status = 0, want nonzero for %q", tc.source)
+			}
+			if len(result.NonzeroExecutions) != tc.want || result.OmittedNonzeroExecutions != 0 {
+				t.Fatalf("nonzero_executions = %d (omitted=%d), want %d: %+v",
+					len(result.NonzeroExecutions), result.OmittedNonzeroExecutions, tc.want, result.NonzeroExecutions)
+			}
+		})
+	}
+}

@@ -111,7 +111,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, err); stop != nil {
 				return nil, true, stop
 			}
-			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: err}
+			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: err, ExecutionID: child.inv.Identity.ExecutionID}
 		}
 		in := newSharedInput(input, input.Close)
 		s.inputs = append(s.inputs, in)
@@ -132,7 +132,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, openErr); stop != nil {
 				return nil, true, stop
 			}
-			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: openErr}
+			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: openErr, ExecutionID: child.inv.Identity.ExecutionID}
 		}
 	}
 	errorStream := g.io.streams.Error
