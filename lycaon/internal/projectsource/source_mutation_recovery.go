@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -28,12 +28,12 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var recoveryErr error
-	for _, row := range rows {
-		if err := s.recoverOne(ctx, row, memory); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover source mutation %s: %w", row.ID, err))
-		}
-	}
+	recoveryErr := bootrecovery.Each(ctx, "source mutation", rows,
+		func(row *sourceMutationRow) string { return row.ID },
+		func(ctx context.Context, row *sourceMutationRow) error {
+			return s.recoverOne(ctx, row, memory)
+		},
+	)
 	scheduleReclamation(s)
 	return errors.Join(recoveryErr, s.WaitReclamation(ctx))
 }
@@ -62,7 +62,7 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.recoverAgentEffect(ctx, current)
 	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
-		if !isSourceDivergence(err) && !errors.Is(err, os.ErrNotExist) {
+		if !isSourceDivergence(err) && !fspath.Gone(err) {
 			return err
 		}
 		current.Status, current.Error = SourceMutationFailed, s.finishSourcePreparationFailure(ctx, current, err).Error()
@@ -132,7 +132,7 @@ func preparedMutationApplied(ctx context.Context, plan *sourceMutationPlan, memo
 	applied := false
 	if plan.EffectStarted {
 		verifyErr := verifySourceMutationApplied(ctx, plan, memory)
-		if verifyErr != nil && !isSourceDivergence(verifyErr) && !errors.Is(verifyErr, os.ErrNotExist) {
+		if verifyErr != nil && !isSourceDivergence(verifyErr) && !fspath.Gone(verifyErr) {
 			return false, verifyErr
 		}
 		// Without the identity of its entry, a create cannot claim the one it finds.
@@ -140,10 +140,10 @@ func preparedMutationApplied(ctx context.Context, plan *sourceMutationPlan, memo
 	}
 	if plan.Kind == "delete" {
 		identity, statErr := fspath.EntryIdentity(plan.AbsPath)
-		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		if statErr != nil && !fspath.Gone(statErr) {
 			return false, statErr
 		}
-		applied = plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, identity)))
+		applied = plan.DeleteStarted && (fspath.Gone(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, identity)))
 	}
 	return applied, nil
 }
@@ -167,15 +167,15 @@ func (row *sourceMutationRow) verifyRecoveryMove() error {
 		return ErrSourceMutationDiverged
 	}
 	current, err := fspath.EntryIdentity(plan.AbsPath)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !fspath.Gone(err) {
 		return err
 	}
 	unchanged := err == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, current)
 	held, err := fspath.EntryIdentity(slot)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !fspath.Gone(err) {
 		return err
 	}
-	if unchanged && os.IsNotExist(err) && !recorded && row.Status == SourceMutationPrepared {
+	if unchanged && fspath.Gone(err) && !recorded && row.Status == SourceMutationPrepared {
 		return ErrSourceRecoveryFailed
 	}
 	if unchanged || err != nil || !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {

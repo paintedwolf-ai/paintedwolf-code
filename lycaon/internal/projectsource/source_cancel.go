@@ -3,7 +3,8 @@ package projectsource
 import (
 	"context"
 	"errors"
-	"os"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // A canceled preparation owns only its private stage and new recovery references.
@@ -12,7 +13,7 @@ func (s *SourceMutationService) cancelSourcePreparation(ctx context.Context, row
 	// The stage holds only this operation's own copy. A held source of a move
 	// between volumes still needs it.
 	if plan.StageIdentity != "" && !plan.HoldStarted {
-		if err := clearSourceStage(plan); err != nil && !os.IsNotExist(err) {
+		if err := clearSourceStage(plan); err != nil && !fspath.Gone(err) {
 			return err
 		}
 		plan.StageIdentity = ""

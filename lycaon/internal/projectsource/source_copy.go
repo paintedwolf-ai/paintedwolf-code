@@ -125,7 +125,7 @@ func (s *SourceEffects) openSourceStage(ctx context.Context, row *sourceMutation
 		plan.StageAbs = filepath.Join(filepath.Dir(target), ".paintedwolf-copy-"+row.ID)
 	}
 	if plan.StageIdentity != "" {
-		if err := clearSourceStage(plan); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := clearSourceStage(plan); err != nil && !fspath.Gone(err) {
 			return nil, err
 		}
 		plan.StageIdentity = ""

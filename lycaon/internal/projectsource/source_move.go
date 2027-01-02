@@ -179,7 +179,7 @@ func (s *SourceEffects) publishSourceMove(ctx context.Context, row *sourceMutati
 		}
 	}
 	if plan.StageAbs != "" {
-		if err := s.removeSourceStage(plan); err != nil && !os.IsNotExist(err) {
+		if err := s.removeSourceStage(plan); err != nil && !fspath.Gone(err) {
 			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
 		}
 	}
@@ -254,7 +254,7 @@ func restoreSourcePublicationMode(plan *sourceMutationPlan) error {
 	}
 	// Another writer may hold the name; its folder keeps its own mode.
 	if err := requireSourceIdentity(entry, plan.DestinationIdentity); err != nil {
-		if !errors.Is(err, ErrSourceMutationDiverged) && !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, ErrSourceMutationDiverged) && !fspath.Gone(err) {
 			return err
 		}
 		entry = filepath.Join(plan.StageAbs, "entry")

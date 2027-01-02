@@ -58,7 +58,7 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 	case "create":
 		info, err := os.Lstat(plan.AbsPath)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			if fspath.Gone(err) {
 				return ErrSourceMutationDiverged
 			}
 			return err
@@ -105,7 +105,7 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 			if idErr == nil {
 				return ErrSourceMutationDiverged
 			}
-			if !errors.Is(idErr, ErrSourceMutationDiverged) && !errors.Is(idErr, os.ErrNotExist) {
+			if !errors.Is(idErr, ErrSourceMutationDiverged) && !fspath.Gone(idErr) {
 				return idErr
 			}
 		}
@@ -134,7 +134,7 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 	case "restore":
 		if plan.NativeTrash != nil {
 			err := requireSourceIdentity(plan.AbsPath, plan.DestinationIdentity)
-			if usesRecoveryMove(plan) && os.IsNotExist(err) {
+			if usesRecoveryMove(plan) && fspath.Gone(err) {
 				return ErrSourceMutationDiverged
 			}
 			return err
@@ -200,7 +200,7 @@ func applySourceCreate(ctx context.Context, effects *SourceEffects, row *sourceM
 			return ErrSourceExists
 		}
 		return err
-	case !os.IsNotExist(err):
+	case !fspath.Gone(err):
 		return err
 	case row.Status == SourceMutationFileApplied:
 		// The created entry was removed afterwards; that removal stands.
@@ -259,7 +259,7 @@ func applySourceRename(plan *sourceMutationPlan) error {
 			idErr := requireSourceIdentity(plan.FromAbs, plan.EntryIdentity)
 			if idErr == nil {
 				sameFrom = true
-			} else if !errors.Is(idErr, ErrSourceMutationDiverged) && !errors.Is(idErr, os.ErrNotExist) {
+			} else if !errors.Is(idErr, ErrSourceMutationDiverged) && !fspath.Gone(idErr) {
 				return idErr
 			}
 		}
@@ -303,7 +303,7 @@ func sourcePathExists(path string) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if fspath.Gone(err) {
 		return false, nil
 	}
 	return false, err

@@ -178,11 +178,10 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 				undo = f.interruptedUndo(t, scenario == "mixed")
 			}
 			if scenario == "journal failure" {
-				_, err := f.app.DB.ExecContext(t.Context(), `CREATE TRIGGER reject_divergence BEFORE UPDATE OF status ON source_mutations
- WHEN NEW.status='diverged' BEGIN SELECT RAISE(ABORT,'journal unavailable'); END`)
-				testutil.FailErr(t, "refuse divergence write", err)
+				_, err := f.app.DB.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json = 'not-json' WHERE id = ?`, save)
+				testutil.FailErr(t, "corrupt journal plan", err)
 			}
-			blocked := scenario == "journal failure" || scenario == "mixed"
+			blocked := scenario == "journal failure"
 			report, err := f.app.recovery.Run(t.Context(), bootrecovery.PhaseBuild)
 			testutil.FailErr(t, "run startup registry", err)
 			if (report.Err() != nil) != blocked {
@@ -195,12 +194,21 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 					if result.Skipped() || result.Degraded() != blocked {
 						t.Errorf("mutation recovery = %+v", result)
 					}
-					if scenario == "mixed" && errors.Is(result.Err, projectsource.ErrSourceMutationDiverged) {
-						t.Error("reported an already settled save as pending")
+					if scenario == "mixed" {
+						if len(result.Unsettled) != 1 || result.Unsettled[0].ID != undo {
+							t.Errorf("mixed unsettled = %+v, want only %s", result.Unsettled, undo)
+						} else if errors.Is(result.Unsettled[0].Err, projectsource.ErrSourceMutationDiverged) {
+							t.Error("reported an already settled save as pending")
+						}
 					}
 				case "editor-documents", "source-file-requests":
 					if result.Degraded() || result.Skipped() != blocked {
 						t.Errorf("dependent recovery = %+v", result)
+					}
+					if scenario == "mixed" && result.Name == "source-file-requests" {
+						if len(result.Unsettled) != 1 || result.Unsettled[0].ID != undo {
+							t.Errorf("mixed file-request unsettled = %+v, want only %s", result.Unsettled, undo)
+						}
 					}
 				default:
 					continue
@@ -222,7 +230,7 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 				}
 			}
 			if undo != "" {
-				if blocked {
+				if scenario == "mixed" {
 					f.status(t, undo, projectsource.SourceMutationFileApplied)
 					f.request(t, undo, api.SourceOperationStateRunning)
 				} else {
