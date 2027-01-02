@@ -187,7 +187,7 @@ func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id s
 	}
 	if err := errors.Join(unread, ValidateLifecycle(p)); err != nil {
 		if !allowPartialRemoval {
-			return nil, err
+			return nil, &UnreadableProjectError{ProjectID: id, Err: err}
 		}
 		p.Fault = err.Error()
 	}

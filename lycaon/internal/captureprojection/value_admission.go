@@ -44,6 +44,14 @@ func (p *Projector) Value(ctx context.Context, scope Scope, label string, value 
 		return nil, Metadata{}, nil, ErrUnavailable
 	}
 	ctx = toolcontract.WithMemoryPhase(ctx, toolcontract.InputScreening)
+	// Nothing leaves before Value returns, so its strings share one reading of the
+	// exceptions, checked before the result is released.
+	held, unchanged, releaseHeld, err := p.matcher.HoldClassifications(scopeContext(ctx, scope), b.MemoryBytes, options.Stream.WorkingMemory)
+	if err != nil {
+		return nil, Metadata{}, nil, err
+	}
+	defer releaseHeld()
+	ctx = held
 	storage := &valueStorage{ctx: ctx, state: options.State}
 	if _, err := storage.reserve(128); err != nil {
 		return nil, Metadata{}, nil, err
@@ -78,15 +86,18 @@ func (p *Projector) Value(ctx context.Context, scope Scope, label string, value 
 		_, err := storage.reserve(128)
 		return err
 	}
-	// A first and final empty stream also freeze/check classification for trees
+	// A first and final empty stream also freeze/check the generation for trees
 	// without strings. Every intervening scalar must use that same generation.
-	_, err := screener.text(label, "")
+	_, err = screener.text(label, "")
 	var projected any
 	if err == nil {
 		projected, err = walk.walk(ctx, label, value, 0)
 	}
 	if err == nil {
 		_, err = screener.text(label, "")
+	}
+	if err == nil {
+		err = unchanged()
 	}
 	if err != nil {
 		storage.close()

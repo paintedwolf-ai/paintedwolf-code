@@ -129,6 +129,9 @@ type classificationContextKey struct{}
 type classificationContext struct {
 	matcher *Matcher
 	values  map[SecretFingerprint]bool
+	// held carries a snapshot whose holder checks it before release.
+	held     bool
+	revision string
 }
 
 // WithClassifications shares one snapshot across fields in a screening pass.

@@ -357,6 +357,9 @@ func denyRejectData(eval platform.PolicyContext, approval *hitl.ApprovalResult) 
 	if subject := strings.TrimSpace(approval.DenySubject); subject != "" {
 		data["path"] = subject
 	}
+	if approval.DenyReadAsks {
+		data["exact_read_asks"] = true
+	}
 	if len(approval.MatchedRules) == 0 {
 		return data
 	}

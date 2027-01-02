@@ -55,7 +55,7 @@ func TestBroadWriteGrantKeepsInnerFloors(t *testing.T) {
 	repo := filepath.Join(home, "src", "repo")
 	mkdirFixture(t, filepath.Join(repo, ".git"))
 
-	if refused, code := confine.GrantedWriteRootRefused(config); refused {
+	if refused, code := confine.GrantedWriteRootRefused(config, ""); refused {
 		t.Fatalf("a reviewed ~/.config grant was refused: %s", code)
 	}
 	c := confine.Confinement{Roots: []string{t.TempDir()}, GrantedWriteRoots: []string{config, repo}}

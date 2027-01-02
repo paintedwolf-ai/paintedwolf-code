@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -142,5 +143,39 @@ func TestValuePreservesNativePrimitiveTypesAndScreensStringArrays(t *testing.T) 
 	stringsResult := result["strings"].([]string)
 	if strings.Contains(stringsResult[0], testSecret) || stringsResult[1] != "raw\xff" {
 		t.Fatal("native string-array screening lost exact bytes")
+	}
+}
+
+// One reading of the exceptions decides every string of a value, and a value
+// screened under exceptions that changed meanwhile is not released.
+func TestValueIsReleasedOnlyUnderTheExceptionsItWasScreenedWith(t *testing.T) {
+	for _, changes := range []bool{false, true} {
+		projector, ignored, screened := testProjector(t, nil), map[secretmatch.SecretFingerprint]bool{}, 0
+		var projects []string
+		projector.matcher.SetIgnoredSource(func(ctx context.Context) map[secretmatch.SecretFingerprint]bool {
+			projects = append(projects, secretmatch.AskAttributionFrom(ctx).ProjectID)
+			return ignored
+		})
+		options, state, memory := valueOptionsFixture()
+		options.Stream.Observe = func(context.Context, secretmatch.StreamSpan) error {
+			if screened++; changes {
+				ignored = map[secretmatch.SecretFingerprint]bool{"revision": true}
+			}
+			return nil
+		}
+		projected, _, release, err := projector.Value(t.Context(), Scope{ProjectID: "fixture-project"}, "operation.arguments", []any{testSecret, "plain", testSecret}, options)
+		var changed *secretmatch.StreamChangedError
+		if changes != errors.As(err, &changed) || changes != (projected == nil) || screened != 2 {
+			t.Fatalf("changed = %v: projected %v after %d redactions, err %v", changes, projected, screened, err)
+		}
+		if !slices.Equal(projects, []string{"fixture-project", "fixture-project"}) {
+			t.Fatalf("exceptions were read for %q", projects)
+		}
+		if release != nil {
+			release()
+		}
+		if state.outstanding != 0 || memory.outstanding != 0 {
+			t.Fatalf("screening kept %d state and %d memory", state.outstanding, memory.outstanding)
+		}
 	}
 }
