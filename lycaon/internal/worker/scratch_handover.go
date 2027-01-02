@@ -74,6 +74,22 @@ func refuseHandoverClash(earlier, named string) error {
 	}}
 }
 
+// refuseHandoverCopy refuses copies that cannot be made, for the link that
+// leads out of what was named, a full disk, or a cause it does not know.
+func refuseHandoverCopy(named string, err error) error {
+	var link *scratch.HandoverLinkError
+	switch {
+	case errors.As(err, &link):
+		return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: map[string]any{
+			"handover_link": workerScratchPrefix + link.Link, "handover_path": named,
+		}}
+	case pagedview.StorageFull(err):
+		return refuseHandover(handoverNoSpace, named)
+	default:
+		return refuseHandover("", named)
+	}
+}
+
 const workerScratchPrefix = "$" + projectroot.VirtualScratchLabel + "/"
 
 // HandedOver lists what a job's worker received from the coordinator's scratch,
@@ -96,7 +112,7 @@ func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContex
 	rewrite := func(named []string) ([]string, error) {
 		out := slices.Clone(named)
 		for i, name := range named {
-			entry, scratchPath, err := handoverEntry(tctx.Host.SessionScratchDir, name)
+			entry, scratchPath, err := handoverEntry(ctx, tctx.Host.SessionScratchDir, name)
 			if err != nil {
 				return nil, err
 			}
@@ -163,7 +179,7 @@ func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContex
 
 // handoverEntry resolves one named path. ok is false for a path that is not in
 // a session folder, which keeps its meaning.
-func handoverEntry(scratchDir, named string) (entry scratch.HandoverEntry, ok bool, err error) {
+func handoverEntry(ctx context.Context, scratchDir, named string) (entry scratch.HandoverEntry, ok bool, err error) {
 	rel, refusal, ok := scratchOperand(scratchDir, named)
 	if !ok {
 		return entry, false, nil
@@ -176,6 +192,14 @@ func handoverEntry(scratchDir, named string) (entry scratch.HandoverEntry, ok bo
 	}
 	if refusal != "" {
 		return entry, true, refuseHandover(refusal, named)
+	}
+	// The copy looks again: this answer comes before a person is asked.
+	if err := scratch.CheckHandover(ctx, scratchDir, entry); err != nil {
+		if ctx.Err() != nil {
+			return entry, true, err
+		}
+		workerStartLog.Warn("inspect scratch files for a worker", "error", err)
+		return entry, true, refuseHandoverCopy(named, err)
 	}
 	return entry, true, nil
 }
@@ -236,7 +260,7 @@ func inspectHandover(scratchDir, rel string) (scratch.HandoverEntry, handoverRef
 		return missingHandover(err)
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-		return scratch.HandoverEntry{}, handoverMissing, nil
+		return scratch.HandoverEntry{}, handoverNotCopyable, nil
 	}
 	return scratch.HandoverEntry{Name: path.Base(source), Source: source}, "", nil
 }
@@ -272,11 +296,7 @@ func (s *WorkerStarts) stageHandover(ctx context.Context, p PreparedStart) error
 		return err
 	}
 	workerStartLog.Warn("copy scratch files for a worker", "job_id", p.Task.ID, "error", err)
-	var refusal handoverRefusal
-	if pagedview.StorageFull(err) {
-		refusal = handoverNoSpace
-	}
-	return refuseHandover(refusal, "")
+	return refuseHandoverCopy("", err)
 }
 
 func (s *WorkerStarts) discardHandover(p PreparedStart) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -55,10 +56,7 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 	if err != nil {
 		return nil, fmt.Errorf("worker-leg inject reader: %w", err)
 	}
-	var guidance []api.Message
-	if strings.TrimSpace(legCtx.AgentsMDMessage.Content) != "" {
-		guidance = append(guidance, legCtx.AgentsMDMessage)
-	}
+	guidance := slices.Clone(legCtx.AgentsMDMessages)
 	block, err := inject.RenderWorkerLegInject(ctx, deps.Injects, reader, sess.ID, legCtx)
 	if err != nil {
 		return nil, fmt.Errorf("worker-leg inject: %w", err)
