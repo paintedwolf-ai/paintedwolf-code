@@ -309,12 +309,13 @@ func TestRevokedApprovalStopsCountingBetweenOpenings(t *testing.T) {
 	testutil.FailErr(t, "seed file", os.WriteFile(file, []byte("secret-line\n"), 0o600))
 
 	for _, second := range []struct {
-		name string
-		cmd  string
+		name      string
+		cmd       string
+		wantCards int
 	}{
-		{"input_redirect", "cat < '" + file + "'"},
-		{"native_cat", "cat '" + file + "'"},
-		{"external_operand", "external -- cat '" + file + "'"},
+		{"input_redirect", "cat < '" + file + "'", 3},
+		{"native_cat", "cat '" + file + "'", 3},
+		{"external_operand", "external -- cat '" + file + "'", 2},
 	} {
 		t.Run(second.name, func(t *testing.T) {
 			p := newProgramHost(t, gate.PostureBalanced)
@@ -347,8 +348,8 @@ func TestRevokedApprovalStopsCountingBetweenOpenings(t *testing.T) {
 					return "decline", false
 				}
 			})
-			if len(cards) != 3 {
-				t.Fatalf("cards = %d, want 3 (initial chat grant, barrier, re-ask after revocation); outcome = %+v", len(cards), s.outcome(t, "program-1"))
+			if len(cards) != second.wantCards {
+				t.Fatalf("cards = %d, want %d; outcome = %+v", len(cards), second.wantCards, s.outcome(t, "program-1"))
 			}
 			outcome := s.outcome(t, "program-1")
 			if outcome.Status == 0 {

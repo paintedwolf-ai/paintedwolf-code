@@ -232,6 +232,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 
 	autoGrant := !in.AfterRefusal && (verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir)))
 	if autoGrant && !in.CreateDirectory {
+		tree := pathSubject.Folder && subject.Kind == confine.WriteSubjectOrdinary
 		if b.Authority != nil {
 			grant := autoPathChatGrant(hitl.ProposedAction{
 				Scope: hitl.ActionScope{
@@ -240,7 +241,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 					SessionID:     invokingSessionID,
 					RootSessionID: rootSessionID,
 				},
-			}, proposed, pathgrant.AccessWrite, subject.Kind == confine.WriteSubjectOrdinary)
+			}, proposed, pathgrant.AccessWrite, tree)
 			if _, err := b.Authority.ApplyGrant(grant); err != nil {
 				return out, err
 			}
@@ -249,6 +250,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return command.SandboxWriteRootResult{
 			Authorized:        true,
 			ProposedWriteRoot: proposed,
+			Access:            &pathgrant.Path{Path: proposed, Access: pathgrant.AccessWrite, Tree: tree},
 		}, nil
 	}
 

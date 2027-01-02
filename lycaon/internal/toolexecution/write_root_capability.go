@@ -118,7 +118,10 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 	if _, err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
 		return tc, err
 	}
-	if !e.redirectGranted(ctx, &tc, subject.Path) {
+	e.redirectGranted(ctx, &tc, subject.Path)
+	if !slices.ContainsFunc(tc.LivePathGrants(), func(g pathgrant.Path) bool {
+		return pathgrant.CoversCanonicalTarget(g, subject.Path, pathgrant.AccessWrite)
+	}) {
 		tc.Files.WrittenReads.OpenWritten(subject.Path)
 	}
 	appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
