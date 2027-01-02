@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -118,6 +119,8 @@ func TestSearchCodeOverlaysAuthorizedEditorDraftsAndRespectsLifecycleAndIsolatio
 	// Project A with two roots (primary + secondary) and Project B.
 	dirA1 := t.TempDir()
 	dirA2 := t.TempDir()
+	catalogtest.ControlRoot(t, dirA1)
+	catalogtest.ControlRoot(t, dirA2)
 	draftDiskBytes := []byte("disk_only_original_s02\n")
 	testutil.FailErr(t, "write draft_target.txt", os.WriteFile(filepath.Join(dirA1, "draft_target.txt"), draftDiskBytes, 0o600))
 	testutil.FailErr(t, "write saved_control.txt", os.WriteFile(filepath.Join(dirA1, "saved_control.txt"), []byte("saved_s02_positive_control\n"), 0o600))
@@ -326,6 +329,7 @@ func TestSearchCodeDraftRespectsHiddenAndDependencyExclusionBoundaries(t *testin
 	ownerCtx := people.WithCaller(t.Context(), f.owner)
 
 	dir := t.TempDir()
+	catalogtest.ControlRoot(t, dir)
 	testutil.FailErr(t, "write visible file", os.WriteFile(filepath.Join(dir, "visible.txt"), []byte("visible_saved_control\n"), 0o600))
 	testutil.FailErr(t, "write hidden file", os.WriteFile(filepath.Join(dir, ".hidden_draft.txt"), []byte("hidden_disk_seed\n"), 0o600))
 	testutil.FailErr(t, "mkdir node_modules", os.MkdirAll(filepath.Join(dir, "node_modules"), 0o700))

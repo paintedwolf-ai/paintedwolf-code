@@ -1,7 +1,6 @@
 package searchadmin
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -17,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -89,6 +87,7 @@ func (f *searchFixture) addProject(t *testing.T, name, label string, files map[s
 func (f *searchFixture) attachProject(t *testing.T, name, label string, files map[string]string) *project.Project {
 	t.Helper()
 	dir := t.TempDir()
+	catalogtest.ControlRoot(t, dir)
 	for rel, body := range files {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o600))
 	}
@@ -112,12 +111,7 @@ func settleProject(t *testing.T, p *project.Project) {
 // temporary directory cleanup, and awaits a settled source inventory.
 func settleProjectRoot(t *testing.T, projectID string, root sourcecatalog.Root) {
 	t.Helper()
-	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
-	t.Cleanup(func() {
-		testutil.FailErr(t, "release source tree root",
-			sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), root.Path))
-		repochange.CloseRoot(root.Path)
-	})
+	catalogtest.ControlRoot(t, root.Path)
 	testutil.FailErr(t, "settle source inventory for "+root.ID,
 		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), projectID, root))
 }

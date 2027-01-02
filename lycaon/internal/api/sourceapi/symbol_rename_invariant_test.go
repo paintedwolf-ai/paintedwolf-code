@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
+	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -167,6 +168,7 @@ func TestSymbolExecutorContinuesAcrossThreeSlicesWithBoundedRevalidation(t *test
 func paddedSymbolFixture(t *testing.T, declarations, references int) (*SymbolExecutor, *search.SymbolPlanLeg) {
 	t.Helper()
 	root := t.TempDir()
+	catalogtest.ControlRoot(t, root)
 	const fit = max(1, 2*symbolsearch.OutlineFileCap/3)
 	pad := "// " + strings.Repeat("x", int(symbolRevalidateByteLimit)/fit) + "\n"
 	declaration := "package p\nfunc Target() {}\n" + pad
