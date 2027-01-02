@@ -182,17 +182,21 @@ func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
 	testutil.FailErr(t, "write app.go", os.WriteFile(filepath.Join(srcDir, "app.go"), []byte(content), 0o600))
 
 	var deliveries []tools.SourceDeliveryTag
-	_, err := f.Invoke(t, t.Context(), "python", map[string]any{
+	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{
 		"code": `with open("src/app.go") as f: print(len(f.read()))`,
 	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Identity.ToolCallID = "call-py-read-1"
+		tc.Effects.Out = &tools.ToolInvocationOut{}
 		out, runErr := runner.Run(callCtx, args, tc)
-		if tc.Effects.Out != nil {
-			deliveries = append([]tools.SourceDeliveryTag(nil), tc.Effects.Out.SourceDeliveries...)
-		}
+		deliveries = append([]tools.SourceDeliveryTag(nil), tc.Effects.Out.SourceDeliveries...)
 		return out, runErr
 	})
 	testutil.FailErr(t, "run python file read", err)
+	var pyResp portablepython.ToolResponse
+	testutil.FailErr(t, "decode python file read response", json.Unmarshal([]byte(raw), &pyResp))
+	if pyResp.ExitCode != 0 {
+		t.Fatalf("python file read failed: exit=%d stdout=%q stderr=%q", pyResp.ExitCode, pyResp.Stdout, pyResp.Stderr)
+	}
 
 	if len(observer.records) != 1 {
 		t.Fatalf("committed %d evidence records, want 1: %+v", len(observer.records), observer.records)

@@ -33,9 +33,10 @@ func recordPythonSourceDeliveries(
 	tc tools.ToolContext,
 	programs *command.ProgramRuntime,
 	roots []pythondocuments.HostRootConfig,
+	rootSpecs []pythondocuments.RootSpec,
 	resp *portablepython.ToolResponse,
 ) {
-	if programs == nil || programs.SourceObserver == nil || resp == nil || resp.DocumentEvidence == nil || tc.Identity.SessionID == "" || tc.Effects.Out == nil {
+	if programs == nil || programs.SourceObserver == nil || resp == nil || resp.DocumentEvidence == nil || tc.Identity.SessionID == "" {
 		return
 	}
 	responseID := strings.TrimSpace(tc.Invocation.ID)
@@ -56,7 +57,7 @@ func recordPythonSourceDeliveries(
 		if rec.BytesDeliveredToGuest <= 0 || len(rec.DeliveredRanges) == 0 || rec.Target.Namespace != pythonruntime.NamespaceWorkspace || rec.Revision.Absent {
 			continue
 		}
-		displayPath, pin, raw, ok := loadPythonReadSource(ctx, tc, roots, rec)
+		displayPath, pin, raw, ok := loadPythonReadSource(ctx, tc, roots, rootSpecs, rec)
 		if !ok || !utf8.Valid(raw) {
 			continue
 		}
@@ -82,10 +83,12 @@ func recordPythonSourceDeliveries(
 				continue
 			}
 			fact := obs.Record().SourceDelivery
-			tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
-				Handle:   handle,
-				Coverage: hostmarker.FormatEvidenceCoverage(displayPath, fact.StartLine, fact.EndLine),
-			})
+			if tc.Effects.Out != nil {
+				tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
+					Handle:   handle,
+					Coverage: hostmarker.FormatEvidenceCoverage(displayPath, fact.StartLine, fact.EndLine),
+				})
+			}
 		}
 	}
 }
@@ -94,6 +97,7 @@ func loadPythonReadSource(
 	ctx context.Context,
 	tc tools.ToolContext,
 	roots []pythondocuments.HostRootConfig,
+	rootSpecs []pythondocuments.RootSpec,
 	rec pythondocuments.DocumentReadRecord,
 ) (displayPath string, pin toolcontract.SourcePin, raw []byte, ok bool) {
 	relSlash := filepath.ToSlash(rec.Target.RelPath)
@@ -122,11 +126,18 @@ func loadPythonReadSource(
 	if rec.Revision.DiskSHA256 == "" {
 		return "", toolcontract.SourcePin{}, nil, false
 	}
-	rootDir, found := pythonRootDir(roots, rec.Target.RootID, rec.Target.Branch)
-	if !found {
-		return "", toolcontract.SourcePin{}, nil, false
+	sourceID := "disk:" + rec.Target.RootID + "/" + relSlash
+	var diskRoot, diskRel string
+	if loc, resolved := tc.ResolveSourceCapture(sourceID); resolved {
+		diskRoot, diskRel, displayPath = loc.Disk.Root, loc.Disk.Rel, loc.DisplayPath
+	} else {
+		rootDir, found := pythonRootDir(roots, rootSpecs, rec.Target.RootID, rec.Target.Branch)
+		if !found {
+			return "", toolcontract.SourcePin{}, nil, false
+		}
+		diskRoot, diskRel, displayPath = rootDir, filepath.FromSlash(relSlash), relSlash
 	}
-	file, err := projectpaths.OpenForHost(rootDir, filepath.FromSlash(relSlash))
+	file, err := projectpaths.OpenForHost(diskRoot, diskRel)
 	if err != nil {
 		return "", toolcontract.SourcePin{}, nil, false
 	}
@@ -145,8 +156,9 @@ func loadPythonReadSource(
 	if textfile.SHA256(raw) != rec.Revision.DiskSHA256 {
 		return "", toolcontract.SourcePin{}, nil, false
 	}
-	sourceID := "disk:" + rec.Target.RootID + "/" + relSlash
-	displayPath = pythonReadDisplayPath(tc, rec.Target.RootID, relSlash)
+	if displayPath == "" {
+		displayPath = relSlash
+	}
 	pin = toolcontract.SourcePin{
 		SourceID:       sourceID,
 		Revision:       "sha256:" + rec.Revision.DiskSHA256,
@@ -158,7 +170,17 @@ func loadPythonReadSource(
 	return displayPath, pin, raw, true
 }
 
-func pythonRootDir(roots []pythondocuments.HostRootConfig, rootID, branch string) (string, bool) {
+func pythonRootDir(roots []pythondocuments.HostRootConfig, rootSpecs []pythondocuments.RootSpec, rootID, branch string) (string, bool) {
+	for _, s := range rootSpecs {
+		if s.ID == rootID && s.Branch == branch && s.PhysicalDir != "" {
+			return filepath.FromSlash(s.PhysicalDir), true
+		}
+	}
+	for _, s := range rootSpecs {
+		if s.ID == rootID && s.PhysicalDir != "" {
+			return filepath.FromSlash(s.PhysicalDir), true
+		}
+	}
 	for _, r := range roots {
 		if r.ID == rootID && r.Branch == branch && r.Dir != "" {
 			return r.Dir, true
