@@ -150,6 +150,15 @@ func (q *Queries) ClearProjectPinRanks(ctx context.Context, projectID string) er
 	return err
 }
 
+const clearSessionIdleDisposition = `-- name: ClearSessionIdleDisposition :exec
+UPDATE sessions SET idle_disposition = NULL WHERE id = ?
+`
+
+func (q *Queries) ClearSessionIdleDisposition(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, clearSessionIdleDisposition, id)
+	return err
+}
+
 const commitRewindOperation = `-- name: CommitRewindOperation :execrows
 UPDATE rewind_operations SET status = 'committed', error = '', response_json = ?, updated_at = ?
 WHERE id = ? AND status = 'files_applied'
@@ -514,38 +523,20 @@ func (q *Queries) GetLatestWorkerSummaryMessage(ctx context.Context, arg GetLate
 	return i, err
 }
 
-const getMessageOrdAndTS = `-- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?
+const getMessageOrd = `-- name: GetMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? AND id = ?
 `
 
-type GetMessageOrdAndTSParams struct {
+type GetMessageOrdParams struct {
 	SessionID string `json:"session_id"`
 	ID        string `json:"id"`
 }
 
-type GetMessageOrdAndTSRow struct {
-	Ord            int64          `json:"ord"`
-	Ts             string         `json:"ts"`
-	WorkerJobID    sql.NullString `json:"worker_job_id"`
-	ToolResultJson sql.NullString `json:"tool_result_json"`
-	AuthorPersonID sql.NullString `json:"author_person_id"`
-	Seq            int64          `json:"seq"`
-}
-
-// GetMessageOrdAndTS also returns tool_result_json so an update can carry
-// forward a settled checkpoint decision the updating producer never saw.
-func (q *Queries) GetMessageOrdAndTS(ctx context.Context, arg GetMessageOrdAndTSParams) (GetMessageOrdAndTSRow, error) {
-	row := q.db.QueryRowContext(ctx, getMessageOrdAndTS, arg.SessionID, arg.ID)
-	var i GetMessageOrdAndTSRow
-	err := row.Scan(
-		&i.Ord,
-		&i.Ts,
-		&i.WorkerJobID,
-		&i.ToolResultJson,
-		&i.AuthorPersonID,
-		&i.Seq,
-	)
-	return i, err
+func (q *Queries) GetMessageOrd(ctx context.Context, arg GetMessageOrdParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getMessageOrd, arg.SessionID, arg.ID)
+	var ord int64
+	err := row.Scan(&ord)
+	return ord, err
 }
 
 const getMessageOrigin = `-- name: GetMessageOrigin :one
@@ -689,7 +680,7 @@ const getSession = `-- name: GetSession :one
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -719,6 +710,7 @@ type GetSessionRow struct {
 	PinRank              sql.NullInt64  `json:"pin_rank"`
 	SeenAt               sql.NullString `json:"seen_at"`
 	RootSessionID        string         `json:"root_session_id"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 	EffectiveMode        string         `json:"effective_mode"`
 	EffectiveStarted     int64          `json:"effective_started"`
 }
@@ -748,6 +740,7 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 		&i.PinRank,
 		&i.SeenAt,
 		&i.RootSessionID,
+		&i.IdleDisposition,
 		&i.EffectiveMode,
 		&i.EffectiveStarted,
 	)
@@ -2989,7 +2982,7 @@ const listSessions = `-- name: ListSessions :many
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -3019,6 +3012,7 @@ type ListSessionsRow struct {
 	PinRank              sql.NullInt64  `json:"pin_rank"`
 	SeenAt               sql.NullString `json:"seen_at"`
 	RootSessionID        string         `json:"root_session_id"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 	EffectiveMode        string         `json:"effective_mode"`
 	EffectiveStarted     int64          `json:"effective_started"`
 }
@@ -3054,6 +3048,7 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 			&i.PinRank,
 			&i.SeenAt,
 			&i.RootSessionID,
+			&i.IdleDisposition,
 			&i.EffectiveMode,
 			&i.EffectiveStarted,
 		); err != nil {
@@ -4219,15 +4214,16 @@ const updateSession = `-- name: UpdateSession :exec
 UPDATE sessions SET
     project_id = ?1, posture = ?2, agent_type = ?3,
     provider_id = ?4, model = ?5,
-    title = ?6, status = ?7, compaction_generation = ?8,
-    archived_at = ?9, updated_at = ?10,
+    title = ?6, status = ?7,
+    idle_disposition = ?8, compaction_generation = ?9,
+    archived_at = ?10, updated_at = ?11,
     status_changed_at = CASE
-        WHEN status = ?7 THEN status_changed_at ELSE ?10
+        WHEN status = ?7 THEN status_changed_at ELSE ?11
     END,
     pin_rank = CASE
-        WHEN project_id = ?1 AND ?9 IS NULL THEN pin_rank
+        WHEN project_id = ?1 AND ?10 IS NULL THEN pin_rank
     END
-WHERE id = ?11
+WHERE id = ?12
 `
 
 type UpdateSessionParams struct {
@@ -4238,6 +4234,7 @@ type UpdateSessionParams struct {
 	Model                sql.NullString `json:"model"`
 	Title                sql.NullString `json:"title"`
 	Status               string         `json:"status"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 	CompactionGeneration int64          `json:"compaction_generation"`
 	ArchivedAt           sql.NullString `json:"archived_at"`
 	UpdatedAt            string         `json:"updated_at"`
@@ -4254,6 +4251,7 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 		arg.Model,
 		arg.Title,
 		arg.Status,
+		arg.IdleDisposition,
 		arg.CompactionGeneration,
 		arg.ArchivedAt,
 		arg.UpdatedAt,

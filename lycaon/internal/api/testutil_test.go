@@ -95,7 +95,7 @@ func requiredTestDeps(t *testing.T, deps Dependencies) Dependencies {
 		ApprovalGate:      deps.Approvals.ApprovalGate,
 		ApprovalDecisions: deps.Approvals.Authority.ApprovalDecisions,
 		Database:          deps.Core.Database, Store: deps.Core.Store, Projects: deps.Core.Projects, Sessions: deps.Core.Sessions,
-		Settings: deps.Core.Settings, Invocations: deps.Core.Invocations, MutationGate: deps.Core.MutationGate,
+		Settings: deps.Core.Settings, Invocations: deps.Core.Invocations, MutationGate: deps.Core.MutationGate, UserNotices: deps.Core.UserNotices,
 		ManagedSecrets: deps.Approvals.ManagedSecrets, SecretIgnores: deps.Approvals.SecretIgnores, SourceLedger: deps.Source.SourceLedger,
 		SourceMutations: deps.Source.SourceMutations, FileOperations: deps.Source.FileOperations,
 		EditorDocuments: deps.Source.EditorDocuments, FileBriefings: deps.Source.Briefings.Files, Workflows: deps.Workflow.Workflows,
@@ -116,6 +116,7 @@ func requiredTestDeps(t *testing.T, deps Dependencies) Dependencies {
 	deps.Approvals.Authority.ApprovalDecisions = fill.ApprovalDecisions
 	deps.Core.Database, deps.Core.Store, deps.Core.Projects, deps.Core.Sessions = fill.Database, fill.Store, fill.Projects, fill.Sessions
 	deps.Core.Settings, deps.Core.Invocations, deps.Core.MutationGate = fill.Settings, fill.Invocations, fill.MutationGate
+	deps.Core.UserNotices = fill.UserNotices
 	deps.Approvals.ManagedSecrets, deps.Approvals.SecretIgnores, deps.Source.SourceLedger = fill.ManagedSecrets, fill.SecretIgnores, fill.SourceLedger
 	deps.Source.SourceMutations, deps.Source.FileOperations = fill.SourceMutations, fill.FileOperations
 	if deps.Source.SourceInventory == nil {

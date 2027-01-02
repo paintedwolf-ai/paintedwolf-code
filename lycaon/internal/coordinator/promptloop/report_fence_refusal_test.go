@@ -326,7 +326,7 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 		}
 		st := &promptLoopTurnState{offeredToolNames: []string{"command"}, turnPrograms: programs}
 		batch := &toolBatch{Context: loop.Context, Closeout: loop.Closeout}
-		_, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
+		_, _, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
 		testutil.FailErr(t, "publishMidTurnText", err)
 		if !evaluated {
 			t.Fatal("EvaluateMidTurnNote was not called")

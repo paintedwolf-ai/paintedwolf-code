@@ -1,0 +1,13 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - path
+title: Not created by this app
+message: >-
+  Painted Wolf Code did not create the worktree at {{ path }}, so it does not remove it.
+suggested_action: Remove the worktree with Git if you no longer need it.
+scenarios:
+  - id: default
+    vars:
+      path: /home/ada/work/app

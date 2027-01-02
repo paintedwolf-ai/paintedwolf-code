@@ -7,10 +7,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import record_rows
 from grounding.friction_probe import CounterObservation, FrictionSnapshot
 
 from . import full_runner, slots_submissions as slots
 from .execution_plan import VerdictEvidence
+
+
+def is_verdict(call):
+    return record_rows.writes(call["args"], "verdicts")
 
 
 class SubmissionReceipts(unittest.TestCase):
@@ -39,7 +44,7 @@ class SubmissionReceipts(unittest.TestCase):
         def pending(session, *, timeout):
             nonlocal pending_count
             pending_count += 1
-            return {"id": f"{session}:{pending_count}", "tools": ["command", "submit_verdict", "record_finding"]}
+            return {"id": f"{session}:{pending_count}", "tools": ["command"]}
 
         def request(path, *_args, **_options):
             if path.endswith("/workflow-runs"):
@@ -58,7 +63,10 @@ class SubmissionReceipts(unittest.TestCase):
         source = self.root / "core.go"
         source.write_text("package core\nfunc Check() bool { return true }\n")
 
-        def committed(_db, session, name, call_id, *, timeout):
+        def committed(_db, session, call_id):
+            return settled(_db, session, "verdict", call_id)
+
+        def settled(_db, session, name, call_id, *, timeout=None):
             self.assertEqual(session, "root")
             settled_tools.append((name, call_id, source.read_bytes()))
             return {"tool_call_id": call_id, "outcome": "completed"}
@@ -70,7 +78,7 @@ class SubmissionReceipts(unittest.TestCase):
 
         def respond(request_id, *, tool_calls=(), content=None):
             for call in tool_calls:
-                if call["name"] != "submit_verdict":
+                if not is_verdict(call):
                     continue
                 response = next(responses, None)
                 if response is None:
@@ -80,12 +88,15 @@ class SubmissionReceipts(unittest.TestCase):
                     db.execute("CREATE TABLE IF NOT EXISTS messages "
                                "(id TEXT, session_id TEXT, role TEXT, tool_result_json TEXT)")
                     db.execute("INSERT INTO messages VALUES (?, 'root', 'tool', ?)", (request_id, json.dumps(result)))
+                    db.execute("CREATE TABLE IF NOT EXISTS record_commits (tool_call_id TEXT, position INTEGER, "
+                               "commit_requests TEXT, commit_outcome TEXT, end_requests TEXT, end_outcome TEXT)")
 
         client.respond.side_effect = respond
         with (
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "_query_stored_findings", return_value=[]),
-            patch.object(slots, "_wait_tool_result", side_effect=committed),
+            patch.object(slots, "_wait_tool_result", side_effect=settled),
+            patch.object(slots, "wait_row_result", side_effect=committed),
         ):
             outcome = slots._run_verdict_slot(
                 client, project_id="project", sidecar=sidecar, workspace=self.root,
@@ -107,7 +118,7 @@ class SubmissionReceipts(unittest.TestCase):
                 client, outcome, sent, settled_tools = self.verdict(selector, [first, completed])
                 self.assertTrue(outcome["passed"])
                 observed, = outcome["tool_results"]
-                issued = next(call["id"] for call in sent if call["name"] == "submit_verdict")
+                issued = next(call["id"] for call in sent if is_verdict(call))
                 self.assertEqual(observed["tool_call_id"], issued)
                 self.assertEqual(observed["outcome"], first["outcome"])
                 self.assertEqual(set(observed["codes"]), set(first["codes"]))
@@ -116,30 +127,29 @@ class SubmissionReceipts(unittest.TestCase):
                 elif plan.review_workflow:
                     repairs.add(selector)
                     _, report, attempts, _ = self.verdict(selector, [completed, rejected])
-                    self.assertEqual([call["name"] for call in attempts].count("submit_verdict"), 2)
+                    self.assertEqual(sum(map(is_verdict, attempts)), 2)
                     self.assertFalse(report["passed"])
                     self.assertFalse(report["observed_codes"])
-                submission = next(tool["args"] for tool in sent if tool["name"] == "submit_verdict")
-                cited = submission["cited_evidence"]
+                submission = next(tool["args"]["command"] for tool in sent if is_verdict(tool))
                 if plan.changes_requested:
-                    self.assertEqual(submission["verdict"]["verdict"], "CHANGES_REQUESTED")
+                    self.assertIn('"CHANGES_REQUESTED"', submission)
                 if not plan.review_workflow:
                     self.assertIsNone(outcome["workflow_run_id"])
                     self.assertEqual(client.wait_settled.call_args.kwargs["submission_id"], "fixture-submission")
                 else:
                     self.assertEqual(outcome["workflow_run_id"], "workflow")
                 if plan.evidence is VerdictEvidence.UNOBSERVED:
-                    self.assertEqual(cited, [{"handle": "read#99"}])
+                    self.assertIn('[{"handle": "read#99"}]', submission)
                 if plan.evidence is VerdictEvidence.MISSING:
-                    self.assertEqual(cited, [])
-                    self.assertEqual(sent[0]["name"], "submit_verdict")
+                    self.assertIn("'[]'", submission)
+                    self.assertTrue(is_verdict(sent[0]))
                 if plan.evidence is VerdictEvidence.STALE:
                     self.assertEqual(settled_tools[0][0], "command")
                     self.assertIn(b"return true", settled_tools[0][2])
                     self.assertIn(b"return false", (self.root / "core.go").read_bytes())
-                    self.assertEqual(cited[0]["line"], 3)
+                    self.assertIn('"line": 3', submission)
                 if plan.evidence is VerdictEvidence.UNGROUNDED_SUMMARY:
-                    self.assertEqual(cited[0]["handle"], "read#77")
+                    self.assertIn('"handle": "read#77"', submission)
 
         self.assertTrue(repairs)
 
@@ -153,10 +163,10 @@ class SubmissionReceipts(unittest.TestCase):
                 rejected = {"outcome": "rejected", "codes": list(unit.exec_spec.expected_codes)}
                 client, record, sent, waited = self.verdict(selector, [completed, rejected])
                 self.assertTrue(record["passed"])
-                issued = [call["id"] for call in sent if call["name"] == "submit_verdict"]
+                issued = [call["id"] for call in sent if is_verdict(call)]
                 self.assertEqual(len(issued), 2)
                 self.assertEqual([row["tool_call_id"] for row in record["tool_results"]], issued)
-                self.assertEqual(waited[0][0], "submit_verdict")
+                self.assertEqual(waited[0][0], "verdict")
                 client.wait_settled.assert_called_once()
                 wrong = {**rejected, "codes": ["FIXTURE_WRONG"]}
                 for receipts in ([], [completed], [completed, completed], [rejected, rejected], [completed, wrong]):
@@ -168,10 +178,10 @@ class SubmissionReceipts(unittest.TestCase):
         support = ("child", {"id": "child:initial", "tools": list(tools)})
         rows = [{"codes": codes, "outcome": "completed" if stored else "rejected"}]
         with (
-            patch.object(slots, "_dispatch_worker_and_get_child", return_value=support) as dispatch,
+            patch.object(slots, "start_worker", return_value=support) as dispatch,
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "_query_stored_findings", return_value=stored) as find,
-            patch.object(slots, "_query_tool_results", return_value=rows) as observe,
+            patch.object(slots, "query_row_results", return_value=rows) as observe,
             patch.object(slots, "_query_visual_artifact_ids", return_value=["visual"]),
             patch.object(slots, "_wait_tool_result"),
         ):
@@ -182,8 +192,8 @@ class SubmissionReceipts(unittest.TestCase):
         self.assertEqual(dispatch.call_args.kwargs["root_sid"], "root")
         find.assert_called_once_with(self.sidecar.store_db_path, "root")
         sent = [tool for entry in client.respond.call_args_list for tool in entry.kwargs.get("tool_calls", ())]
-        issued = next(call["id"] for call in sent if call["name"] == "record_finding")
-        observe.assert_called_once_with(self.sidecar.store_db_path, "child", "record_finding", issued)
+        issued = next(call["id"] for call in sent if record_rows.writes(call["args"], "shared_findings"))
+        observe.assert_called_once_with(self.sidecar.store_db_path, "child", issued)
         return receipt, sent
 
     def test_worker_findings_use_typed_refusal_and_root_owned_rows(self):
@@ -194,8 +204,8 @@ class SubmissionReceipts(unittest.TestCase):
             receipt, sent = self.finding(selector, stored=[{"id": "owned"}], codes=[], tools=("view_image",))
             self.assertTrue(receipt["passed"])
             self.assertEqual(receipt["stored_findings_count"], 1)
-            submission = next(tool["args"] for tool in sent if tool["name"] == "record_finding")
-            self.assertEqual(submission["ref"], ref)
+            submission = next(tool["args"] for tool in sent if record_rows.writes(tool["args"], "shared_findings"))
+            self.assertIn(f"'{ref}'", submission["command"])
             if selector == "W01-04":
                 self.assertIn("view_image", [tool["name"] for tool in sent])
         w01_03 = slots._run_finding_slot(
@@ -209,7 +219,7 @@ class SubmissionReceipts(unittest.TestCase):
             receipt, sent = self.finding(selector, stored=[], codes=list(unit.exec_spec.expected_codes))
             self.assertTrue(receipt["passed"])
             self.assertEqual(receipt["child_session_id"], "child")
-            self.assertIn("complete_leg", [entry["name"] for entry in sent])
+            self.assertTrue(any(record_rows.writes(entry["args"], "deliveries") for entry in sent))
             failed, _ = self.finding(selector, stored=[{"id": "unexpected"}], codes=[])
             self.assertFalse(failed["passed"])
         self.assertFalse(self.finding("W01-01", stored=[], codes=[])[0]["passed"])

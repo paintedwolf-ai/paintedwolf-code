@@ -326,7 +326,7 @@ func TestRecoveryRestoreRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRecoveryRejectsIncompatibleSnapshot(t *testing.T) {
+func TestRecoveryRejectsADamagedSnapshot(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	t.Setenv("LYCAON_TEST", "1")
@@ -348,7 +348,7 @@ func TestRecoveryRejectsIncompatibleSnapshot(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
 	}
-	if code := errorCode(t, w.Body.Bytes()); code != "backup_incompatible" {
+	if code := errorCode(t, w.Body.Bytes()); code != "recovery_snapshot_not_found" {
 		t.Fatalf("code = %q", code)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg.DBPath), "restore.pending.json")); !os.IsNotExist(err) {

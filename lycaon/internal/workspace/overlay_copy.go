@@ -66,12 +66,6 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 func (m *Manager) releaseWorkerFiles(ctx context.Context, project *os.Root, binding *Binding, losses *releaseLosses) (metadataResult, error) {
 	result, err := releaseFolder(ctx, m.placement.stateRoot, project, m.PrepareFolderRelease, binding, losses)
 	if err == nil && result == metadataGone {
-		leave, err := holdFolder(context.WithoutCancel(ctx), binding.Root, soleUse)
-		if err != nil {
-			return result, err
-		}
-		defer leave()
-		releaseBranchClaimState(binding.Root)
 		m.advanceIncarnation(binding.Root)
 	}
 	return result, err

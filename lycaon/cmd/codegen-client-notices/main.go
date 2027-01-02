@@ -17,13 +17,14 @@ import (
 func main() {
 	outTS := flag.String("out-ts", "", "output path for client-notices.generated.ts")
 	outGo := flag.String("out-go", "", "output path for notice_codes.generated.go")
+	outRefusals := flag.String("out-refusals", "", "output path for refusals.generated.go")
 	outOpenAPI := flag.String("out-openapi", "", "output path for notice-code.generated.yaml")
 	userNoticesDir := flag.String("user-notices-dir", "", "host user-notices directory")
 	check := flag.Bool("check", false, "exit 1 if the output is stale")
 	flag.Parse()
 
-	if *outTS == "" || *outGo == "" || *outOpenAPI == "" || *userNoticesDir == "" {
-		fatal(fmt.Errorf("--out-ts, --out-go, --out-openapi, and --user-notices-dir are required"))
+	if *outTS == "" || *outGo == "" || *outOpenAPI == "" || *outRefusals == "" || *userNoticesDir == "" {
+		fatal(fmt.Errorf("--out-ts, --out-go, --out-refusals, --out-openapi, and --user-notices-dir are required"))
 	}
 	cat, err := clientnotice.Load()
 	if err != nil {
@@ -40,8 +41,12 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	refusals, err := renderRefusals(userNotices)
+	if err != nil {
+		fatal(err)
+	}
 	if *check {
-		for path, expected := range map[string]string{*outTS: body, *outGo: string(goBody), *outOpenAPI: renderNoticeOpenAPI(codes)} {
+		for path, expected := range map[string]string{*outTS: body, *outGo: string(goBody), *outRefusals: string(refusals), *outOpenAPI: renderNoticeOpenAPI(codes)} {
 			// #nosec G304 -- output paths are explicit command inputs.
 			current, err := os.ReadFile(path)
 			if err != nil || string(current) != expected {
@@ -57,6 +62,9 @@ func main() {
 		fatal(err)
 	}
 	if err := os.WriteFile(*outGo, goBody, 0o600); err != nil {
+		fatal(err)
+	}
+	if err := os.WriteFile(*outRefusals, refusals, 0o600); err != nil {
 		fatal(err)
 	}
 	if err := os.WriteFile(*outOpenAPI, []byte(renderNoticeOpenAPI(codes)), 0o600); err != nil {
@@ -87,10 +95,8 @@ func renderNoticeGo(codes []string) ([]byte, error) {
 func goNoticeName(code string) string {
 	var out strings.Builder
 	for _, part := range strings.FieldsFunc(strings.ToLower(code), func(r rune) bool { return r < 'a' || r > 'z' }) {
-		if part != "" {
-			out.WriteString(strings.ToUpper(part[:1]))
-			out.WriteString(part[1:])
-		}
+		out.WriteString(strings.ToUpper(part[:1]))
+		out.WriteString(part[1:])
 	}
 	return out.String()
 }

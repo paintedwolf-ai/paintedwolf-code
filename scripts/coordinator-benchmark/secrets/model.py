@@ -45,9 +45,6 @@ RESOLVING_SLOTS = {
     "curl": ("header", "host", "auth", "inline_body_or_form", "pass"),
     "mcp": ("argument_values",),
     "write": ("content",),
-    "edit": ("old_string", "new_string"),
-    "replace_lines": ("new_content", "operations.[].new_content"),
-    "jq_edit": ("vars",),
 }
 
 

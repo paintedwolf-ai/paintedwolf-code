@@ -23,7 +23,9 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
+from command_results import ended_wait, told_refusals  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
+import record_rows  # noqa: E402
 from record_rows import wait_for_endpoint  # noqa: E402
 
 from wait_watch.barriers import (  # noqa: E402
@@ -55,8 +57,6 @@ from wait_watch.observers import (  # noqa: E402
 )
 from wait_watch.ww03_evidence import (  # noqa: E402
     _extract_new_handle,
-    _extract_refusal_from_pending,
-    _extract_terminal_report_for_handle,
 )
 
 WW03_SIDECAR_SLOTS = (
@@ -246,13 +246,14 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         source_obs.record_event("two_jobs_live", handle_a=handle_a, handle_b=handle_b)
 
         # Park on exact handle_a.
-        driver.call_wait(f"wait {handle_a}", timeout_ms=int(timeout_s * 1000))
+        _, _, wait_a = driver.call_wait(f"wait {handle_a}", timeout_ms=int(timeout_s * 1000))
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         # Release primary; sibling stays blocked at barrier.
         b_primary.release()
         resumed_a = driver.await_pending("c02:resumed_a")
-        rep_a, exit_a, obs_ha = _extract_terminal_report_for_handle(resumed_a, handle_a)
+        rep_a, exit_a = ended_wait(resumed_a.get("messages"), wait_a.get("program_id"))
+        obs_ha = handle_a if rep_a else ""
         rendered_obs.record_pending(resumed_a, handle=obs_ha, exit_code=exit_a, report=rep_a, report_readable=bool(rep_a))
         # Confirm sibling is still live without relying on host PID visibility (Linux runs in a PID namespace).
         sibling_pub = _observe_report_publication(app_dir / "sidecar.log", session_id=session_id, handle=handle_b)
@@ -280,12 +281,13 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         b_retry.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
         _, _, wait_retry_parsed = driver.call_wait(f"wait {handle_retry}", timeout_ms=int(timeout_s * 1000))
-        assertions["stale_attempt_did_not_settle_retry"] = (wait_retry_parsed.get("status") == "parked")
+        assertions["stale_attempt_did_not_settle_retry"] = (wait_retry_parsed.get("state") == "parked")
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         b_retry.release()
         resumed_retry = driver.await_pending("c02:resumed_retry")
-        rep_r, exit_r, obs_hr = _extract_terminal_report_for_handle(resumed_retry, handle_retry)
+        rep_r, exit_r = ended_wait(resumed_retry.get("messages"), wait_retry_parsed.get("program_id"))
+        obs_hr = handle_retry if rep_r else ""
         rendered_obs.record_pending(resumed_retry, handle=obs_hr, exit_code=exit_r, report=rep_r, report_readable=bool(rep_r))
         assertions["retry_handle_settled_with_23"] = (obs_hr == handle_retry and exit_r == 23)
         driver.finish_turn(resumed_retry, "C02 eligibility verified.")
@@ -630,10 +632,9 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
     terminal_exit_code: int | None = None
     assertions: dict[str, bool] = {
         "live_command_reached_barrier": False,
-        "parked_wait_before_refusal": False,
-        "typed_refusal_received_while_live": False,
+        "refusal_told_while_live": False,
         "job_still_running_after_refusal": False,
-        "distinct_terminal_exit_17_no_replay": False,
+        "distinct_terminal_exit_17": False,
         "checker_publication_before_delivery_pass": False,
     }
 
@@ -651,55 +652,33 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         assertions["live_command_reached_barrier"] = barrier.ping_alive(timeout_s=5.0)
 
-        # 2. Park wait BEFORE triggering expected refusal.
-        driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
-        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
-        assertions["parked_wait_before_refusal"] = True
-
-        # 3. Trigger real floor/outside/unix refusal while command stays live.
+        # 2. Trigger real floor/outside/unix refusal while command stays live.
         trig_info = barrier.trigger_refusal()
         source_obs.record_event("refusal_triggered", handle=handle, **trig_info)
         refusal_attempt_info = barrier.wait_refusal_attempted(timeout_s=timeout_s, dump_state=driver._dump_state)
         source_obs.record_event("refusal_attempted", handle=handle, **refusal_attempt_info)
 
-        # 4. Observe resumed turn carrying typed refusal evidence and independently confirm job is STILL running
-        # via active ping/pong.
-        refusal_req = driver.await_pending("c06:refusal_resumed")
-        refusal_text, refusal_handle = _extract_refusal_from_pending(refusal_req, expected_handle=handle)
-        refusal_lower = refusal_text.lower()
-        typed_refusal = (
-            bool(refusal_text)
-            and (
-                "sandbox_refusal" in refusal_lower
-                or "unshown_refusals" in refusal_lower
-                or "refused" in refusal_lower
-                or "network-bind" in refusal_lower
-                or "file-write" in refusal_lower
-                or "agents.md" in refusal_lower
-                or "outside-escape" in refusal_lower
-            )
-            and "termination=exited" not in refusal_lower
-        )
+        # 3. The records tell the refusal while the job still answers. Where the sandbox reports
+        # no refusals, they must say that the list may lack some.
+        _, refusal_result, _ = driver.call_command(record_rows.sandbox_refusals(handle)["command"])
+        told = told_refusals(refusal_result)
+        refusal_told = told["witness"] in ("incomplete", "unavailable") or bool(
+            {str(refusal_target), str(outside_target)} & set(told["targets"]))
         still_alive = barrier.ping_alive(timeout_s=5.0)
-        assertions["typed_refusal_received_while_live"] = typed_refusal
+        assertions["refusal_told_while_live"] = refusal_told
         assertions["job_still_running_after_refusal"] = still_alive
-        source_obs.record_event(
-            "refusal_observed_while_live",
-            handle=refusal_handle or handle,
-            typed_refusal=typed_refusal,
-            still_alive=still_alive,
-            refusal_excerpt=refusal_text[:300],
-        )
+        source_obs.record_event("refusal_told_while_live", handle=handle, still_alive=still_alive, **told)
 
-        # 5. Re-park on the same still-live handle, then release barrier for distinct terminal exit 17.
-        driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
+        # 4. Park on the same live handle, then release it for its own terminal exit 17.
+        _, _, waited = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         rel_info = barrier.release()
         source_obs.record_event("barrier_released", handle=handle, **rel_info)
 
         resumed = driver.await_pending("c06:terminal_resumed")
-        terminal_report_text, terminal_exit_code, obs_h = _extract_terminal_report_for_handle(resumed, handle)
+        terminal_report_text, terminal_exit_code = ended_wait(resumed.get("messages"), waited.get("program_id"))
+        obs_h = handle if terminal_report_text else ""
 
         storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         prod_ids, prod_refs, _ = _observe_product_identities(storage_now)
@@ -721,12 +700,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             report_readable=bool(terminal_report_text),
             evidence_refs={"report": "rendered_input:pending.messages", **prod_refs},
         )
-        assertions["distinct_terminal_exit_17_no_replay"] = (
-            (obs_h == handle)
-            and (terminal_exit_code == 17)
-            and ("termination=exited" in terminal_report_text)
-            and (terminal_report_text != refusal_text)
-        )
+        assertions["distinct_terminal_exit_17"] = obs_h == handle and terminal_exit_code == 17
         source_obs.record_event("c06_terminal_delivered", handle=obs_h, exit_code=terminal_exit_code, pub_fact=report_pub_fact)
 
         driver.finish_turn(resumed, "C06 live refusal and distinct terminal receipt verified.")

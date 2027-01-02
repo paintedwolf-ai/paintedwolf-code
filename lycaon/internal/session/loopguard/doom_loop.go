@@ -19,7 +19,8 @@ const DoomLoopMaxAttempts = 8
 // DoomLoopMaxSameCodeRejects bounds consecutive rejected responses with identical arguments.
 const DoomLoopMaxSameCodeRejects = 2
 
-// DoomLoopMaxCodeRepeats bounds a tool's rejected responses for one code.
+// DoomLoopMaxCodeRepeats bounds a tool's rejected responses for one code with no
+// success in between.
 const DoomLoopMaxCodeRepeats = 3
 
 // DoomLoopGuard supplies repetition checks and observations for OAR.

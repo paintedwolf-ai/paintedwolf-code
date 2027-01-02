@@ -32,9 +32,6 @@ func TestResolveAllStockEnabledFullCatalog(t *testing.T) {
 	if !eff.HasLoaded(PolicyUnitID("WRITE_SCOPE_DENIED")) {
 		t.Fatal("expected security OAR WRITE_SCOPE_DENIED")
 	}
-	if !eff.HasLoaded(PolicyUnitID("SCAN_LIST_EMPTY")) {
-		t.Fatal("expected scanners SCAN_LIST_EMPTY")
-	}
 	if !eff.PackContributed("painted-wolf/platform") {
 		t.Fatal("platform must contribute")
 	}

@@ -37,6 +37,11 @@ type Statement struct {
 	Background bool
 	// PipelineText is the statement's source text when a pipe connects it.
 	PipelineText string
+	// Head is where the statement stands when a pipe connects it, without the
+	// here-document text that follows on later lines. Documents are those texts,
+	// each with its end word.
+	Head      toolcontract.SourceSpan
+	Documents []toolcontract.SourceSpan
 }
 
 // CommandNode is the closed command grammar accepted by version 1.

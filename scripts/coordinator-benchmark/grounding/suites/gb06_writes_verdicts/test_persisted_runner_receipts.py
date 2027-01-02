@@ -25,30 +25,28 @@ class PersistedRunnerReceipts(unittest.TestCase):
                 );
                 CREATE TABLE findings (id TEXT, session_id TEXT, agent TEXT, summary TEXT, ref TEXT, body TEXT);
                 CREATE TABLE visual_artifacts (id TEXT, session_id TEXT);
-                CREATE TABLE worker_jobs (id TEXT, parent_session_id TEXT, child_session_id TEXT, status TEXT);
             """)
             db.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)", [
-                ("request", "root", 1, "assistant", '[{"id":"call-1","name":"record_finding"}]', "", ""),
+                ("request", "root", 1, "assistant", '[{"id":"call-1","name":"emit_visual_fixture"}]', "", ""),
                 ("response", "root", 2, "tool", "", '{"tool_call_id":"call-1","outcome":"rejected","content":"Code: FINDING_UNGROUNDED","args":{"code":"FORGED"}}',
                  '{"details":[{"code":"FINDING_UNGROUNDED"}]}'),
-                ("typed", "root", 3, "tool", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"rejected",'
+                ("typed", "root", 3, "tool", "", '{"tool":"emit_visual_fixture","tool_call_id":"call-3","outcome":"rejected",'
                  '"assistant_message_id":"request",'
                  '"codes":["FINDING_UNGROUNDED"]}', ""),
-                ("conflict", "root", 3, "assistant", '[{"id":"mismatch","name":"record_finding"}]', "", ""),
+                ("conflict", "root", 3, "assistant", '[{"id":"mismatch","name":"emit_visual_fixture"}]', "", ""),
                 ("wrong", "root", 4, "tool", "", '{"tool":"command","tool_call_id":"mismatch","outcome":"rejected"}', ""),
-                ("spoof", "root", 4, "user", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"completed"}', ""),
-                ("dangling", "root", 4, "tool", "", '{"tool":"record_finding","tool_call_id":"orphan","outcome":"rejected",'
+                ("spoof", "root", 4, "user", "", '{"tool":"emit_visual_fixture","tool_call_id":"call-3","outcome":"completed"}', ""),
+                ("dangling", "root", 4, "tool", "", '{"tool":"emit_visual_fixture","tool_call_id":"orphan","outcome":"rejected",'
                  '"assistant_message_id":"foreign","codes":["FINDING_UNGROUNDED"]}', ""),
                 ("unknown", "root", 4, "tool", "", '{"tool_call_id":"call-2","outcome":"completed"}', ""),
-                ("other", "foreign", 1, "tool", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"completed"}', ""),
+                ("other", "foreign", 1, "tool", "", '{"tool":"emit_visual_fixture","tool_call_id":"call-3","outcome":"completed"}', ""),
                 ("malformed", "root", 4, "tool", "", "{", ""),
             ])
             db.execute("INSERT INTO findings VALUES ('one','root','worker','summary','read#1','fixture')")
             db.execute("INSERT INTO findings VALUES ('two','foreign','worker','summary','read#2','external')")
             db.execute("INSERT INTO visual_artifacts VALUES ('image-1','root'), ('image-2','foreign')")
-            db.execute("INSERT INTO worker_jobs VALUES ('job-1','root','leg','done'), ('job-2','foreign','external','done')")
         def findings(*ids):
-            return sidecar_support._query_tool_results(database, "root", "record_finding", *ids)
+            return sidecar_support._query_tool_results(database, "root", "emit_visual_fixture", *ids)
 
         receipts = findings("call-3", "call-1")
         self.assertEqual([entry["tool_call_id"] for entry in receipts], ["call-3", "call-1"])
@@ -60,9 +58,6 @@ class PersistedRunnerReceipts(unittest.TestCase):
         self.assertEqual(findings("call-3"), [])
         self.assertEqual([row["id"] for row in sidecar_support._query_stored_findings(database, "root")], ["one"])
         self.assertEqual(sidecar_support._query_visual_artifact_ids(database, "root"), ["image-1"])
-        self.assertEqual(sidecar_support._query_worker_jobs(database, "root"), [{
-            "id": "job-1", "parent_session_id": "root", "child_session_id": "leg", "status": "done",
-        }])
 
     def test_full_runner_preserves_distinct_worker_and_friction_receipts_across_slot_modes(self):
         available = full_runner.select_gb06_runs()

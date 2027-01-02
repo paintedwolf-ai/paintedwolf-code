@@ -174,28 +174,35 @@ func (txn *Transaction) captureScope(path layeredfs.QualifiedPath, images map[la
 	if !tree || image.Kind != layeredfs.EntryDirectory {
 		return nil
 	}
-	root, err := txn.targets.openTargetRoot(path.RootID)
-	if err != nil {
-		return err
-	}
-	entries, err := root.openEntry(path.Rel)
-	if err != nil {
-		_ = root.Close()
-		return err
-	}
-	children, err := entries.ReadDir(-1)
-	_ = entries.Close()
-	_ = root.Close()
+	children, err := txn.folderEntries(path)
 	if err != nil {
 		return err
 	}
 	for _, child := range children {
-		next := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child.Name())}
-		if err := txn.captureScope(next, images, true); err != nil {
+		if err := txn.captureScope(child, images, true); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (txn *Transaction) folderEntries(path layeredfs.QualifiedPath) ([]layeredfs.QualifiedPath, error) {
+	root, err := txn.targets.openTargetRoot(path.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	folder, err := root.openEntry(path.Rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = folder.Close() }()
+	names, err := folder.Readdirnames(-1)
+	entries := make([]layeredfs.QualifiedPath, 0, len(names))
+	for _, name := range names {
+		entries = append(entries, layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, name)})
+	}
+	return entries, err
 }
 
 // addTargets records undo for every path these changes touch, durably before any of them happens.
@@ -415,7 +422,7 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 			return fmt.Errorf("checkpoint: target changed during recovery: %s", pathKey(target.Path))
 		}
 		if current.Kind != layeredfs.EntryAbsent && (target.Before.Kind == layeredfs.EntryAbsent || target.Before.Kind == "" || current.Kind != target.Before.Kind) {
-			if err := txn.removeTargetEntry(target.Path); err != nil {
+			if err := txn.removeTargetEntry(target.Path, current); err != nil {
 				return err
 			}
 		}
@@ -447,8 +454,13 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 		if err != nil {
 			return err
 		}
-		if before.Kind == layeredfs.EntrySymlink && sameTarget(current, before) {
-			continue
+		if before.Kind == layeredfs.EntrySymlink {
+			if sameTarget(current, before) {
+				continue
+			}
+			if err := target.refuseForeign(current); err != nil {
+				return err
+			}
 		}
 		if err := txn.targets.applyPlannedChange(change, current); err != nil {
 			return err

@@ -25,9 +25,9 @@ func TestFileToolFactHasOneSource(t *testing.T) {
 
 	for _, rootCount := range []int{0, 1} {
 		caps := fileFacts(t, rootCount, allowlist)
-		if caps.HasFileTools {
-			t.Errorf("has_file_tools is true at root_count=%d for no-folder allowlist (%s)",
-				rootCount, strings.Join(allowlist, ", "))
+		if want := rootCount > 0 && slices.ContainsFunc(allowlist, prompts.IsProjectFileTool); caps.HasFileTools != want {
+			t.Errorf("has_file_tools = %v at root_count=%d for no-folder allowlist (%s), want %v",
+				caps.HasFileTools, rootCount, strings.Join(allowlist, ", "), want)
 		}
 		if caps.HasWorkspaceRoots != (rootCount > 0) {
 			t.Errorf("has_workspace_roots=%v at root_count=%d", caps.HasWorkspaceRoots, rootCount)

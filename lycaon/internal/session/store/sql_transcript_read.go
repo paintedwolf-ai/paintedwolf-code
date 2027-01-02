@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -106,25 +107,7 @@ func (s *sqlTranscript) GetMessage(ctx context.Context, sessionID, messageID str
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.core.queries.WithTx(tx)
-	position, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
-		SessionID: sessionID, ID: messageID,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return api.Message{}, ErrMessageNotFound
-	}
-	if err != nil {
-		return api.Message{}, err
-	}
-	rows, err := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
-		SessionID: sessionID, Ord: position.Ord - 1, Limit: 1,
-	})
-	if err != nil {
-		return api.Message{}, err
-	}
-	if len(rows) != 1 || rows[0].ID != messageID {
-		return api.Message{}, ErrMessageNotFound
-	}
-	message, err := messageFromRow(db.ListSessionMessagesRow(rows[0]))
+	message, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
 	if err != nil {
 		return api.Message{}, err
 	}

@@ -82,6 +82,15 @@ func TestPathRefusalsNameThePlaceAndAReachableStep(t *testing.T) {
 	}
 }
 
+func TestStateRefusalsNameTheirCase(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command"})
+	var summary CartesianSummary
+	contractcheck.FailErr(t, "deliver refusals by state", runStateRefusals(t.Context(), stock, h, cells, &summary))
+	if len(summary.Violations) > 0 {
+		t.Fatal(summary.Violations)
+	}
+}
+
 func TestWatchRefusalsSayWhatHappened(t *testing.T) {
 	stock, h, cells := refusalCells(t, []string{"command"})
 	var summary CartesianSummary

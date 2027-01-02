@@ -105,11 +105,15 @@ func LacksTable(c *sql.Conn, table string) (lacks bool, err error) {
 	return lacks, err
 }
 
-// LacksColumn reports that a table which SQLite finds has no such column.
-func LacksColumn(c *sql.Conn, table, column string) (lacks bool, err error) {
+// LacksColumn reports that a table which SQLite finds does not have all of columns.
+func LacksColumn(c *sql.Conn, table string, columns ...string) (lacks bool, err error) {
 	err = Access(c, func(raw Control) error {
-		named := "SELECT written."
-		lacks = errorOffset(raw, named+column+", "+unresolvedName+" FROM "+table+" AS written") == len("SELECT ")
+		named := "SELECT "
+		for _, column := range columns {
+			named += "written." + column + ", "
+		}
+		at := errorOffset(raw, named+unresolvedName+" FROM "+table+" AS written")
+		lacks = at >= 0 && at < len(named)
 		return nil
 	})
 	return lacks, err

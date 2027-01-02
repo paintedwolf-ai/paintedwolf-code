@@ -385,6 +385,39 @@ func TestOneCommitStartsAllItsWorkersOrNone(t *testing.T) {
 	}
 }
 
+// A worker may wait for one that the same commit starts before it, as it may for
+// one of an earlier commit.
+func TestAWorkerWaitsForOneOfItsOwnCommit(t *testing.T) {
+	f := newRowsFixture(t)
+	row := func(name string, after ...string) map[string]any {
+		out := map[string]any{"name": name, "agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`}
+		if len(after) > 0 {
+			raw, err := json.Marshal(after)
+			testutil.FailErr(t, "encode the producers", err)
+			out["after_workers"] = string(raw)
+		}
+		return out
+	}
+	c, p, err := f.propose(t, "both", row("producer"), row("consumer", "producer"))
+	testutil.FailErr(t, "propose", err)
+	record, err := c.Commit(t.Context(), p)
+	testutil.FailErr(t, "commit", err)
+	rows := record.CommitOutcome.Rows
+	job, ok := f.queue.reads.Get(rows[1].JobID)
+	if !ok || !slices.Equal(job.AfterWorkers, []string{rows[0].JobID}) || rows[0].Outcome != workerStarted || rows[1].Outcome != workerQueued {
+		t.Fatalf("rows %+v, consumer %+v", rows, job)
+	}
+	// A name that only a later row gives belongs to nobody yet.
+	c, p, err = f.propose(t, "reversed", row("early", "late"), row("late"))
+	if err == nil {
+		_, err = c.Commit(t.Context(), p)
+	}
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Code != policycode.WorkerNameUnknown || refused.Position != 1 {
+		t.Fatalf("a producer of a later row: %v", err)
+	}
+}
+
 // stopRow stops the named worker by a row, with the fixture's provenance.
 func (f *rowsFixture) stopRow(t *testing.T, call, name, reason string) error {
 	t.Helper()

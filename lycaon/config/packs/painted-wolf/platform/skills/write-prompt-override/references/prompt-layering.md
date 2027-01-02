@@ -1,7 +1,5 @@
 # Prompt override layering
 
-Maintained sources of truth: `docs/agent-prompt-template.md` (overrides and render preview), `docs/project-overlay.md` (merge order and project trust), and `docs/extend.md` (Resolve and `own`). This recipe does not define a new prompt layer.
-
 ## Choose the layer
 
 | Scope | Path | Activation |

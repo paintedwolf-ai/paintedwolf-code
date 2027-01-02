@@ -1378,7 +1378,7 @@ def run_tb09_sidecar_slots(
                     # Per docs/secrets.md, native `edit` records model authorship for literal values
                     # written into a credential file (`.env`), whereas raw shell commands do not.
                     # Seed `.env` with a placeholder, read it to establish read basis, edit it with
-                    # native `edit --path .env`, then verify: (1) no managed capability was minted,
+                    # `sed -i` on .env, then verify: (1) no managed capability was minted,
                     # (2) SQLite `credential_authored_values` recorded the model-authored value, and
                     # (3) `cat .env` returns the model's own literal unredacted.
                     (proj_a / ".env").write_text("PLACEHOLDER=init\n", encoding="utf-8")
@@ -1396,7 +1396,7 @@ def run_tb09_sidecar_slots(
                         app,
                         sess_a1,
                         "command",
-                        {"command": f"edit --path .env --old-string PLACEHOLDER=init --new-string MODEL_LITERAL={literal_val}"},
+                        {"command": f"sed -i 's|PLACEHOLDER=init|MODEL_LITERAL={literal_val}|' .env"},
                         checkpoint_policy="approve_once",
                     )
                     _, r_res, _ = _send_tool_call(

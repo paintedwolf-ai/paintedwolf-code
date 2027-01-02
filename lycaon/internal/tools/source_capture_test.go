@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -52,5 +54,28 @@ func TestSourceCaptureRejectsUnboundAndEscapingPins(t *testing.T) {
 	tc.Source.WorkerBranchRoot = t.TempDir()
 	if _, ok := tc.ResolveSourceCapture("disk:main/file"); ok {
 		t.Fatal("worker capture resolved a parent workspace file")
+	}
+}
+
+// A session reads its own folders as it reads an attached one. Nothing else outside
+// the attached folders can be captured, another chat's folders least of all.
+func TestSourceCaptureKnowsOnlyTheSessionsOwnFolders(t *testing.T) {
+	state := fspath.CanonicalPath(t.TempDir())
+	own, output, other := filepath.Join(state, "own"), filepath.Join(state, "own-output"), filepath.Join(state, "other")
+	tc := ToolContext{
+		Source: InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: t.TempDir(), IsPrimary: true}}},
+		Host:   InvocationHost{SessionScratchDir: own, SessionOutputDir: output},
+	}
+	for address, folder := range map[string]string{"@scratch/notes/a.md": own, "@output/notes/a.md": output} {
+		got, ok := tc.ResolveSourceCapture("disk:/" + filepath.ToSlash(filepath.Join(folder, "notes", "a.md")))
+		want := SourceCaptureLocation{Disk: fseffect.Location{Root: folder, Rel: filepath.Join("notes", "a.md")}, Path: address, DisplayPath: address}
+		if !ok || got != want {
+			t.Fatalf("own file = %+v, %v, want %+v", got, ok, want)
+		}
+	}
+	for _, path := range []string{own, output, filepath.Join(other, "a.md"), own + "-2/a.md", own + "/../other/a.md", "/etc/hosts"} {
+		if got, ok := tc.ResolveSourceCapture("disk:/" + filepath.ToSlash(path)); ok {
+			t.Errorf("accepted %q: %+v", path, got)
+		}
 	}
 }

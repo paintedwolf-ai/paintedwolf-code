@@ -109,7 +109,7 @@ func TestPlanRejectionInputs(t *testing.T) {
 	invariantstest.Expect(t, evaluate(shipped), invariantstest.Passes, 0)
 	res := evaluate(strings.Replace(shipped, gates, "gates: [research_satisfied, evidence_passed:plan_review]", 1))
 	invariantstest.Expect(t, res, invariantstest.Violates, 0)
-	key := workflowdef.ManifestKey(manifest.ID, manifest.Version) + ":review:task repo-researcher"
+	key := workflowdef.ManifestKey(manifest.ID, manifest.Version) + ":review:workers.insert repo-researcher"
 	invariantstest.ExpectSite(t, res.Violations, file, 1, 0, invariants.ID{Call: "check", Finding: "violation", Key: key})
 }
 

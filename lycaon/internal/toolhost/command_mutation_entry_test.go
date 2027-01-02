@@ -536,11 +536,11 @@ type unreadChange struct {
 	onRead func(path string)
 }
 
-func (u *unreadChange) LastDeliveredSource(ctx context.Context, session, root, path string) (toolcontract.SourcePin, bool, error) {
+func (u *unreadChange) DeliveredSources(ctx context.Context, session, root, path string) ([]toolcontract.SourcePin, error) {
 	if u.onRead != nil {
 		u.onRead(path)
 	}
-	return u.Fixture.LastDeliveredSource(ctx, session, root, path)
+	return u.Fixture.DeliveredSources(ctx, session, root, path)
 }
 
 type openWindows []sourceledger.SessionWindow
