@@ -162,12 +162,7 @@ func (s *Store) Flush() {
 	if s == nil {
 		return
 	}
-	done := make(chan struct{})
-	s.enqueue(func(*sql.DB) error { close(done); return nil })
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-	}
+	_ = s.syncWrite(context.Background(), func(*sql.DB) error { return nil })
 }
 
 type syncWriteResult[T any] struct {

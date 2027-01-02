@@ -109,7 +109,7 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 			return "", nil, approvalSetupError(entry, "approved file no longer passes the write boundary", nil)
 		}
 	} else {
-		if refused, _ := confine.GrantedWriteRootRefused(entry.Path); refused {
+		if refused, _ := confine.GrantedWriteRootRefused(entry.Path, ""); refused {
 			return "", nil, approvalSetupError(entry, "approved directory no longer passes the write boundary", nil)
 		}
 	}
