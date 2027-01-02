@@ -259,6 +259,12 @@ components:
           type: "string"
           format: "uuid"
           description: "Chat whose outside locations are shown. Omit for project folders only."
+        disclosures:
+          type: "array"
+          maxItems: 2048
+          description: "Saved open folders for the selected chat, applied only to folders without a rule in this view."
+          items:
+            $ref: "#/components/schemas/SourceTreeDisclosure"
     SourceTreeCommand:
       oneOf:
         -

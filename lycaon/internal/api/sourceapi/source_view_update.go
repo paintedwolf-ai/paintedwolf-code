@@ -145,7 +145,10 @@ func (s *Trees) applySourceTreeCommand(r *http.Request, view *sourceView, basis 
 	case command.Reveal != nil:
 		return view.navigation.tree.Reveal(r.Context(), treeAddress(command.Reveal.Address))
 	case command.SelectChat != nil:
-		return s.selectTreeChat(r.Context(), view, command.SelectChat.ChatID)
+		if err := validateDisclosuresSyntax(command.SelectChat.Disclosures); err != nil {
+			return err
+		}
+		return s.selectTreeChat(r.Context(), view, command.SelectChat.ChatID, command.SelectChat.Disclosures)
 	case command.Review != nil:
 		if err := validateTreeReview(command.Review.Scope); err != nil {
 			return err

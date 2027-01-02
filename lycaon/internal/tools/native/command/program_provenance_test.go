@@ -1419,3 +1419,74 @@ func TestExternalReadableOriginsCostWithManyRecordedFiles(t *testing.T) {
 		t.Fatalf("updated externalReadableOrigins = %+v, want both URLs", updated)
 	}
 }
+
+func TestLateReadableOriginsPropagateThroughExitedPipelineStages(t *testing.T) {
+	dir := t.TempDir()
+	scratchDir := t.TempDir()
+	roots := []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}}
+	store := &countingLedgerCustodyStore{
+		origins: &countingWithinOrigins{
+			inner: evidence.LedgerOrigins{
+				SessionID: "sess-1",
+				Ledger:    evidence.AssembleLedger(nil),
+				Roots:     evidence.CitationRoots{Roots: roots, ActiveRootID: "r1"},
+			},
+		},
+	}
+	run := &programRun{
+		custody: store,
+		tc: tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
+			Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "r1"},
+			Host:     tools.InvocationHost{SessionScratchDir: scratchDir},
+		},
+	}
+
+	budget, err := commandprogram.NewByteBudget("test", 1<<20)
+	testutil.FailErr(t, "budget", err)
+	pipe1, err := commandprogram.NewBytePipe(t.Context(), budget, nil)
+	testutil.FailErr(t, "pipe1", err)
+	pipe2, err := commandprogram.NewBytePipe(t.Context(), budget, nil)
+	testutil.FailErr(t, "pipe2", err)
+
+	// Stage 1 (external program) starts when no external content exists yet.
+	stage1 := run.beginOpTracker()
+	stage1.addReadableOrigins(run.externalReadableOrigins(t.Context(), dir))
+	if stage1.readableOrigins().Held {
+		t.Fatal("stage1 unexpectedly had readable origins before download")
+	}
+
+	// Stage 2 (downstream pipe stage) reads from pipe1, writes to pipe2, and exits BEFORE stage 1 finishes.
+	stage2 := run.beginOpTracker()
+	stage2.setInputPipe(pipe1.ConsumerEnd().(originPipeReader))
+	run.finishOpTracker(t.Context(), stage2, outputStreamClass{pipe: pipe2}, true, outputStreamClass{}, false)
+
+	// Stage 3a (top-level stdout) reads from pipe2 and exits BEFORE stage 1 finishes.
+	stage3a := run.beginOpTracker()
+	stage3a.setInputPipe(pipe2.ConsumerEnd().(originPipeReader))
+	run.finishOpTracker(t.Context(), stage3a, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+
+	// Stage 3b (already-published redirect into $scratch) also reads from pipe2 and finishes BEFORE stage 1.
+	redirFile := run.sessionFile("@scratch/out.txt")
+	redir := &trackedStagedOutput{run: run, file: redirFile, published: true}
+	stage3b := run.beginOpTracker()
+	stage3b.setInputPipe(pipe2.ConsumerEnd().(originPipeReader))
+	run.finishOpTracker(t.Context(), stage3b, outputStreamClass{redirect: redir}, true, outputStreamClass{}, false)
+
+	// While stage 1 is still running, a parallel stage downloads a file into a readable folder.
+	const lateURL = "https://parallel.example/fetched.txt"
+	run.provenance.origins.add(evidence.FileInRoot("r1", "fetched.txt"), evidence.ExternalContentFrom(lateURL), false)
+
+	// Stage 1 ends: re-checking externalReadableOrigins marks pipe1, which propagates through
+	// the already-exited stage2 -> pipe2 -> stage3a (top-level stdout) and stage3b ($scratch/out.txt).
+	stage1.addReadableOrigins(run.externalReadableOrigins(t.Context(), dir))
+	run.finishOpTracker(t.Context(), stage1, outputStreamClass{pipe: pipe1}, true, outputStreamClass{}, false)
+
+	if !run.provenance.directExternalOutput || !slices.Contains(run.provenance.externalURLs, lateURL) {
+		t.Fatalf("top-level external output = (%v, %v), want late URL %q", run.provenance.directExternalOutput, run.provenance.externalURLs, lateURL)
+	}
+	redirOrigin := run.provenance.origins.of(redirFile, store.origins)
+	if !redirOrigin.Held || !slices.Contains(redirOrigin.URLs, lateURL) {
+		t.Fatalf("published redirect origin = %+v, want late URL %q", redirOrigin, lateURL)
+	}
+}

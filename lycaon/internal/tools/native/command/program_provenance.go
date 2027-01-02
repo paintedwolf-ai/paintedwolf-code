@@ -470,6 +470,29 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		r.routeExternalStream(errClass, streamContent)
 		r.routeReadableStream(errClass, readableContent)
 	}
+	if outWrote || errWrote {
+		tracker.mu.Lock()
+		inputs := slices.Clone(tracker.inputs)
+		tracker.mu.Unlock()
+		for _, input := range inputs {
+			notifier, ok := input.(interface{ OnOrigins(func(bool, []string)) })
+			if !ok {
+				continue
+			}
+			notifier.OnOrigins(func(held bool, urls []string) {
+				if !held {
+					return
+				}
+				content := evidence.ExternalContent{Held: true, URLs: urls}
+				if outWrote {
+					r.routeExternalStream(outClass, content)
+				}
+				if errWrote {
+					r.routeExternalStream(errClass, content)
+				}
+			})
+		}
+	}
 }
 
 func (r *programRun) routeExternalStream(cls outputStreamClass, content evidence.ExternalContent) {
