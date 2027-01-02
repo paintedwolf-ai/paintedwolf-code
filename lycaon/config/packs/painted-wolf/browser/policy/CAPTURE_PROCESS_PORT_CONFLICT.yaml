@@ -3,14 +3,14 @@ id: CAPTURE_PROCESS_PORT_CONFLICT
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.handle, paintedwolf.holder_kind, paintedwolf.owned_addresses, paintedwolf.port, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.handle, paintedwolf.holder_other_session, paintedwolf.holder_unreadable, paintedwolf.owned_addresses, paintedwolf.port, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CAPTURE_PROCESS_PORT_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
 message: Port {{ paintedwolf.port }} is held by another process
 what: >-
-  Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_kind == "other_session_process" %}another process in this session{% elif paintedwolf.holder_kind == "unreadable_process" %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% endif %}.
+  Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% endif %}.
 cause: Another listener is bound on an address reachable by this URL on port {{ paintedwolf.port }}, so opening it could reach that program instead of process_handle {{ paintedwolf.handle }}.
 why: When process_handle is supplied, the browser must reach a listener owned by that process or one of its children, not another program sharing the port on the same or another address family.
 fix: Stop the server started under {{ paintedwolf.handle }} and restart it on a different free port, then call {{ tool }} with the new URL and handle.
@@ -21,18 +21,17 @@ x-paintedwolf-scenarios:
       tool: capture_page
       handle: proc-1
       port: "8090"
-      holder_kind: foreign_process
       owned_addresses: "[::1]"
   - id: other_session_holder
     vars:
       tool: page_open
       handle: proc-2
       port: "8090"
-      holder_kind: other_session_process
+      holder_other_session: true
   - id: unreadable_holder
     vars:
       tool: measure_page
       handle: proc-3
       port: "8090"
-      holder_kind: unreadable_process
+      holder_unreadable: true
       owned_addresses: "[::1]"
