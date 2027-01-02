@@ -256,8 +256,8 @@ func unitFailureSummary(job *api.WorkerTask) string {
 	return strings.TrimSpace(job.Error)
 }
 
-func settledRoundLegStatus(viewState api.WorkerState, latest *workerstate.Round, job *api.WorkerTask) api.LegStatus {
-	if viewState != api.WorkerStateClosed && job != nil && workeroutcomes.TaskResultStanding(job).CarriesOn() {
+func settledRoundLegStatus(latest *workerstate.Round, job *api.WorkerTask) api.LegStatus {
+	if job != nil && workeroutcomes.TaskResultStanding(job).CarriesOn() {
 		return api.LegStatusDispatched
 	}
 	if latest != nil && latest.Reported {
@@ -276,7 +276,7 @@ func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound 
 	switch view.State {
 	case api.WorkerStateClosed:
 		if hasRound && facts.Latest != nil && facts.Latest.Settled {
-			return settledRoundLegStatus(view.State, facts.Latest, job)
+			return settledRoundLegStatus(facts.Latest, job)
 		}
 		return api.LegStatusCanceled
 	case api.WorkerStatePlanned:
@@ -289,14 +289,14 @@ func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound 
 		}
 		return api.LegStatusRunning
 	case api.WorkerStateDelivered:
-		return settledRoundLegStatus(view.State, facts.Latest, job)
+		return settledRoundLegStatus(facts.Latest, job)
 	case api.WorkerStateIdle:
 		if !hasRound {
 			return api.LegStatusPending
 		}
-		return settledRoundLegStatus(view.State, facts.Latest, job)
+		return settledRoundLegStatus(facts.Latest, job)
 	case api.WorkerStateFailed:
-		return settledRoundLegStatus(view.State, facts.Latest, job)
+		return settledRoundLegStatus(facts.Latest, job)
 	case api.WorkerStateRecovering:
 		if !hasRound {
 			return api.LegStatusPending
