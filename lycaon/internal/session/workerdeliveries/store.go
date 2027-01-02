@@ -37,6 +37,9 @@ type Reader interface {
 
 // Find returns a job's delivery, or nil when it has delivered nothing.
 func Find(ctx context.Context, r Reader, jobID string) (*Delivery, error) {
+	if r == nil {
+		return nil, errors.New("worker delivery reader unavailable")
+	}
 	d, found, err := r.Get(ctx, jobID)
 	if err != nil || !found {
 		return nil, err
