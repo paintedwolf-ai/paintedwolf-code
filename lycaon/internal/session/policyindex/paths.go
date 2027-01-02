@@ -20,6 +20,10 @@ func (m *Service) forPaths(ctx context.Context, sess *api.Session, paths []strin
 	var scopes []agentpolicy.Scope
 	for _, path := range paths {
 		path = governance.FirstConcreteScopePath([]string{path})
+		// A chat's own scratch and output hold no project instructions.
+		if _, _, own := projectroot.SessionAddress(path); own {
+			continue
+		}
 		abs, root, resolveErr := projectroot.ResolveAbs(roots, sess.WorkspaceRootID, path)
 		if resolveErr != nil {
 			return api.Message{}, resolveErr
@@ -29,6 +33,9 @@ func (m *Service) forPaths(ctx context.Context, sess *api.Session, paths []strin
 			return api.Message{}, relErr
 		}
 		scopes = append(scopes, agentpolicy.Scope{RootID: root.ID, RootPath: root.Path, Path: rel})
+	}
+	if len(scopes) == 0 && len(paths) > 0 {
+		return api.Message{}, nil
 	}
 	delivery, err := m.Resolve(ctx, sess, scopes)
 	if err != nil || len(delivery.Messages) == 0 {
