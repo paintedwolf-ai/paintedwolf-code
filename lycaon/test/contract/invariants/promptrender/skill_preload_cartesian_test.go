@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolvocab"
+	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -119,6 +120,7 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 				Catalog:    cat,
 			})
 			testutil.FailErr(t, "build native runtime", err)
+			testutil.FailErr(t, "register web tools", webresearch.RegisterToolsWithFactory(rt.Registry, webresearch.ToolDeps{}, nil))
 			st := storetest.New(t, testdbseed.DefaultProjectID)
 			mgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, rt.Registry)
 			mgr.SetEffectiveCatalogDeps(root, cat, nil)
