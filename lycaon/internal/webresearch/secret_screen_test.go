@@ -178,7 +178,7 @@ func TestFetchURLScreenDeniesBeforeDial(t *testing.T) {
 	ctx := egressgate.WithAttribution(context.Background(), confine.EgressCommand{SessionID: "sess-secret-fetch"})
 	ctx = withSecretScreen(ctx, testSecretMatcher(t), ask, "", screenDestination{})
 
-	resp, _, err := crawler.guardedGet(ctx, u, "", fetchBodyByteLimit)
+	resp, _, err := crawler.guardedGet(ctx, u, "", verifyBodyByteLimit)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}

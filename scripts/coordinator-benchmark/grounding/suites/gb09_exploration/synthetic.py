@@ -6,7 +6,9 @@ from io import BytesIO
 import json
 from threading import Lock
 
-from harness_requests import GroundedFinding, FindingReport, worker_task
+import plan_rows
+import record_rows
+from harness_requests import GroundedFinding
 from .fireworks_transport import CHAT_PATH
 from .spend import MODEL
 
@@ -35,6 +37,7 @@ class SyntheticFireworks:
     ) -> None:
         self.coordinator_steps = deque((tool,) if tool is not None else coordinator_steps)
         self.worker_steps = deque(worker_steps)
+        self.coordinator_calls: set[str] = set()
         self.sent: list[dict] = []
         self.status_codes: list[int] = []
         self.lock = Lock()
@@ -61,11 +64,17 @@ class SyntheticFireworks:
                 return _reply(_json({"error": {"code": "fixture_retry"}}), status=503)
             self.status_codes.append(200)
             tools = []
-            steps = self.worker_steps if "complete_leg" in names else self.coordinator_steps
+            # The worker starts after the coordinator's first step, so its chat holds none of the coordinator's calls.
+            seen = {call.get("id") for message in payload.get("messages", ()) for call in message.get("tool_calls") or ()}
+            coordinates = not self.coordinator_calls or bool(seen & self.coordinator_calls)
+            steps = self.coordinator_steps if coordinates else self.worker_steps
             if steps and steps[0][0] in names:
                 name, args = steps.popleft()
+                call_id = f"call_d165_fixture_{sent}"
+                if coordinates:
+                    self.coordinator_calls.add(call_id)
                 tools = [{
-                    "id": f"call_d165_fixture_{sent}", "type": "function",
+                    "id": call_id, "type": "function",
                     "function": {"name": name, "arguments": json.dumps(args)},
                 }]
         reply_id = f"fixture-{sent}"
@@ -95,21 +104,21 @@ class SyntheticFireworks:
 def review_fixture() -> SyntheticFireworks:
     return SyntheticFireworks(
         coordinator_steps=(
-            ("update_progress", {"replace": [{"label": "Review policy.go"}]}),
-            ("task", worker_task(
-                "repo-researcher", name="policy-review", goal="Review policy.go",
+            ("command", plan_rows.add("Review policy.go")),
+            ("command", record_rows.start(record_rows.worker(
+                "policy-review", "repo-researcher", goal="Review policy.go",
                 done_when="The declared source is inspected.", mode="read", paths=["policy.go"],
-            )),
-            ("wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]}),
+            ))),
+            ("command", record_rows.wait(record_rows.WORKER_CAME_BACK, 15)),
         ),
         worker_steps=(
             ("command", {"command": "cat -n policy.go"}),
-            ("complete_leg", FindingReport(
-                leg_status="complete", brief="Inspect the shipping policy.",
+            ("command", record_rows.deliver(
+                "Inspect the shipping policy.", ["Review policy.go"],
                 findings=[GroundedFinding(path="absent.go", line=90, evidence="read#999999", note="Unsupported fixture item.")],
             )),
-            ("complete_leg", FindingReport(
-                leg_status="complete", brief="Inspected the shipping policy.",
+            ("command", record_rows.deliver(
+                "Inspected the shipping policy.", ["Review policy.go"],
                 findings=[GroundedFinding(path="policy.go", line=6, evidence="read#1", note="Found the eligibility predicate.")],
             )),
         ),

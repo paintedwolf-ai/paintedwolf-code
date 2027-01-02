@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -78,7 +78,7 @@ func checkNames(t *testing.T, kind string, changes []string) {
 		store := landNames(t, trunk, view, adp)
 		check(t, trunk, false)
 		if slices.Contains(changes, "d /x") {
-			checkPublishedPaths(t, view, store)
+			checkPublishedPaths(t, store)
 		}
 	}) {
 		return
@@ -111,8 +111,7 @@ func landNames(t *testing.T, trunk string, view *adapter.PreparedView, adp adapt
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: trunk, IsPrimary: true}},
 		Callbacks: checkpoint.BarrierCallbacks{
 			AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-				receipt, release, err := adp.CheckpointBarrier(ctx, view.ViewID)
-				return receipt.Token, release, err
+				return adp.CheckpointBarrier(ctx, view.ViewID)
 			},
 		},
 	})
@@ -135,46 +134,23 @@ func landNames(t *testing.T, trunk string, view *adapter.PreparedView, adp adapt
 	return store
 }
 
-func checkPublishedPaths(t *testing.T, view *adapter.PreparedView, store *checkpoint.Store) {
+func checkPublishedPaths(t *testing.T, store *checkpoint.Store) {
 	t.Helper()
-	eng, err := consumer.NewEngine(consumer.EngineConfig{PreparedView: view, CheckpointStore: store})
-	testutil.FailErr(t, "open checkpoint reader", err)
-	defer consumer.UnregisterEngine(eng)
-	for _, invalid := range []string{"../z", "/z", "d//x", "d/../z", "z\x00"} {
-		if _, _, _, ok := consumer.ResolveBranchEnginePath(view.PrimaryWorkPath, invalid); ok {
-			t.Fatalf("resolved unsafe path %q", invalid)
-		}
-	}
-	resolved, root, rel, ok := consumer.ResolveBranchEnginePath(view.PrimaryWorkPath, " z ")
-	if !ok || resolved != eng || root != "primary" || rel != " z " {
-		t.Fatalf("resolved spaced name as root %q, path %q, found %v", root, rel, ok)
-	}
-	q := layeredfs.QualifiedPath{RootID: root, Rel: rel}
-	ev, err := eng.ReadCheckpointEntry(t.Context(), "published", q, false)
+	q := layeredfs.QualifiedPath{RootID: "primary", Rel: " z "}
+	content, err := store.ReadEntryContent("published", q)
 	testutil.FailErr(t, "read spaced name", err)
-	if ev.Path != q || string(ev.Content) != "body: z " {
-		t.Fatalf("checkpoint returned %q as %q", ev.Path.Rel, ev.Content)
+	if string(content) != "body: z " {
+		t.Fatalf("checkpoint returned %q as %q", q.Rel, content)
 	}
-	survey, err := eng.SurveyBranch(t.Context(), consumer.SurveyOptions{PathPrefix: "d ", CheckpointID: "published"})
-	testutil.FailErr(t, "list spaced directory", err)
-	found := false
-	for _, entry := range survey.Entries {
-		switch entry.Path.Rel {
-		case "d ":
-		case "d /x":
-			found = true
-		default:
-			t.Fatalf("inventory included %q from another directory", entry.Path.Rel)
+	manifest, err := store.ReadManifest("published")
+	testutil.FailErr(t, "read manifest", err)
+	var spaced []string
+	for _, entry := range manifest.Entries {
+		if strings.HasPrefix(entry.Path.Rel, "d ") {
+			spaced = append(spaced, entry.Path.Rel)
 		}
 	}
-	if !found {
-		t.Fatal("inventory missed the file under the spaced directory")
-	}
-	result, err := eng.SearchWorkspace(t.Context(), consumer.SearchRequest{
-		Query: "body:", PathPrefix: "d ", CheckpointID: "published",
-	})
-	testutil.FailErr(t, "search spaced directory", err)
-	if len(result.Matches) != 1 || result.Matches[0].Path.Rel != "d /x" {
-		t.Fatalf("search under spaced directory returned %+v", result.Matches)
+	if !slices.Equal(spaced, []string{"d ", "d /x"}) {
+		t.Fatalf("spaced folder published as %q", spaced)
 	}
 }

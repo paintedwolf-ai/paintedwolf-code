@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -63,13 +64,16 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 	scope := pagedview.Scope{Person: requestscope.Caller(r).ID, Project: p.ID}
 	var locations chatLocationProjection
 	var workers workerWorkspaceProjection
+	var knownDisclosures, pendingDisclosures []wire.SourceTreeDisclosure
 	if request.Tree != nil {
-		locations, err = s.Trees.chatLocations(r.Context(), scope, p, request.Tree.Intent.ChatID)
+		locations, workers, err = s.Trees.readTreeChat(r.Context(), scope, p, request.Tree.Intent.ChatID, request.Tree.Intent.IncludeWorkers)
 		if err == nil {
-			workers, err = s.Trees.chatWorkerWorkspaces(r.Context(), scope, request.Tree.Intent.ChatID, request.Tree.Intent.IncludeWorkers)
-		}
-		if err == nil {
-			err = validateDisclosureRoots(p, locations.roots, workers.tree, request.Tree.Intent.Disclosures)
+			if request.Tree.Intent.ChatID == "" {
+				err = validateDisclosureRoots(p, locations.roots, workers.tree, request.Tree.Intent.Disclosures)
+				knownDisclosures = request.Tree.Intent.Disclosures
+			} else {
+				knownDisclosures, pendingDisclosures, err = partitionChatDisclosures(rootIDsOfProject(p), locations.roots, workers.tree, request.Tree.Intent.Disclosures)
+			}
 		}
 		if err != nil {
 			s.writeSourceViewError(w, r, err)
@@ -89,7 +93,11 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 	//nolint:contextcheck // Accepted views follow server shutdown and explicit release, not request cancellation.
 	view, release, created, err := s.sourceViewRegistry().create(r.Context(), key, canonical, generation, func() *sourceView {
 		if request.Tree != nil {
-			return s.Trees.newTreeView(scope, p, *request.Tree, locations, workers)
+			treeReq := *request.Tree
+			treeReq.Intent.Disclosures = knownDisclosures
+			v := s.Trees.newTreeView(scope, p, treeReq, locations, workers)
+			v.navigation.pendingSavedDisclosures = pendingDisclosures
+			return v
 		}
 		return s.ComparisonViews.newComparisonView(scope, p, *request.Comparison)
 	})
@@ -174,21 +182,8 @@ func validateSourceViewCreate(p *project.Project, request wire.SourceViewCreate)
 		if request.Tree.WorkspaceID == "" {
 			return rejectedSourceIntent("workspace_id is required.")
 		}
-		if len(request.Tree.Intent.Disclosures) > 2048 {
-			return pagedview.ErrBudget
-		}
-		for _, disclosure := range request.Tree.Intent.Disclosures {
-			if disclosure.Address.WorkspaceKey != "" {
-				if _, err := uuid.Parse(disclosure.Address.WorkspaceKey); err != nil {
-					return rejectedSourceIntent("A disclosure workspace_key must be a UUID.")
-				}
-			}
-			if _, err := uuid.Parse(disclosure.Address.RootID); err != nil {
-				return rejectedSourceIntent("A disclosure root_id must be a UUID.")
-			}
-			if err := validateSourcePath(disclosure.Address.Path); err != nil {
-				return err
-			}
+		if err := validateDisclosuresSyntax(request.Tree.Intent.Disclosures); err != nil {
+			return err
 		}
 		return validateTreeReview(request.Tree.Intent.Review)
 	}
@@ -208,6 +203,74 @@ func validateSourceViewCreate(p *project.Project, request wire.SourceViewCreate)
 		}
 	}
 	return validateSourceComparisonIntent(request.Comparison.Intent)
+}
+
+func validateDisclosuresSyntax(disclosures []wire.SourceTreeDisclosure) error {
+	if len(disclosures) > 2048 {
+		return pagedview.ErrBudget
+	}
+	for _, disclosure := range disclosures {
+		if disclosure.Address.WorkspaceKey != "" {
+			if _, err := uuid.Parse(disclosure.Address.WorkspaceKey); err != nil {
+				return rejectedSourceIntent("A disclosure workspace_key must be a UUID.")
+			}
+		}
+		if _, err := uuid.Parse(disclosure.Address.RootID); err != nil {
+			return rejectedSourceIntent("A disclosure root_id must be a UUID.")
+		}
+		if err := validateSourcePath(disclosure.Address.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rootIDsOfProject(p *project.Project) []string {
+	ids := make([]string, len(p.Roots))
+	for i, root := range p.Roots {
+		ids[i] = root.ID
+	}
+	return ids
+}
+
+func partitionChatDisclosures(projectRootIDs []string, outside []sourcetree.Root, workers []sourcetree.WorkerWorkspace, disclosures []wire.SourceTreeDisclosure) (known, pending []wire.SourceTreeDisclosure, err error) {
+	if len(disclosures) == 0 {
+		return nil, nil, nil
+	}
+	roots := make(map[string]bool, len(projectRootIDs)+len(outside))
+	for _, id := range projectRootIDs {
+		roots[id] = true
+	}
+	for _, root := range outside {
+		roots[root.ID] = true
+	}
+	workerRoots := make(map[string]map[string]bool, len(workers))
+	for _, ws := range workers {
+		allowed := map[string]bool{ws.WorkspaceKey: true}
+		for _, r := range ws.Roots {
+			allowed[r.CapturedRootID] = true
+		}
+		workerRoots[ws.WorkspaceKey] = allowed
+	}
+	for _, disclosure := range disclosures {
+		if disclosure.Address.WorkspaceKey != "" {
+			if disclosure.Address.RootID == disclosure.Address.WorkspaceKey && disclosure.Address.Path != "." {
+				return nil, nil, sourcetree.ErrAddress
+			}
+			if allowed, ok := workerRoots[disclosure.Address.WorkspaceKey]; ok && allowed[disclosure.Address.RootID] {
+				known = append(known, disclosure)
+			} else {
+				pending = append(pending, disclosure)
+			}
+			continue
+		}
+		if roots[disclosure.Address.RootID] {
+			known = append(known, disclosure)
+		} else {
+			pending = append(pending, disclosure)
+		}
+	}
+	return known, pending, nil
 }
 
 func validateDisclosureRoots(p *project.Project, outside []sourcetree.Root, workers []sourcetree.WorkerWorkspace, disclosures []wire.SourceTreeDisclosure) error {

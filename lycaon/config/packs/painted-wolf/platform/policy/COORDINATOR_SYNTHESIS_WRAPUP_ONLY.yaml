@@ -8,6 +8,7 @@ when: paintedwolf.surface_execution_mode == "wrapup" && paintedwolf.synthesis_wr
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Tool not allowed on read-only report turn
 what: '{{ tool }} is not offered on the current synthesis report turn.'
@@ -20,4 +21,4 @@ x-paintedwolf-scenarios:
     vars:
       detail: bad args
       profile: coordinator
-      tool: edit
+      tool: write

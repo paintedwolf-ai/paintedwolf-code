@@ -42,11 +42,9 @@ func startHolder(t *testing.T, line *lineage.Lineage) (*exec.Cmd, int) {
 }
 
 // A real listener another process holds is named with its PID and command;
-// the session's own holder carries the reference process_signal needs, and a
-// holder outside the session never does.
+// only a holder the session started is its own.
 func TestPortHoldersNamesRealHolders(t *testing.T) {
-	service, err := New()
-	testutil.FailErr(t, "create service", err)
+	service := New()
 	line, err := lineage.Open("command:call_1", "task")
 	testutil.FailErr(t, "open lineage", err)
 	t.Cleanup(func() { _ = line.Close() })
@@ -68,14 +66,8 @@ func TestPortHoldersNamesRealHolders(t *testing.T) {
 		if got.Socket != want || got.Process.PID != tc.child.Process.Pid || got.Process.Name != filepath.Base(tc.child.Path) {
 			t.Fatalf("holder of %d = %+v %+v, want %+v held by %d", tc.port, got.Socket, got.Process, want, tc.child.Process.Pid)
 		}
-		if got.Process.Owned != tc.owned || (got.Process.Reference != "") != tc.owned {
-			t.Fatalf("holder of %d owned=%v reference=%q, want owned=%v", tc.port, got.Process.Owned, got.Process.Reference, tc.owned)
-		}
-		if tc.owned {
-			resolved, err := service.Resolve("task", got.Process.Reference)
-			if err != nil || resolved.PID != tc.child.Process.Pid {
-				t.Fatalf("owned holder reference resolves to %+v, %v", resolved, err)
-			}
+		if got.Process.Owned != tc.owned {
+			t.Fatalf("holder of %d owned=%v, want %v", tc.port, got.Process.Owned, tc.owned)
 		}
 	}
 }
@@ -98,8 +90,7 @@ func TestPortHoldersReportsTheObservedHolder(t *testing.T) {
 	if observed.PID != os.Getpid() {
 		t.Fatalf("native observation of %s = %+v", endpoint, sockets)
 	}
-	service, err := New()
-	testutil.FailErr(t, "create service", err)
+	service := New()
 	table, err := service.PortHolders(t.Context(), "task", lineage.ListenerQuery{Protocols: []lineage.Protocol{lineage.ProtocolTCP}, Port: endpoint.Port()})
 	testutil.FailErr(t, "port holders", err)
 	holders := table.Holders
@@ -117,11 +108,10 @@ func incarnation(t *testing.T, pid int) lineage.ProcessIdentity {
 }
 
 // fixtureService answers listener queries from a fixed table and session set.
-func fixtureService(t *testing.T, table []lineage.Listener, members map[int]struct{}) *Service {
+func fixtureService(t *testing.T, table []lineage.Listener, launches map[int]lineage.ID) *Service {
 	t.Helper()
-	service, err := New()
-	testutil.FailErr(t, "create service", err)
-	service.members = func(string) (map[int]struct{}, error) { return members, nil }
+	service := New()
+	service.launches = func(string) (map[int]lineage.ID, error) { return launches, nil }
 	service.listeners = func(query lineage.ListenerQuery) (lineage.ListenerTable, error) {
 		var out []lineage.Listener
 		for _, l := range table {
@@ -150,7 +140,7 @@ func TestPortHoldersKeepsUnreadableHoldersAsUnknown(t *testing.T) {
 		{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("0.0.0.0:5432"), UID: 70, Holders: []lineage.ProcessIdentity{{PID: gone, Started: 1}}},
 		{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("0.0.0.0:3000"), UID: 501, Holders: []lineage.ProcessIdentity{current}},
 		{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("127.0.0.1:6000"), UID: 501, Holders: []lineage.ProcessIdentity{reused}},
-	}, map[int]struct{}{self: {}})
+	}, map[int]lineage.ID{self: "launch"})
 	table, err := service.PortHolders(t.Context(), "task", lineage.ListenerQuery{})
 	testutil.FailErr(t, "port holders", err)
 	var got []string
@@ -158,7 +148,7 @@ func TestPortHoldersKeepsUnreadableHoldersAsUnknown(t *testing.T) {
 		pid := 0
 		if h.Process != nil {
 			pid = h.Process.PID
-			if !h.Process.Owned || h.Process.Reference == "" {
+			if !h.Process.Owned {
 				t.Fatalf("session holder lost its identity: %+v", h.Process)
 			}
 		}
@@ -170,54 +160,17 @@ func TestPortHoldersKeepsUnreadableHoldersAsUnknown(t *testing.T) {
 	}
 }
 
-// A withheld table reaches both views as a fact, including when it is empty.
-func TestWithheldListenerTableReachesHoldersAndListening(t *testing.T) {
-	service, err := New()
-	testutil.FailErr(t, "create service", err)
-	service.members = func(string) (map[int]struct{}, error) { return nil, nil }
+// A withheld table reaches the caller as a fact, including when it is empty.
+func TestPortHoldersSayWhenTheTableWasWithheld(t *testing.T) {
+	service := fixtureService(t, nil, nil)
 	for _, complete := range []bool{true, false} {
 		service.listeners = func(lineage.ListenerQuery) (lineage.ListenerTable, error) {
 			return lineage.ListenerTable{Complete: complete}, nil
 		}
 		table, err := service.PortHolders(t.Context(), "task", lineage.ListenerQuery{Port: 8080})
 		testutil.FailErr(t, "port holders", err)
-		page, err := service.Listening(t.Context(), "task", lineage.ListenerQuery{Port: 8080}, 0, 0, 10)
-		testutil.FailErr(t, "listening", err)
-		if len(table.Holders) != 0 || table.Complete != complete || page.TableComplete != complete {
-			t.Fatalf("complete=%v: table = %+v, page = %+v", complete, table, page)
+		if len(table.Holders) != 0 || table.Complete != complete {
+			t.Fatalf("complete=%v: table = %+v", complete, table)
 		}
-	}
-}
-
-func TestListeningPagesHoldersWithTheirSockets(t *testing.T) {
-	self := os.Getpid()
-	child := exec.Command("/bin/sleep", "60")
-	testutil.FailErr(t, "start child", child.Start())
-	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
-	first, second := min(self, child.Process.Pid), max(self, child.Process.Pid)
-	firstHolder, secondHolder := incarnation(t, first), incarnation(t, second)
-	service := fixtureService(t, []lineage.Listener{
-		{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("127.0.0.1:8080"), UID: 501, Holders: []lineage.ProcessIdentity{secondHolder}},
-		{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("[::1]:8080"), UID: 501, Holders: []lineage.ProcessIdentity{firstHolder, secondHolder}},
-		{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("0.0.0.0:8080"), UID: 0},
-	}, nil)
-	query := lineage.ListenerQuery{Port: 8080}
-	page, err := service.Listening(t.Context(), "task", query, 0, 0, 1)
-	testutil.FailErr(t, "first page", err)
-	if len(page.Processes) != 1 || page.Processes[0].PID != first || len(page.Processes[0].Listeners) != 1 || page.NextAfterPID != first || len(page.Unattributed) != 1 || page.Unattributed[0].UID != 0 {
-		t.Fatalf("first page = %+v", page)
-	}
-	page, err = service.Listening(t.Context(), "task", query, 0, page.NextAfterPID, 10)
-	testutil.FailErr(t, "second page", err)
-	if len(page.Processes) != 1 || page.Processes[0].PID != second || len(page.Processes[0].Listeners) != 2 || page.NextAfterPID != 0 || len(page.Unattributed) != 0 {
-		t.Fatalf("second page = %+v", page)
-	}
-	page, err = service.Listening(t.Context(), "task", query, first, 0, 10)
-	testutil.FailErr(t, "one pid", err)
-	if len(page.Processes) != 1 || page.Processes[0].PID != first || len(page.Unattributed) != 0 {
-		t.Fatalf("pid page = %+v", page)
-	}
-	if page.Processes[0].Owned || page.Processes[0].Reference != "" {
-		t.Fatalf("a holder outside the session carries a reference: %+v", page.Processes[0])
 	}
 }

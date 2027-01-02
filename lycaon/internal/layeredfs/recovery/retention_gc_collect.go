@@ -23,6 +23,8 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
 	report := &GarbageCollectionReport{}
+	// Earlier versions kept a list here that nothing read.
+	_ = os.Remove(filepath.Join(c.cfg.RootDir, "inventory.json"))
 	refs, err := collectReferences(c)
 	checkpointsKnown := false
 	if err == nil {
@@ -39,12 +41,7 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 			checkpointsKnown = true
 		}
 		if listErr == nil && expandErr == nil {
-			err = errors.Join(
-				err,
-				collectBlobs(c, refs.blobs, report),
-				forgetCollectedCheckpoints(c, refs.checkpoints),
-				collectLandingReceipts(c, refs.checkpoints),
-			)
+			err = errors.Join(err, collectBlobs(c, refs.blobs, report))
 		}
 	}
 	if c.cfg.GitStore != nil && checkpointsKnown {
@@ -153,24 +150,6 @@ func collectBlobs(c *Coordinator, referenced map[string]bool, report *GarbageCol
 	return errors.Join(errs...)
 }
 
-// collectLandingReceipts removes the landing receipts of unreferenced checkpoints. Only the promotion
-// of a child, which references its parents, reads one.
-func collectLandingReceipts(c *Coordinator, referenced map[string]bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entries, err := os.ReadDir(c.landingsDir)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, d := range entries {
-		if id, ok := strings.CutSuffix(d.Name(), ".json"); ok && !referenced[id] {
-			errs = append(errs, os.Remove(filepath.Join(c.landingsDir, d.Name())))
-		}
-	}
-	return errors.Join(errs...)
-}
-
 type references struct {
 	checkpoints map[string]bool
 	blobs       map[string]bool
@@ -241,7 +220,11 @@ func journalCheckpoints(c *Coordinator) ([]string, error) {
 	var ids []string
 	var errs []error
 	for _, d := range entries {
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
+		if !strings.HasSuffix(d.Name(), ".json") {
+			continue
+		}
+		if !d.Type().IsRegular() {
+			errs = append(errs, fmt.Errorf("%w: unexpected journal entry %s", ErrCorruptRecoveryMetadata, d.Name()))
 			continue
 		}
 		workerID := strings.TrimSuffix(d.Name(), ".json")
@@ -271,17 +254,20 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 	}
 }
 
-func dirSizeBytes(dir string) int64 {
+func dirSizeBytes(dir string) (int64, error) {
 	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if info, iErr := d.Info(); iErr == nil {
-				total += info.Size()
-			}
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
 		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
 		return nil
 	})
-	return total
+	return total, err
 }
 
 func clearDirEntries(dir string) error {

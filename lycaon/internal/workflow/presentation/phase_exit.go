@@ -1,9 +1,10 @@
 package presentation
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -49,17 +50,20 @@ type PhaseExitView struct {
 	Kind             string
 	AdvanceAuthority string
 	DepthParam       string
-	// CoordinatorAdvances reports whether workflow_advance is the coordinator's
-	// call on this phase, or the host's.
+	// CoordinatorAdvances reports whether the coordinator leaves this phase,
+	// or the host.
 	CoordinatorAdvances bool
 	// AdvancesOnGates reports whether the phase moves on once its gates pass. A
 	// terminal phase has nowhere to go and a human approval phase waits for the
 	// person.
 	AdvancesOnGates bool
+	// Repeats reports whether the run comes back to this phase when it advances.
+	// The run decides it: a child run may leave where a root run repeats.
+	Repeats bool
 	// OpenGates are declared gates evaluated and not yet satisfied.
 	OpenGates []string
 	// DormantGates are event-scoped gates that have not activated. They are not
-	// failures: the phase work is what activates them.
+	// failures: the end of a worker's round activates them.
 	DormantGates []string
 	// UnreadGates are declared gates whose source could not be read, so they
 	// neither passed nor failed.
@@ -192,6 +196,7 @@ func (exit PhaseExitView) InjectView() *inject.PhaseExitView {
 		DepthParam:          exit.DepthParam,
 		CoordinatorAdvances: exit.CoordinatorAdvances,
 		AdvancesOnGates:     exit.AdvancesOnGates,
+		Repeats:             exit.Repeats,
 		OpenGates:           append([]string(nil), exit.OpenGates...),
 		DormantGates:        append([]string(nil), exit.DormantGates...),
 		UnreadGates:         append([]string(nil), exit.UnreadGates...),

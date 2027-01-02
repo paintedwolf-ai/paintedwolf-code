@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // applyInput is one patch source and the parsed sections it holds.
@@ -63,6 +64,8 @@ type applyRun struct {
 	stageScope []git.ExpectedIndexEntry
 	// failures are the hunks that did not apply, for the receipt.
 	failures []patchapply.Failure
+	// unmatched are the working files in which a hunk found no place.
+	unmatched []sourceview.Unmatched
 }
 
 // runApply is git apply over the shared hunk applier: every section is
@@ -90,6 +93,7 @@ func runApply(ctx context.Context, p Prepared, tc tools.ToolContext, streams com
 	result := toolcontract.ProducerResult{Status: run.status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: run.status == 0, EffectCertainty: certainty}
 	if len(run.failures) > 0 {
 		result.Evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(run.failures)}
+		sourceview.ReportUnmatched(tc, run.unmatched...)
 	}
 	return result, nil
 }
@@ -125,7 +129,19 @@ func (r *applyRun) apply(stdin io.Reader, stdout io.Writer) error {
 			return nil
 		}
 	}
-	if err := r.compute(sections); err != nil {
+	for _, s := range sections {
+		if err := r.bind(s); err != nil {
+			return err
+		}
+	}
+	compute := r.computeReviewed
+	switch {
+	case has(r.p.Argv, "--check"):
+		compute = r.try
+	case r.cached:
+		compute = r.compute
+	}
+	if err := compute(sections); err != nil {
 		return err
 	}
 	if r.status != 0 {

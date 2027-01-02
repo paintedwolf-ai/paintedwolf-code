@@ -268,7 +268,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -478,7 +478,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -568,7 +568,8 @@
       "statuses": {
         "0": "complete result",
         "1": "ordinary command failure",
-        "2": "usage or utility error"
+        "2": "usage or utility error",
+        "18": "a file was left out of the archive"
       },
       "effects": [
         {
@@ -626,7 +627,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -879,7 +880,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1070,7 +1071,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1167,7 +1168,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"

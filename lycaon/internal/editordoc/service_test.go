@@ -41,7 +41,7 @@ func (f fixedRoots) Get(context.Context, string) (*project.Project, error) { ret
 func TestSourceLifecycleReservationKeepsUnrelatedEditorSavesAvailable(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "before", "b.txt": "before"})
 	mutations := projectsource.NewSourceMutationService(f.store.db, f.recorder.Store)
-	f.service.SetSourcePaths(mutations.Paths)
+	f.service.SetSourceMutations(mutations)
 	documents := make(map[string]*Document)
 	for _, name := range []string{"a.txt", "b.txt"} {
 		d, err := f.service.Open(t.Context(), f.project, name, f.rootID, "", "window", nil)
@@ -211,7 +211,7 @@ func TestObserveAndReloadPreserveExplicitUTF16Decoding(t *testing.T) {
 	}
 }
 
-func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
+func TestFolderMoveTakesOnlyItsOwnDocuments(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	root := t.TempDir()
 	projectID, rootID := testdbseed.DefaultProjectID, uuid.NewString()
@@ -221,8 +221,8 @@ func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, path), []byte(path), 0o644))
 	}
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
-	sourceHistory4 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory4, sourceHistory4.History, fixedRoots{p: p}, documentcore.New)
+	history := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
+	service := New(NewStore(sqlDB), history, history.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	ids := map[string]string{}
 	for _, path := range []string{"dir/a.txt", "dir/nested/b.txt", "directory/c.txt"} {
@@ -230,28 +230,16 @@ func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
 		testutil.FailErr(t, "open "+path, err)
 		ids[path] = document.ID
 	}
-	operationID := uuid.NewString()
-	intentID, err := service.PrepareRetarget(t.Context(), p, projectsource.SourceRenamePlan{
-		OperationID: operationID, RootID: rootID, From: "dir", To: "moved",
-	})
-	testutil.FailErr(t, "prepare retarget", err)
-	mutations := projectsource.NewSourceMutationService(sqlDB, nil)
-	_, err = mutations.Rename(t.Context(), operationID, p, projectsource.SourceRenameRequest{RootID: rootID, From: "dir", To: "moved"})
-	testutil.FailErr(t, "rename directory", err)
-	if intentID == "" {
-		t.Fatal("retarget intent id is empty")
-	}
 	var changed []string
-	sourceHistory5 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	recovered := New(NewStore(sqlDB), sourceHistory5, sourceHistory5.History, fixedRoots{p: p}, documentcore.New)
-	closeServiceAtCleanup(t, recovered)
-	recovered.SetOnChange(func(_ context.Context, change Change) {
+	service.SetOnChange(func(_ context.Context, change Change) {
 		changed = append(changed, change.Document.Path)
 	})
-	testutil.FailErr(t, "recover retarget", recovered.Recover(t.Context()))
+	mutations := projectsource.NewSourceMutationService(sqlDB, history)
+	_, err := mutations.Rename(t.Context(), uuid.NewString(), p, projectsource.SourceRenameRequest{RootID: rootID, From: "dir", To: "moved"})
+	testutil.FailErr(t, "rename folder", err)
 	for from, path := range map[string]string{"dir/a.txt": "moved/a.txt", "dir/nested/b.txt": "moved/nested/b.txt", "directory/c.txt": "directory/c.txt"} {
-		document, err := recovered.store.Get(t.Context(), ids[from])
-		testutil.FailErr(t, "read retargeted document", err)
+		document, err := service.store.Get(t.Context(), ids[from])
+		testutil.FailErr(t, "read moved document", err)
 		if document.Path != path {
 			t.Fatalf("document path = %q, want %q", document.Path, path)
 		}
@@ -341,18 +329,23 @@ func TestDiscardIsOneHostRevision(t *testing.T) {
 }
 
 func TestRecoverCompletesSaveAcrossFilesystemCommitBoundary(t *testing.T) {
-	for _, fileAlreadyApplied := range []bool{false, true} {
-		name := "before_file_commit"
-		if fileAlreadyApplied {
-			name = "after_file_commit"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, encoding     string
+		fileAlreadyApplied bool
+	}{
+		{"before_file_commit", textfile.UTF8, false},
+		{"after_file_commit", textfile.UTF8, true},
+		{"before_file_commit_in_another_encoding", textfile.UTF16LEBOM, false},
+		{"after_file_commit_in_another_encoding", textfile.UTF16LEBOM, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			sqlDB := testdbfixture.Open(t, "store.db")
 			root := t.TempDir()
 			projectID, rootID := testdbseed.DefaultProjectID, uuid.NewString()
 			testdbseed.InsertProjectRootWithID(t, sqlDB, projectID, rootID, root)
 			path := filepath.Join(root, "a.txt")
-			before, after := []byte("base\n"), []byte("draft\n")
+			const draft = "draft\n"
+			before, after := []byte("base\n"), testutil.EncodeTextFixture(t, draft, tc.encoding)
 			testutil.FailErr(t, "write base", os.WriteFile(path, before, 0o644))
 
 			p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
@@ -362,9 +355,9 @@ func TestRecoverCompletesSaveAcrossFilesystemCommitBoundary(t *testing.T) {
 			closeServiceAtCleanup(t, service)
 			document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 			testutil.FailErr(t, "open", err)
-			document, err = service.ReplaceSnapshot(t.Context(), document.ID, projectID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision}, Content: string(after), EOL: "lf", MixedEOL: false})
+			document, err = service.ReplaceSnapshot(t.Context(), document.ID, projectID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision}, Content: draft, EOL: "lf", MixedEOL: false})
 			testutil.FailErr(t, "draft", err)
-			if fileAlreadyApplied {
+			if tc.fileAlreadyApplied {
 				testutil.FailErr(t, "apply file", os.WriteFile(path, after, 0o644))
 			}
 			now := time.Now().UTC()
@@ -374,7 +367,7 @@ func TestRecoverCompletesSaveAcrossFilesystemCommitBoundary(t *testing.T) {
 				ID: uuid.NewString(), DocumentID: document.ID, ProjectID: projectID,
 				FileID: document.FileID, RootID: rootID, Path: "a.txt",
 				ExpectedSHA256: document.BaseSHA256, AfterSHA256: textfile.SHA256(after),
-				Encoding: document.Encoding, Content: string(after),
+				Encoding: tc.encoding, Content: draft,
 				DraftRevision: document.Revision, EOL: document.EOL,
 				BeforeBytes: before, AfterBytes: after,
 				Status: "prepared", CreatedAt: now, UpdatedAt: now, Origin: api.SourceChangeOriginUser, PersonID: person.ID,
@@ -388,7 +381,7 @@ func TestRecoverCompletesSaveAcrossFilesystemCommitBoundary(t *testing.T) {
 			testutil.FailErr(t, "read mutation", err)
 			raw, err := os.ReadFile(path)
 			testutil.FailErr(t, "read file", err)
-			if string(raw) != string(after) || recovered.Dirty || recovered.BaseSHA256 != mutation.AfterSHA256 {
+			if string(raw) != string(after) || recovered.Dirty || recovered.BaseSHA256 != mutation.AfterSHA256 || recovered.Encoding != tc.encoding {
 				t.Fatalf("incomplete recovery: file=%q document=%+v", raw, recovered)
 			}
 			if completed.Status != "complete" || len(recorder.records) != 1 {

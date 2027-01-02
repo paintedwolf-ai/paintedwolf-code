@@ -150,6 +150,9 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 	var out closeoutCommitOutcome
 	presented := strings.TrimSpace(guidance.PresentCloseoutMarkdown(draft, observation.citations.Resolved))
 	report := draft.Report()
+	if _, _, acceptedArtifacts := guidance.AcceptedDraftReferences(draft, observation.citations.Resolved); len(acceptedArtifacts) > 0 {
+		report.ArtifactIDs = acceptedArtifacts
+	}
 	assistantMsg.Content = presented
 	assistantMsg.Grounding = observation.citations.Grounding
 	assistantMsg.Kind = api.MessageKindCompletionReport
@@ -238,13 +241,7 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 			break
 		}
 	}
-	history, err = l.Nudges.retireToolFreeDraftRecovery(ctx, sessionID, history, committed.ID)
-	if err != nil {
-		return out, err
-	}
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	l.completeCloseout(ctx, sessionID, st)
 	if committed.Grounding != nil && committed.Grounding.Traced {
 		l.maybeNotifyGroundedSynthesisAccepted(ctx, sess, sessionID, surfaceID, workersIdleForSynthesis(l.Context, ctx, sess))
@@ -295,7 +292,6 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	// The repair turn offers the closed turn's tools unless that was the final
 	// turn, so repair copy may name them.
 	renderDecision.Data["resume_work_allowed"] = !st.proseFinish && len(st.offeredToolNames) > 0
-	renderDecision.Data["can_recall"] = st.requestReach().Status("recall") == toolreach.Callable
 	decision = &renderDecision
 	nudge, err := guard.FormatCloseoutGroundingReject(
 		ctx,
@@ -314,7 +310,9 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	if err != nil {
 		return out, err
 	}
-	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{Content: nudge, SignalID: string(budget.kick)}, "", st)
+	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{
+		DraftID: closeoutDraftSlotID(st, assistantMessageID), Content: nudge, SignalID: string(budget.kick),
+	}, api.MessageKindCoordinatorGuidance, st)
 	if err != nil {
 		return out, err
 	}
@@ -376,17 +374,18 @@ func (l *turnCloseout) invalidateCloseoutRepair(
 		st.lastAssistantID = ""
 		st.lastAssistantContent = ""
 	}
-	remedyCode := policycode.CoordinatorHostTurnRequiresWait
+	// An answer that may be given but is withdrawn was written about an older state.
+	remedyCode, facts := policycode.CoordinatorHostTurnRequiresWait, map[string]any{"closeout_state_changed": true}
 	if current != nil && l.Tools != nil {
 		if raw := strings.TrimSpace(current.RemedyCode); raw != "" {
 			if resolved := l.Tools.storedCode(ctx, sessionID, raw); !resolved.IsZero() {
-				remedyCode = resolved
+				remedyCode, facts = resolved, current.RefusalFacts
 			}
 		}
 	}
 	if assistantMessageID != "" {
 		if l.Tools != nil && l.Projection != nil && l.Projection.Deps.AppendDraftVersion != nil {
-			refusal := l.Tools.toolReject(remedyCode, nil)
+			refusal := l.Tools.toolReject(ctx, remedyCode, facts)
 			var err error
 			history, err = l.Tools.retractRejectedAssistantTurn(ctx, sessionID, history, assistantMessageID, closeoutDraftSlotID(st, assistantMessageID), refusal)
 			if err != nil {
@@ -453,5 +452,8 @@ func (l *turnCloseout) completeCloseout(ctx context.Context, sessionID string, s
 	}
 	if l.Deps.ClearCloseoutStall != nil {
 		l.Deps.ClearCloseoutStall(ctx, sessionID)
+	}
+	if l.Deps.AnswerCommitted != nil {
+		l.Deps.AnswerCommitted(sessionID)
 	}
 }

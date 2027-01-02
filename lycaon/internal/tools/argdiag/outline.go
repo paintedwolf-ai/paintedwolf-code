@@ -6,9 +6,9 @@ import (
 )
 
 // Outline renders a schema's members and nesting in one line: object
-// members sorted, `?` after optional ones, and `[…]` around array items. A
-// first-level member's enum shows as `a|b`; deeper enums, types, and
-// descriptions stay in the schema.
+// members sorted, `?` after optional ones, `[…]` around array items, `a|b` for
+// declared enum values, and `; need …` when an object requires one of several
+// field combinations via `anyOf`.
 func Outline(schema map[string]any) string {
 	return outlineNode(schema, 0)
 }
@@ -46,6 +46,9 @@ func outlineNode(schema map[string]any, depth int) string {
 			}
 			parts = append(parts, part)
 		}
+		if alternatives := outlineAnyOfRequired(schema["anyOf"]); len(alternatives) > 0 {
+			return "{" + strings.Join(parts, ", ") + "; need " + strings.Join(alternatives, ", or ") + "}"
+		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	}
 	if items, ok := schema["items"].(map[string]any); ok {
@@ -54,10 +57,30 @@ func outlineNode(schema map[string]any, depth int) string {
 	if t, _ := schema["type"].(string); t == "array" {
 		return "[]"
 	}
-	if enum := outlineEnum(schema["enum"]); depth == 1 && len(enum) > 0 {
+	if enum := outlineEnum(schema["enum"]); len(enum) > 0 {
 		return strings.Join(enum, "|")
 	}
 	return ""
+}
+
+func outlineAnyOfRequired(raw any) []string {
+	branches, ok := raw.([]any)
+	if !ok || len(branches) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(branches))
+	for _, branch := range branches {
+		obj, ok := branch.(map[string]any)
+		if !ok {
+			continue
+		}
+		req := outlineEnum(obj["required"])
+		if len(req) == 0 {
+			continue
+		}
+		out = append(out, strings.Join(req, " and "))
+	}
+	return out
 }
 
 func outlineEnum(raw any) []string {

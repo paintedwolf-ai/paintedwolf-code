@@ -140,7 +140,7 @@ func TestGuardedGetRevalidatesRedirectHops(t *testing.T) {
 		t.Fatalf("normalize metadata url: %v", err)
 	}
 	//nolint:bodyclose // the assertion is that guardedGet errors before any response exists
-	if _, _, err := crawler.guardedGet(context.Background(), u, researchAcceptHeader, fetchBodyByteLimit); err == nil || !strings.Contains(err.Error(), "blocked") {
+	if _, _, err := crawler.guardedGet(context.Background(), u, researchAcceptHeader, verifyBodyByteLimit); err == nil || !strings.Contains(err.Error(), "blocked") {
 		t.Fatalf("redirect to metadata address must be blocked, got err=%v", err)
 	}
 
@@ -148,7 +148,7 @@ func TestGuardedGetRevalidatesRedirectHops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normalize hop url: %v", err)
 	}
-	resp, finalURL, err := crawler.guardedGet(context.Background(), u, researchAcceptHeader, fetchBodyByteLimit)
+	resp, finalURL, err := crawler.guardedGet(context.Background(), u, researchAcceptHeader, verifyBodyByteLimit)
 	if err != nil {
 		t.Fatalf("same-host redirect should be followed: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestGuardedGetReturnsTheCallersPrefix(t *testing.T) {
 	crawler := newTestCrawler()
 
 	crawler.exchange = loopbackOnlyExchange
-	page := strings.Repeat("p", fetchBodyByteLimit+1)
+	page := strings.Repeat("p", 4*verifyBodyByteLimit)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(page))
 	}))
@@ -174,7 +174,7 @@ func TestGuardedGetReturnsTheCallersPrefix(t *testing.T) {
 	}
 	resp, _, err := crawler.guardedGet(context.Background(), u, researchAcceptHeader, verifyBodyByteLimit)
 	if err != nil {
-		t.Fatalf("a page past the fetch bound failed: %v", err)
+		t.Fatalf("a page past the limit failed: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)

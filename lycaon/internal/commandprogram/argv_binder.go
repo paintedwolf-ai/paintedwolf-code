@@ -12,163 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// FieldPart is a contiguous span of an expanded Field. Literal spans leave
-// Substitution nil; process-substitution spans carry the Substitution handle
-// that produced Value.
-type FieldPart struct {
-	Value        string
-	Substitution *ProcessSubstitution
-}
-
-// UnsetExpansion records an unset variable expansion that contributed an empty
-// string at byte Offset within an expanded Field.
-type UnsetExpansion struct {
-	Name   string
-	Span   toolcontract.SourceSpan
-	Offset int
-}
-
-// Field is one expanded argv word with the span of the source word it came from.
-// Substitution is set when the field (or sliced option value) is a single
-// process substitution; parts holds the span decomposition when one or more
-// process substitutions are embedded in a larger word (such as --file=<(...)).
-type Field struct {
-	Value        string
-	Span         toolcontract.SourceSpan
-	Substitution *ProcessSubstitution
-	unset        *[]UnsetExpansion
-	parts        *[]FieldPart
-}
-
-// UnsetExpansions returns any unset variable expansions that contributed an
-// empty string to f, or nil when none occurred.
-func (f Field) UnsetExpansions() []UnsetExpansion {
-	if f.unset == nil {
-		return nil
-	}
-	return *f.unset
-}
-
-func unsetPointer(unset []UnsetExpansion) *[]UnsetExpansion {
-	if len(unset) == 0 {
-		return nil
-	}
-	copied := append([]UnsetExpansion(nil), unset...)
-	return &copied
-}
-
-// NewFieldWithParts constructs a Field from contiguous literal and
-// process-substitution spans.
-func NewFieldWithParts(value string, span toolcontract.SourceSpan, parts []FieldPart) Field {
-	var coalesced []FieldPart
-	hasSubst := false
-	for _, part := range parts {
-		if part.Value == "" && part.Substitution == nil {
-			continue
-		}
-		if part.Substitution != nil {
-			hasSubst = true
-			coalesced = append(coalesced, part)
-			continue
-		}
-		if len(coalesced) > 0 && coalesced[len(coalesced)-1].Substitution == nil {
-			coalesced[len(coalesced)-1].Value += part.Value
-			continue
-		}
-		coalesced = append(coalesced, FieldPart{Value: part.Value})
-	}
-	if !hasSubst {
-		return Field{Value: value, Span: span}
-	}
-	if len(coalesced) == 1 && coalesced[0].Substitution != nil && coalesced[0].Value == value {
-		return Field{Value: value, Span: span, Substitution: coalesced[0].Substitution}
-	}
-	return Field{Value: value, Span: span, parts: &coalesced}
-}
-
-// ProcessSubstitution returns the substitution stream when this Field is a
-// single process-substitution operand or option value.
-func (f Field) ProcessSubstitution() *ProcessSubstitution {
-	if f.Substitution != nil {
-		return f.Substitution
-	}
-	if f.parts != nil && len(*f.parts) == 1 && (*f.parts)[0].Substitution != nil {
-		return (*f.parts)[0].Substitution
-	}
-	return nil
-}
-
-// Parts returns the contiguous literal and process-substitution spans of f,
-// or nil when f contains no process substitutions.
-func (f Field) Parts() []FieldPart {
-	if f.parts != nil {
-		return *f.parts
-	}
-	if f.Substitution != nil {
-		return []FieldPart{{Value: f.Value, Substitution: f.Substitution}}
-	}
-	return nil
-}
-
-// SliceFrom returns the suffix of f starting at byte offset, preserving any
-// process-substitution attachments and unset-expansion provenance in the suffix.
-func (f Field) SliceFrom(offset int) Field {
-	if offset <= 0 {
-		return f
-	}
-	slicedUnset := unsetPointer(sliceUnsetFrom(f.UnsetExpansions(), offset))
-	if offset >= len(f.Value) {
-		return Field{Value: "", Span: f.Span, unset: slicedUnset}
-	}
-	suffix := f.Value[offset:]
-	parts := f.Parts()
-	if len(parts) == 0 {
-		return Field{Value: suffix, Span: f.Span, unset: slicedUnset}
-	}
-	remaining := offset
-	var sliced []FieldPart
-	for _, part := range parts {
-		if remaining >= len(part.Value) {
-			remaining -= len(part.Value)
-			continue
-		}
-		if remaining > 0 {
-			sliced = append(sliced, FieldPart{Value: part.Value[remaining:]})
-			remaining = 0
-			continue
-		}
-		sliced = append(sliced, part)
-	}
-	out := NewFieldWithParts(suffix, f.Span, sliced)
-	out.unset = slicedUnset
-	return out
-}
-
-func sliceUnsetFrom(unset []UnsetExpansion, offset int) []UnsetExpansion {
-	if len(unset) == 0 {
-		return nil
-	}
-	var out []UnsetExpansion
-	for _, u := range unset {
-		if u.Offset >= offset {
-			u.Offset -= offset
-			out = append(out, u)
-		}
-	}
-	return out
-}
-
-// Fields is an ordered argv. Values never reparse or rejoin the words.
-type Fields []Field
-
-func (f Fields) Values() []string {
-	out := make([]string, len(f))
-	for i, field := range f {
-		out[i] = field.Value
-	}
-	return out
-}
-
 // ArgvBinder binds argv to the selected command's catalog forms.
 type ArgvBinder interface {
 	Bind(toolcontract.CommandSpecification, Fields) (BoundArgv, error)
@@ -267,12 +110,11 @@ type ArgvReview struct {
 	Options     []ReviewedOption `json:"options"`
 	Operands    []string         `json:"operands"`
 	PathTargets []PathTarget     `json:"path_targets,omitempty"`
-	// ValueSinks maps an option to the named argument that carries its last value,
-	// where the host screens and resolves managed-secret references.
-	ValueSinks map[string]string `json:"-"`
-	// PairSinks maps a name-value option to the named object that carries its
-	// pairs; the first definition of a name wins.
-	PairSinks map[string]string `json:"-"`
+	// Inputs are the files the command's own "<" redirects open for it.
+	Inputs []string `json:"inputs,omitempty"`
+	// StopTargets are the running programs a stop names; nil for any other
+	// form.
+	StopTargets []StopTarget `json:"stop_targets,omitempty"`
 	// Record is an owner's own argument record for the Represented options,
 	// which leave Options; its keys join the review arguments.
 	Record      map[string]any  `json:"-"`
@@ -308,43 +150,24 @@ func (b BoundArgv) Review(operationID string) ArgvReview {
 // Arguments is the review record as the native review/approval input value.
 func (r ArgvReview) Arguments() map[string]any {
 	options := make([]any, 0, len(r.Options))
-	sunk := make(map[string]any, len(r.ValueSinks))
-	for i := len(r.Options) - 1; i >= 0; i-- {
-		option := r.Options[i]
+	for _, option := range r.Options {
 		if r.Represented[option.Option] {
 			continue
 		}
-		if slot, ok := r.PairSinks[option.Option]; ok && len(option.Values) == 2 {
-			pairs, _ := sunk[slot].(map[string]any)
-			if pairs == nil {
-				pairs = map[string]any{}
-				sunk[slot] = pairs
-			}
-			pairs[option.Values[0]] = option.Values[1]
-			continue
-		}
-		if slot, ok := r.ValueSinks[option.Option]; ok && len(option.Values) == 1 {
-			if _, taken := sunk[slot]; !taken {
-				sunk[slot] = option.Values[0]
-				continue
-			}
-		}
-		options = slices.Insert(options, 0, any(reviewedOptionArgument(option)))
+		options = append(options, reviewedOptionArgument(option))
 	}
 	operands := make([]any, len(r.Operands))
 	for i, operand := range r.Operands {
 		operands[i] = operand
 	}
 	result := map[string]any{"operation_id": r.OperationID, "command": r.Command, "options": options, "operands": operands}
-	for slot, value := range sunk {
-		result[slot] = value
-	}
 	for key, value := range r.Record {
 		if _, reserved := result[key]; !reserved {
 			result[key] = value
 		}
 	}
-	if r.PathTargets != nil {
+	putStopTargets(result, r.StopTargets)
+	if r.PathTargets != nil || len(r.Inputs) > 0 {
 		// Grouped by direction, each target is one captured value, so a command
 		// at the operand limit stays within the input capture's node bound.
 		reads, writes := []string{}, []string{}
@@ -355,7 +178,7 @@ func (r ArgvReview) Arguments() map[string]any {
 				reads = append(reads, target.Path)
 			}
 		}
-		(toolcontract.CommandPaths{Reads: reads, Writes: writes}).Put(result)
+		(toolcontract.CommandPaths{Reads: reads, Writes: writes, Inputs: r.Inputs}).Put(result)
 	}
 	return result
 }
@@ -383,6 +206,14 @@ type ArgvError struct {
 
 func (e *ArgvError) Error() string {
 	return fmt.Sprintf("%s: %s %q: %s", e.Code, e.Command, e.Word, e.Expected)
+}
+
+// Facts are the refusal facts of the error; the reason is the parser's words.
+func (e *ArgvError) Facts(spec toolcontract.CommandSpecification) map[string]any {
+	return map[string]any{
+		"command": spec.Name, "word": e.Word, "expected": e.Expected, "reason": e.Expected, "expected_form": spec.Argv,
+		"source_start_byte": e.Span.StartByte, "source_end_byte": e.Span.EndByte, "source_line": e.Span.Line, "source_column": e.Span.Column,
+	}
 }
 
 // CatalogBinder implements the language option grammar over catalog forms:
@@ -446,8 +277,10 @@ type argvBinding struct {
 }
 
 // global binds global-scope forms up to and including the subcommand words.
+// global reads the options before the subcommand, then its words, which stand
+// next to each other.
 func (b *argvBinding) global(subcommand []string) error {
-	for _, name := range subcommand {
+	for i, name := range subcommand {
 		for {
 			if b.index >= len(b.argv) {
 				return b.fail(policycode.CommandOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
@@ -457,7 +290,7 @@ func (b *argvBinding) global(subcommand []string) error {
 				b.index++
 				break
 			}
-			if !optionWord(word.Value) {
+			if i > 0 || !optionWord(word.Value) {
 				return b.fail(policycode.CommandOperandInvalid, word, "subcommand "+name)
 			}
 			if err := b.option(word, "global"); err != nil {
@@ -478,6 +311,10 @@ func (b *argvBinding) options(scope string) error {
 		return b.clusterOptions()
 	case toolcontract.OptionGrammarInterpreter:
 		return b.interpreterOptions(scope)
+	case toolcontract.OptionGrammarDashTerminated:
+		return b.dashTerminatedOptions(scope)
+	case toolcontract.OptionGrammarFzf:
+		return b.fzfOptions()
 	}
 	operandsOnly := false
 	for b.index < len(b.argv) {
@@ -564,6 +401,34 @@ func (b *argvBinding) shortForm(letter byte) (toolcontract.OptionForm, bool) {
 	return toolcontract.OptionForm{}, false
 }
 
+// dashTerminatedOptions binds options and operands in any order until a lone
+// "-" ends the options.
+func (b *argvBinding) dashTerminatedOptions(scope string) error {
+	operandsOnly := false
+	for b.index < len(b.argv) {
+		word := b.argv[b.index]
+		switch {
+		case operandsOnly:
+			b.index++
+			operand := word
+			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		case word.Value == "-":
+			b.index++
+			b.bound.EndOfOptions = true
+			operandsOnly = true
+		case !optionWord(word.Value):
+			b.index++
+			operand := word
+			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		default:
+			if err := b.option(word, scope); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (b *argvBinding) leadingOptions(valid func(string) bool) error {
 	operandsOnly := false
 	for b.index < len(b.argv) {
@@ -645,13 +510,9 @@ func (b *argvBinding) option(word Field, scope string) error {
 	b.words = WordSpan{First: b.index}
 	b.index++
 	if form, ok := b.exact(word.Value, scope); ok {
-		if word.Value == "--help" && !b.spec.ProgramSelector {
-			b.bound.Help = true
-		}
 		return b.consume(form, word.Value, word, Field{}, false)
 	}
 	if word.Value == "--help" && !b.spec.ProgramSelector {
-		b.bound.Help = true
 		b.record(toolcontract.OptionForm{Spellings: []string{"--help"}, Scope: scope, ValueRole: "boolean"}, "--help", word, nil, "")
 		return nil
 	}
@@ -777,10 +638,10 @@ func (b *argvBinding) consume(form toolcontract.OptionForm, spelling string, wor
 	return nil
 }
 
-// optional handles forms that never take a following nonempty word: an
-// attached value (--porcelain=v1), or, for optional-attached-or-empty, also
-// a following empty word (GNU sed -i.bak, or BSD sed -i followed by an empty
-// argument).
+// optional handles forms with an optional value: an attached value
+// (--porcelain=v1), a following empty word for optional-attached-or-empty
+// (GNU sed -i.bak, BSD sed -i ”), or a following digit-led word for
+// optional-attached-or-numeric (fzf -s/--sort).
 func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, word Field, value Field, attached bool) error {
 	switch form.Consumption {
 	case "optional-attached-value":
@@ -794,6 +655,15 @@ func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, wo
 		if attached {
 			values = append(values, value)
 		} else if b.index < len(b.argv) && b.argv[b.index].Value == "" {
+			values = append(values, b.argv[b.index])
+			b.index++
+		}
+		b.record(form, spelling, word, values, "")
+	case "optional-attached-or-numeric":
+		values := Fields{}
+		if attached {
+			values = append(values, value)
+		} else if b.index < len(b.argv) && len(b.argv[b.index].Value) > 0 && b.argv[b.index].Value[0] >= '0' && b.argv[b.index].Value[0] <= '9' {
 			values = append(values, b.argv[b.index])
 			b.index++
 		}
@@ -841,6 +711,9 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 }
 
 func (b *argvBinding) record(form toolcontract.OptionForm, spelling string, word Field, values Fields, terminator string) {
+	if !b.spec.ProgramSelector && slices.Contains(form.Spellings, "--help") {
+		b.bound.Help = true
+	}
 	words := b.words
 	words.End = b.index
 	b.bound.Items = append(b.bound.Items, BoundItem{Words: words, Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})

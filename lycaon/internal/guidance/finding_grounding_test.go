@@ -23,7 +23,7 @@ func TestEvaluateFindingSummary_groundedTypedCitation(t *testing.T) {
 		},
 		ByPath: map[string][]string{"src/handler.go": {"read#1"}},
 	}
-	eval := guidance.EvaluateFindingSummary("", "Handler returns 404.", "src/handler.go:10", ev)
+	eval := guidance.EvaluateFindingSummary(evidence.CitationRoots{}, "Handler returns 404.", "src/handler.go:10", ev)
 	if !eval.Grounded {
 		t.Fatalf("eval = %+v want grounded", eval)
 	}
@@ -42,7 +42,7 @@ func TestEvaluateFindingSummary_proseCitationIsAdvisory(t *testing.T) {
 		},
 		ByPath: map[string][]string{"src/handler.go": {"read#1"}},
 	}
-	eval := guidance.EvaluateFindingSummary("", "Observed src/handler.go:10 in read output.", "", ev)
+	eval := guidance.EvaluateFindingSummary(evidence.CitationRoots{}, "Observed src/handler.go:10 in read output.", "", ev)
 	if !eval.Grounded {
 		t.Fatalf("eval = %+v want grounded (prose leak is advisory)", eval)
 	}
@@ -52,7 +52,7 @@ func TestEvaluateFindingSummary_proseCitationIsAdvisory(t *testing.T) {
 }
 
 func TestEvaluateFindingSummary_ungroundedTypedHandle(t *testing.T) {
-	eval := guidance.EvaluateFindingSummary("", "see grep result", "grep#99", evidence.Ledger{})
+	eval := guidance.EvaluateFindingSummary(evidence.CitationRoots{}, "see grep result", "grep#99", evidence.Ledger{})
 	if eval.Grounded || eval.Code.String() != policycode.FindingUngrounded.String() {
 		t.Fatalf("eval = %+v want ungrounded", eval)
 	}
@@ -114,7 +114,7 @@ func TestEvaluateFindingSummary_refShapeFailClosedInvariant(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			eval := guidance.EvaluateFindingSummary("", "Observed handler behavior.", tc.ref, ev)
+			eval := guidance.EvaluateFindingSummary(evidence.CitationRoots{}, "Observed handler behavior.", tc.ref, ev)
 			if eval.Grounded != tc.wantGrounded {
 				t.Fatalf("ref=%q: Grounded=%v (code=%q offenders=%v), want %v",
 					tc.ref, eval.Grounded, eval.Code, eval.Offenders, tc.wantGrounded)

@@ -11,16 +11,18 @@ import (
 )
 
 // CheckRepository applies the same reconstruction requirements to
-// repositories inside a copy and those served through a mount.
-func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string, state privategit.RepositoryState, m *checkpoint.Manifest, stores []string) error {
-	if m != nil && rel == "." {
-		saved := m.PrivateGit.Roots[source.ID]
-		if source.IsPrimary {
-			saved = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}
+// repositories inside a copy and those served through a mount. made is the repository as the worker got it:
+// one that is still so holds nothing of the worker's, wherever the project has moved since.
+func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string, state, made privategit.RepositoryState, m *checkpoint.Manifest, stores []string) error {
+	if m != nil {
+		held, found := m.PrivateGit.Roots[checkpoint.RepositoryKey(source.ID, rel)]
+		if source.IsPrimary && rel == "." {
+			held, found = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}, true
 		}
-		ok, err := state.RebuildsFrom(ctx, saved.HeadRef, saved.Refs, stores)
-		if err != nil || ok {
-			return err
+		if found {
+			if ok, err := state.RebuildsFrom(ctx, privategit.SavedState(held.HeadRef, held.Refs), made.Refs, stores); err != nil || ok {
+				return err
+			}
 		}
 	}
 	folder := filepath.Join(source.Path, filepath.FromSlash(rel))
@@ -30,6 +32,11 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 		if dir, common, err = checkpoint.ResolveGitDirs(folder, source.Path); err != nil {
 			return err
 		}
+	}
+	// Our stores keep the worker's objects only as long as the worker, so the project has to have them. If it
+	// no longer does, its present state decides.
+	if ok, err := state.RebuildsFrom(ctx, made, nil, []string{filepath.Join(common, "objects")}); err == nil && ok {
+		return nil
 	}
 	current, err := privategit.ReadRepositoryState(ctx, dir, common, true)
 	if err != nil {
@@ -41,6 +48,13 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 	return nil
 }
 
+func rootViewID(viewID string, root layeredfs.RootSpec) string {
+	if root.IsPrimary {
+		return viewID
+	}
+	return privategit.SecondaryViewID(viewID, root.ID)
+}
+
 // Only repositories that were accounted for separately may be left out
 // of the path comparison. A new .git tree in the overlay is worker data.
 func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m checkpoint.Manifest, changes []layeredfs.ChangeEntry) ([]layeredfs.ChangeEntry, error) {
@@ -50,17 +64,13 @@ func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m ch
 	}
 	stores := []string{git.Store().ObjectsDir()}
 	for _, spec := range m.SelectedRoots {
-		id := viewID
-		if !spec.IsPrimary {
-			id = privategit.SecondaryViewID(viewID, spec.ID)
-		}
-		states, err := git.DisconnectedRepositories(ctx, id)
+		states, err := git.DisconnectedRepositories(ctx, rootViewID(viewID, spec))
 		if err != nil {
 			return nil, err
 		}
 		source := projectroot.RootRef{ID: spec.ID, Label: spec.Label, Path: spec.TrunkPath, IsPrimary: spec.IsPrimary}
-		for rel, state := range states {
-			if err := CheckRepository(ctx, source, rel, state, &m, stores); err != nil {
+		for rel, repo := range states {
+			if err := CheckRepository(ctx, source, rel, repo.State, repo.Made, &m, stores); err != nil {
 				return nil, err
 			}
 			files := changes[:0]

@@ -18,7 +18,7 @@ from ..ui_adapter import GuiToolTurn
 def project_session(app):
     with tempfile.TemporaryDirectory(prefix="pw-pointer-project-") as directory:
         project = Path(directory).resolve()
-        with ProviderFixture.gui([{"name": "read", "arguments": {"path": "unused.txt"}}]) as provider:
+        with ProviderFixture.gui([{"name": "command", "arguments": {"command": "cat unused.txt"}}]) as provider:
             with GuiToolTurn(app, provider, project) as turn:
                 yield project, turn.observations
 

@@ -38,7 +38,7 @@ func TestReportDocumentPromptShowsTheShapeTheHostReads(t *testing.T) {
 	}
 	fence := section[open : open+len("```json\n")+end+len("\n```")]
 
-	read := guidance.ReadCloseoutReport("The answer.\n\n"+fence, guidance.RetainedCloseout{}, true, citationmd.Options{})
+	read := guidance.ReadCloseoutReport("The answer.\n\n"+fence, guidance.RetainedCloseout{}, true, citationmd.Options{}, nil)
 	if read.Draft.Document == nil {
 		t.Fatalf("the prompt's fence is not a report:\n%s", fence)
 	}

@@ -64,14 +64,12 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	const workerID = "worker-mounted-e2e"
 
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
-		ViewID:          viewID,
-		WorkerID:        workerID,
-		BackingDir:      backingDir,
-		RuntimeDir:      runtimeDir,
-		GitInterceptor:  gitMgr,
-		QuiesceHook:     adaptertest.NoHook,
-		FlushClientHook: adaptertest.NoHook,
-		Grants:          []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
+		ViewID:         viewID,
+		WorkerID:       workerID,
+		BackingDir:     backingDir,
+		RuntimeDir:     runtimeDir,
+		GitInterceptor: gitMgr,
+		Grants:         []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
 		t.Fatalf("adp.Prepare: %v", err)
@@ -125,15 +123,9 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	if err != nil || !strings.Contains(statusOut, "README.md") || !strings.Contains(statusOut, "pkg/") {
 		t.Fatalf("unexpected git status over mounted view: err=%v\n%s", err, statusOut)
 	}
-	if _, err := gitExec.Run(t.Context(), ".", "add", "README.md", "pkg/feature.go"); err != nil {
-		t.Fatalf("git add over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit over real nfsdarwin mount"); err != nil {
-		t.Fatalf("git commit over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "branch", "worker/feature"); err != nil {
-		t.Fatalf("git branch over mounted view: %v", err)
-	}
+	gittest.Run(t, mountPath, "add", "README.md", "pkg/feature.go")
+	gittest.Run(t, mountPath, "commit", "-m", "worker commit over real nfsdarwin mount")
+	gittest.Run(t, mountPath, "branch", "worker/feature")
 	workerHeadOID, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatalf("git rev-parse HEAD in worker view: %v", err)
@@ -162,9 +154,9 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	assertTreesIdentical(t, "trunk untouched during mounted worker edits and private git commit", trunkBefore, trunkDuring)
 
 	// 5. Execute CheckpointBarrier, capture private Git state, and publish an immutable checkpoint.
-	barrierReceipt, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !barrierReceipt.DirtyDataFlushed || !barrierReceipt.WritersQuiesced {
-		t.Fatalf("CheckpointBarrier failed: receipt=%+v err=%v", barrierReceipt, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier failed: %v", err)
 	}
 	if err := releaseBarrier(); err != nil {
 		t.Fatalf("releaseBarrier: %v", err)

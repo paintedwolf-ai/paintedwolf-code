@@ -157,18 +157,14 @@ func (s *Store) AccountResult(ctx context.Context, actor Actor, op Op, resultID 
 }
 
 // A replay returns a prior disposition without writing it in this transaction.
-// Only a new acknowledgement belongs on the enclosing operation's receipt.
-func accountResultInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, actor Actor, op Op, resultID string) (bool, error) {
-	written := false
+func accountResultInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, actor Actor, op Op, resultID string) error {
 	_, err := runInTx(ctx, q, now, actor, op, "account_result", resultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-		d, err := accountResultRow(ctx, q, now, actor, op, resultID)
-		written = err == nil
-		return d, err
+		return accountResultRow(ctx, q, now, actor, op, resultID)
 	})
 	if errors.Is(err, ErrAlreadyAccounted) {
-		return false, nil
+		return nil
 	}
-	return written && err == nil, err
+	return err
 }
 
 func accountResultRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, resultID string) (Disposition, error) {
@@ -259,7 +255,7 @@ func setChangeInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, a
 			return Disposition{}, ErrDispositionFinal
 		}
 		if item.Change.AccountOperationID != "" {
-			if _, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: item.Change.AccountOperationID}, item.ResultID); err != nil {
+			if err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: item.Change.AccountOperationID}, item.ResultID); err != nil {
 				return Disposition{}, err
 			}
 		}
@@ -340,7 +336,8 @@ type ResultRef struct {
 	LandedChangeID string `json:"landed_change_id,omitempty"`
 }
 
-// Result resolves a result for its worker's coordinator, also when the worker is closed.
+// Result resolves a result for its worker's coordinator, also when the worker is closed: what its
+// result still admits is derived from the worker's state.
 func (s *Store) Result(ctx context.Context, actor Actor, resultID string) (ResultRef, error) {
 	if err := actor.check(); err != nil {
 		return ResultRef{}, err
@@ -371,9 +368,6 @@ func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Act
 		q = s.q.WithTx(tx)
 	}
 	w, owner, err := resultOwner(ctx, q, actor, resultID)
-	if errors.Is(err, ErrCoordinatorOnly) {
-		return ResultRef{}, ErrResultNotFound
-	}
 	if err != nil {
 		return ResultRef{}, err
 	}
@@ -382,6 +376,16 @@ func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Act
 		WorkerID: w.ID,
 		JobID:    owner.WorkerJobID,
 	}, nil
+}
+
+// ReadSnapshot starts a consistent read of the records.
+func (s *Store) ReadSnapshot(ctx context.Context) (*sql.Tx, error) {
+	return db.BeginReadSnapshot(ctx, s.handle)
+}
+
+// ChecklistResultsTx lists the results the session's checklist waits for.
+func (s *Store) ChecklistResultsTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]db.ListChecklistResultsRow, error) {
+	return s.q.WithTx(tx).ListChecklistResults(ctx, sessionID)
 }
 
 // AccountJobsTx records durable result accounting for jobIDs inside tx.

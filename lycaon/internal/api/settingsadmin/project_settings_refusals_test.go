@@ -37,7 +37,7 @@ func TestUnreadableProjectSettingsAreReportedAndProtected(t *testing.T) {
 		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(body), 0o600))
 	}
 	h := &Handler{
-		Deps:      Deps{Events: deps.Events, Projects: deps.Projects, Sessions: deps.Sessions, Service: deps.Settings},
+		Deps:      Deps{Events: deps.Events, Projects: deps.Projects, Sessions: deps.Sessions, Service: deps.Settings, ReviewSkips: deps.ReviewSkips},
 		responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
 	}
 	target := "/v1/settings/x?scope=project&project_id=" + proj.ID

@@ -124,7 +124,7 @@ func newCommandWorkflowFixtureWithApprovalRules(t *testing.T, turns []workflowTu
 	sess, err := f.h.CreateHarnessSession(t, wire.CreateSessionRequest{}, f.dir)
 	testutil.FailErr(t, "create session", err)
 	f.session = sess.ID
-	testutil.FailErr(t, "set agent type", f.h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	f.h.SetAgentType(t, sess.ID, "implementer")
 	wiring.AttachDefaultAmbient(t, f.h, t.Context(), sess.ID)
 	testutil.FailErr(t, "orient workflow", f.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), sess.ID, "workflow-fixture-orient"))
 	f.h.SeedProgress(t, t.Context(), sess.ID)
@@ -527,7 +527,7 @@ func TestWorkflowProgramRefusedMidwayAndModelRecovers(t *testing.T) {
 	f := newCommandWorkflowFixture(t, []workflowTurn{
 		{
 			callID:  "midway-refused",
-			command: `printf 'prepared-header\n' | tee header.txt; summarize --unsupported-flag notes.txt; printf 'unreachable\n' | tee tail.txt`,
+			command: `printf 'prepared-header\n' | tee header.txt; head --unsupported-flag notes.txt; printf 'unreachable\n' | tee tail.txt`,
 			inspect: func(t *testing.T, prev command.ProgramOutcome) {
 				if prev.State != "rejected" || prev.Status != 2 || prev.StopCode != "COMMAND_OPTION_UNSUPPORTED" ||
 					prev.Stdout != "prepared-header\n" || prev.CompletedEffects != 1 || prev.Refusal == nil || prev.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED" {

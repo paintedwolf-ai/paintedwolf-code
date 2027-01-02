@@ -124,8 +124,8 @@ func verifyPartialMultiFormAndStepFallback(
 		t.Fatal("TOOL_COMMAND_OPERATION missing from effective ruleset")
 	}
 	for _, data := range []map[string]any{
-		{"need": "edit"},
-		{"need": "edit", "command_operation_reachable": true},
+		{"need": "delete"},
+		{"need": "delete", "command_operation_reachable": true},
 	} {
 		gc := oar.NewGuardContext()
 		gc.Reach = deferredNoLoader.Reach

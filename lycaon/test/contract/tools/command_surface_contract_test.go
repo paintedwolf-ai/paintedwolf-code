@@ -2,12 +2,11 @@ package contract
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/hintregistry"
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -37,15 +36,11 @@ func TestCommandEnabledToolProfilesRenderCommandSurface(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(configRoot, "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	contractcheck.FailErr(t, "LoadSchemaDir", err)
-	entries, err := hintregistry.ListEffective()
-	contractcheck.FailErr(t, "list hint registry", err)
-	hints, err := prompts.LoadHintCodeRowsFromEntries(entries)
-	contractcheck.FailErr(t, "LoadHintCodeRowsFromEntries", err)
 
 	for _, profile := range commandEnabledToolProfiles(t) {
 		t.Run(profile.ID, func(t *testing.T) {
 			t.Parallel()
-			data, err := prompts.LoadAgentToolSurface(profile.ID, nil, hints, nil, schemas, []sandbox.ToolProfile{profile})
+			data, err := prompts.LoadAgentToolSurface(profile.ID, nil, nil, schemas, []sandbox.ToolProfile{profile})
 			contractcheck.FailErr(t, "LoadAgentToolSurface", err)
 			reader, err := prompts.NewReader(prompts.HostFacts{
 				Profiles:          []sandbox.ToolProfile{profile},
@@ -53,6 +48,7 @@ func TestCommandEnabledToolProfilesRenderCommandSurface(t *testing.T) {
 				RootCount:         1,
 				WebSearch:         true,
 				SessionScratchDir: filepath.Join(t.TempDir(), "session-scratch"),
+				SessionMode:       "agent",
 			}, prompts.TurnProjection{
 				ProfileID: profile.ID,
 				Declared:  true,
@@ -92,19 +88,19 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "LoadToolProfiles", err)
-	commandFree := 0
 	for _, profile := range profiles {
-		if profile.Tools["command"] {
-			continue
-		}
-		commandFree++
+		profile.Tools = maps.Clone(profile.Tools)
+		delete(profile.Tools, "command")
+		profile.StickyTools = maps.Clone(profile.StickyTools)
+		delete(profile.StickyTools, "command")
 		t.Run(profile.ID, func(t *testing.T) {
 			t.Parallel()
 			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  []sandbox.ToolProfile{profile},
-				Schemas:   schemas,
-				RootCount: 1,
-				WebSearch: true,
+				Profiles:    []sandbox.ToolProfile{profile},
+				Schemas:     schemas,
+				RootCount:   1,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: profile.ID,
 				Declared:  true,
@@ -121,8 +117,5 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 			_, err = engine.Render(context.Background(), prompts.AgentToolSurfacePartialRef, vars)
 			contractcheck.FailErr(t, "Render agent-tool-surface", err)
 		})
-	}
-	if commandFree == 0 {
-		t.Fatal("no command-free tool profile loaded")
 	}
 }

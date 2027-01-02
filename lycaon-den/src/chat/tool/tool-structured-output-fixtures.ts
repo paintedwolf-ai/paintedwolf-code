@@ -200,12 +200,6 @@ export const TOOL_STRUCTURED_OUTPUT_FIXTURES: Record<string, string> = {
     ],
     running: true,
   }),
-  command_stop: JSON.stringify({
-    handle: "handle-1",
-    stop_requested: true,
-    running: false,
-    exit_code: 0,
-  }),
   held_result: JSON.stringify({
     handle: "held-1",
     tool: "grep",
@@ -450,19 +444,15 @@ export const TOOL_STRUCTURED_OUTPUT_FIXTURES: Record<string, string> = {
   }),
   update_progress: JSON.stringify({
     status: "updated",
-    added_item_ids: ["p1", "p2"],
-    closed_item_ids: [],
-    removed_item_ids: [],
-    acknowledged_results: [],
-    reconciliation_status: "none",
-    snapshot: {
-      rows: [
-        { id: "p1", state: "pending", label: "Wire login form" },
-        { id: "p2", state: "pending", label: "Verify login flow" },
-      ],
-      summary: { pending: 2, done: 0, na: 0, optional: 0 },
-      unaccounted_results: [],
-    },
+    message: "Changed: p1, p2. Still open: p1, p2.",
+    changed_rows: [
+      { id: "p1", state: "pending", label: "Wire login form" },
+      { id: "p2", state: "pending", label: "Verify login flow" },
+    ],
+    open_rows: [
+      { id: "p1", state: "pending", label: "Wire login form" },
+      { id: "p2", state: "pending", label: "Verify login flow" },
+    ],
   }),
   pack_board: "| Phase | Status |\n| --- | --- |\n| build | active |",
   render_view: JSON.stringify({
@@ -626,33 +616,6 @@ export const TOOL_STRUCTURED_OUTPUT_FIXTURES: Record<string, string> = {
     phase_id: "ask-test-1",
     prompt: "Which API style?",
     response_type: "text",
-  }),
-  instruct_worker: JSON.stringify({
-    worker: "implementer",
-    outcome: "started",
-    round: 2,
-    seq: 1,
-    job_id: "job-2",
-  }),
-  message_coordinator: JSON.stringify({
-    sent: true,
-    seq: 1,
-    needs_reply: false,
-  }),
-  shelve_overlay: JSON.stringify({
-    overlay_id: "result-1",
-    status: "shelved",
-    reason: "defer until migration",
-    accounted: true,
-  }),
-  worker_history: JSON.stringify({
-    worker: "implementer",
-    agent_type: "implementer",
-    scope_mode: "write",
-    state: "delivered",
-    brief: "Implement feature",
-    rounds: [{ round: 1, settled: true, overlay_id: "result-1", changed: true }],
-    messages: [{ seq: 1, from: "coordinator", round: 1, text: "Check edge cases." }],
   }),
   ...Object.fromEntries(CATALOG_OK_TOOLS.map((tool) => [tool, OK])),
 };

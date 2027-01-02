@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -23,18 +24,9 @@ type noopSourceRunRecorder struct{}
 func (noopSourceRunRecorder) RecordSourceRunEvidence(context.Context, string, *api.Session, string, tools.SourceRunCapture) {
 }
 
-// jobHandoffs hands every unjoined job to the caller by its own handle.
-type jobHandoffs struct{}
+type unwatchedJobs struct{}
 
-func (jobHandoffs) HandoffCommand(_ context.Context, _ tools.ToolContext, handle string, cursor int64) (command.DerivedCommandHandoff, bool, error) {
-	return jobHandoffs{}.HandoffBound(handle, cursor), true, nil
-}
-
-func (jobHandoffs) HandoffBound(handle string, cursor int64) command.DerivedCommandHandoff {
-	return command.DerivedCommandHandoff{Handle: handle, WatchHandle: "watch-" + handle, OutputCursor: cursor}
-}
-
-func (jobHandoffs) ReconcileShellJoin(context.Context, tools.ToolContext, string) error { return nil }
+func (unwatchedJobs) WatchCommand(context.Context, tools.ToolContext, string) error { return nil }
 
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	for _, tc := range []struct {
@@ -55,7 +47,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
-			store := progress.NewSQLStore(f.Database)
+			store := progresstest.Over(f.Database, progress.NewSQLStore(f.Database))
 			bindings := f.Recorder.VerificationBindings()
 			ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 			t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
@@ -67,31 +59,21 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			// Gate lives in session scratch outside f.Dir so releasing it keeps
 			// the workspace source revision stable across delayed settlement.
 			gatePath := filepath.Join(f.ScratchDir, "release.gate")
-			mutation, err := progress.PrepareMutation(map[string]any{
-				"add": []any{map[string]any{"label": "Delayed background job"}},
-				"objective": map[string]any{
-					"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
-					"predicate": map[string]any{"kind": "exit_status", "checker": tc.bgCmd, "selector": "bg", "expected": "0"},
-				},
-			})
-			testutil.FailErr(t, "prepare objective", err)
-			added, err := store.Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "turn-bg"})
+			mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Delayed background job", Objective: &progress.ObjectiveSpec{
+				Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: rootDigest, Version: rev},
+				Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: tc.bgCmd, Selector: "bg", Expected: "0"},
+			}}}}
+			added, err := store.Apply(t.Context(), f.Session, mutation, progresstest.Turn{ID: "turn-bg"})
 			testutil.FailErr(t, "apply objective", err)
 			objID := added.AddedItemIDs[0]
 
 			f.Runtime.ProgressStore = store
-			f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
 			f.Runtime.SourceRuns = noopSourceRunRecorder{}
-			f.Runtime.SetDerivedWatches(jobHandoffs{})
+			f.Runtime.SetDerivedWatches(unwatchedJobs{})
 
-			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{
-				"command":      tc.bgCmd,
-				"verification": true,
-				"objective_id": objID,
-			}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "verify " + objID}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Turn.UserIntentID = "turn-bg"
 				tc.Source.Observations = ledger.Inventory
-				tc.Execution.VerificationCheck = true
 				return f.Runtime.Run(ctx, "command", args, tc)
 			})
 			testutil.FailErr(t, "launch & background bound command", err)
@@ -103,7 +85,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 			// While release.gate does not exist, the `&` job is guaranteed still running:
 			// bound program MUST be visible as execution_state: "running" with omitted verdict.
-			pending, err := bindings.ListPendingProgramObjectives(t.Context(), f.Session)
+			pending, _, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list pending while gate closed", err)
 			if len(pending) != 1 || pending[0].ProgramID != outcome.ProgramID {
 				t.Fatalf("expected 1 running bound program before gate release, got %+v", pending)
@@ -132,14 +114,15 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 			deadline := time.Now().Add(5 * time.Second)
 			for time.Now().Before(deadline) {
-				rows, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
+				_, rows, err := bindings.ListCheckRuns(t.Context(), f.Session)
 				testutil.FailErr(t, "poll settlements after gate release", err)
-				if len(rows) > 0 {
+				// Until its end is recorded, the program alone tells of the run.
+				if len(rows) > 0 && rows[0].SourceRevision != "" {
 					break
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
+			_, settlements, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements after AfterJobs", err)
 			if len(settlements) != 1 || settlements[0].ProgramID != outcome.ProgramID || settlements[0].ObjectiveID != objID || settlements[0].ExecutionState != api.VerificationExecutionStateExecuted {
 				t.Fatalf("expected AfterJobs to settle bound program to executed, got %+v", settlements)
@@ -154,7 +137,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			if settlements[0].ChildReceiptID != "" || settlements[0].AssertionSatisfied != nil || settlements[0].ObjectiveDecision != "" {
 				t.Fatalf("compound & launcher should not certify via matching child: %+v", settlements[0])
 			}
-			pendingAfter, err := bindings.ListPendingProgramObjectives(t.Context(), f.Session)
+			pendingAfter, _, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list pending after AfterJobs", err)
 			if len(pendingAfter) != 0 {
 				t.Fatalf("terminal program still listed as pending/running: %+v", pendingAfter)
@@ -188,24 +171,17 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			if len(finalSummary.Attempts) != 1 || finalSummary.Attempts[0].ExecutionState != "executed" {
 				t.Fatalf("expected 1 executed attempt in verification_summary, got %+v", finalSummary.Attempts)
 			}
-
-			// Re-running settlement idempotently keeps exactly 1 attempt.
-			inserted, err := bindings.RecordVerificationSettlement(t.Context(), settlements[0])
-			testutil.FailErr(t, "idempotent settlement replay", err)
-			if inserted {
-				t.Fatal("replayed authoritative settlement must be a no-op")
-			}
 		})
 	}
 }
 
-func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
+func TestDirectAndPipedChecksBindThroughProgramRuntime(t *testing.T) {
 	// sleep 0 is a native ProgramRuntime operation that records a real child
 	// execution in invocation_program_executions on both macOS and AppArmor Linux.
 	const cmdSrc = "sleep 0"
 
-	f := programtest.New(t, programtest.Options{Tools: []string{"command", "verify"}})
-	store := progress.NewSQLStore(f.Database)
+	f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
+	store := progresstest.Over(f.Database, progress.NewSQLStore(f.Database))
 	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
@@ -214,12 +190,11 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 		t.Fatal("fixture source identity unavailable")
 	}
 	f.Runtime.ProgressStore = store
-	f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
 
-	for i, toolName := range []string{"command", "verify"} {
-		t.Run(toolName, func(t *testing.T) {
-			turnID := "turn-" + toolName
-			asstID := "asst-" + toolName
+	for i, form := range []string{"direct", "piped"} {
+		t.Run(form, func(t *testing.T) {
+			turnID := "turn-" + form
+			asstID := "asst-" + form
 			now := time.Now().UTC().Format(time.RFC3339Nano)
 			ordBase := i*2 + 1
 			_, err := f.Database.ExecContext(t.Context(), `
@@ -236,34 +211,29 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 				asstID, "entry-"+asstID, f.Session, ordBase+1, ordBase+1, now)
 			testutil.FailErr(t, "seed turn messages", err)
 
-			mut, err := progress.PrepareMutation(map[string]any{
-				"add": []any{map[string]any{"label": "Check via " + toolName}},
-				"objective": map[string]any{
-					"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
-					"predicate": map[string]any{"kind": "exit_status", "checker": cmdSrc, "selector": "true", "expected": "0"},
-				},
-			})
-			testutil.FailErr(t, "prepare objective", err)
-			added, err := store.Apply(t.Context(), f.Session, mut, progress.ApplyOptions{TurnID: turnID})
+			mut := progresstest.Edit{Add: []progresstest.Item{{Label: "Check via " + form, Objective: &progress.ObjectiveSpec{
+				Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: rootDigest, Version: rev},
+				Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: cmdSrc, Selector: "true", Expected: "0"},
+			}}}}
+			added, err := store.Apply(t.Context(), f.Session, mut, progresstest.Turn{ID: turnID})
 			testutil.FailErr(t, "apply objective", err)
 			objID := added.AddedItemIDs[0]
 
-			args := map[string]any{"command": cmdSrc, "objective_id": objID}
-			if toolName == "command" {
-				args["verification"] = true
+			source := "verify " + objID
+			if form == "piped" {
+				source = cmdSrc + " | verify " + objID
 			}
-			_, err = f.Invoke(t, t.Context(), toolName, args, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			_, err = f.Invoke(t, t.Context(), "command", map[string]any{"command": source}, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
 				_, updErr := f.Database.ExecContext(ctx, `UPDATE invocation_receipts SET assistant_message_id = ? WHERE id = ?`, asstID, tc.Invocation.ID)
 				testutil.FailErr(t, "bind receipt assistant message", updErr)
 				tc.Turn.UserIntentID = turnID
 				tc.Source.Observations = ledger.Inventory
-				tc.Execution.VerificationCheck = true
-				return f.Runtime.Run(ctx, toolName, a, tc)
+				return f.Runtime.Run(ctx, "command", a, tc)
 			})
-			testutil.FailErr(t, "invoke "+toolName, err)
+			testutil.FailErr(t, "invoke "+form, err)
 
 			snap, err := store.Snapshot(t.Context(), f.Session)
-			testutil.FailErr(t, "snapshot after "+toolName, err)
+			testutil.FailErr(t, "snapshot after "+form, err)
 			var verified bool
 			for _, row := range snap.Rows {
 				if row.ID == objID && row.Verification != nil && row.Verification.Decision.Status == "verified" {
@@ -271,9 +241,9 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 				}
 			}
 			if !verified {
-				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, toolName, snap.Rows)
+				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, form, snap.Rows)
 			}
-			settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
+			_, settlements, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements", err)
 			var found bool
 			for _, s := range settlements {
@@ -282,7 +252,7 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("expected exact verified settlement for %s (%s), got %+v", toolName, objID, settlements)
+				t.Fatalf("expected exact verified settlement for %s (%s), got %+v", form, objID, settlements)
 			}
 		})
 	}

@@ -1,11 +1,12 @@
-// Package recordsql serves host record relations as read-only SQLite virtual
-// tables. Declaring, planning and explaining a relation call no reader; a
+// Package recordsql serves host record relations as SQLite virtual
+// tables. A write to one is only staged: the shell hands it to the host at
+// COMMIT. Declaring, planning and explaining a relation call no reader; a
 // reader runs only when a statement steps a cursor.
 package recordsql
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,14 +15,15 @@ import (
 	"strconv"
 	"strings"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+	"modernc.org/sqlite/vtab"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	graph "github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
-	"modernc.org/sqlite/vtab"
 )
 
 // Origin identifies the root and snapshot backing one bound schema alias.
@@ -50,7 +52,7 @@ type CoverageRecord struct {
 type Module struct {
 	objects                map[string]relation
 	readers                map[string]*recordrelations.Readers
-	reach                  map[string]*recordrelations.Reach
+	reach                  map[string]boundReach
 	origins                map[string]Origin
 	boundTables            map[string]map[string]bool
 	statement              context.Context
@@ -64,13 +66,41 @@ type Module struct {
 	stated                 map[string]bool
 	untrusted              bool
 	statementReads         []ReadOrigin
+	ends                   []recordrelations.End
 	statementCoverage      []CoverageRecord
 	statementCoverageReads []CoverageRecord
 	sessionCoverage        []CoverageRecord
 	failure                error
 	failureAlias           string
+	// filters counts the statement's reads of a relation, and unlisted those
+	// that compared a closed column with a value its declaration does not list.
+	filters        map[tableRead]int
+	unlisted       map[columnRead]*UnlistedValue
+	staging        *stagingState
+	savedReadCount map[string]int
 	// Calls counts reader calls in the current statement.
 	Calls int
+}
+
+// boundReach is what the session may read of one schema alias.
+type boundReach struct {
+	*recordrelations.Reach
+	records bool
+}
+
+type tableRead struct{ alias, relation string }
+
+type columnRead struct {
+	tableRead
+	column string
+}
+
+// UnlistedValue is a closed column every read of its relation compared with
+// values outside its declared list.
+type UnlistedValue struct {
+	Alias, Relation, Column string
+	Allowed                 []string
+	reads                   int
 }
 
 type relation struct {
@@ -93,9 +123,10 @@ func Register(d *sqlite.Driver) (*Module, error) {
 	m := &Module{
 		objects:     map[string]relation{},
 		readers:     map[string]*recordrelations.Readers{},
-		reach:       map[string]*recordrelations.Reach{},
+		reach:       map[string]boundReach{},
 		origins:     map[string]Origin{},
 		boundTables: map[string]map[string]bool{},
+		staging:     newStagingState(),
 	}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
@@ -171,10 +202,22 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 	return nil
 }
 
-// BindReach attaches the pinned Reach for one schema alias.
-func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
+// Unserved reports a record relation that has no reader in one schema alias.
+func (m *Module) Unserved(alias, object string) bool {
+	rel, ok := m.objects[object]
+	return ok && !m.readers[alias].Serves(rel.catalog.Name)
+}
+
+// Bounds reads how far a numbered relation reaches for the readers of alias.
+func (m *Module) Bounds(ctx context.Context, alias string, name recordrelations.Name) (recordrelations.Bounds, error) {
+	return m.readers[alias].Bounds(ctx, name)
+}
+
+// BindReach attaches the pinned Reach for one schema alias. records marks the
+// records database.
+func (m *Module) BindReach(alias string, r *recordrelations.Reach, records bool) {
 	if r != nil {
-		m.reach[alias] = r
+		m.reach[alias] = boundReach{Reach: r, records: records}
 	}
 }
 
@@ -213,8 +256,50 @@ func (m *Module) origin(alias string) Origin {
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
 	delete(m.reach, alias)
+	if m.staging != nil {
+		delete(m.staging.writable, strings.ToLower(alias))
+	}
 	delete(m.origins, alias)
 	delete(m.boundTables, strings.ToLower(alias))
+}
+
+// Reference returns what a column of a writable relation refers to, or nil.
+func (m *Module) Reference(alias, relation, column string) *recordrelations.ColumnReference {
+	if m.staging == nil {
+		return nil
+	}
+	rel, ok := m.staging.writable[strings.ToLower(alias)][strings.ToLower(relation)]
+	if !ok {
+		return nil
+	}
+	return rel.Write.Columns[column].References
+}
+
+// readsRow reports whether the actor behind alias can read the row that value
+// stands for.
+func (m *Module) readsRow(ctx context.Context, alias string, ref recordrelations.ColumnReference, value any) (bool, error) {
+	target, ok := recordrelations.Lookup(string(ref.Relation))
+	if !ok {
+		return false, nil
+	}
+	reach, limited := m.reach[alias]
+	if limited {
+		if allowed, _ := reach.CanReadObject(string(target.Name), target.Database == recordrelations.RootDatabase); !allowed {
+			return false, nil
+		}
+	}
+	req := recordrelations.Request{Equal: map[string]any{ref.Column: value}}
+	rows, _, err := m.readers[alias].ReadRows(ctx, target.Name, req)
+	if err != nil {
+		return false, err
+	}
+	if limited {
+		rows, _ = reach.FilterReadRows(target.Name, rows, req, "")
+	}
+	at := slices.Index(target.Columns, ref.Column)
+	return slices.ContainsFunc(rows, func(r recordrelations.ReadRow) bool {
+		return at >= 0 && at < len(r.Values) && recordrelations.SameScalar(r.Values[at], value)
+	}), nil
 }
 
 // HasBoundTable reports whether alias has a bound record virtual table named
@@ -263,12 +348,90 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.reads = map[string][]recordrelations.ReadRow{}
 	m.readCols, m.stated = nil, nil
 	m.untrusted = false
-	m.statementReads = nil
+	m.statementReads, m.ends = nil, nil
 	m.statementCoverage = nil
 	m.statementCoverageReads = nil
 	m.Calls = 0
 	m.failure = nil
 	m.failureAlias = ""
+	m.filters, m.unlisted = map[tableRead]int{}, map[columnRead]*UnlistedValue{}
+	m.savedReadCount = map[string]int{}
+}
+
+// UnlistedValues returns the closed columns that no read of the current
+// statement could match, in declared order.
+func (m *Module) UnlistedValues() []UnlistedValue {
+	var out []UnlistedValue
+	for key, found := range m.unlisted {
+		if found.reads == m.filters[key.tableRead] {
+			out = append(out, *found)
+		}
+	}
+	slices.SortFunc(out, func(a, b UnlistedValue) int {
+		return cmp.Or(cmp.Compare(a.Alias, b.Alias), cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.Column, b.Column))
+	})
+	return out
+}
+
+// noteFilter compares one read's pushed equalities with the closed columns.
+func (m *Module) noteFilter(alias string, object schema.Object, equal map[string]any) {
+	table := tableRead{alias: strings.ToLower(alias), relation: object.Name}
+	m.filters[table]++
+	for _, column := range object.Columns {
+		value, compared := equal[column.Name].(string)
+		if !compared || len(column.Allowed) == 0 || slices.Contains(column.Allowed, value) {
+			continue
+		}
+		key := columnRead{tableRead: table, column: column.Name}
+		found := m.unlisted[key]
+		if found == nil {
+			found = &UnlistedValue{Alias: table.alias, Relation: object.Name, Column: column.Name, Allowed: column.Allowed}
+			m.unlisted[key] = found
+		}
+		found.reads++
+	}
+}
+
+// noteEnds keeps the work that a read chose by name. A read that compares
+// nothing shows only the work that its rows name.
+func (m *Module) noteEnds(rel recordrelations.Relation, equal map[string]any, rows []recordrelations.ReadRow) {
+	end := rel.ShowsEnd
+	if !end.Declared() {
+		return
+	}
+	if id, ok := equal[end.ID].(string); ok {
+		m.noteEnd(recordrelations.End{Work: end.Work, ID: id})
+		return
+	}
+	column := slices.Index(rel.Columns, end.ID)
+	if column < 0 || !slices.ContainsFunc(end.By, func(name string) bool { _, chosen := equal[name].(string); return chosen }) {
+		return
+	}
+	for _, row := range rows {
+		if id, ok := row.Values[column].(string); ok {
+			m.noteEnd(recordrelations.End{Work: end.Work, ID: id})
+		}
+	}
+}
+
+func (m *Module) noteEnd(end recordrelations.End) {
+	if !slices.Contains(m.ends, end) {
+		m.ends = append(m.ends, end)
+	}
+}
+
+// Ends returns the work that the current statement chose by name, in the order
+// it was read.
+func (m *Module) Ends() []recordrelations.End { return slices.Clone(m.ends) }
+
+// ReadSavedRows reports whether the current statement read a saved row of
+// relation, or a staged row that may hold the text of one. The agent's own
+// staged text is not among them.
+func (m *Module) ReadSavedRows(relation string) bool {
+	if m == nil || m.savedReadCount == nil {
+		return false
+	}
+	return m.savedReadCount[strings.ToLower(relation)] > 0
 }
 
 // StatementCoverage returns the typed incompleteness records recorded during
@@ -400,133 +563,6 @@ type table struct {
 	rel   relation
 }
 
-// costMissing keeps a plan without a required value last. When SQLite has
-// no other plan, Filter reports the missing value instead of reading.
-const costMissing = 1e12
-
-// readPlan is what BestIndex hands to Filter: the columns of the leading
-// arguments, the lower bounds or the limit and offset that follow them, and the
-// order.
-type readPlan struct {
-	Equal  []int   `json:"e,omitempty"`
-	Above  []bound `json:"a,omitempty"`
-	Limit  bool    `json:"l,omitempty"`
-	Offset bool    `json:"o,omitempty"`
-	Order  []order `json:"b,omitempty"`
-}
-
-// bound is a lower bound on a visible integer column.
-type bound struct {
-	Column  int  `json:"c"`
-	AtLeast bool `json:"e,omitempty"`
-}
-
-type order struct {
-	Column int  `json:"c"`
-	Desc   bool `json:"d,omitempty"`
-}
-
-// BestIndex consumes every usable equality, and every lower bound on a visible
-// integer column. Omit stays false, so SQLite rechecks each constraint against
-// the returned rows.
-func (t *table) BestIndex(info *vtab.IndexInfo) error {
-	pinned := map[int]bool{}
-	var plan readPlan
-	arg := 0
-	for i, c := range info.Constraints {
-		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
-			continue
-		}
-		if t.rel.object.Columns[c.Column].Type == "TEXT" && c.Collation != "" && c.Collation != "BINARY" {
-			continue
-		}
-		pinned[c.Column] = true
-		info.Constraints[i].ArgIndex = arg
-		if t.rel.object.Columns[c.Column].Hidden {
-			info.Constraints[i].Omit = true
-		}
-		arg++
-		plan.Equal = append(plan.Equal, c.Column)
-	}
-	t.planFirst(info, &plan, arg)
-	if !plan.Limit {
-		t.planBounds(info, &plan, arg)
-	}
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return err
-	}
-	info.IdxStr = string(encoded)
-	info.EstimatedCost, info.EstimatedRows = 1000, 1000
-	if len(plan.Equal) > 0 {
-		info.EstimatedCost, info.EstimatedRows = 10, 10
-	}
-	if t.missing(pinned) != "" {
-		info.IdxNum = 1
-		info.EstimatedCost = costMissing
-	}
-	return nil
-}
-
-// planFirst takes the statement's limit when every other condition is one the
-// reader is given. With any other condition SQLite drops rows after the read,
-// and the first rows read are not the first rows of the answer.
-func (t *table) planFirst(info *vtab.IndexInfo, plan *readPlan, arg int) {
-	limit, offset := -1, -1
-	for i, c := range info.Constraints {
-		switch {
-		case c.Op == vtab.OpLIMIT && c.Usable:
-			limit = i
-		case c.Op == vtab.OpOFFSET && c.Usable:
-			offset = i
-		case c.ArgIndex < 0:
-			return
-		}
-	}
-	if limit < 0 {
-		return
-	}
-	for _, by := range info.OrderBy {
-		if by.Column < 0 || by.Column >= len(t.rel.object.Columns) {
-			return
-		}
-		plan.Order = append(plan.Order, order{Column: by.Column, Desc: by.Desc})
-	}
-	plan.Limit = true
-	info.Constraints[limit].ArgIndex = arg
-	if offset >= 0 {
-		plan.Offset = true
-		info.Constraints[offset].ArgIndex = arg + 1
-	}
-}
-
-// planBounds tells the reader each lower bound. A reader does not filter by it,
-// so a statement with one never hands over its limit.
-func (t *table) planBounds(info *vtab.IndexInfo, plan *readPlan, arg int) {
-	bounded := map[int]bool{}
-	for i, c := range info.Constraints {
-		if !c.Usable || (c.Op != vtab.OpGT && c.Op != vtab.OpGE) || bounded[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
-			continue
-		}
-		if column := t.rel.object.Columns[c.Column]; column.Type != "INTEGER" || column.Hidden {
-			continue
-		}
-		bounded[c.Column] = true
-		info.Constraints[i].ArgIndex = arg
-		arg++
-		plan.Above = append(plan.Above, bound{Column: c.Column, AtLeast: c.Op == vtab.OpGE})
-	}
-}
-
-func (t *table) missing(pinned map[int]bool) string {
-	for _, q := range t.rel.catalog.Requires {
-		if !pinned[t.rel.object.Position(q.Column)] {
-			return q.Column
-		}
-	}
-	return ""
-}
-
 func (t *table) Open() (vtab.Cursor, error) {
 	if t.m.statement == nil {
 		return nil, errors.New("record read was not prepared")
@@ -539,6 +575,7 @@ func (t *table) Destroy() error    { return nil }
 type cursor struct {
 	t                 *table
 	rows              []recordrelations.ReadRow
+	rowIDs            []int64
 	args              []any
 	offset            int
 	untrustedEligible bool
@@ -559,10 +596,11 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	req, err := t.request(idxStr, vals)
+	req, rowid, err := t.request(idxStr, vals)
 	if err != nil {
 		return err
 	}
+	req.Columns = t.m.readCols[t.rel.object.Name]
 	// Table-valued arguments are text; optional (non-required) arguments also
 	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
 	// default baseline). Any other value is a malformed argument.
@@ -588,7 +626,11 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if v, ok := req.Equal["scope"]; ok {
 		scopeVal, _ = v.(string)
 	}
-	if reach := t.m.reach[t.alias]; reach != nil {
+	reach, limited := t.m.reach[t.alias]
+	if limited {
+		if allowed, denyErr := reach.CanReadObject(t.rel.object.Name, !reach.records); !allowed {
+			return denyErr
+		}
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
 		}
@@ -602,44 +644,66 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
 	}
-	key := readCacheKey(t.alias, t.rel.object.Name, req)
-	rows, ok := t.m.reads[key]
-	if !ok {
-		var cov []recordrelations.CoverageEntry
-		switch t.rel.catalog.Name {
-		case recordrelations.Coverage:
-			raw := t.m.coverageRows()
-			rows = make([]recordrelations.ReadRow, len(raw))
-			for i, r := range raw {
-				rows[i] = recordrelations.ReadRow{Values: r}
+	if rowid != nil && c.showInserted(*rowid) {
+		return nil
+	}
+	rel, writable := t.writable()
+	var rows []recordrelations.ReadRow
+	if !writable || !rel.Write.ReadsBackStagedOnly() {
+		key := readCacheKey(t.alias, t.rel.object.Name, req)
+		var ok bool
+		rows, ok = t.m.reads[key]
+		if !ok {
+			switch t.rel.catalog.Name {
+			case recordrelations.Coverage:
+				raw := t.m.coverageRows()
+				rows = make([]recordrelations.ReadRow, len(raw))
+				for i, r := range raw {
+					rows[i] = recordrelations.ReadRow{Values: r}
+				}
+			default:
+				t.m.recordRead(t.alias, t.rel.catalog.Name)
+				var cov []recordrelations.CoverageEntry
+				var err error
+				t.m.Calls++
+				rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
+				if err != nil {
+					return err
+				}
+				t.m.recordCoverage(t.alias, cov)
 			}
-		default:
-			t.m.recordRead(t.alias, t.rel.catalog.Name)
-			var err error
-			t.m.Calls++
-			rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
-			if err != nil {
+			visible := len(t.rel.catalog.Columns)
+			for _, row := range rows {
+				if len(row.Values) != visible {
+					return fmt.Errorf("invalid width in %s", t.rel.object.Name)
+				}
+			}
+			if limited {
+				// A reader leaves out what its caller may not see and says so. A row
+				// that still has to be dropped here makes the answer incomplete, except
+				// when a worker-narrowed relation is read without an exact id. How many
+				// rows were dropped is not for the caller to know.
+				var withheld bool
+				rows, withheld = reach.FilterReadRows(t.rel.catalog.Name, rows, req, scopeVal)
+				if withheld && t.rel.catalog.Completeness.Allows(recordrelations.ReasonWithheld) {
+					t.m.recordCoverage(t.alias, []recordrelations.CoverageEntry{{
+						Relation: t.rel.catalog.Name, Reason: recordrelations.ReasonWithheld, Subject: string(t.rel.catalog.Name), Count: 1,
+					}})
+				}
+			}
+			if err := t.m.hold(ctx, t.alias, rows); err != nil {
 				return err
 			}
-			t.m.recordCoverage(t.alias, cov)
+			t.m.reads[key] = rows
 		}
-		visible := len(t.rel.catalog.Columns)
-		for _, row := range rows {
-			if len(row.Values) != visible {
-				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
-			}
+		if len(rows) > 0 && t.m.savedReadCount != nil {
+			t.m.savedReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
 		}
-		if reach := t.m.reach[t.alias]; reach != nil {
-			var filterCov []recordrelations.CoverageEntry
-			rows, filterCov = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
-			t.m.recordCoverage(t.alias, filterCov)
-		}
-		if err := t.m.hold(ctx, t.alias, rows); err != nil {
-			return err
-		}
-		t.m.reads[key] = rows
 	}
-	c.rows, c.offset = rows, 0
+	t.m.noteFilter(t.alias, t.rel.object, req.Equal)
+	t.m.noteEnds(t.rel.catalog, req.Equal, rows)
+	c.rows, c.rowIDs = t.overlayStagedRows(rows)
+	c.offset = 0
 	c.untrustedEligible = t.hasUntrustedRead()
 	c.observeRow()
 	c.args = make([]any, len(t.rel.catalog.Arguments))
@@ -649,68 +713,28 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	return nil
 }
 
-// request decodes a plan and its arguments.
-func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Request, error) {
-	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}, Above: map[string]int64{}}
-	var plan readPlan
-	if err := json.Unmarshal([]byte(encoded), &plan); err != nil {
-		return req, fmt.Errorf("invalid record filter: %w", err)
+// showInserted makes the row that this transaction inserted under rowid the only
+// one. Looking it up reads no saved row.
+func (c *cursor) showInserted(rowid int64) bool {
+	t := c.t
+	at := slices.IndexFunc(t.m.staging.mutations, func(r stagedRow) bool {
+		return r.on(t, rowid) && r.Op == recordrelations.RequestInsert
+	})
+	if at < 0 {
+		return false
 	}
-	args := len(plan.Equal) + len(plan.Above)
-	for _, given := range []bool{plan.Limit, plan.Offset} {
-		if given {
-			args++
-		}
+	row := t.m.staging.mutations[at]
+	if row.fromSaved {
+		t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
 	}
-	if args != len(vals) {
-		return req, errors.New("invalid record filter")
+	values := make([]any, len(t.rel.catalog.Columns))
+	for i, col := range t.rel.catalog.Columns {
+		values[i] = recordrelations.CloneScalar(row.Values[col])
 	}
-	for i, col := range plan.Equal {
-		if col < 0 || col >= len(cols) {
-			return req, errors.New("invalid record filter")
-		}
-		req.Equal[cols[col].Name] = vals[i]
-		if text, ok := vals[i].(string); ok && t.m.stated[text] {
-			req.Stated = append(req.Stated, cols[col].Name)
-		}
-	}
-	for i, by := range plan.Above {
-		if by.Column < 0 || by.Column >= len(cols) {
-			return req, errors.New("invalid record filter")
-		}
-		// A bound of another type orders by SQLite's rules, which SQLite applies.
-		if above, ok := vals[len(plan.Equal)+i].(int64); ok && above > math.MinInt64 {
-			if by.AtLeast {
-				above--
-			}
-			req.Above[cols[by.Column].Name] = above
-		}
-	}
-	req.Columns = t.m.readCols[t.rel.object.Name]
-	if !plan.Limit {
-		return req, nil
-	}
-	count, whole := vals[len(plan.Equal)].(int64)
-	var skip int64
-	if plan.Offset {
-		var ok bool
-		skip, ok = vals[len(plan.Equal)+1].(int64)
-		whole = whole && ok
-	}
-	skip = max(skip, 0)
-	// SQLite reads a negative limit as no limit.
-	if !whole || count < 0 || count > math.MaxInt64-skip {
-		return req, nil
-	}
-	req.First = &recordrelations.First{Count: count + skip}
-	for _, by := range plan.Order {
-		if by.Column < 0 || by.Column >= len(cols) {
-			return req, errors.New("invalid record order")
-		}
-		req.First.By = append(req.First.By, recordrelations.Order{Column: cols[by.Column].Name, Desc: by.Desc})
-	}
-	return req, nil
+	c.rows, c.rowIDs = []recordrelations.ReadRow{{Values: values, Untrusted: row.Copied}}, []int64{rowid}
+	c.offset, c.args, c.untrustedEligible = 0, nil, t.hasUntrustedRead()
+	c.observeRow()
+	return true
 }
 
 func (t *table) hasUntrustedRead() bool {
@@ -755,7 +779,13 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	}
 	return nil, errors.New("invalid record column")
 }
-func (c *cursor) Rowid() (int64, error) { return int64(c.offset + 1), nil }
+func (c *cursor) Rowid() (int64, error) {
+	if c.offset >= 0 && c.offset < len(c.rowIDs) {
+		return c.rowIDs[c.offset], nil
+	}
+	return int64(c.offset + 1), nil
+}
+func (c *cursor) Close() error { c.rows, c.rowIDs, c.args = nil, nil, nil; return nil }
 func (m *Module) recordRead(alias string, rel recordrelations.Name) {
 	rd := ReadOrigin{Alias: alias, Relation: rel}
 	for _, existing := range m.statementReads {
@@ -798,8 +828,6 @@ func (m *Module) coverageRows() [][]any {
 	return out
 }
 
-func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }
-
 // readCacheKey encodes alias, relation name, the limit and order, the lower
 // bounds, and the full typed equality map unambiguously, so distinct filters
 // (such as sha="a subject:b" vs sha="a" and subject="b", or int64(1) vs
@@ -820,6 +848,9 @@ func readCacheKey(alias, object string, req recordrelations.Request) string {
 		writeLenStr(fmt.Sprintf("%d %+v", req.First.Count, req.First.By))
 	} else {
 		writeLenStr("")
+	}
+	for _, pattern := range req.Patterns {
+		writeLenStr(fmt.Sprintf("%t:%s", pattern.Glob, pattern.Text))
 	}
 	for _, column := range slices.Sorted(maps.Keys(req.Above)) {
 		writeLenStr(fmt.Sprintf("%s>%d", column, req.Above[column]))

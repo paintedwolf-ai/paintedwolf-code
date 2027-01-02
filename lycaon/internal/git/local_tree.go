@@ -25,6 +25,9 @@ var (
 	errLocalTree                 = errors.New("local revision unavailable")
 )
 
+// LocalTreeCacheBytes is what an open tree keeps between reads.
+const LocalTreeCacheBytes = 1 << 20
+
 // LocalTree reads one pinned tree from the repository's own object store.
 // It has no revision expression, transport, checkout or hook execution path.
 type LocalTree struct {
@@ -47,7 +50,7 @@ func OpenLocalTree(root string, maxBytes int64) (*LocalTree, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := filesystem.NewStorageWithOptions(files, cache.NewObjectLRU(1<<20), filesystem.Options{LargeObjectThreshold: maxBytes, AlternatesFS: memfs.New()})
+	store := filesystem.NewStorageWithOptions(files, cache.NewObjectLRU(LocalTreeCacheBytes), filesystem.Options{LargeObjectThreshold: maxBytes, AlternatesFS: memfs.New()})
 	t := &LocalTree{store: store, files: files, max: maxBytes}
 	success := false
 	defer func() {
@@ -140,24 +143,30 @@ func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, 
 	return data, nil
 }
 
-// BlobID identifies a committed blob object within a LocalTree.
-type BlobID [20]byte
-
-// Blob reads one blob object by its identity under the tree's size limit.
-func (t *LocalTree) Blob(id BlobID) ([]byte, error) {
-	return t.object(plumbing.Hash(id), plumbing.BlobObject)
+// BlobSize returns the size of a file that Walk visited without reading it.
+func (t *LocalTree) BlobSize(id string) (int64, error) {
+	size, err := t.store.EncodedObjectSize(plumbing.NewHash(id))
+	if err != nil || size < 0 {
+		return 0, errLocalTree
+	}
+	return size, nil
 }
 
-// Walk visits regular files only. Filter every path before opening a blob.
+// Blob reads a file that Walk visited.
+func (t *LocalTree) Blob(id string) ([]byte, error) {
+	return t.object(plumbing.NewHash(id), plumbing.BlobObject)
+}
+
+// Walk visits regular files only and opens none of them.
 // Symlinks and submodules are never followed. The traversal is iterative,
-// bounded independently of a user's file selection or tree depth.
-func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(string, BlobID, []byte) error) error {
+// bounded independently of a user's file selection or tree depth. A folder
+// object that cannot be read goes to missing and the rest of the tree is visited.
+func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(name, blob string) error, missing func(string)) error {
 	type dir struct {
 		path string
 		oid  plumbing.Hash
 	}
 	stack := []dir{{oid: t.tree}}
-	oversized := false
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -166,7 +175,13 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 		stack = stack[:len(stack)-1]
 		tree, err := t.object(current.oid, plumbing.TreeObject)
 		if err != nil {
-			return err
+			if current.path == "" {
+				return err
+			}
+			if missing != nil {
+				missing(current.path)
+			}
+			continue
 		}
 		for len(tree) > 0 {
 			if err := ctx.Err(); err != nil {
@@ -204,15 +219,7 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 				if !allow(name, false) {
 					continue
 				}
-				data, err := t.object(hash, plumbing.BlobObject)
-				if errors.Is(err, ErrBlobTooLarge) {
-					oversized = true
-					continue
-				}
-				if err != nil {
-					return err
-				}
-				if err := visit(name, BlobID(hash), data); err != nil {
+				if err := visit(name, hash.String()); err != nil {
 					return err
 				}
 			case "120000", "160000":
@@ -223,9 +230,6 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if oversized {
-		return ErrBlobTooLarge
 	}
 	return nil
 }

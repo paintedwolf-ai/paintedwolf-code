@@ -39,7 +39,7 @@ func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram
 	if isExternal {
 		data["secret_refused_external"] = true
 	}
-	sinkOpts := nativeSecretSinkOptions(facts, argv)
+	sinkOpts := nativeSecretSinkOptions(facts)
 	if len(sinkOpts) > 0 {
 		data["secret_sink_options"] = sinkOpts
 	}
@@ -142,16 +142,8 @@ func isCatalogSinkOption(facts toolcontract.OperationFacts, option string) bool 
 	return false
 }
 
-func nativeSecretSinkOptions(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview) []string {
+func nativeSecretSinkOptions(facts toolcontract.OperationFacts) []string {
 	var opts []string
-	if argv != nil {
-		for opt := range argv.ValueSinks {
-			opts = append(opts, opt)
-		}
-		for opt := range argv.PairSinks {
-			opts = append(opts, opt)
-		}
-	}
 	if len(facts.Contract.SecretReferenceArgs) > 0 {
 		for _, cmd := range facts.Commands {
 			for _, form := range cmd.Forms {

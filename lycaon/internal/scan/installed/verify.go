@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	bundleddriver "github.com/lycaon/lycaon/internal/scan/drivers/bundled"
@@ -103,7 +104,7 @@ func VerifyArtifact(ctx context.Context, root string, manifest *bundled.Manifest
 		return report, fmt.Errorf("installed scanner qualification requires applied command confinement")
 	}
 	report.Code = "fixture_setup_failed"
-	project, err := os.MkdirTemp("", "paintedwolf-installed-scan-")
+	project, err := fspath.TemporaryDirectory("", "paintedwolf-installed-scan-")
 	if err != nil {
 		return report, err
 	}

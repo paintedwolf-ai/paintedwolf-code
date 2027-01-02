@@ -261,6 +261,11 @@ func TestMoveCopyMkdirChmodAndRmdir(t *testing.T) {
 		{[]string{"mkdir", "-p", "made/deep/er"}, 0, func() bool { info, err := os.Stat(h.path("made/deep/er")); return err == nil && info.IsDir() }},
 		{[]string{"mkdir", "made"}, 1, func() bool { return true }},
 		{[]string{"mkdir", "no/parent"}, 1, func() bool { return h.absent("no") }},
+		{[]string{"cp", "-r", "src", "no/copy"}, 1, func() bool { return h.absent("no") }},
+		{[]string{"mv", "src", "no/moved"}, 1, func() bool { return h.absent("no") && h.read("src/x.txt") == "x\n" }},
+		{[]string{"touch", "no/new"}, 1, func() bool { return h.absent("no") }},
+		{[]string{"ln", "-s", "c.txt", "no/link"}, 1, func() bool { return h.absent("no") }},
+		{[]string{"tar", "-cf", "no/src.tar", "src"}, 1, func() bool { return h.absent("no") }},
 		{[]string{"chmod", "600", "c.txt"}, 0, func() bool { info, err := os.Stat(h.path("c.txt")); return err == nil && info.Mode().Perm() == 0o600 }},
 		{[]string{"rmdir", "made/deep/er"}, 0, func() bool { return h.absent("made/deep/er") }},
 		{[]string{"rmdir", "c.txt"}, 1, func() bool { return h.read("c.txt") == "b\n" }},
@@ -380,28 +385,8 @@ func TestTeeDestinationsAfterARedirectInOneExecution(t *testing.T) {
 	}
 }
 
-func TestEditReplaceLinesCodeRewriteAndSourceCapture(t *testing.T) {
-	h := newHarness(t, map[string]string{
-		"file.txt":  "alpha\nbeta\ngamma\n",
-		"main.go":   "package p\n\nfunc f() int {\n\treturn 1 + 2\n}\n",
-		"script.sh": "echo ok\n",
-	})
-	if r := h.run("", "edit", "--path", "file.txt", "--old-string", "beta", "--new-string", "BETA"); r.err != nil || r.result.Status != 0 || h.read("file.txt") != "alpha\nBETA\ngamma\n" {
-		t.Fatalf("edit: %+v %v %q", r.result, r.err, h.read("file.txt"))
-	}
-	same := h.run("", "edit", "--path", "file.txt", "--old-string", "BETA", "--new-string", "BETA")
-	if reject := toolrejection.AsToolReject(same.err); reject == nil || reject.Code != policycode.EditArgsConflict || reject.Data["detail"] != "old_string and new_string must differ" {
-		t.Fatalf("identical edit strings: %+v %v", same.result, same.err)
-	}
-	if r := h.run("", "replace-lines", "--path", "file.txt", "--start", "2", "--end", "3", "--content", "two\nthree"); r.err != nil || r.result.Status != 0 || h.read("file.txt") != "alpha\ntwo\nthree\n" {
-		t.Fatalf("replace-lines: %+v %v %q", r.result, r.err, h.read("file.txt"))
-	}
-	if r := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "1 + 2", "--rewrite", "3", "--dry-run"); r.err != nil || r.result.Status != 0 || !strings.Contains(h.read("main.go"), "1 + 2") {
-		t.Fatalf("code-rewrite --dry-run: %+v %v %q", r.result, r.err, h.read("main.go"))
-	}
-	if r := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "1 + 2", "--rewrite", "3"); r.err != nil || r.result.Status != 0 || !strings.Contains(h.read("main.go"), "return 3") {
-		t.Fatalf("code-rewrite: %+v %v %q", r.result, r.err, h.read("main.go"))
-	}
+func TestSourceCaptureReadsTheScriptBytes(t *testing.T) {
+	h := newHarness(t, map[string]string{"script.sh": "echo ok\n"})
 	inv := h.invocation()
 	captured, err := h.publication().Capture(t.Context(), inv, commandprogram.SourceCaptureRequest{
 		Path:           commandprogram.Field{Value: "script.sh"},
@@ -410,23 +395,5 @@ func TestEditReplaceLinesCodeRewriteAndSourceCapture(t *testing.T) {
 	testutil.FailErr(t, "capture source script", err)
 	if string(captured.Bytes) != "echo ok\n" || captured.Pin.SourceID != "script.sh" {
 		t.Fatalf("captured source = %+v", captured)
-	}
-}
-
-// The form carries every argument the tool ships with.
-func TestCodeRewriteFormCarriesShippedArguments(t *testing.T) {
-	h := newHarness(t, map[string]string{"a.txt": "package main\nvar x = 1 + 2\n", "b.txt": "package main\nvar y = 1 + 2\n"})
-	r := h.run("", "code-rewrite", "--path", "a.txt", "--path", "b.txt", "--lang", "go", "--pattern", "1 + 2", "--rewrite", "3",
-		"--syntax-override-reason", "intentional")
-	if r.err != nil || r.result.Status != 0 {
-		t.Fatalf("code-rewrite = %+v %v", r.result, r.err)
-	}
-	for _, path := range []string{"a.txt", "b.txt"} {
-		if !strings.Contains(h.read(path), "= 3") {
-			t.Fatalf("%s = %q", path, h.read(path))
-		}
-	}
-	if r := h.run("", "code-rewrite", "--path", "a.txt", "--lang", "not-a-language", "--pattern", "3", "--rewrite", "4"); r.err == nil && r.result.Status == 0 {
-		t.Fatal("an unknown language was accepted")
 	}
 }

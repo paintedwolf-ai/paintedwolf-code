@@ -26,10 +26,7 @@ type positionalValue struct {
 }
 
 func readOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) (queryOperands, error) {
-	switch {
-	case argv.Command == "jq-edit":
-		return queryOperands{}, nil
-	case argv.Command == "yq" && !pythonYqForm(argv):
+	if argv.Command == "yq" && !pythonYqForm(argv) {
 		return yqOperands(ctx, argv, paths)
 	}
 	return jqOperands(argv), nil

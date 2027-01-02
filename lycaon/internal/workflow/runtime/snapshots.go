@@ -22,7 +22,8 @@ func (m *Snapshots) Project(
 	vars map[string]any,
 ) inject.WorkflowRuntimeSnapshot {
 	snap := inject.WorkflowRuntimeSnapshot{
-		Topology: strings.TrimSpace(manifest.Topology),
+		Topology:       strings.TrimSpace(manifest.Topology),
+		WaitsForUnread: string(m.UnreadWaits.Of(active.ID)),
 	}
 	if manifest.Blueprint != nil || runstate.RunHasBlueprint(active) {
 		if sess, err := m.Sessions.Get(ctx, active.SessionID); err == nil && sess != nil {
@@ -115,6 +116,7 @@ func (m *Snapshots) Project(
 			ID:                def.ID,
 			CompleteWhen:      def.CompleteWhen,
 			BindTopologyStage: def.BindTopologyStage,
+			HostStartsWorkers: def.TopologyBound(),
 			Terminal:          def.Terminal,
 		}
 		if next, ok := manifest.ResolveAdvanceTargetForRun(active, def.ID); ok {
@@ -137,7 +139,8 @@ func (m *Snapshots) Project(
 		}
 		snap.Phases = append(snap.Phases, row)
 	}
-	if def, ok := manifest.PhaseForRun(active, active.CurrentPhase); ok {
+	// A frame is refused before it gets here when the run's phase is missing.
+	if def, err := manifest.CurrentPhase(active); err == nil {
 		snap.PhaseOwesReport = workflowdef.PhaseHasGate(def, "topology_report_delivered")
 		snap.ReportDocumentEnabled = manifest.ReportEnabled() && snap.PhaseOwesReport
 		snap.CloseoutRetries = def.CloseoutRetries
@@ -163,6 +166,9 @@ func (m *Snapshots) Project(
 			}
 		}
 		exit := workflowpresentation.ProjectPhaseExit(manifest, def, currentGates, reviewAgents)
+		if next, ok := manifest.ResolveAdvanceTargetForRun(active, def.ID); ok {
+			exit.Repeats = next == def.ID
+		}
 		snap.PhaseExit = exit.InjectView()
 	}
 	return snap
@@ -174,4 +180,6 @@ type Snapshots struct {
 	Approvals ApprovalState
 	Coverage  CoverageFacts
 	Verdicts  workflowpresentation.ReviewEvidenceLister
+	// UnreadWaits says which runs wait for data that cannot be read.
+	UnreadWaits *runstate.UnreadWaits
 }

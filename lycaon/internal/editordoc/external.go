@@ -2,12 +2,17 @@ package editordoc
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 )
@@ -87,7 +92,7 @@ func (r externalReconciler) observeExternalDocument(ctx context.Context, p *proj
 func (r externalReconciler) reconcileDocumentDisk(ctx context.Context, p *project.Project, d *Document, observerClientID string) error {
 	s := r.s
 	release, err := s.reserveDocumentSourceRead(ctx, p, d)
-	if errors.Is(err, projectsource.ErrSourceBusy) {
+	if sourceTaken(err) {
 		return nil
 	}
 	if err != nil {
@@ -110,17 +115,32 @@ func (r externalReconciler) reconcileDocumentDisk(ctx context.Context, p *projec
 		}
 		fileID = tracked.FileID
 	}
+	s.noteEntry(ctx, p, d)
 	return s.reconcileObservedDocument(ctx, d, read, unsupported != nil, fileID)
 }
 
+// noteEntry records which file system entry the document's text came from or
+// went to. The source ledger finds the file by it after an outside move.
+func (r externalReconciler) noteEntry(ctx context.Context, p *project.Project, d *Document) {
+	identity, err := fspath.EntryIdentity(filepath.Join(rootPath(p, d.RootID), filepath.FromSlash(d.Path)))
+	if err != nil {
+		return // Without an entry there is nothing to follow.
+	}
+	entry := db.EditorDocumentEntry{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, EntryIdentity: identity}
+	if err := db.SetEditorDocumentEntry(ctx, r.s.store.db, entry); err != nil {
+		slog.WarnContext(ctx, "note editor document entry", "document_id", d.ID, "err", err)
+	}
+}
+
 // markAbsent records that the path has no file; the draft and saved base stay.
+// Without a file there is none left to diverge from.
 func (r externalReconciler) markAbsent(ctx context.Context, d *Document) error {
 	s := r.s
-	if d.Absent {
+	if d.Absent && !d.Diverged {
 		return nil
 	}
 	previous := d.Revision
-	d.Absent = true
+	d.Absent, d.Diverged = true, false
 	d.Revision++
 	d.UpdatedAt = time.Now().UTC()
 	if err := s.store.UpdateCAS(ctx, d, previous); err != nil {
@@ -137,7 +157,19 @@ func (r externalReconciler) reconcileObservedDocument(ctx context.Context, d *Do
 	previous := d.Revision
 	reappeared := d.Absent
 	rebound := fileID != "" && fileID != d.FileID
-	if rebound {
+	foreignFile := false
+	if rebound && d.HoldsDraft() && s.store != nil && s.store.db != nil {
+		var other int
+		err := s.store.db.QueryRowContext(ctx,
+			`SELECT 1 FROM editor_documents WHERE project_id=? AND branch_id=? AND file_id=? AND id!=? LIMIT 1`,
+			d.ProjectID, d.BranchID.String(), fileID, d.ID).Scan(&other)
+		if err == nil {
+			foreignFile = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check editor document file ownership: %w", err)
+		}
+	}
+	if rebound && !foreignFile {
 		d.FileID = fileID
 	}
 	d.Absent = false
@@ -149,7 +181,7 @@ func (r externalReconciler) reconcileObservedDocument(ctx context.Context, d *Do
 		}
 		d.Diverged = true
 	case d.BaseSHA256 != read.SHA256:
-		if read.Binary || read.OverLimit || read.Encoding == "" {
+		if read.Binary || read.OverLimit || read.Encoding == "" || foreignFile {
 			if d.Diverged && settled {
 				return nil
 			}

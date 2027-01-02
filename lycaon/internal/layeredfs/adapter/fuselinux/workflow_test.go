@@ -60,14 +60,12 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	const workerID = "worker-mounted-fuse-e2e"
 
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
-		ViewID:          viewID,
-		WorkerID:        workerID,
-		BackingDir:      backingDir,
-		RuntimeDir:      runtimeDir,
-		GitInterceptor:  gitMgr,
-		QuiesceHook:     adaptertest.NoHook,
-		FlushClientHook: adaptertest.NoHook,
-		Grants:          []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
+		ViewID:         viewID,
+		WorkerID:       workerID,
+		BackingDir:     backingDir,
+		RuntimeDir:     runtimeDir,
+		GitInterceptor: gitMgr,
+		Grants:         []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
 		t.Fatalf("adp.Prepare: %v", err)
@@ -116,7 +114,7 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	}
 
 	gitExec := privategit.NewGitExecutor(gitMgr, viewID)
-	workerHeadOID := commitThroughPrivateGit(t, gitExec, trunkInitialHead)
+	workerHeadOID := commitThroughPrivateGit(t, mountPath, gitExec, trunkInitialHead)
 
 	// Exercise unrestricted shell `git` subprocesses directly inside mountPath (with cwd = mountPath).
 	shellGitCmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
@@ -136,9 +134,9 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	assertTreesIdentical(t, "trunk untouched during mounted worker edits and private git commit", trunkBefore, trunkDuring)
 
 	// 5. Execute CheckpointBarrier, capture private Git state, and publish an immutable checkpoint.
-	barrierReceipt, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !barrierReceipt.DirtyDataFlushed || !barrierReceipt.WritersQuiesced {
-		t.Fatalf("CheckpointBarrier failed: receipt=%+v err=%v", barrierReceipt, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier failed: %v", err)
 	}
 	if err := releaseBarrier(); err != nil {
 		t.Fatalf("releaseBarrier: %v", err)
@@ -180,21 +178,15 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	}
 }
 
-func commitThroughPrivateGit(t *testing.T, gitExec *privategit.GitExecutor, trunkInitialHead string) string {
+func commitThroughPrivateGit(t *testing.T, mountPath string, gitExec *privategit.GitExecutor, trunkInitialHead string) string {
 	t.Helper()
 	statusOut, err := gitExec.Run(t.Context(), ".", "status", "--porcelain=v1")
 	if err != nil || !strings.Contains(statusOut, "README.md") || !strings.Contains(statusOut, "pkg/") {
 		t.Fatalf("unexpected git status over mounted view: err=%v\n%s", err, statusOut)
 	}
-	if _, err := gitExec.Run(t.Context(), ".", "add", "README.md", "pkg/feature.go"); err != nil {
-		t.Fatalf("git add over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit over real fuselinux mount"); err != nil {
-		t.Fatalf("git commit over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "branch", "worker/feature"); err != nil {
-		t.Fatalf("git branch over mounted view: %v", err)
-	}
+	gittest.Run(t, mountPath, "add", "README.md", "pkg/feature.go")
+	gittest.Run(t, mountPath, "commit", "-m", "worker commit over real fuselinux mount")
+	gittest.Run(t, mountPath, "branch", "worker/feature")
 	workerHeadOID, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatalf("git rev-parse HEAD in worker view: %v", err)

@@ -30,7 +30,7 @@ func TestCommitAmendPreservesHistoryAndUnrelatedIndex(t *testing.T) {
 	write("-new_test.txt", "regression\n")
 	testutil.FailErr(t, "remove fixture", os.Remove(filepath.Join(dir, "remove.txt")))
 
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	_, commitErr := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "feature with regression", Paths: []string{"-new_test.txt", "remove.txt"}, Amend: true,
 	})
@@ -66,7 +66,7 @@ func TestCommitAmendRequiresScopeBeforeStaging(t *testing.T) {
 		dir := t.TempDir()
 		gittest.Init(t, dir)
 		testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644))
-		_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "amend", Amend: true})
+		_, err := NewManagerAt(t.TempDir()).Commit(t.Context(), dir, GitCommitOpts{Message: "amend", Amend: true})
 		if err == nil {
 			t.Fatal("amend without paths succeeded on unborn repo")
 		}
@@ -97,7 +97,7 @@ func TestCommitAmendRequiresScopeBeforeStaging(t *testing.T) {
 		stagedBlobBefore := gittest.Run(t, dir, "rev-parse", ":peer.txt")
 		write("new.txt", "untracked\n")
 
-		_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "reworded feature", Amend: true})
+		_, err := NewManagerAt(t.TempDir()).Commit(t.Context(), dir, GitCommitOpts{Message: "reworded feature", Amend: true})
 		testutil.FailErr(t, "message-only amend", err)
 
 		if got := gittest.Run(t, dir, "rev-parse", "HEAD"); got == headBefore {

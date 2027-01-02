@@ -16,11 +16,11 @@ The tree has three sections: the project's roots, **Outside project**, and **Wor
 
 ### Outside the project
 
-The selected chat's outside locations follow the project roots, with its scratch folder first. A location lists only the folders the person expands, carries the identity of the folder it observed, and shows **Unavailable** if that folder is missing or replaced. **Open file outside the project…** adds a file to the selected chat. The person's editor access and the agent's approvals are independent. Outside versions are read-only in Review.
+The selected chat's outside locations follow the project roots, with its scratch folder first. A worker's scratch is under that worker instead. Scratch is listed once it holds a file, whether or not the change was recorded, and appears in an open tree when the command that filled it ends. A location lists only the folders the person expands, carries the identity of the folder it observed, and shows **Unavailable** if that folder is missing or replaced. **Open file outside the project…** adds a file to the selected chat. The person's editor access and the agent's approvals are independent. Outside versions are read-only in Review.
 
 ### Workers
 
-Each worker's private workspace is a row under **Workers**, labeled with the worker, with the files it changed marked from the workspace's divergence from the project.
+Each worker's private workspace is a row under **Workers**, labeled with the worker, with the files it changed marked from the workspace's divergence from the project. The worker's scratch folder is the first folder in its row, under the same rule as the chat's own. A worker without a private copy of the project has a row only for its scratch, and a cleared or unavailable copy does not close the scratch beside it.
 
 - **Worker files are read-only everywhere.** The host refuses every change addressed to a worker workspace, not only Den. Reading a worker's files leaves no trace in its evidence and does not renew its retention.
 - **A cleared workspace says so.** Retention may clear a finished workspace; its row reads "Cleared to save space" with **Restore**. Restore is always the person's action, never a side effect of expanding the row, and rebuilds only the missing tree. When it cannot rebuild everything, the row reports how many files it could not restore and how many use the project's current copy, so the stage never claims bytes are what the worker saw.

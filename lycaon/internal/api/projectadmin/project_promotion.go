@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -59,12 +60,19 @@ const (
 )
 
 type promotionExpectation struct {
-	destPath string
-	initGit  bool
+	promotionID string
+	destPath    string
+	initGit     bool
 }
 
 func (e *promotionExpectation) matches(p *project.Promotion) bool {
-	return p != nil && project.SamePath(p.DestinationPath, e.destPath) && p.InitGit == e.initGit
+	if p == nil {
+		return false
+	}
+	if e.promotionID != "" && p.ID != e.promotionID {
+		return false
+	}
+	return project.SamePath(p.DestinationPath, e.destPath) && p.InitGit == e.initGit
 }
 
 // runPromotion runs the project's save, reports where it is then, and returns the
@@ -106,12 +114,18 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 func (s *Promotion) executeDraftPromote(ctx context.Context, id string, expected *promotionExpectation) (_ *project.Project, _ draftPromoteOutcome, err error) {
 	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
-		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
+		if project.PromotionStoreFailed(err) {
 			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{StoreFailed: true})
 		}
 		return nil, draftPromoteNone, err
 	}
 	if before.Promotion == nil {
+		if expected != nil && expected.promotionID != "" {
+			if before.IsDraft {
+				return before, draftPromoteCanceled, nil
+			}
+			return before, draftPromoteSaved, nil
+		}
 		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if expected != nil && !expected.matches(before.Promotion) {
@@ -139,12 +153,18 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string, expected
 	defer s.MutationGate.EndMutation(id)
 	before, err = s.Registry.Get(ctx, id)
 	if err != nil {
-		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
+		if project.PromotionStoreFailed(err) {
 			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{StoreFailed: true})
 		}
 		return nil, draftPromoteNone, err
 	}
 	if before.Promotion == nil {
+		if expected != nil && expected.promotionID != "" {
+			if before.IsDraft {
+				return before, draftPromoteCanceled, nil
+			}
+			return before, draftPromoteSaved, nil
+		}
 		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if expected != nil && !expected.matches(before.Promotion) {
@@ -152,8 +172,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string, expected
 	}
 	var outcome project.PromotionOutcome
 	defer func() {
-		_, confined := project.ClassifyPromotionRecoveryError(err)
-		outcome.StoreFailed = err != nil && !confined
+		outcome.StoreFailed = project.PromotionStoreFailed(err)
 		s.Registry.SetPromotionOutcome(id, outcome)
 	}()
 	if before.Promotion.CancelRequested {
@@ -203,8 +222,7 @@ func (s *Promotion) cancelPromotion(ctx context.Context, id string) (*project.Pr
 func (s *Promotion) cancelPromotionLocked(ctx context.Context, id string) (_ *project.Project, err error) {
 	var outcome project.PromotionOutcome
 	defer func() {
-		_, confined := project.ClassifyPromotionRecoveryError(err)
-		outcome.StoreFailed = err != nil && !confined
+		outcome.StoreFailed = project.PromotionStoreFailed(err)
 		s.Registry.SetPromotionOutcome(id, outcome)
 	}()
 	s.Registry.SetPromotionOutcome(id, outcome)
@@ -218,18 +236,19 @@ func (s *Promotion) PromotionEngine() *project.PromotionEngine {
 }
 
 // RecoverPromotions resumes every durable promotion intent during boot. A
-// per-project step failure or recoverable busy/contention state stays confined
-// to its project and does not stop boot; structural store failures propagate.
+// per-project step failure, a project that cannot be read, or recoverable
+// busy/contention state stays confined to its project and does not stop boot;
+// structural store failures propagate.
 func (s *Promotion) RecoverPromotions(ctx context.Context) error {
-	promotions, err := s.Registry.ListPromotions(ctx)
+	promoting, err := s.Registry.PromotingProjects(ctx)
 	if err != nil {
 		return err
 	}
 	var recoveryErr error
-	for _, promotion := range promotions {
-		if _, _, runErr := s.runPromotion(ctx, promotion.ProjectID, nil); runErr != nil {
+	for _, projectID := range promoting {
+		if _, _, runErr := s.runPromotion(ctx, projectID, nil); runErr != nil {
 			if _, confined := project.ClassifyPromotionRecoveryError(runErr); !confined {
-				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
+				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", projectID, runErr))
 			}
 		}
 	}

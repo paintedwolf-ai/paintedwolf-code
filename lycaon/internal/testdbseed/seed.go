@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
@@ -64,11 +65,32 @@ func InsertProjectRootWithID(t *testing.T, sqlDB store, projectID, rootID, path 
 	}
 	now := formatTime(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `
-		INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, rootID, projectID, path, rootID, isPrimary, now)
+		INSERT INTO project_roots (id, project_id, path, label, variable, is_primary, added_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, rootID, projectID, path, rootID, rootVariable(rootID), isPrimary, now)
 	testutil.FailErr(t, "insert project root", err)
 	return rootID
+}
+
+// rootVariable names a folder for programs. Every attached folder has such a
+// name, and a chat reaches none without it.
+func rootVariable(rootID string) string {
+	return "root_" + strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, strings.ToLower(rootID))
+}
+
+// InsertScan records a scan in one state.
+func InsertScan(t testing.TB, sqlDB store, scanID string, status api.CodeScanStatus) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+		VALUES (?, '/scanned', '[]', ?, ?, ?)
+	`, scanID, status, formatTime(time.Now().UTC()), scanID)
+	testutil.FailErr(t, "insert scan", err)
 }
 
 // InsertDraftScratchRoot attaches the primary draft root.
@@ -202,6 +224,18 @@ func OwnerCaller(t testing.TB, ctx context.Context, sqlDB store) context.Context
 	return people.WithCaller(ctx, people.Person{ID: OwnerID(t, sqlDB), Role: api.PersonRoleOwner})
 }
 
+// SetWorkerMergeStatus stores the merge state a settled worker job starts with.
+func SetWorkerMergeStatus(t testing.TB, database store, jobID string, status api.WorkerMergeStatus) {
+	t.Helper()
+	result, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = NULLIF(?, '') WHERE id = ?`, string(status), jobID)
+	testutil.FailErr(t, "set worker merge status", err)
+	changed, err := result.RowsAffected()
+	testutil.FailErr(t, "count changed worker jobs", err)
+	if changed != 1 {
+		t.Fatalf("set merge status of worker job %s: %d rows changed", jobID, changed)
+	}
+}
+
 // InsertWorkerJob inserts a minimal worker job and, when missing, its child
 // session, for stores keyed by job and child.
 func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {
@@ -219,4 +253,46 @@ func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {
 		VALUES (?, ?, ?, 'implementer', '', '', ?)
 	`, jobID, DefaultProjectID, childSessionID, now)
 	testutil.FailErr(t, "insert worker job", err)
+}
+
+// InsertWorkerRound starts the round of a dispatched worker job: the next round
+// of the worker its child session belongs to, or a new worker's first.
+func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
+	t.Helper()
+	now, newWorker := formatTime(time.Now().UTC()), "worker-"+jobID
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		SELECT ?1, project_id, parent_session_id, child_session_id, substr(?1, 1, 64), 'implementer', 'write', ?1, ?2, ?2
+		FROM worker_jobs j WHERE id = ?3
+			AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.child_session_id = j.child_session_id)`,
+		newWorker, now, jobID)
+	testutil.FailErr(t, "insert worker", err)
+	var workerID string
+	testutil.FailErr(t, "find the job's worker", sqlDB.QueryRowContext(t.Context(), `SELECT w.id
+		FROM worker_jobs j JOIN workers w ON w.id = ? OR w.child_session_id = j.child_session_id
+		WHERE j.id = ?`, newWorker, jobID).Scan(&workerID))
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		SELECT id, next_round_ordinal, ?, 'local', ?, ?, 'work' FROM workers WHERE id = ?`,
+		jobID, "round-"+jobID, now, workerID)
+	testutil.FailErr(t, "insert worker round", err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE workers SET next_round_ordinal = next_round_ordinal + 1 WHERE id = ?`, workerID)
+	testutil.FailErr(t, "advance the worker's rounds", err)
+}
+
+// InsertPromptReceipt seeds the claimed receipt that a turn of the given origin
+// begins from, and returns its ID.
+func InsertPromptReceipt(t testing.TB, sqlDB store, sessionID, origin string) string {
+	t.Helper()
+	id, now := uuid.NewString(), formatTime(time.Now().UTC())
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO prompt_submissions (
+			id, session_id, admission_seq, project_id, input_digest, input_json, status, claim_token, created_at, started_at, origin, submitted_by
+		)
+		SELECT ?1, id, (SELECT COALESCE(MAX(admission_seq), 0) + 1 FROM prompt_submissions WHERE session_id = ?2),
+			project_id, 'digest', '{}', 'running', ?1, ?3, ?3, ?4, CASE WHEN ?4 = 'user' THEN owner_person_id END
+		FROM sessions WHERE id = ?2
+	`, id, sessionID, now, origin)
+	testutil.FailErr(t, "insert prompt receipt", err)
+	return id
 }

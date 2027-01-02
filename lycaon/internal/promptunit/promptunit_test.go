@@ -14,7 +14,7 @@ description: >-
   sandbox confinement.
 slot: execution
 order: 30
-attaches: [command, terminal_open, verify]
+attaches: [command, terminal_open, command_output]
 modes: [investigate, orchestrate]
 hosts: [coordinator]
 ---
@@ -43,7 +43,7 @@ func TestParseReadsFrontMatterAndBody(t *testing.T) {
 }
 
 func TestParseAcceptsNeededWithFromExtensionPacksAndIgnoresIt(t *testing.T) {
-	const unit = "---\ndescription: claims and receipts\nslot: evidence\nneeded_with: [capture_page, verify]\n---\nbody\n"
+	const unit = "---\ndescription: claims and receipts\nslot: evidence\nneeded_with: [capture_page, command]\n---\nbody\n"
 	u, err := Parse("claim-evidence", []byte(unit))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -346,7 +346,6 @@ func isReaderFactIdentifier(name string) bool {
 		"visual_show_",
 		"mints",
 		"receipt_kind",
-		"tool_check_",
 		"runner_",
 		"agent_has_skill_",
 		"caps",
@@ -360,7 +359,7 @@ func isReaderFactIdentifier(name string) bool {
 		}
 	}
 	switch name {
-	case "is_coordinator", "session_mode", "web_search_enabled", "recall_may_widen", "progress_gated_tools", "root_count", "execution_mode", "has_file_tools":
+	case "is_coordinator", "session_mode", "web_search_enabled", "progress_gated_tools", "root_count", "execution_mode", "has_file_tools":
 		return true
 	}
 	return false

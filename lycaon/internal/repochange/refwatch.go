@@ -2,40 +2,40 @@ package repochange
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
-	"io"
-	"io/fs"
-	"os"
+	"errors"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
-// Coalesces ref, lock, and reflog writes into one HeadMoved event.
+// Coalesces ref, lock, and reflog writes into one HeadMoved or RefsChanged event.
 const refNotifyDebounce = 200 * time.Millisecond
 
-type refFileState struct {
-	digest [sha256.Size]byte
-	exists bool
-}
-
-// refObserver tracks repository metadata independently of watch coverage.
+// refObserver reports the Git changes of one watched root. The repository's
+// watch reads what all checkouts share; the index and the logs are the
+// checkout's own.
 type refObserver struct {
-	// root names every registration; physicalRoot is the resolved alias that
-	// repository discovery reports.
 	root         string
-	physicalRoot string
+	repositories *repositoryWatches
+	// files holds the checkout's own files, guarded by the repository's ops.
+	files refFiles
 
-	mu       sync.Mutex
-	surfaces refSurfaces
-	dirs     map[string]struct{}
-	states   map[string]refFileState
+	// looking lets one caller at a time look for the repository.
+	looking sync.Mutex
+
+	mu         sync.Mutex
+	surfaces   refSurfaces
+	repository *repositoryRefs
+	layout     layoutState
+	// asked counts the callers that wanted a look, answered those that got it.
+	asked, answered uint64
+	// position tells a branch that moved elsewhere from this checkout moving.
+	position lastPosition
+	// moving is the kind the running timer will report.
+	moving   Kind
 	timer    *time.Timer
 	finish   func()
 	work     *workscope.Group
@@ -43,247 +43,223 @@ type refObserver struct {
 	sequence uint64
 }
 
-// Roots without a repository re-arm when a .git entry appears.
-func (w *refObserver) arm(register func(string) addOutcome) {
-	repo, ok := w.discover()
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
-		return
+// layoutState is what the last look for a root's repository found.
+type layoutState int
+
+const (
+	// layoutUnread is a root nobody looked at yet.
+	layoutUnread layoutState = iota
+	// layoutFailed is a look that could not tell which repository holds the root,
+	// or whether one does. The repository from before stays.
+	layoutFailed
+	// layoutUnwatched is an answer that may change without an event: the .git
+	// entry is, or could come to be, in a folder above the root.
+	layoutUnwatched
+	// layoutWatched is a repository whose .git entry lies in the root itself.
+	layoutWatched
+)
+
+type gitLayout struct {
+	state layoutState
+	// surfaces is empty when no repository holds the root.
+	surfaces refSurfaces
+}
+
+// read looks for the repository that holds the root.
+func (w *refObserver) read() gitLayout {
+	repo, err := w.repositories.discover(w.root)
+	switch {
+	case errors.Is(err, gitrepo.ErrNotRepository):
+		return gitLayout{state: layoutUnwatched}
+	case err != nil:
+		return gitLayout{state: layoutFailed}
 	}
-	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir}
-	dirs := make([]string, 0, 4)
-	if repo.CommonDir != repo.GitDir {
-		// Parent-first registration lets recursive backends share one stream.
-		dirs = append(dirs, repo.CommonDir)
+	// One spelling for each folder lets checkouts of a repository share its watch.
+	layout := gitLayout{state: layoutUnwatched, surfaces: refSurfaces{
+		gitDir: gitrepo.CanonicalDir(repo.GitDir), commonDir: gitrepo.CanonicalDir(repo.CommonDir),
+		worktreesDir: gitrepo.CanonicalDir(repo.WorktreesDir()),
+		logDir:       gitrepo.CanonicalDir(filepath.Join(repo.GitDir, "logs")),
+	}}
+	if layout.surfaces.logDir == "" {
+		layout.surfaces.logDir = layout.surfaces.logs()
 	}
-	headsDir := filepath.Join(repo.CommonDir, "refs", "heads")
-	dirs = append(dirs,
-		repo.GitDir,
-		filepath.Join(repo.GitDir, "logs"),
-		headsDir,
-		filepath.Join(repo.CommonDir, "worktrees"),
-	)
-	_ = filepath.WalkDir(headsDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr == nil && entry != nil && entry.IsDir() && path != headsDir {
-			dirs = append(dirs, path)
-		}
+	if repo.Root == gitrepo.CanonicalDir(w.root) {
+		layout.state = layoutWatched
+	}
+	return layout
+}
+
+// arm follows the repository that holds the root and reports what it found.
+func (w *refObserver) arm(ctx context.Context) { deliver(ctx, w.follow(ctx)) }
+
+// follow arms and returns the changes it found. The caller delivers them while
+// it holds no lock, because observers may ask for the watch.
+func (w *refObserver) follow(ctx context.Context) []refChange {
+	if w.repositories == nil {
 		return nil
-	})
-	if entries, err := os.ReadDir(filepath.Join(repo.CommonDir, "worktrees")); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() {
-				dirs = append(dirs, filepath.Join(repo.CommonDir, "worktrees", entry.Name()))
-			}
+	}
+	w.mu.Lock()
+	w.asked++
+	asked := w.asked
+	w.mu.Unlock()
+	repository, changes := w.look(ctx, asked)
+	if repository != nil {
+		changes = append(changes, repository.followMoved(ctx)...)
+	}
+	return changes
+}
+
+// look answers every caller that asked before it started. One that asks later
+// may know of a newer change and gets a look of its own.
+func (w *refObserver) look(ctx context.Context, asked uint64) (*repositoryRefs, []refChange) {
+	w.looking.Lock()
+	defer w.looking.Unlock()
+	w.mu.Lock()
+	if w.closed || w.answered >= asked {
+		w.mu.Unlock()
+		return nil, nil
+	}
+	answered, before, repository := w.asked, w.layout, w.repository
+	var from refSurfaces
+	if repository != nil {
+		from = w.surfaces
+	}
+	w.mu.Unlock()
+	layout := w.read()
+	to := from
+	var changes []refChange
+	if layout.state != layoutFailed {
+		to = layout.surfaces
+		var joined bool
+		repository, joined = w.attach(layout.surfaces)
+		switch {
+		case joined:
+			changes = repository.reopenLost(ctx)
+		case repository != nil:
+			changes = repository.join(ctx, w)
+		}
+		// A change between the look and the registration raised no event.
+		if w.read() != layout {
+			layout.state = layoutFailed
+		}
+	}
+	if before != layoutUnread && to != from {
+		// Everything the root said about Git was about another checkout, or none.
+		w.position.note(checkoutPosition{})
+		changes = append(changes, refChange{reader: w, kind: HeadMoved})
+		if from.gitDir != to.gitDir || from.commonDir != to.commonDir || from.worktreesDir != to.worktreesDir {
+			changes = append(changes, refChange{reader: w, kind: IndexChanged})
 		}
 	}
 	w.mu.Lock()
-	w.surfaces = surfaces
-	if w.dirs == nil {
-		w.dirs = map[string]struct{}{}
+	w.layout, w.answered = layout.state, answered
+	w.mu.Unlock()
+	return repository, changes
+}
+
+// attach acquires the watch of a repository, or leaves the one before for none,
+// and reports whether the root had joined it before.
+func (w *refObserver) attach(surfaces refSurfaces) (repository *repositoryRefs, joined bool) {
+	w.mu.Lock()
+	previous := w.repository
+	if previous != nil && w.surfaces == surfaces {
+		w.mu.Unlock()
+		return previous, true
 	}
-	initial := w.states == nil
-	if initial {
-		w.states = map[string]refFileState{}
+	w.repository, w.layout = nil, layoutFailed
+	w.mu.Unlock()
+	if previous != nil {
+		w.repositories.leave(previous, w)
+	}
+	if surfaces == (refSurfaces{}) {
+		return nil, false
+	}
+	repository = w.repositories.acquire(surfaces.commonDir)
+	w.mu.Lock()
+	closed := w.closed
+	if !closed {
+		w.surfaces, w.repository = surfaces, repository
 	}
 	w.mu.Unlock()
-	for _, dir := range dirs {
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			continue
-		}
-		if register(dir) == addRegistered {
-			w.mu.Lock()
-			w.dirs[dir] = struct{}{}
-			w.mu.Unlock()
-		}
+	if closed {
+		w.repositories.leave(repository, w)
+		return nil, false
 	}
-	// A directory event may replay after a ref write reaches disk but
-	// before its notification arrives. Only the first registration sets
-	// the baseline. Even an unseen path may be a pending creation.
-	if initial {
-		w.seedRefState(surfaces)
-	}
+	return repository, false
 }
 
-// discover reports the repository in the root's namespace, so ref
-// registrations carry the names the root's own events use.
-func (w *refObserver) discover() (gitrepo.Repo, bool) {
-	repo, ok := gitrepo.Discover(w.root)
-	if !ok {
-		return repo, false
+// changed compares one of the checkout's own files.
+func (w *refObserver) changed(path string) []refChange {
+	if kind := w.files.changed(path); kind != 0 {
+		return []refChange{{reader: w, kind: kind}}
 	}
-	repo.Root = w.logical(repo.Root)
-	repo.GitDir = w.logical(repo.GitDir)
-	repo.CommonDir = w.logical(repo.CommonDir)
-	return repo, true
+	return nil
 }
 
-// Paths outside the physical root, such as a linked worktree's common
-// directory, have no logical alias and keep their resolved form.
-func (w *refObserver) logical(path string) string {
-	if path == "" {
-		return path
-	}
-	rel, err := filepath.Rel(w.physicalRoot, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return path
-	}
-	return filepath.Join(w.root, rel)
-}
-
-func (w *refObserver) contains(name string) bool {
-	dir := filepath.Dir(name)
+func (w *refObserver) watched() (*repositoryRefs, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, ok := w.dirs[name]; ok {
-		return true
-	}
-	if _, ok := w.dirs[dir]; ok {
-		return true
-	}
-	// Parent coverage includes branch and worktree administrative directories awaiting registration.
-	for watched := range w.dirs {
-		if strings.HasSuffix(watched, string(os.PathSeparator)+filepath.Join("refs", "heads")) &&
-			strings.HasPrefix(dir, watched+string(os.PathSeparator)) {
-			return true
-		}
-		if strings.HasSuffix(watched, string(os.PathSeparator)+"worktrees") &&
-			strings.HasPrefix(dir, watched+string(os.PathSeparator)) {
-			return true
-		}
-	}
-	return false
+	return w.repository, w.repository != nil && !w.closed
 }
 
-// Index changes and committed-history movement emit distinct events. A notice
-// may repeat something older than the watch, so only a difference from the last
-// known state counts.
-func (w *refObserver) observe(ctx context.Context, ev fsnotify.Event, register func(string) addOutcome) {
+// complete reports whether every change of the root's Git state raises an event.
+func (w *refObserver) complete() bool {
 	w.mu.Lock()
-	surfaces := w.surfaces
+	repository, layout, closed := w.repository, w.layout, w.closed
 	w.mu.Unlock()
-	path := strings.TrimSuffix(ev.Name, ".lock")
-	if path == surfaces.index() {
-		if w.refChanged(path) {
-			Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})
-		}
-		return
-	}
-	if surfaces.holdsFiles(path) {
-		info, err := os.Stat(ev.Name)
-		created := ev.Op&fsnotify.Create != 0 && err == nil && info.IsDir()
-		removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && !surfaces.decides(path)
-		if created || removed {
-			// Files inside may have come or gone without a notice of their own.
-			w.reconcile(ctx, register)
-			return
-		}
-	}
-	if surfaces.decides(path) && w.refChanged(path) {
-		w.schedule(ctx)
-	}
+	return closed || layout == layoutWatched && repository != nil && repository.complete()
 }
 
-func (w *refObserver) seedRefState(surfaces refSurfaces) {
-	for _, path := range surfaces.files(nil) {
-		w.rememberRefState(path)
-	}
-}
-
-// reconcile compares every ref surface with its last known state. A resync, an
-// overflow or a stream error can drop the events of a head move, so the loop
-// calls this after each and a move made in that gap is still reported.
-func (w *refObserver) reconcile(ctx context.Context, register func(string) addOutcome) {
+// lookFailed reports whether the next event should look for the repository again.
+func (w *refObserver) lookFailed() bool {
 	w.mu.Lock()
-	armed := w.states != nil
-	w.mu.Unlock()
-	if !armed {
-		w.arm(register)
-		return
+	defer w.mu.Unlock()
+	return w.layout == layoutFailed
+}
+
+// compareUnwatched looks for the repository of each root again if no event would
+// tell that it changed, and compares the files no event speaks for.
+func compareUnwatched(ctx context.Context, roots []*refObserver) {
+	compared := map[*repositoryRefs]struct{}{}
+	for _, w := range roots {
+		w.mu.Lock()
+		watched := w.layout == layoutWatched
+		w.mu.Unlock()
+		if !watched {
+			w.arm(ctx)
+		}
+		repository, ok := w.watched()
+		if _, again := compared[repository]; !ok || again || repository.complete() {
+			continue
+		}
+		compared[repository] = struct{}{}
+		repository.compareUnwatched(ctx)
 	}
-	repo, ok := w.discover()
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
-		return
-	}
-	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir}
-	index := surfaces.index()
-	if w.refChanged(index) {
+}
+
+// tell reports one change of the repository or of the checkout's own files.
+func (w *refObserver) tell(ctx context.Context, kind Kind) {
+	if kind == IndexChanged {
 		Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})
+		return
 	}
-	// Branch directories created in the gap are registered as observe would have.
-	newDir := func(dir string) {
-		if register(dir) == addRegistered {
-			w.mu.Lock()
-			w.dirs[dir] = struct{}{}
-			w.mu.Unlock()
-		}
-	}
-	w.mu.Lock()
-	paths := make(map[string]struct{}, len(w.states))
-	for path := range w.states {
-		paths[path] = struct{}{}
-	}
-	w.mu.Unlock()
-	// Known paths are compared too, so a ref deleted in the gap counts as a move.
-	for _, path := range surfaces.files(newDir) {
-		paths[path] = struct{}{}
-	}
-	moved := false
-	for path := range paths {
-		if path != index && w.refChanged(path) {
-			moved = true
-		}
-	}
-	if moved {
-		w.schedule(ctx)
-	}
+	w.schedule(ctx, kind)
 }
 
-func (w *refObserver) rememberRefState(path string) {
-	state := readRefFileState(path)
-	w.mu.Lock()
-	w.states[path] = state
-	w.mu.Unlock()
-}
-
-func (w *refObserver) refChanged(path string) bool {
-	current := readRefFileState(path)
-	w.mu.Lock()
-	previous, known := w.states[path]
-	w.states[path] = current
-	w.mu.Unlock()
-	if !known {
-		return current.exists
+// schedule reports kind after the writes of one Git command. HeadMoved includes
+// what RefsChanged says, so one event covers both. A branch that moved while this
+// checkout stayed is RefsChanged.
+func (w *refObserver) schedule(ctx context.Context, kind Kind) {
+	if kind == 0 {
+		return
 	}
-	return previous != current
-}
-
-// maxHashedRefFile bounds what one event reads; a larger index counts as
-// changed when its size or time does.
-const maxHashedRefFile = 256 << 20
-
-func readRefFileState(path string) refFileState {
-	file, err := gitrepo.File(path).Open()
-	if err != nil {
-		return refFileState{}
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return refFileState{}
-	}
-	sum := sha256.New()
-	if info.Size() > maxHashedRefFile {
-		fmt.Fprintf(sum, "%d %d", info.Size(), info.ModTime().UnixNano())
-	} else if _, err := io.Copy(sum, io.LimitReader(file, maxHashedRefFile)); err != nil {
-		return refFileState{}
-	}
-	return refFileState{digest: [sha256.Size]byte(sum.Sum(nil)), exists: true}
-}
-
-func (w *refObserver) schedule(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return
+	}
+	if w.moving != HeadMoved {
+		w.moving = kind
 	}
 	if w.timer != nil && w.timer.Stop() {
 		w.finish()
@@ -302,30 +278,46 @@ func (w *refObserver) schedule(ctx context.Context) {
 		defer finish()
 		w.mu.Lock()
 		current := !w.closed && sequence == w.sequence
+		kind := w.moving
 		if sequence == w.sequence {
+			w.moving = 0
 			w.timer = nil
 			w.finish = nil
 		}
 		w.mu.Unlock()
 		if current {
-			Notify(deliveryCtx, Event{ProjectDir: w.root, Kind: HeadMoved, Source: SourceWatcher})
+			if kind == HeadMoved && !w.movedSinceTold() {
+				kind = RefsChanged
+			}
+			Notify(deliveryCtx, Event{ProjectDir: w.root, Kind: kind, Source: SourceWatcher})
 		}
 	})
 }
 
+// movedSinceTold reports whether the checkout stands elsewhere than when its
+// observers were last told so.
+func (w *refObserver) movedSinceTold() bool {
+	w.mu.Lock()
+	surfaces, known := w.surfaces, w.repository != nil
+	w.mu.Unlock()
+	if !known {
+		return true
+	}
+	return w.position.note(surfaces.position(w.repositories.readFile))
+}
+
 func (w *refObserver) close() {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.closed = true
 	if w.timer != nil && w.timer.Stop() {
 		w.finish()
 	}
 	w.timer = nil
 	w.finish = nil
-}
-
-func (w *refObserver) forget(path string) {
-	w.mu.Lock()
-	delete(w.dirs, path)
+	repository := w.repository
+	w.repository = nil
 	w.mu.Unlock()
+	if repository != nil {
+		w.repositories.leave(repository, w)
+	}
 }

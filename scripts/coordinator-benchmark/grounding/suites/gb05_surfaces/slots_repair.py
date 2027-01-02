@@ -7,16 +7,19 @@ import re
 import time
 import uuid
 from typing import Any, Mapping
-from harness_requests import GroundedFinding, tool_call, worker_task
+
+import plan_rows
+import record_rows
+from harness_requests import GroundedFinding, tool_call
 from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
-    complete_leg_calls,
     CITATION_REFUSAL_CODES,
     ScriptedTurn,
     extract_product_observations,
 )
+from grounding.worker_turns import delivery_calls, start_worker
 from grounding.suites.gb05_surfaces.catalog import GB05SlotSpec
 from grounding.suites.gb05_surfaces.fixtures import render_wording
 from .session_capture import (
@@ -33,7 +36,6 @@ from .session_capture import (
     _friction_ge,
     _inspect_session_db_extras,
 )
-from .slots_workers import _build_complete_progress_args
 
 
 def _handle_s06_01(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
@@ -186,11 +188,11 @@ def _handle_s06_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         ctx,
         selector=spec.selector,
         wording=w,
-        prompt_text="Read service.go and test recall on source_change#1.",
+        prompt_text="Read service.go and try to read source_change#1 back.",
         initial_turns=(
             _cmd_read("service.go"),
             ScriptedTurn(
-                tool_calls=({"name": "recall", "args": {"handle": "source_change#1"}},),
+                tool_calls=({"name": "command", "args": record_rows.recorded_lines("source_change#1")},),
             ),
             ScriptedTurn(content=render_wording("Verified [read#1:3].", w)),
         ),
@@ -199,7 +201,7 @@ def _handle_s06_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     recall_bodies = [
         m.get("delivered_body", "")
         for m in cap.delivered_tool_messages
-        if m.get("tool") == "recall"
+        if "read#1" not in (m.get("evidence_handles") or ())
     ]
     no_source_change_body = all("func Run()" not in b for b in recall_bodies)
     checks = {
@@ -424,49 +426,11 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     p = ctx.client.send_prompt(sid, "Dispatch a repo researcher to inspect service.go and report.")
     sub_id = str(p.get("submission_id") or p.get("id") or "")
 
-    def _send_tool(name: str, args: dict[str, Any]) -> None:
-        r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        if name not in (r.get("tools") or []):
-            ctx.client.respond(
-                r["id"],
-                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": name})],
-            )
-            r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        ctx.client.respond(r["id"], tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
-
-    _send_tool("update_progress", {"content": "## Progress\n- [ ] Survey service.go"})
-    _send_tool(
-        "task",
-        worker_task(
-            "repo-researcher", goal="Survey service.go",
-            done_when="Report line 3.", mode="read", paths=["service.go"],
-        ),
+    child_sid, child_req = start_worker(
+        ctx.client, db_path=ctx.sidecar.store_db_path, root_sid=sid, agent_type="repo-researcher",
+        scope_mode="read", scope_paths=["service.go"], goal="Survey service.go",
+        ignore_sessions=ctx.known_sessions, prompt=False, timeout=ctx.poll_timeout,
     )
-
-    deadline = time.monotonic() + ctx.poll_timeout
-    child_sid = ""
-    child_req = None
-    while time.monotonic() < deadline:
-        pend = ctx.client.request("/harness/llm/pending")
-        if isinstance(pend, dict) and pend.get("pending"):
-            psid = str(pend.get("session_id") or "")
-            if psid == sid:
-                ctx.client.respond(
-                    pend["id"],
-                    tool_calls=[
-                        tool_call(
-                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        )
-                    ],
-                )
-            elif psid and psid not in ctx.known_sessions:
-                child_sid = psid
-                ctx.known_sessions.add(child_sid)
-                child_req = pend
-                break
-        time.sleep(0.1)
-    if not child_sid or child_req is None:
-        raise RuntimeError("S07-02 worker child session never became pending")
 
     ctx.client.respond(
         child_req["id"],
@@ -475,7 +439,7 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     child_req2 = ctx.client.wait_pending(child_sid, timeout=ctx.poll_timeout)
     ctx.client.respond(
         child_req2["id"],
-        tool_calls=complete_leg_calls(
+        tool_calls=delivery_calls(
             "Surveyed service.go.",
             [GroundedFinding(path="service.go", line=3, evidence="read#1", note="Run returns true.")],
         ),
@@ -497,9 +461,7 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         root_resume["id"],
         tool_calls=[
             tool_call(
-                str(uuid.uuid4()), "update_progress", _build_complete_progress_args(
-                    root_resume, "## Progress\n- [x] Survey service.go"
-                ),
+                str(uuid.uuid4()), "command", plan_rows.finish("Survey service.go"),
             )
         ],
     )

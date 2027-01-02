@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,7 +56,7 @@ func newScanPassApp(t *testing.T, shared repochange.SettleStatus) *scanPassApp {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	f := &scanPassApp{app: app, dirShared: t.TempDir(), dirApp: t.TempDir()}
 	store, ok := app.DB.(*db.Store)
@@ -149,7 +150,7 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 	testutil.FailErr(t, "create sessA", err)
 	f.sessB, err = repo.CreateChild(t.Context(), f.sessA, wire.SpawnChildRequest{
 		AgentType: "implementer",
-		Prompt:    "scoped to shared root",
+		Prompt:    "starts in the shared folder",
 	})
 	testutil.FailErr(t, "create sessB", err)
 	_, err = store.ExecContext(t.Context(), `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, f.sharedRootID, f.sessB.ID)
@@ -255,7 +256,7 @@ func TestBuildWiresWorkflowRunEntryIDIntoScanObligation(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	store, ok := app.DB.(*db.Store)
 	if !ok {
@@ -378,24 +379,16 @@ func TestApplicationScanPassRequiresCompleteCoverageOfBothRoots(t *testing.T) {
 func TestApplicationScanPassAnswersEachSessionByWhatItMaySee(t *testing.T) {
 	f := newScanPassApp(t, repochange.SettleQuiet)
 	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusComplete)
-	f.requireStatus(t, "wf-app-p1-b", wire.ObligationStatusFailed)
-	var shared, app *scanbase.PassRootProof
+	// The worker starts in the shared folder and reads the app folder as well.
+	f.requireStatus(t, "wf-app-p1-b", wire.ObligationStatusComplete)
+	proven := map[string]bool{}
 	for _, proof := range f.proofs(t) {
-		if proof.Audience != scanbase.SessionProofAudience(f.sessB.ID) {
-			continue
-		}
-		switch proof.RootID {
-		case f.sharedRootID:
-			shared = &proof
-		case f.appRootID:
-			app = &proof
+		if proof.Audience == scanbase.SessionProofAudience(f.sessB.ID) {
+			proven[proof.RootID] = proof.Complete && !proof.Withheld
 		}
 	}
-	if shared == nil || shared.Withheld || !shared.Complete {
-		t.Fatalf("sessB shared proof = %+v, want complete unwithheld", shared)
-	}
-	if app == nil || !app.Withheld || app.Complete {
-		t.Fatalf("sessB app proof = %+v, want withheld incomplete", app)
+	if !maps.Equal(proven, map[string]bool{f.sharedRootID: true, f.appRootID: true}) {
+		t.Fatalf("worker's proven folders = %v, want both folders", proven)
 	}
 
 	statusP2, err := f.obligation.Status(t.Context(), "wf-app-p2", "verify")

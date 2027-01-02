@@ -59,12 +59,14 @@ var serveRunners = []serveRunner{
 	{name: "managed-secret-maintenance"},
 	{name: "vault-unlock-sweep"},
 	{name: "watch-scheduler"},
+	{name: "watch-queries"},
 	{name: "worker-poller"},
 	{name: "scan-runner"},
 	{name: "scan-cadence"},
 	{name: "warm-runner"},
 	{name: "decision-engine-warm"},
 	{name: "source-blob-gc", afterIntegrity: true},
+	{name: "interrupted-outside-folders"},
 	{name: "content-blob-gc", afterIntegrity: true},
 	{name: "prompt-attachment-maintenance", afterIntegrity: true},
 	{name: "content-density", afterIntegrity: true},
@@ -255,6 +257,25 @@ func (a *ServeApp) stopRunnersWithin(ctx context.Context) {
 			"runners", a.unfinishedRunners(), "timeout", serveRunnerDrainTimeout)
 	}
 	a.runners.active = false
+}
+
+// waitForRunners waits for the stopped runners and names those that outlast ctx.
+func (a *ServeApp) waitForRunners(ctx context.Context) error {
+	for i := range a.runners.runners {
+		done := a.runners.runners[i].done
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			if names := a.unfinishedRunners(); len(names) > 0 {
+				return fmt.Errorf("runners still active: %s: %w", strings.Join(names, ", "), ctx.Err())
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // unfinishedRunners names the runners still executing, for the drain warning.

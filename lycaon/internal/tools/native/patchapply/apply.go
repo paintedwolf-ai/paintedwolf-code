@@ -36,6 +36,9 @@ type Text struct {
 	Hunks   []Hunk
 	// Failed counts hunks that found no place.
 	Failed int
+	// PartSearched is set when a hunk without a place followed one that
+	// applied, so only the text after that one was searched for it.
+	PartSearched bool
 }
 
 // ApplyText applies fragments in order to src. Each hunk searches outward
@@ -62,6 +65,7 @@ func ApplyText(src []byte, fragments []*gitdiff.TextFragment, opts Options) Text
 			hunk.Line = expected + 1
 			hunk.Reason = "context does not match"
 			out.Failed++
+			out.PartSearched = out.PartSearched || out.Failed <= i
 			out.Hunks = append(out.Hunks, hunk)
 			continue
 		}

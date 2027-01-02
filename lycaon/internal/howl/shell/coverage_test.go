@@ -18,9 +18,9 @@ func callLedger(t *testing.T, kind string) *testHost {
 	h := graphHost(t)
 	h.facts["calls"] = nil
 	h.facts["definitions"] = [][]any{
-		{"a", "f", "one.f", "function", "a.py", int64(1), int64(1), "python"},
-		{"b", "f", "two.f", "function", "a.py", int64(2), int64(1), "python"},
-		{"c", "f", "two.f", "function", "a.py", int64(3), int64(1), "python"},
+		{"a", "f", "one.f", "function", "a.py", int64(1), int64(1), "python", nil, "v1"},
+		{"b", "f", "two.f", "function", "a.py", int64(2), int64(1), "python", nil, "v1"},
+		{"c", "f", "two.f", "function", "a.py", int64(3), int64(1), "python", nil, "v1"},
 	}
 	complete, bounded := int64(0), int64(1)
 	var omitted driver.Value
@@ -34,13 +34,13 @@ func callLedger(t *testing.T, kind string) *testHost {
 		if kind == "unresolved_target" {
 			bounded = 0
 		}
-		h.facts["unresolved_calls"] = [][]any{{"site", "caller", "f", "a.py", int64(4), int64(1), kind, bounded}}
+		h.facts["unresolved_calls"] = [][]any{{"site", "caller", "f", "a.py", int64(4), int64(1), kind, bounded, nil, nil, nil}}
 		h.facts["call_candidates"] = [][]any{{"site", "b", "lexical"}, {"site", "c", "lexical"}}
 	default:
 		t.Fatalf("unknown fixture %s", kind)
 	}
 	if complete == 0 {
-		h.facts["diagnostics"] = [][]any{{kind, "resolution", "calls", "python", "a.py", int64(4), int64(1), "site", nil}}
+		h.facts["diagnostics"] = [][]any{{kind, "resolution", "calls", "python", "a.py", int64(4), int64(1), "site", nil, int64(1)}}
 	}
 	h.facts["coverage"] = [][]any{
 		{"", "files", int64(1), int64(1), int64(0)},
@@ -140,7 +140,7 @@ func TestPersistEmptyCoverage(t *testing.T) {
 	}
 	h.facts["coverage"][0][2] = int64(0)
 	h.facts["coverage"] = append(h.facts["coverage"], []any{"", "calls", int64(0), int64(0), nil})
-	h.facts["diagnostics"] = append(h.facts["diagnostics"], []any{"inventory_partial", "inventory", "calls", nil, nil, nil, nil, nil, nil})
+	h.facts["diagnostics"] = append(h.facts["diagnostics"], []any{"inventory_partial", "inventory", "calls", nil, nil, nil, nil, nil, nil, int64(1)})
 	verifyCallProof(t, invoke(t, h, "missing", 3, "0\n", mainPath, "SELECT count(*) FROM calls WHERE callee_id='a'"), "inventory_partial")
 	invoke(t, h, "incomplete-inventory", 3, "2\n", mainPath, "SELECT count(*) FROM diagnostics")
 }

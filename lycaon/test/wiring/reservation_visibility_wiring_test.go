@@ -13,19 +13,17 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type handoffReservation struct {
+type pathReservation struct {
 	h      *Harness
 	dir    string
 	parent *wire.Session
@@ -33,9 +31,9 @@ type handoffReservation struct {
 	jobB   string
 }
 
-// reservedHandoff runs two implementer legs under one coordinator session and
+// reservePath runs two implementer legs under one coordinator session and
 // reserves reservedPath from the first leg.
-func reservedHandoff(t *testing.T) handoffReservation {
+func reservePath(t *testing.T) pathReservation {
 	t.Helper()
 	h := BuildForTest(t)
 	ctx := context.Background()
@@ -73,35 +71,21 @@ func reservedHandoff(t *testing.T) handoffReservation {
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
 
-	_, err = h.ToolRegistry.Run(ctx, "handoff_reserve", map[string]any{
-		"paths": []string{reservedPath},
-	}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: childA.ID,
-			ParentSessionID:  parent.ID,
-			HandoffSessionID: parent.ID,
-			HandoffAgentID:   taskA.ID,
-			WorkerJobID:      taskA.ID},
-	})
-	testutil.FailErr(t, "handoff_reserve", err)
-	return handoffReservation{h: h, dir: dir, parent: parent, childB: childB, jobB: taskB.ID}
+	_, err = h.Boards.Calls.Reserve(ctx, parent.ID, []string{reservedPath}, taskA.ID)
+	testutil.FailErr(t, "reserve a path", err)
+	return pathReservation{h: h, dir: dir, parent: parent, childB: childB, jobB: taskB.ID}
 }
 
 const reservedPath = "shellsim/builtins.py"
 
-func TestHandoffReserveVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
-	f := reservedHandoff(t)
+func TestReservedPathVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
+	f := reservePath(t)
 	h, ctx, dir, parent, childB := f.h, context.Background(), f.dir, f.parent, f.childB
 
-	out, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: parent.ID},
-	})
-	testutil.FailErr(t, "pack_board", err)
-	if !strings.Contains(out, reservedPath) || !strings.Contains(out, "Reserved paths") {
-		t.Fatalf("pack_board missing reservation: %q", out)
+	view, err := h.Boards.Snapshot.BuildView(ctx, parent.ProjectID, dir, parent.ID, wire.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
+	if !strings.Contains(view.Board, reservedPath) || !strings.Contains(view.Board, "Reserved paths") {
+		t.Fatalf("board lacks the reservation: %q", view.Board)
 	}
 
 	peer, err := h.Sessions.Manager.Workers.Workspaces.PeerReservations(workercontext.WithJob(ctx, f.jobB), childB.ID)
@@ -118,7 +102,7 @@ func TestHandoffReserveVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
 // reservation source to the coordinator runtime: a coordinator turn and a
 // worker request each receive a pack board carrying the reserved path.
 func TestBoardInjectReachesCoordinatorAndWorkerTurnsWiring(t *testing.T) {
-	f := reservedHandoff(t)
+	f := reservePath(t)
 	ctx := context.Background()
 	engine := f.h.Sessions.Manager.Coordinator.Runtime.Board()
 
@@ -171,18 +155,15 @@ func verifyPeerWorkerRequestReservationDelivery(
 }
 
 func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *testing.T) {
+	finish := Delivery("finish_peer", map[string]any{
+		"leg_status":     "complete",
+		"summary":        "Verified parser boundary without touching reserved path.",
+		"objectives_met": []any{"Verified parser leg"},
+	})
 	mockCfg := &llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "Parser leg",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "finish_peer",
-				Name: "complete_leg",
-				Args: map[string]any{
-					"leg_status":     "complete",
-					"brief":          "Verified parser boundary without touching reserved path.",
-					"objectives_met": []any{"Verified parser leg"},
-				},
-			}},
+			Pattern:      "Parser leg",
+			ToolCalls:    []llm.MockToolCall{{ID: finish.ID, Name: finish.Name, Args: finish.Args}},
 			FollowUpText: MockWorkerCompletionJSON("complete", "Verified parser boundary.", []string{"pkg/a.go"}),
 		}},
 	}
@@ -223,19 +204,8 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	testutil.FailErr(t, "create child a", err)
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 
-	_, err = h.ToolRegistry.Run(ctx, "handoff_reserve", map[string]any{
-		"paths": []string{reservedPath},
-	}, tools.ToolContext{
-		Source: tools.InvocationSource{
-			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1",
-		},
-		Identity: tools.InvocationIdentity{
-			SessionID: childA.ID, ParentSessionID: parent.ID,
-			HandoffSessionID: parent.ID, HandoffAgentID: taskA.ID, WorkerJobID: taskA.ID,
-		},
-	})
-	testutil.FailErr(t, "handoff_reserve", err)
+	_, err = h.Boards.Calls.Reserve(ctx, parent.ID, []string{reservedPath}, taskA.ID)
+	testutil.FailErr(t, "reserve a path", err)
 
 	// Execute peer leg B through the real worker executor so its live CompletionRequest is recorded.
 	claimedB, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
@@ -248,14 +218,9 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	_, err = WiringWorkerExecutor(h).Execute(ctx, *claimedB, worker.RunContextForTask(*claimedB, dir))
 	testutil.FailErr(t, "execute peer leg B", err)
 
-	boardOut, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{}, tools.ToolContext{
-		Source: tools.InvocationSource{
-			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1",
-		},
-		Identity: tools.InvocationIdentity{SessionID: parent.ID},
-	})
-	testutil.FailErr(t, "pack_board", err)
+	view, err := h.Boards.Snapshot.BuildView(ctx, parent.ProjectID, dir, parent.ID, wire.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
+	boardOut := view.Board
 
 	var peerReqs []modelcall.CompletionRequest
 	for _, req := range rec.AllRequests() {
@@ -265,7 +230,7 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	}
 	testutil.FailErr(t, "positive peer reservation delivery", verifyPeerWorkerRequestReservationDelivery(boardOut, peerReqs, reservedPath))
 
-	// Deterministic fault case: pack_board still carries reservedPath while peer leg B's actual
+	// Deterministic fault case: the board still carries reservedPath while peer leg B's actual
 	// CompletionRequest omits the reservation delivery.
 	strippedReqs := make([]modelcall.CompletionRequest, len(peerReqs))
 	for i, req := range peerReqs {

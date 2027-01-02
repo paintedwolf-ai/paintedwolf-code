@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -27,42 +30,13 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	mut := p.mutations()
 	quiet := has(p.Argv, "-q")
 	switch sub {
-	case "apply", "drop":
+	case "apply", "drop", "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err == nil && !quiet && sub == "drop" && res.Status == git.OperationCompleted && strings.TrimSpace(res.Diagnostics) == "" {
-			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, res.Before.Stash)
+		if (res.Attempted || res.RehearsalFailed || err == nil) && (err != nil || !res.Status.Succeeded()) {
+			stateStash(tc, sub, res)
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
-	case "pop":
-		id := firstOrDefault(rest, "stash@{0}")
-		popped, err := git.PopStashWith(ctx, repo.Root, id, has(p.Argv, "--index"), func(ctx context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
-			return mut.Operate(ctx, tc, req)
-		})
-		if !popped.DropAttempted {
-			return settleOperate(ctx, p, popped.Applied, out, stderr, quiet, err)
-		}
-		if err != nil {
-			return settleGitError(err, stderr, toolcontract.EffectCompleted)
-		}
-		if !popped.Dropped.Status.Succeeded() {
-			if diag := strings.TrimSpace(popped.Dropped.Diagnostics); diag != "" {
-				writeLine(stderr, diag)
-			}
-			return toolcontract.ProducerResult{Status: max(popped.Dropped.ExitCode, 1), Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
-		}
-		if !quiet {
-			if diag := strings.TrimSpace(popped.Dropped.Diagnostics); diag != "" {
-				writeLine(out, diag)
-			} else {
-				_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, popped.OID)
-			}
-		}
-		combined := popped.Applied
-		if combined.Status == git.OperationNoOp && popped.Dropped.Status == git.OperationCompleted {
-			combined.Status = git.OperationCompleted
-		}
-		return settleOperate(ctx, p, combined, out, stderr, quiet, nil)
 	default:
 		includeUntracked := has(p.Argv, "-u")
 		rawPaths := append(append([]string{}, rest...), after...)
@@ -78,6 +52,10 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		msg, _ := optionValue(p.Argv, "-m")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "save", Message: msg, IncludeUntracked: includeUntracked, Paths: paths})
+		if res.Attempted {
+			// The files it puts back come from the store it has just filled.
+			reportStoredFiles(ctx, res.Paths)
+		}
 		if err == nil && res.Status == git.OperationCompleted {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 			if !quiet && strings.TrimSpace(res.Diagnostics) == "" {
@@ -86,6 +64,35 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	}
+}
+
+// stateStash puts what an unfinished stash command did on the call's result.
+func stateStash(tc tools.ToolContext, action string, result git.OperationResult) {
+	out := tc.Effects.Out
+	if out == nil {
+		return
+	}
+	done := result.Stash
+	var restore []string
+	for _, command := range done.StoreCommands() {
+		// The native stash command has no store action.
+		restore = append(restore, "external -- "+command)
+	}
+	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
+		"git_stash_unfinished":   true,
+		"git_stash_rehearsal":    result.RehearsalFailed,
+		"git_stash_unobserved":   result.Observation() == "unobserved",
+		"git_stash_pop":          action == "pop",
+		"git_stash_drop":         action == "drop",
+		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
+		"git_stash_applied":      done.Applied(action),
+		"git_stash_dropped":      done.Step == git.StashDropped,
+		"git_stash_still_listed": done.Step == git.StashStillListed,
+		"git_stash_drop_unknown": done.Step == git.StashDropUnknown,
+		"git_stash_put_back":     done.PutBack,
+		"git_stash_not_put_back": done.NotPutBack,
+		"git_stash_restore":      restore,
+	}, nil)
 }
 
 func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
@@ -113,14 +120,20 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF with --"+mode), toolcontract.EffectNone)
 		}
 		ref = before[0]
-	case len(before) == 1:
-		if ok, _ := p.owners.Git.CommitExists(ctx, repo.Root, before[0]); ok {
-			ref = before[0]
-		} else {
+	default:
+		_, commit, err := git.NamedCommit(ctx, repo.Root, before[0])
+		if err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		_, statErr := os.Lstat(filepath.Join(dir, before[0]))
+		switch {
+		case commit && statErr == nil:
+			return settleMutationError(operandInvalid(p.command.spec, before[0], "-- after a REF or before a PATH, because it names both"), toolcontract.EffectNone)
+		case commit:
+			ref, rawPaths = before[0], before[1:]
+		default:
 			rawPaths = before
 		}
-	default:
-		rawPaths = before
 	}
 	if len(rawPaths) > 0 && mode != "" && mode != "mixed" {
 		return settleMutationError(operandInvalid(p.command.spec, rawPaths[0], "cannot combine --"+mode+" with paths"), toolcontract.EffectNone)
@@ -146,9 +159,16 @@ func runClean(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	if has(p.Argv, "-d") {
 		mode = "dirs"
 	}
-	paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
+	operands := p.Argv.Operands().Values()
+	if len(operands) == 0 {
+		operands = []string{dir}
+	}
+	paths, err := repoRelPaths(ctx, p, dir, repo.Root, operands)
 	if err != nil {
 		return settleMutationError(err, toolcontract.EffectNone)
+	}
+	if has(p.Argv, "-x") || has(p.Argv, "-X") {
+		return cleanIgnored(ctx, p, tc, repo, paths, out, stderr)
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "clean", Mode: mode, Paths: paths})
@@ -168,6 +188,10 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
+		// A checkout is not reviewed file by file, so the whole folder answers here.
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
+		}
 		ctx, done, err := bindTargetLaunch(ctx, p, tc, writeRoot(bound.Resolved.Abs))
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
@@ -179,6 +203,9 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 			baseRef = ops[2]
 		}
 		addErr := p.owners.Git.AddWorktree(ctx, repo.Root, bound.Resolved.Abs, branch, baseRef)
+		if fseffect.OutcomeOf(addErr) != fseffect.NotMade {
+			reportPlacedTree(ctx, bound.Resolved.Abs)
+		}
 		failed = addErr != nil
 		if addErr != nil {
 			return settleGitError(addErr, stderr, toolcontract.EffectNone)
@@ -193,6 +220,9 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
+		}
 		// Removing the directory's own entry writes its parent, as creating
 		// it did.
 		ctx, done, err := bindTargetLaunch(ctx, p, tc, filepath.Dir(bound.Resolved.Abs))
@@ -204,7 +234,7 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if err := p.prepareWorktree(ctx); err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
-		removeErr := p.owners.Git.RemoveWorktree(ctx, repo.Root, bound.Resolved.Abs)
+		removeErr := p.mutations().RemoveWorktree(ctx, tc, p.owners.Git, repo.Root, bound.Resolved)
 		failed = removeErr != nil
 		if removeErr != nil {
 			return settleGitError(removeErr, stderr, toolcontract.EffectNone)

@@ -184,7 +184,9 @@ code no shipped program reaches, context keys read but never set, tables and
 columns no reachable query reads, forwarders and aliases, struct copies that drop a shared
 field, and production imports of test support. Findings are keyed by symbol and
 compared with the change base, so deleting a function's last caller fails like
-adding a dead function. `den:knip:changes` does the same for unused Den files
+adding a dead function. A Linux host cannot type-check the macOS cgo files;
+there, a function that macOS-only files name counts as reached.
+`den:knip:changes` does the same for unused Den files
 and exports. Policy is in `scripts/arch-lint-policy.json`.
 
 ### Invariant evidence reporting

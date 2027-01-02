@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 const (
@@ -28,18 +30,28 @@ const (
 // Manager owns per-root declaration stores, default extractor registration, and
 // coordinated lifecycle/invalidation operations.
 type Manager struct {
-	host         Host
-	mu           sync.Mutex
-	stores       map[string]*Store
-	extractor    DeclarationExtractor
-	openDBCount  atomic.Int64
-	beforeOpen   func(fsPath string) error
-	readMetaHook func(context.Context, *sql.DB) (metaRecord, error)
+	host             Host
+	mu               sync.Mutex
+	stores           map[string]*Store
+	extractor        DeclarationExtractor
+	openDBCount      atomic.Int64
+	secretMatcher    atomic.Pointer[secretmatch.Matcher]
+	secretMatcherErr error
+	beforeOpen       func(fsPath string) error
+	readMetaHook     func(context.Context, *sql.DB) (metaRecord, error)
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
 func NewManager(host Host) *Manager {
-	return &Manager{host: host}
+	m := &Manager{host: host, secretMatcherErr: host.SecretMatcherErr}
+	matcher := host.SecretMatcher
+	if matcher == nil && host.SecretMatcherErr == nil {
+		matcher, m.secretMatcherErr = secretmatch.BuildMatcher()
+	}
+	if matcher != nil {
+		m.secretMatcher.Store(matcher)
+	}
+	return m
 }
 
 // SetExtractor installs the default extractor used when a Query omits Extractor.
@@ -74,7 +86,21 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
 	}
-	return FileStamp{Modified: info.ModTime().UnixNano(), Changed: info.ModTime().UnixNano()}
+	return defaultFileStamp(info)
+}
+
+func (m *Manager) changeFloor(file *os.File) ChangeFloor {
+	if m != nil && m.host.ChangeFloor != nil {
+		return m.host.ChangeFloor(file)
+	}
+	return fspath.FileChangeFloor(file)
+}
+
+func (m *Manager) yieldBackground(ctx context.Context) error {
+	if m.host.YieldBackground != nil {
+		return m.host.YieldBackground(ctx)
+	}
+	return ctx.Err()
 }
 
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {
@@ -84,8 +110,22 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 	return true
 }
 
-// StoreFor returns or creates the declaration Store for a canonical root key.
-func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
+// AttachmentOf is the part of a store's file name that every store of one
+// attached root shares, so a file still says whose it is after a restart.
+func AttachmentOf(attachedRoot string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(attachedRoot)))
+	return hex.EncodeToString(sum[:16])
+}
+
+// FileAttachment returns the AttachmentOf part of a store's file name.
+func FileAttachment(name string) string {
+	attachment, _, _ := strings.Cut(name, "-")
+	return attachment
+}
+
+// StoreFor returns or creates the declaration Store of tree.
+func (m *Manager) StoreFor(ctx context.Context, tree Tree) (*Store, error) {
+	key, projectID, rootID, rootPath := tree.Key, tree.ProjectID, tree.RootID, tree.RootPath
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -101,9 +141,9 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 		var waitDone <-chan struct{}
 		if existing, ok := m.stores[key]; ok && existing != nil {
 			existing.mu.Lock()
-			retiring := existing.retiring
-			retired := existing.retired
-			retireDone := existing.retireDone
+			retiring := existing.retire.inProgress
+			retired := existing.retire.retired
+			retireDone := existing.retire.done
 			existing.mu.Unlock()
 			if retiring {
 				waitDone = retireDone
@@ -131,7 +171,7 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 			return nil, err
 		}
 		sum := sha256.Sum256([]byte(schema + "\x00" + key))
-		file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
+		file := filepath.Join(dir, AttachmentOf(tree.attached())+"-"+hex.EncodeToString(sum[:])+declarationFileSuffix)
 
 		var admitted *Store
 		var retryWait <-chan struct{}
@@ -146,9 +186,9 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 			}
 			if existing, ok := m.stores[key]; ok && existing != nil {
 				existing.mu.Lock()
-				retiring := existing.retiring
-				retired := existing.retired
-				retireDone := existing.retireDone
+				retiring := existing.retire.inProgress
+				retired := existing.retire.retired
+				retireDone := existing.retire.done
 				existing.mu.Unlock()
 				if retiring {
 					retryWait = retireDone
@@ -165,6 +205,7 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 				projectID: projectID,
 				rootID:    rootID,
 				rootPath:  rootPath,
+				attached:  tree.attached(),
 				file:      file,
 			}
 			s.lastUsedNano.Store(time.Now().UnixNano())
@@ -232,8 +273,9 @@ func (m *Manager) evictIdleDBs(keep *Store) {
 	}
 }
 
-// Invalidate marks affected stores dirty using a caller-supplied root matcher.
-func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) {
+// Invalidate ends the coverage of every store whose root affected accepts. The
+// next lookup finds the changed files from their own metadata and bytes.
+func (m *Manager) Invalidate(affected func(storeRootPath string) ([]string, bool)) {
 	if m == nil {
 		return
 	}
@@ -245,11 +287,9 @@ func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) 
 	m.mu.Unlock()
 
 	for _, s := range stores {
-		changed, relevant := match(s.rootPath)
-		if !relevant {
-			continue
+		if paths, changed := affected(s.rootPath); changed {
+			s.markDirty(paths)
 		}
-		s.markDirty(changed)
 	}
 }
 
@@ -262,9 +302,9 @@ func (m *Manager) Drain(ctx context.Context) error {
 	var pending []<-chan struct{}
 	for _, s := range m.stores {
 		s.mu.Lock()
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-			pending = append(pending, s.warmDone)
+		if s.fill != nil {
+			s.fill.cancel()
+			pending = append(pending, s.fill.done)
 		}
 		s.mu.Unlock()
 	}
@@ -295,29 +335,8 @@ func (m *Manager) closeIdleDBs() {
 	}
 }
 
-// RetentionSource describes the declaration store directory and file suffix
-// for unified rebuildable-store retention.
-type RetentionSource struct {
-	Dir    string
-	Suffix string
-}
-
-// RetentionSource returns the declaration store directory and file suffix.
-func (m *Manager) RetentionSource() (RetentionSource, error) {
-	if m == nil || m.host.DirPath == nil {
-		return RetentionSource{}, nil
-	}
-	dir, err := m.host.DirPath()
-	if err != nil {
-		return RetentionSource{}, err
-	}
-	return RetentionSource{
-		Dir:    dir,
-		Suffix: declarationFileSuffix,
-	}, nil
-}
-
-// OpenFiles returns the set of declaration DB file paths currently registered in memory.
+// OpenFiles protects files in use or being retired. An idle, closed store
+// retains its registration, but must pass AwaitFile before reopening.
 func (m *Manager) OpenFiles() map[string]struct{} {
 	if m == nil {
 		return nil
@@ -329,7 +348,10 @@ func (m *Manager) OpenFiles() map[string]struct{} {
 	}
 	open := make(map[string]struct{}, len(m.stores))
 	for _, s := range m.stores {
-		if s != nil {
+		s.dbMu.Lock()
+		busy := s.db != nil || s.dbSwitching || s.dbClosing || s.IsRetired()
+		s.dbMu.Unlock()
+		if busy {
 			open[s.file] = struct{}{}
 		}
 	}
@@ -344,6 +366,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 	if m == nil {
 		return nil
 	}
+	var errs []error
 	type retiringEntry struct {
 		key   string
 		store *Store
@@ -362,25 +385,25 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 			continue
 		}
 		s.mu.Lock()
-		if s.retiring {
-			if unlinkFiles && !s.retireUnlinked {
-				s.retireUnlink = true
+		if s.retire.inProgress {
+			if unlinkFiles && !s.retire.unlinked {
+				s.retire.unlink = true
 			}
-			if s.retireDone != nil {
-				waitRetiring = append(waitRetiring, waitingEntry{key: key, done: s.retireDone, store: s})
+			if s.retire.done != nil {
+				waitRetiring = append(waitRetiring, waitingEntry{key: key, done: s.retire.done, store: s})
 			}
 			s.mu.Unlock()
 			continue
 		}
-		s.retired = true
-		s.retiring = true
+		s.retire.retired = true
+		s.retire.inProgress = true
 		s.coverage = nil
-		s.retireUnlink = unlinkFiles && !s.retireUnlinked
-		s.retireErr = nil
-		s.retireDone = make(chan struct{})
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-			pending = append(pending, s.warmDone)
+		s.retire.unlink = unlinkFiles && !s.retire.unlinked
+		s.retire.err = nil
+		s.retire.done = make(chan struct{})
+		if s.fill != nil {
+			s.fill.cancel()
+			pending = append(pending, s.fill.done)
 		}
 		s.mu.Unlock()
 		entries = append(entries, retiringEntry{key: key, store: s})
@@ -390,13 +413,12 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 	for _, done := range pending {
 		<-done
 	}
-	var errs []error
 	for _, e := range entries {
 		e.store.drainAndCloseDB()
 		var storeErr error
 		for {
 			e.store.mu.Lock()
-			doUnlink := e.store.retireUnlink && !e.store.retireUnlinked
+			doUnlink := e.store.retire.unlink && !e.store.retire.unlinked
 			e.store.mu.Unlock()
 			if doUnlink {
 				var unlinkErrs []error
@@ -407,22 +429,22 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 				}
 				storeErr = errors.Join(unlinkErrs...)
 				e.store.mu.Lock()
-				e.store.retireUnlinked = true
+				e.store.retire.unlinked = true
 				e.store.mu.Unlock()
 			}
 
 			m.mu.Lock()
 			e.store.mu.Lock()
-			if e.store.retireUnlink && !e.store.retireUnlinked {
+			if e.store.retire.unlink && !e.store.retire.unlinked {
 				e.store.mu.Unlock()
 				m.mu.Unlock()
 				continue
 			}
-			e.store.retireErr = storeErr
-			e.store.retiring = false
-			e.store.retireUnlink = false
-			done := e.store.retireDone
-			e.store.retireDone = nil
+			e.store.retire.err = storeErr
+			e.store.retire.inProgress = false
+			e.store.retire.unlink = false
+			done := e.store.retire.done
+			e.store.retire.done = nil
 			e.store.mu.Unlock()
 			if !keepRegistered && m.stores[e.key] == e.store {
 				delete(m.stores, e.key)
@@ -441,7 +463,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		<-w.done
 		if unlinkFiles {
 			w.store.mu.Lock()
-			err := w.store.retireErr
+			err := w.store.retire.err
 			w.store.mu.Unlock()
 			if err != nil {
 				errs = append(errs, err)
@@ -450,7 +472,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		if !keepRegistered {
 			m.mu.Lock()
 			w.store.mu.Lock()
-			if w.store.retired && !w.store.retiring && m.stores[w.key] == w.store {
+			if w.store.retire.retired && !w.store.retire.inProgress && m.stores[w.key] == w.store {
 				delete(m.stores, w.key)
 			}
 			w.store.mu.Unlock()
@@ -463,6 +485,14 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 // Clear retires all registered stores without deleting DB files.
 func (m *Manager) Clear(_ context.Context) {
 	_ = m.retire(func(*Store) bool { return true }, false, false, false)
+}
+
+// ReleaseRoot retires and unlinks all stores of the attached root rootPath.
+func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) error {
+	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
+	return m.retire(func(s *Store) bool {
+		return s.attached == rootPath || filepath.Clean(s.rootPath) == rootPath
+	}, true, false, false)
 }
 
 func bindingMatcher(projectID, rootPath string) func(*Store) bool {
@@ -505,12 +535,21 @@ func (m *Manager) ForgetRetired(projectID, rootPath string) {
 			continue
 		}
 		s.mu.Lock()
-		forget := s.retired && !s.retiring
+		forget := s.retire.retired && !s.retire.inProgress
 		s.mu.Unlock()
 		if forget {
 			delete(m.stores, key)
 		}
 	}
+}
+
+type storeRetireState struct {
+	retired    bool
+	inProgress bool
+	unlink     bool
+	unlinked   bool
+	err        error
+	done       chan struct{}
 }
 
 // Store owns one root's derived SQLite declaration inventory and coalesces
@@ -520,6 +559,7 @@ type Store struct {
 	projectID    string
 	rootID       string
 	rootPath     string
+	attached     string
 	file         string
 	lastUsedNano atomic.Int64
 
@@ -543,23 +583,19 @@ type Store struct {
 	// finishing last can never overwrite rows published by a newer scan.
 	genSeq atomic.Uint64
 
-	mu              sync.Mutex
-	retired         bool
-	retiring        bool
-	retireUnlink    bool
-	retireUnlinked  bool
-	retireErr       error
-	retireDone      chan struct{}
-	touched         time.Time
+	mu      sync.Mutex
+	retire  storeRetireState
+	touched time.Time
+	// invalidationSeq counts from zero in each Store, so it is never stored.
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
 	verifiedPathSeq map[string]uint64
-	warming         bool
-	warmDone        chan struct{}
-	warmCancel      context.CancelFunc
+	fill            *Fill
 	coverageID      uint64
 	coverage        *coverageSnapshot
+	summaryMu       sync.Mutex
+	cachedSummary   *declWarmSummaryCache
 }
 
 // File returns the SQLite file path for this store.
@@ -568,16 +604,15 @@ func (s *Store) File() string { return s.file }
 // IsRetired reports whether the store has been retired.
 func (s *Store) IsRetired() bool {
 	s.mu.Lock()
-	retired := s.retired
+	retired := s.retire.retired
 	s.mu.Unlock()
 	return retired
 }
 
-func (s *Store) isWarming() bool {
+func (s *Store) currentFill() *Fill {
 	s.mu.Lock()
-	warming := s.warming
-	s.mu.Unlock()
-	return warming
+	defer s.mu.Unlock()
+	return s.fill
 }
 
 func (s *Store) nextGeneration() uint64 {
@@ -699,6 +734,21 @@ func (s *Store) releaseDB() {
 	}
 }
 
+// openFile opens the store's file and stamps its use for retention.
+func (s *Store) openFile(ctx context.Context) (*sql.DB, error) {
+	if s.manager != nil && s.manager.host.AwaitFile != nil {
+		if err := s.manager.host.AwaitFile(ctx, s.file); err != nil {
+			return nil, err
+		}
+	}
+	db, err := openDB(ctx, s.file)
+	if err == nil {
+		now := time.Now()
+		_ = os.Chtimes(s.file, now, now)
+	}
+	return db, err
+}
+
 // acquireDB acquires a leased *sql.DB handle verified for parserVersion.
 func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, metaRecord, func(), error) {
 	for {
@@ -762,7 +812,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		db := existingDB
 		var openErr error
 		if db == nil {
-			db, openErr = openDB(ctx, s.file)
+			db, openErr = s.openFile(ctx)
 			if openErr == nil {
 				s.bindDatabaseFile(ctx, db)
 			}
@@ -836,6 +886,15 @@ func (s *Store) touchIfDue() {
 	file := s.file
 	s.mu.Unlock()
 	_ = os.Chtimes(file, now, now)
+}
+
+func (s *Store) hasCoverage(parser string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retire.retired {
+		return false
+	}
+	return s.coverage != nil && s.coverage.parserVersion == parser
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.

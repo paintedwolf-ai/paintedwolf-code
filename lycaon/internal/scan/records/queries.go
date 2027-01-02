@@ -3,10 +3,12 @@ package records
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -45,42 +47,93 @@ func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, view PassRead
 
 // listScopedScans lists authorized scans for scope inside the statement's
 // pinned read view BEFORE applying the scan page limit so newer foreign-project
-// scans sharing CanonicalPath can never displace authorized rows.
-func (p *Provider) listScopedScans(ctx context.Context, view PassReadSession, scope RootScope, hydrateFindings bool) ([]api.CodeScan, bool, error) {
+// scans sharing CanonicalPath can never displace authorized rows. The gaps name
+// the scans that could not be read and those past the limit.
+func (p *Provider) listScopedScans(ctx context.Context, view PassReadSession, scope RootScope, hydrateFindings bool) (scopedScans, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
-		return nil, false, nil
+		return scopedScans{}, nil
 	}
-	limit := p.scopedScanLimit()
+	list := p.Passes.ListScopedScans
 	if view != nil {
-		return view.ScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
+		list = view.ScopedScans
 	}
-	return p.Passes.ListScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
+	scans, truncated, err := list(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, p.scopedScanLimit(), hydrateFindings)
+	unread, err := unreadScans(err)
+	if err != nil {
+		return scopedScans{}, err
+	}
+	found := scopedScans{scans: scans, damaged: unread}
+	for _, gap := range unread {
+		if !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.ID == gap.Subject }) {
+			found.gaps = append(found.gaps, gap)
+		}
+	}
+	found.cut = truncated || len(found.gaps) > 0
+	if truncated {
+		found.gaps = append(found.gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
+	}
+	return found, nil
 }
 
-// unrecordedRoots reports how many of the named passes were recorded without
-// their roots: they are shown to everyone who works in the folder, and for
-// which project they were made is not known.
-func (p *Provider) unrecordedRoots(ctx context.Context, view PassReadSession, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
+// scopedScans is the listing of a folder's scans. cut says that it lacks some,
+// and gaps which. damaged names every scan with a damaged part, listed or not.
+type scopedScans struct {
+	scans   []api.CodeScan
+	cut     bool
+	gaps    []recordrelations.Incomplete
+	damaged []recordrelations.Incomplete
+}
+
+// incomplete is what an answer from the listed scans lacks.
+func (s scopedScans) incomplete() []recordrelations.Incomplete {
+	return appendNew(s.gaps, s.damaged)
+}
+
+// unreadScans turns damaged scans into gaps and returns every other failure.
+func unreadScans(err error) ([]recordrelations.Incomplete, error) {
+	var unread *scanbase.UnreadScansError
+	if !errors.As(err, &unread) {
+		return nil, err
+	}
+	gaps := make([]recordrelations.Incomplete, 0, len(unread.ScanIDs))
+	for _, id := range unread.ScanIDs {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: id, Count: 1})
+	}
+	return gaps, nil
+}
+
+// passGaps says which of the named passes are damaged or never recorded for
+// which project they ran. The latter are shown to everyone who works in the folder.
+func (p *Provider) passGaps(ctx context.Context, view PassReadSession, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
 	if p.Passes == nil {
 		return nil, nil
 	}
-	var unrooted []string
-	var err error
+	read := p.Passes.PassGaps
 	if view != nil {
-		unrooted, err = view.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
-	} else {
-		unrooted, err = p.Passes.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
+		read = view.PassGaps
 	}
-	if err != nil || len(unrooted) == 0 {
+	found, err := read(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
+	if err != nil {
 		return nil, err
 	}
+	found = slices.DeleteFunc(found, func(pass scanbase.PassGap) bool { return !slices.Contains(passIDs, pass.PassID) })
+	gaps := unrecordedPassRoots(scope.RootID, unrecordedPasses(found))
+	for _, pass := range found {
+		if pass.Damaged {
+			gaps = append(gaps, unreadablePass(pass.PassID))
+		}
+	}
+	return gaps, nil
+}
+
+func unrecordedPasses(found []scanbase.PassGap) int64 {
 	var count int64
-	for _, id := range unrooted {
-		if slices.Contains(passIDs, id) {
+	for _, pass := range found {
+		if !pass.Damaged {
 			count++
 		}
 	}
-	return unrecordedPassRoots(scope.RootID, count), nil
+	return count
 }
 
 func unrecordedPassRoots(subject string, count int64) []recordrelations.Incomplete {
@@ -90,7 +143,17 @@ func unrecordedPassRoots(subject string, count int64) []recordrelations.Incomple
 	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: count}}
 }
 
-func (p *Provider) unrecordedScanRoots(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
+// appendNew adds the gaps that are not listed yet.
+func appendNew(listed, gaps []recordrelations.Incomplete) []recordrelations.Incomplete {
+	for _, gap := range gaps {
+		if !slices.Contains(listed, gap) {
+			listed = append(listed, gap)
+		}
+	}
+	return listed
+}
+
+func (p *Provider) scanPassGaps(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
 	if len(scans) == 0 {
 		return nil, nil
 	}
@@ -98,7 +161,7 @@ func (p *Provider) unrecordedScanRoots(ctx context.Context, view PassReadSession
 	for i, s := range scans {
 		passIDs[i] = s.AssessmentID
 	}
-	return p.unrecordedRoots(ctx, view, scope, passIDs...)
+	return p.passGaps(ctx, view, scope, passIDs...)
 }
 
 func (p *Provider) loadScopedScanByID(ctx context.Context, view PassReadSession, scope RootScope, scanID string) (*api.CodeScan, error) {
@@ -110,6 +173,9 @@ func (p *Provider) loadScopedScanByID(ctx context.Context, view PassReadSession,
 		return nil, err
 	}
 	rec, err := p.loadScanByID(ctx, view, scanID)
+	if db.IsDamaged(err) {
+		return nil, &scanbase.UnreadScansError{ScanIDs: []string{scanID}, Err: err}
+	}
 	if err != nil || rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 		return nil, err
 	}
@@ -136,25 +202,24 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 			}
 		} else {
 			needFindings := visible.Readable != nil && (req.Reads("findings_stored") || req.Reads("findings_merged"))
-			var truncated bool
-			scans, truncated, err = p.listScopedScans(ctx, view, scope, needFindings)
+			listed, err := p.listScopedScans(ctx, view, scope, needFindings)
 			if err != nil {
 				return err
 			}
-			if truncated {
-				incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
-			}
+			scans, incomplete = listed.scans, listed.incomplete()
 		}
-		unrecorded, err := p.unrecordedScanRoots(ctx, view, scope, scans)
+		unplaced, err := p.scanPassGaps(ctx, view, scope, scans)
 		if err != nil {
 			return err
 		}
-		incomplete = append(incomplete, unrecorded...)
+		incomplete = appendNew(incomplete, unplaced)
 		return nil
 	})
+	unread, err := unreadScans(err)
 	if err != nil {
 		return nil, nil, err
 	}
+	incomplete = appendNew(incomplete, unread)
 	rows := make([]recordrelations.ScanRunsRow, 0, len(scans))
 	hidden := false
 	var unchecked int64
@@ -194,8 +259,8 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 			Scanner:              s.ScannerID,
 			RootId:               stringPtr(scope.RootID),
 			CanonicalPath:        stringPtr(s.CanonicalPath),
-			State:                string(s.Status),
-			CoverageState:        string(s.CoverageStatus),
+			State:                s.Status,
+			CoverageState:        stringPtr(s.CoverageStatus),
 			FingerprintScheme:    s.FingerprintScheme,
 			TargetKind:           stringPtr(string(s.TargetKind)),
 			TargetPaths:          marshalJSONPtr(targets),
@@ -291,7 +356,7 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, req recor
 			}
 			incomplete = resultGaps(scope.RootID, work)
 		} else {
-			folderScans, truncated, err := p.listScopedScans(ctx, view, scope, true)
+			listed, err := p.listScopedScans(ctx, view, scope, true)
 			if err != nil {
 				return err
 			}
@@ -299,25 +364,23 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, req recor
 			if err != nil {
 				return err
 			}
-			scans = slices.Clone(folderScans)
-			if truncated {
-				incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
-			}
-			gaps, err := p.folderGaps(ctx, view, scope, passes, scans, truncated)
+			scans, incomplete = slices.Clone(listed.scans), listed.incomplete()
+			gaps, err := p.folderGaps(ctx, view, scope, passes, scans, listed.cut)
 			if err != nil {
 				return err
 			}
 			incomplete = append(incomplete, gaps...)
 		}
 		scans = slices.DeleteFunc(slices.Clone(scans), func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete })
-		unrecorded, err := p.unrecordedScanRoots(ctx, view, scope, scans)
+		unplaced, err := p.scanPassGaps(ctx, view, scope, scans)
 		if err != nil {
 			return err
 		}
-		incomplete = append(incomplete, unrecorded...)
+		incomplete = appendNew(incomplete, unplaced)
 		return nil
 	})
-	return scans, incomplete, err
+	unread, err := unreadScans(err)
+	return scans, appendNew(incomplete, unread), err
 }
 
 func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
@@ -330,6 +393,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		return nil, nil, err
 	}
 	var rows []recordrelations.ScanFindingsRow
+	fingerprint, _ := req.Equal["fingerprint"].(string)
 	for _, s := range targetScans {
 		scanRev := s.SourceSnapshotID
 		if scanRev == "" {
@@ -337,16 +401,23 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		}
 		digests := map[string]string{}
 		for _, f := range s.Findings {
+			if fingerprint != "" && f.Fingerprints.Primary != fingerprint {
+				continue
+			}
 			sev := normalizeSeverity(f.Level)
 			state := "open"
-			kind := string(scanfindings.FindingKind(f))
+			kind := scanfindings.FindingKind(f)
 			var code, advisoryID string
+			var pkg api.AdvisoryPackageRef
 			if f.Properties != nil && f.Properties.Lycaon != nil {
 				if f.Properties.Lycaon.HintCode != "" {
 					code = f.Properties.Lycaon.HintCode
 				}
-				if f.Properties.Lycaon.Advisory != nil {
-					advisoryID = f.Properties.Lycaon.Advisory.OSVID
+				if a := scanfindings.Advisory(f); a != nil {
+					advisoryID = a.OSVID
+					if a.Package != nil {
+						pkg = *a.Package
+					}
 				}
 				if f.Properties.Lycaon.Disposition != "" {
 					state = string(f.Properties.Lycaon.Disposition)
@@ -364,7 +435,11 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 			}
 			artifactDigest, known := digests[path]
 			if !known && p.ScannedDigest != nil && path != "" && s.SourceSnapshotID != "" {
-				artifactDigest = p.ScannedDigest(ctx, s.SourceSnapshotID, scope.CanonicalPath, path)
+				var digestErr error
+				artifactDigest, digestErr = p.ScannedDigest(ctx, s.SourceSnapshotID, scope.CanonicalPath, path)
+				if digestErr != nil {
+					return nil, nil, digestErr
+				}
 				digests[path] = artifactDigest
 			}
 			var introducedAt, introducedScanID string
@@ -389,9 +464,12 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 				RuleId:           f.RuleID,
 				Code:             stringPtr(code),
 				AdvisoryId:       stringPtr(advisoryID),
+				Ecosystem:        stringPtr(pkg.Ecosystem),
+				PackageName:      stringPtr(pkg.Name),
+				PackageVersion:   stringPtr(pkg.Version),
 				Level:            string(f.Level),
 				Severity:         sev,
-				SeverityRank:     severityRank(sev),
+				SeverityRank:     int64(api.FindingLevelRank(api.FindingLevel(sev))),
 				State:            state,
 				RootId:           stringPtr(scope.RootID),
 				Path:             stringPtr(path),
@@ -455,7 +533,7 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, sessionI
 				GroupId:           g.ID,
 				ScanId:            s.ID,
 				RuleId:            g.RuleID,
-				Kind:              stringPtr(string(g.Kind)),
+				Kind:              stringPtr(g.Kind),
 				Scanner:           stringPtr(g.Scanner),
 				Level:             stringPtr(string(g.Level)),
 				Message:           stringPtr(g.Message),
@@ -523,11 +601,7 @@ func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, req re
 	var all []warningRow
 	hidden := false
 	for _, s := range scans {
-		src := s.Warnings
-		if src == nil {
-			src = scanbase.WarningsFromResult(s.Result)
-		}
-		for _, w := range src {
+		for _, w := range s.Warnings {
 			if !visible.PathReadable(w.File) {
 				hidden = true
 				continue

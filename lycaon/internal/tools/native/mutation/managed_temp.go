@@ -12,13 +12,13 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // ManagedTempTracker binds explicitly created/published files in the session's
@@ -40,14 +40,6 @@ type managedTempEntry struct {
 // NewManagedTempTracker creates a per-program tracker for managed temporary files.
 func NewManagedTempTracker() *ManagedTempTracker {
 	return &ManagedTempTracker{entries: map[string]managedTempEntry{}}
-}
-
-func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input native.WriteInput) (native.WriteResult, error) {
-	result, err := o.Operations.Write.Apply(ctx, input, tc)
-	if err == nil && o.ManagedTemps != nil {
-		o.ManagedTemps.Record(ctx, tc, o.Revisions, input.Path)
-	}
-	return result, err
 }
 
 // Record captures the physical identity and declared-at-launch revision of a
@@ -193,7 +185,7 @@ func verifyManagedTempEntry(entry managedTempEntry) error {
 	if err != nil || !lstatInfo.Mode().IsRegular() || !os.SameFile(entry.info, lstatInfo) {
 		return conflict("managed temporary input physical identity changed before launch")
 	}
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(entry.abs), Rel: filepath.Base(entry.abs)})
+	f, err := projectpaths.OpenForHost(filepath.Dir(entry.abs), filepath.Base(entry.abs))
 	if err != nil {
 		return conflict("managed temporary input unavailable at launch")
 	}

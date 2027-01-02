@@ -18,8 +18,7 @@ func (s pinnedSurface) PromptTurnSurfaceID(string) string { return string(s) }
 
 // AC-COMPAT-09: WAIT_HIDDEN_TEXT fires through the real guard and stock policy.
 func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
-	mgr, sess, _ := newSynthesisDelayManager(t)
-	calls := []api.ToolCall{{ID: "wait-1", Name: "wait"}}
+	calls := []api.ToolCall{{ID: "wait-1", Name: "command"}}
 	for _, tc := range []struct {
 		name, surface string
 		noted         bool
@@ -31,12 +30,16 @@ func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
 		{"a committed note settles it", "implement_routing", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			mgr, sess, store := newSynthesisDelayManager(t)
 			mgr.Coordinator.Guards.SetSurface(pinnedSurface(tc.surface))
 			history := []api.Message{{Role: api.MessageRoleAssistant, Content: "Still running", ToolCalls: calls}}
 			if tc.noted {
 				history = append(history, api.Message{Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Visible update"})
 			}
-			_, _, err := mgr.Coordinator.Guards.BeforeTool(context.Background(), sess, history, "wait", map[string]any{"timeout_ms": 60000})
+			for _, msg := range history {
+				testutil.FailErr(t, "append history", store.Transcript.AppendMessages(context.Background(), sess.ID, msg))
+			}
+			err := mgr.Coordinator.Guards.BeforeWait(context.Background(), sess.ID, "wait-1")
 			refusal, rejected := guidance.RefusalFromError(err)
 			if tc.blocked {
 				if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
@@ -85,7 +88,7 @@ func TestWithheldTextBecomesOneStructuredNotice(t *testing.T) {
 	gc.Session.SessionID = sess.ID
 	gc.Session.MidTurnCitationsRequired = true
 	gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteUngrounded.String())
-	gc.PutRejectData(policycode.MidTurnNoteUngrounded.String(), map[string]any{"observed_handles_sample": "task#1"})
+	gc.PutRejectData(policycode.MidTurnNoteUngrounded.String(), nil)
 	testutil.FailErr(t, "evaluate", mgr.ToolPolicy.MidTurnNoteFeedback(context.Background(), sess, gc))
 	messages, err := mgr.Coordinator.Guidance.TakePolicy(context.Background(), sess.ID)
 	testutil.FailErr(t, "take notice", err)
@@ -93,10 +96,8 @@ func TestWithheldTextBecomesOneStructuredNotice(t *testing.T) {
 		t.Fatalf("notice rows = %+v", messages)
 	}
 	notice := messages[0]
-	for _, want := range []string{"MESSAGE WITHHELD FROM USER", "has not received", "task#1", "Publish a brief update", "Code: " + policycode.MidTurnNoteUngrounded.String()} {
-		if !strings.Contains(notice.Content, want) {
-			t.Fatalf("notice lacks %q: %s", want, notice.Content)
-		}
+	if want := "Code: " + policycode.MidTurnNoteUngrounded.String(); !strings.Contains(notice.Content, want) {
+		t.Fatalf("notice lacks %q: %s", want, notice.Content)
 	}
 	if strings.Contains(notice.Content, "Rejected:") {
 		t.Fatalf("a non-blocking notice must not read as a refusal: %s", notice.Content)

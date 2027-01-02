@@ -3,12 +3,13 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -60,7 +61,7 @@ func (e *Boundary) preflightPackageExecution(
 			if len(stage.Argv) == 0 {
 				return fmt.Errorf("native package preflight requires bound argv")
 			}
-			stages = append(stages, exec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:], Canonical: stage.CommandLine})
+			stages = append(stages, exec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:]})
 		}
 		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages, tc.ActiveRootPath())
 	} else {

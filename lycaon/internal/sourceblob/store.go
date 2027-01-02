@@ -149,7 +149,7 @@ type GitOIDs struct {
 }
 
 func ContentGitOIDs(b []byte) GitOIDs {
-	h1, h256 := newGitBlobHashers(int64(len(b)))
+	h1, h256 := GitBlobHashers(int64(len(b)))
 	h1.Write(b)
 	h256.Write(b)
 	return GitOIDs{
@@ -173,13 +173,11 @@ func gitBlobHeader(size int64) []byte {
 	return b
 }
 
-func newGitBlobHashers(size int64) (hash.Hash, hash.Hash) {
-	hdr := gitBlobHeader(size)
-	h1 := sha1.New() //nolint:gosec // SHA-1 identifies source objects.
-	h1.Write(hdr)
+// GitBlobHashers streams a blob in both repository formats.
+func GitBlobHashers(size int64) (hash.Hash, hash.Hash) {
 	h256 := sha256.New()
-	h256.Write(hdr)
-	return h1, h256
+	h256.Write(gitBlobHeader(size))
+	return GitBlobSHA1(size), h256
 }
 
 func RelPath(sha string) (string, error) {
@@ -273,7 +271,7 @@ func (s *Store) putFile(ctx context.Context, abs string, stat func(string) (os.F
 	if err != nil {
 		return Capture{}, err
 	}
-	if matched {
+	if matched && s.nameStable(out.Rel) {
 		out.Stored = staged.stored
 		return out, nil
 	}
@@ -321,7 +319,7 @@ func (s *Store) stageFile(ctx context.Context, abs string, before os.FileInfo, o
 	}
 	digest := sha256.New()
 	// Object headers include the pre-read size; copied-length checks reject size changes.
-	gitSHA1, gitSHA256 := newGitBlobHashers(expectedSize)
+	gitSHA1, gitSHA256 := GitBlobHashers(expectedSize)
 	storedDigest := sha256.New()
 	encoder, encErr := acquireEncoder(io.MultiWriter(temp, storedDigest))
 	var copied int64

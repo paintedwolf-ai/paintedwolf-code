@@ -136,7 +136,7 @@ func TestWatchDiagProductionHookWrongRecipientAtDeliveryBoundary(t *testing.T) {
 	}
 }
 
-func TestWatchDiagProductionHookDuplicateCommittedDeliverySeparateFromClaims(t *testing.T) {
+func TestWatchDiagProductionHookDuplicateCommittedDelivery(t *testing.T) {
 	store, _, database, owner := openTestWatchStore(t)
 
 	capture := debugretentiontest.NewCapture[watchdiag.Finding](t, debugpaths.KindWatchDiagnostics, watchdiag.Close)
@@ -187,20 +187,13 @@ func TestWatchDiagProductionHookDuplicateCommittedDeliverySeparateFromClaims(t *
 	testutil.FailErr(t, "commit duplicate delivery", CommitCollectBatch(t.Context(), store, owner.SessionID, secondBatch.DeliveryID))
 	findings := capture.Read()
 	foundDupDelivery := false
-	foundDupClaim := false
 	for _, f := range findings {
 		if f.RuleID == watchdiag.RuleDuplicateCommittedDelivery && f.Disposition == watchdiag.DispositionContradiction {
 			foundDupDelivery = true
 		}
-		if f.RuleID == watchdiag.RuleDuplicateCommittedPresentation {
-			foundDupClaim = true
-		}
 	}
 	if !foundDupDelivery {
 		t.Fatalf("expected duplicate_committed_delivery contradiction from delivery boundary, got %+v", findings)
-	}
-	if foundDupClaim {
-		t.Fatalf("expected delivery-row duplicate to stay separate from presentation claims, got %+v", findings)
 	}
 }
 
@@ -250,7 +243,7 @@ func TestWatchDiagHistoricalStopFencePreservedAfterSessionResume(t *testing.T) {
 		t.Fatal("expected wake match")
 	}
 
-	batch, _, hasWork, err := prepareAmbientWakeBatch(t.Context(), store, owner.SessionID, clk.Now())
+	batch, _, hasWork, err := prepareAmbientWakeBatch(t.Context(), store, owner.SessionID, clk.Now(), false)
 	testutil.FailErr(t, "prepare ambient wake batch", err)
 	if !hasWork {
 		t.Fatal("expected reserved ambient wake batch")

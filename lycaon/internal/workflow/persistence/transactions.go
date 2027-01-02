@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -180,7 +181,12 @@ func (s *Transactions) revisionConflict(ctx context.Context, runID string, expec
 	if err != nil {
 		return fmt.Errorf("%w: run %s expected revision %d", runstate.ErrRevisionConflict, runID, expected)
 	}
-	return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expected, row.Revision)
+	return revisionConflictAt(runID, expected, row.Revision)
+}
+
+// revisionConflictAt reports that a run moved on from the revision it was read at.
+func revisionConflictAt(runID string, expected, actual int64) error {
+	return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expected, actual)
 }
 
 func (s *Transactions) enqueueRunTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, event api.WorkflowEventKind, previousPhase string) error {
@@ -207,6 +213,15 @@ func (s *Transactions) enqueueRunTx(ctx context.Context, tx *sql.Tx, run *api.Wo
 	}, ev)
 }
 
+// recordRunStops records the stop of a run's fenced workers under the revision
+// that asked for it, so a repeated transition is the same stop.
+func recordRunStops(ctx context.Context, q *db.Queries, run *api.WorkflowRun) error {
+	return q.InsertWorkflowRunStops(ctx, db.InsertWorkflowRunStopsParams{
+		ID: fmt.Sprintf("workflow:%s:%d", run.ID, run.Revision), Reason: "",
+		RequestedAt: timelayout.Format(time.Now().UTC()), WorkflowRunID: db.NullString(run.ID),
+	})
+}
+
 func (s *Transactions) insertTreeTeardownTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, op *runstate.TeardownIntent, planned bool, reason string) error {
 	if !planned && run != nil {
 		op = runstate.NewTeardownIntent(run.ID, run.Revision, runstate.WorkerCancelAll, true, reason)
@@ -215,6 +230,9 @@ func (s *Transactions) insertTreeTeardownTx(ctx context.Context, tx *sql.Tx, run
 		if err := db.New(tx).RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		}); err != nil {
+			return err
+		}
+		if err := recordRunStops(ctx, db.New(tx), run); err != nil {
 			return err
 		}
 	}

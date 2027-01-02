@@ -1,28 +1,21 @@
 package promptloop
 
 import (
-	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func toolWorkflowAdvanced(tool string, facts guidance.ToolResultFacts) bool {
-	if facts.WorkflowAdvanced != nil {
-		return *facts.WorkflowAdvanced
-	}
-	return tool != toolcontract.ToolUpdateProgress
-}
 
 // advancesRepetitionContext distinguishes material progress from bookkeeping.
 func (run completedToolRun) advancesRepetitionContext() bool {
 	if !run.contract.MutatesWorld() {
 		return false
 	}
-	facts := guidance.ToolResultFacts{}
-	if run.toolCtx.Effects.Out != nil {
-		facts = run.toolCtx.Effects.Out.Facts
-	}
-	return toolWorkflowAdvanced(run.call.Name, facts)
+	return run.toolCtx.Effects.Out.AdvancesWork()
+}
+
+// knownUnchanged reports whether every step of the run is known to have changed nothing.
+func (run completedToolRun) knownUnchanged() bool {
+	out := run.toolCtx.Effects.Out
+	return out != nil && out.Command.ChangedNothing
 }
 
 type batchProgressOutcome struct{ Advanced, Blocked bool }

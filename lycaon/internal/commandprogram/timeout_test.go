@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -331,22 +332,33 @@ func TestRemainingBoundTakesTheEarliestBound(t *testing.T) {
 			t.Fatalf("%s: remaining = %v (bounded %v), want %v", step, got, bounded, remaining)
 		}
 	}
-	outer := withTimeoutBound(ctx, clock, 10*time.Second)
+	bound := func(ctx context.Context, d time.Duration) context.Context {
+		limited, budget := personwait.Limit(ctx, clock, d, func() {})
+		t.Cleanup(budget.Close)
+		return withTimeoutBound(limited, budget)
+	}
+	outer := bound(ctx, 10*time.Second)
 	want("one timeout", outer, 10*time.Second)
-	want("a longer nested timeout keeps the outer", withTimeoutBound(outer, clock, time.Hour), 10*time.Second)
-	want("a shorter nested timeout wins", withTimeoutBound(outer, clock, 2*time.Second), 2*time.Second)
+	want("a longer nested timeout keeps the outer", bound(outer, time.Hour), 10*time.Second)
+	want("a shorter nested timeout wins", bound(outer, 2*time.Second), 2*time.Second)
 
 	longCall, cancelLong := context.WithDeadline(ctx, time.Now().Add(time.Hour))
 	defer cancelLong()
-	want("a timeout before the call's deadline", withTimeoutBound(longCall, clock, 10*time.Second), 10*time.Second)
+	want("a timeout before the call's deadline", bound(longCall, 10*time.Second), 10*time.Second)
 
 	shortCall, cancelShort := context.WithDeadline(ctx, time.Now().Add(time.Minute))
 	defer cancelShort()
-	for step, bound := range map[string]context.Context{"the call's deadline alone": shortCall, "the call's deadline before a timeout": withTimeoutBound(shortCall, clock, time.Hour)} {
-		if got, bounded := RemainingBound(bound); !bounded || got <= 0 || got > time.Minute {
+	for step, limited := range map[string]context.Context{"the call's deadline alone": shortCall, "the call's deadline before a timeout": bound(shortCall, time.Hour)} {
+		if got, bounded := RemainingBound(limited); !bounded || got <= 0 || got > time.Minute {
 			t.Fatalf("%s: remaining = %v (bounded %v)", step, got, bounded)
 		}
 	}
+
+	inner := bound(outer, 2*time.Second)
+	end := personwait.Begin(inner)
+	clock.advance(time.Hour)
+	want("a person's hour does not count", inner, 2*time.Second)
+	end()
 
 	clock.advance(time.Minute)
 	want("an expired timeout has nothing left", outer, 0)

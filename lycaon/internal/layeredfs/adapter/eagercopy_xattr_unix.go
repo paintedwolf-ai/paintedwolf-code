@@ -3,12 +3,20 @@
 package adapter
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
-	"golang.org/x/sys/unix"
 )
+
+func isXattrUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, errors.ErrUnsupported)
+}
 
 func readPathXattrs(p string) (map[string][]byte, error) {
 	if readPathXattrsHook != nil {
@@ -20,7 +28,13 @@ func readPathXattrs(p string) (map[string][]byte, error) {
 }
 
 func writePathXattrs(p string, xattrs map[string][]byte) error {
-	for k, v := range xattrs {
+	names := make([]string, 0, len(xattrs))
+	for k := range xattrs {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		v := xattrs[k]
 		if writePathXattrsHook != nil {
 			if err := writePathXattrsHook(p, k, v); err != nil {
 				return fmt.Errorf("write xattr %q on %q: %w", k, p, err)

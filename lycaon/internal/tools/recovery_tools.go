@@ -4,11 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recoveryContractKey struct{ tool string }
@@ -30,6 +28,20 @@ func TurnReach(tc ToolContext) toolreach.Request {
 		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
 }
 
+// CanCallTool reports whether the "can_<tool>" recovery fact is true on request.
+func CanCallTool(request toolreach.Request, tool string) bool {
+	if request.Status(tool) == toolreach.Callable {
+		return true
+	}
+	if !toolcontract.IsCommandOperation(tool) {
+		return false
+	}
+	if forms, ok := toolcontract.RetiredCommandForms(tool); ok && len(forms) > 0 {
+		return request.Program(forms[0])
+	}
+	return request.Program(tool)
+}
+
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.
 func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	if snapshot, ok := ctx.Value(recoveryContractKey{gc.Invocation.Tool}).(toolcontract.ToolCapabilitySnapshot); ok {
@@ -37,7 +49,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	}
 	request := toolreach.FromContext(ctx)
 	gc.Reach = request
-	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
+	if !gc.Workers.ProfileMutationCapable && request.Program("tee") {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	oar.RegisterRecoveryProvider(gc, oar.KeyOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
@@ -45,33 +57,12 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
-	sessCtx := curationctx.SessionFrom(ctx)
-	askMode := func(target *oar.GuardContext) bool {
-		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
-	}
-	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserSecretAllowed, func(target *oar.GuardContext) bool {
-		return !askMode(target) && request.AskUserAcceptsSecret()
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserLoadableWithoutSchema, func(target *oar.GuardContext) bool {
-		_, hasSchema := request.ToolSchema("ask_user")
-		return !askMode(target) && request.Status("ask_user") == toolreach.Loadable && !hasSchema
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyTaskCallable, func(*oar.GuardContext) bool { return request.Status("task") == toolreach.Callable })
 	oar.RegisterRecoveryProvider(gc, oar.KeySurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })
 	registerCommandFormRecoveryFacts(ctx, gc, request)
 	for _, fact := range oar.CanCallFacts() {
 		tool := strings.TrimPrefix(fact, "can_")
 		oar.RegisterCanCallProvider(gc, fact, func(*oar.GuardContext) bool {
-			if request.Status(tool) == toolreach.Callable {
-				return true
-			}
-			if !toolcontract.IsCommandOperation(tool) {
-				return false
-			}
-			if forms, ok := toolcontract.RetiredCommandForms(tool); ok && len(forms) > 0 {
-				return request.Program(forms[0])
-			}
-			return request.Program(tool)
+			return CanCallTool(request, tool)
 		})
 	}
 }

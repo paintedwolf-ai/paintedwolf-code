@@ -3,22 +3,23 @@ id: WATCH_WAKE_NOT_ALLOWED
 kind: schema
 on: tool.rejected
 selector:
-  x-paintedwolf-tools:
-    - {argument: delivery}
+  tools:
+    - command
 requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "WATCH_WAKE_NOT_ALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
-message: Ambient wake delivery is not allowed for this watch
-what: '{{ tool }} cannot set delivery="wake" on this watch.'
+x-paintedwolf-decided-by: host
+message: This watch cannot start a turn
+what: This watch may not start a turn when it matches.
 cause: '{{ paintedwolf.rejection_reason }}'
-why: Workers collect and explicitly wait within their job, repeating timers require a person-kept standing watch, and standing drafts always collect until kept.
-fix: Use delivery="collect" and pass the returned watch_match condition to wait when you need to block, or include a standing draft in a project chat when proposing a recurring schedule.
-instead: Do not request wake on worker watches, repeating timers, or standing drafts
+why: A worker reads matches within its own work, and only a watch that the person keeps may start turns on a schedule.
+fix: Wait for the match in the turn that needs it. For a schedule, propose a row in `standing_watches`.
+instead: Do not ask for a turn from this watch
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
       reason: repeating timer watches cannot use ambient wake
-      tool: watch
+      tool: command

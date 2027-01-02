@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -142,8 +143,8 @@ func exerciseWatchTransitions(t *testing.T, ws *watch.Store, owner watch.Owner, 
 	last := first
 	for _, value := range []string{"ready", "changed"} {
 		write(value)
-		selected, err := ws.SelectOrPark(ctx, watch.SelectRequest{Owner: owner, Handles: []string{file.Handle}})
-		if err != nil || selected.Parked || len(selected.Matches) != 1 || selected.DeliveryID == batch.DeliveryID {
+		selected, _, err := watch.ReserveCollectBatch(ctx, ws, owner, inject.WatchDestination{Key: "req:" + value})
+		if err != nil || len(selected.Matches) != 1 || selected.DeliveryID == batch.DeliveryID {
 			t.Fatalf("selected delivery %+v: %v", selected, err)
 		}
 		m := selected.Matches[0]
@@ -159,7 +160,7 @@ func qualificationHost(ctx context.Context, database *db.Store, engine *watch.St
 	repos := sessionstore.NewSQL(database)
 	q := &watchQualificationTurn{db: database, arrived: make(chan string, 1)}
 	subs := submissions.New(repos.Sessions, repos.Submissions, repos.People, queue.New(), lifecycle.New(repos.Sessions), nil, nil, nil,
-		&submissionstate.Service{}, &promptstate.MutexRegistry{}, q.execute, nil, nil, func(context.Context, string) bool { return false })
+		&submissionstate.Service{}, &promptstate.MutexRegistry{}, q.execute, nil, nil, func(context.Context, string) (bool, error) { return false, nil })
 	b := &serveBuilder{startup: startupBootstrap{ctx: ctx}, storage: persistence.Runtime{Database: database, Sessions: repos}, sessions: &sessions.Runtime{Manager: &session.Host{Submissions: subs}}}
 	wg := new(sync.WaitGroup)
 	tracker := &standingDispatchTracker{}

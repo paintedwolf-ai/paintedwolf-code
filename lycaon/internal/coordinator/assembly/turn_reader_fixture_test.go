@@ -44,9 +44,6 @@ func fixture(deps AssemblyDeps, lister toolLister) turnreadertest.Fixture {
 	if deps.CommandJobs != nil {
 		f.CommandJobs = func(id string) bool { return len(deps.CommandJobs(id)) > 0 }
 	}
-	if deps.HeldCalls != nil {
-		f.HeldCalls = func(id string) bool { return len(deps.HeldCalls(id)) > 0 }
-	}
 	return f
 }
 
@@ -55,7 +52,7 @@ func declaredInvestigateReader(t *testing.T) TurnReaderSource {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "declared reader", err)
 	return func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {

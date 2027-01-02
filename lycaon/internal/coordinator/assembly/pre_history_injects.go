@@ -2,19 +2,15 @@ package assembly
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,9 +30,7 @@ func (e *turnContextAssembler) appendPreHistorySystemInjects(
 }
 
 // interleaveSourceBriefs places each turn's source-change brief directly
-// before the prompt that opened the turn, where its window ends. Briefs are
-// fixed at turn open, so history stays append-only until the surface's tools
-// change, when the provider's cached prefix has already moved.
+// before the prompt that opened the turn, where its window ends.
 func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message) []api.Message {
 	if e == nil || e.surface == nil {
 		return messages
@@ -45,8 +39,7 @@ func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess 
 	if err != nil {
 		return messages
 	}
-	sourceHistoryAddressable := e.surface.toolAddressable(ctx, sess, frame, history, turn, "source_history")
-	blocks := e.sourceBriefBlocks(ctx, sess, reader, sourceHistoryAddressable, turn)
+	blocks := e.sourceBriefBlocks(ctx, sess, reader, turn)
 	if len(blocks) == 0 {
 		return messages
 	}
@@ -86,35 +79,22 @@ func (e *turnContextAssembler) interleaveViewContexts(ctx context.Context, sess 
 	return out
 }
 
-func sourceBriefReaderKey(reader prompts.Reader, sourceHistoryAddressable bool) string {
-	offered := sourceHistoryAddressable && slices.Contains(reader.Offered(), "source_history")
-	requestable := sourceHistoryAddressable && slices.Contains(reader.Requestable(), "source_history") && slices.Contains(reader.Offered(), "request_tools")
-	held := reader.Held()
-	mutCapable := held[toolcontract.ReachCommandMutation] || held["code_rewrite"] || held["restore_version"] || held["plan_from_blueprint"]
-	return fmt.Sprintf("%t:%t:%t", offered, requestable, mutCapable)
-}
-
-// sourceBriefBlocks renders the session's turn briefs once per prompt run, and
-// again if the surface's source_history or mutation capability changes within it.
-func (e *turnContextAssembler) sourceBriefBlocks(ctx context.Context, sess *api.Session, reader prompts.Reader, sourceHistoryAddressable bool, turn *TurnAssemblyScratch) map[string]string {
-	key := sourceBriefReaderKey(reader, sourceHistoryAddressable)
-	if turn != nil && turn.SourceBriefsLoaded && turn.SourceBriefsKey == key {
+// sourceBriefBlocks returns the session's turn briefs, read once per prompt run.
+func (e *turnContextAssembler) sourceBriefBlocks(ctx context.Context, sess *api.Session, reader prompts.Reader, turn *TurnAssemblyScratch) map[string]string {
+	if turn != nil && turn.SourceBriefsLoaded {
 		return turn.SourceBriefBlocks
 	}
 	deps := e.deps
-	var blocks map[string]string
+	blocks := map[string]string{}
 	if deps.TurnSourceBriefs != nil {
 		for openingID, brief := range deps.TurnSourceBriefs(ctx, sess) {
 			if block := inject.RenderSourceChangesBlock(ctx, deps.Injects, reader, sess.ID, brief); block != "" {
-				if blocks == nil {
-					blocks = map[string]string{}
-				}
 				blocks[openingID] = block
 			}
 		}
 	}
 	if turn != nil {
-		turn.SourceBriefBlocks, turn.SourceBriefsLoaded, turn.SourceBriefsKey = blocks, true, key
+		turn.SourceBriefBlocks, turn.SourceBriefsLoaded = blocks, true
 	}
 	return blocks
 }
@@ -144,17 +124,13 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	deps := e.deps
 	if deps.CommandJobs != nil {
 		jobs := deps.CommandJobs(sess.ID)
-		var held []heldcall.Running
-		if deps.HeldCalls != nil {
-			held = deps.HeldCalls(sess.ID)
-		}
-		if len(jobs)+len(held) > 0 && e.surface != nil {
+		if len(jobs) > 0 && e.surface != nil {
 			surface := "worker"
 			if coordinator {
 				surface = "coordinator"
 			}
-			if reader, waitSchema, rErr := e.surface.commandJobsReader(ctx, sess, coordinator, frame, history, turn); rErr == nil {
-				if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, waitSchema, sess.ID, jobs, held, time.Now().UTC(), surface); block != "" {
+			if reader, rErr := e.surface.recipientReader(ctx, sess, coordinator, frame, history, turn); rErr == nil {
+				if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, sess.ID, jobs, time.Now().UTC(), surface); block != "" {
 					tail = append(tail, api.Message{
 						Role: api.MessageRoleSystem, Content: block,
 						Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
@@ -164,12 +140,15 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 		}
 	}
 
-	if msg, ok, err := e.workerRoundInject(ctx, sess); err != nil {
+	if turn != nil {
+		turn.PendingMessages = nil
+	}
+	if msg, ok, err := e.workerRoundInject(ctx, sess, turn); err != nil {
 		return tail, closeoutObs, err
 	} else if ok {
 		tail = append(tail, msg)
 	}
-	if msg, ok, err := e.workerMessagesInject(ctx, sess, turn); err != nil {
+	if msg, ok, err := e.workerMessagesInject(ctx, sess, coordinator, frame, history, turn); err != nil {
 		return tail, closeoutObs, err
 	} else if ok {
 		tail = append(tail, msg)
@@ -332,7 +311,8 @@ func (e *turnContextAssembler) turnStateInject(
 
 	in := inject.TurnStateInjectInput{
 		Reader:           reader,
-		ProgressSnapshot: progressSnapshotForTurn(implState.ProgressSnapshot, history),
+		ProgressSnapshot: implState.ProgressSnapshot,
+		OpenPlanItem:     implState.OpenPlanItem,
 		ProgressMissing:  implState.ProgressMissing,
 		VerifyRequired:   frame.RequiresEvidence("verify"),
 	}

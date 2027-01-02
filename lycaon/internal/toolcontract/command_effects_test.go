@@ -1,6 +1,9 @@
 package toolcontract
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCatalogEffectModesHaveClosedAdmissionClasses(t *testing.T) {
 	catalog, err := LanguageV1()
@@ -24,11 +27,7 @@ func TestCommandEffectAdmissionRequiresEveryClassAndBoundChildren(t *testing.T) 
 	readonly, _ := NewCommandEffects(CommandReadOnly)
 	mutation, _ := NewCommandEffects(CommandMutation)
 	all := AllCommandEffects()
-	declared, err := NewCommandEffects(CommandReadOnly, CommandMutation, CommandExternalExec, CommandNetworkEgress)
-	if err != nil || all != declared {
-		t.Fatalf("all command effects = %v, want declared %v: %v", all.Classes(), declared.Classes(), err)
-	}
-	for _, class := range declared.Classes() {
+	for _, class := range all.Classes() {
 		bit, err := NewCommandEffects(class)
 		if err != nil || !all.Allows(bit) || (all &^ bit).Allows(all) {
 			t.Fatalf("removing %s did not restrict the full effect set: %v", class, err)
@@ -81,5 +80,60 @@ func TestUndeclaredEffectModeIsRefused(t *testing.T) {
 	readonly, _ := NewCommandEffects(CommandReadOnly)
 	if got, err := (EffectRequirement{Mode: "always", Requires: []string{"pure"}}).CommandEffects(nil); err != nil || got != readonly {
 		t.Fatalf("pure mode = %v, %v", got, err)
+	}
+}
+
+// Narrowing the classes a reader may use never takes a token from it, unless it
+// leaves the reader no command at all.
+func TestRestrictingClassesKeepsTokens(t *testing.T) {
+	classes, tokens := AllCommandEffects(), AllCommandTokens()
+	for held := CommandEffects(0); held <= classes; held++ {
+		for allowed := CommandEffects(0); allowed <= classes; allowed++ {
+			got := (held | tokens).RestrictClasses(allowed)
+			want := held&allowed | tokens
+			if allowed == 0 {
+				want = 0
+			}
+			if got != want {
+				t.Fatalf("%v restricted to %v = %v, want %v", held.Names(), allowed.Names(), got.Names(), want.Names())
+			}
+		}
+	}
+}
+
+// A held set carries every effect and token there and back.
+func TestReachMarksRoundTripTheEffectSet(t *testing.T) {
+	read := commandEffectBit(CommandReadOnly)
+	for effects := CommandEffects(0); effects <= AllCommandEffects()|AllCommandTokens(); effects++ {
+		held := ReachMarks(true, effects|read)
+		held["command"] = true
+		if got := HeldCommandEffects(held); got != effects|read {
+			t.Fatalf("round trip of %v = %v", (effects | read).Names(), got.Names())
+		}
+	}
+}
+
+// Holding command or python is a way to change files exactly when the reader's
+// commands may change them.
+func TestCanChangeFilesFollowsToolsAndEffects(t *testing.T) {
+	needs := map[string]CommandEffectClass{
+		ToolCommand: CommandMutation, ToolPython: CommandMutation, ToolTerminalOpen: CommandExternalExec,
+	}
+	tools := []string{ToolCommand, ToolPython, ToolTerminalOpen, ToolRead}
+	for held := range 1 << len(tools) {
+		holds := func(tool string) bool { return held&(1<<slices.Index(tools, tool)) != 0 }
+		for _, granted := range [][]CommandEffectClass{{}, {CommandMutation}, {CommandExternalExec}, {CommandMutation, CommandExternalExec}} {
+			effects := commandEffectBit(CommandReadOnly)
+			for _, class := range granted {
+				effects |= commandEffectBit(class)
+			}
+			want := false
+			for tool, class := range needs {
+				want = want || holds(tool) && slices.Contains(granted, class)
+			}
+			if got := CanChangeFiles(func(tool string) bool { return slices.Contains(tools, tool) && holds(tool) }, effects); got != want {
+				t.Errorf("held %b with %v: can change files = %t, want %t", held, granted, got, want)
+			}
+		}
 	}
 }

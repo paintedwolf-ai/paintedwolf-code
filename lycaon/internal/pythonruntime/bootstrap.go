@@ -101,6 +101,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		ScratchMount   string   `json:"scratch_mount"`
 		DatabaseNames  string   `json:"database_names,omitempty"`
 		ActivatePath   string   `json:"activate_path,omitempty"`
+		LookedPath     string   `json:"looked_path"`
 		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
 		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
@@ -116,6 +117,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		ScratchMount:   scratch,
 		DatabaseNames:  inv.DatabaseNames,
 		ActivatePath:   activatePath,
+		LookedPath:     GuestControlBridgeMount + "/" + guestLookedDir,
 		HTTPBridgePath: inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
@@ -558,12 +560,54 @@ def _pw_install_database_paths(names_pattern):
     os.chmod = wrap(os.chmod, "chmod", (0, "path"))
     os.mkdir = wrap(os.mkdir, "mkdir", (0, "path"))
 
+def _pw_install_outside_looks(looked_path, pkg_mount):
+    # Tell the host when the submitted code itself asked for a path that is not
+    # there. Libraries look for optional files all the time.
+    library = ("<frozen ", "/usr/local/lib/", pkg_mount + "/")
+    lookups = ("exists", "lexists", "isfile", "isdir", "islink")
+
+    def note(path, caller):
+        try:
+            name = os.fsdecode(os.fspath(path))
+        except TypeError:
+            return
+        while caller is not None:
+            module = caller.f_globals.get("__name__") or ""
+            if module.partition(".")[0] != "pathlib" and not (
+                module in ("genericpath", "posixpath") and caller.f_code.co_name in lookups
+            ):
+                break
+            caller = caller.f_back
+        if caller is None or caller.f_code.co_filename.startswith(library):
+            return
+        try:
+            raw_stat(looked_path + os.path.abspath(name))
+        except (OSError, ValueError):
+            pass
+
+    def telling(original):
+        def call(path, *args, **kwargs):
+            try:
+                return original(path, *args, **kwargs)
+            except FileNotFoundError:
+                if kwargs.get("dir_fd") is None:
+                    note(path, sys._getframe(1))
+                raise
+        for able in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks):
+            if original in able:
+                able.add(call)
+        return call
+
+    raw_stat = os.stat
+    os.stat, os.lstat = telling(os.stat), telling(os.lstat)
+
 def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
     if cfg.get("database_names"):
         _pw_install_database_paths(cfg["database_names"])
+    _pw_install_outside_looks(cfg["looked_path"], cfg["packages_mount"])
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch

@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,8 +72,8 @@ type spendSoftStopToolPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p spendSoftStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return slices.Clone(p.metas)
+func (p spendSoftStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return slices.Clone(p.metas), nil
 }
 
 func (spendSoftStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -91,10 +92,7 @@ func (s *spendSoftStopNoopStreams) CacheComposing(string, string, int) {}
 
 func (s *spendSoftStopNoopStreams) CacheLive(string, string, string, []string, int) {}
 func (s *spendSoftStopNoopStreams) CacheReplay(string, string, []string)            {}
-func (s *spendSoftStopNoopStreams) Finish(context.Context, string)                  {}
-func (s *spendSoftStopNoopStreams) Project(ctx context.Context, sessionID string, msg api.Message) error {
-	return s.repos.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
-}
+func (s *spendSoftStopNoopStreams) Finish(string)                                   {}
 
 type spendSoftStopEmptyEvidence struct{}
 
@@ -160,7 +158,7 @@ func newSpendSoftStopLoopFixture(
 	testutil.FailErr(t, "create session", err)
 
 	ledger := turnload.NewLedger()
-	toolNames := []string{"read", "command", "task", "instruct_worker", "answer_decision"}
+	toolNames := []string{"read", "command"}
 	ledger.Activate(sess.ID, toolNames, "active coordinator surface tools")
 
 	nudgeSvc := turnnudges.New(ledger, nil)
@@ -173,9 +171,13 @@ func newSpendSoftStopLoopFixture(
 	for _, toolName := range toolNames {
 		name := toolName
 		metas = append(metas, tools.ToolMeta{Name: name})
-		regErr := registry.Register(name, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+		regErr := registry.Register(name, func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			path, _ := args["path"].(string)
-			executed = append(executed, fmt.Sprintf("%s(%s)", name, path))
+			ran := fmt.Sprintf("%s(%s)", name, path)
+			if tctx.Turn.SpendWindDown {
+				ran += " winding down"
+			}
+			executed = append(executed, ran)
 			return fmt.Sprintf("ok:%s:%s", name, path), nil
 		})
 		testutil.FailErr(t, "register "+name, regErr)
@@ -187,8 +189,8 @@ func newSpendSoftStopLoopFixture(
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			ResolveEffectiveMode: repos.ResolveEffectiveMode,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.DefaultSessionLimits()
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
 			},
 			Tools:  registry,
 			Policy: spendSoftStopToolPolicy{metas: metas},
@@ -198,10 +200,10 @@ func newSpendSoftStopLoopFixture(
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
-			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				profiles, err := sandbox.LoadToolProfiles()
-				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents()}, err
+				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents(), SessionMode: "agent"}, err
 			},
 		},
 		Model: promptloop.ModelDeps{
@@ -219,7 +221,7 @@ func newSpendSoftStopLoopFixture(
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages: repos.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, uErr := repos.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, uErr := storetest.ReplaceMessage(ctx, repos.Transcript, sessionID, messageID, msg)
 				return uErr
 			},
 			Streams:                     &spendSoftStopNoopStreams{repos: repos},
@@ -260,7 +262,6 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 				{
 					ToolCalls: []api.ToolCall{
 						{Name: "read", ID: "call-wind-down-read", Args: map[string]any{"path": "final.go"}},
-						{Name: "task", ID: "call-wind-down-task", Args: map[string]any{"path": "should-drop"}},
 					},
 				},
 				{
@@ -288,8 +289,8 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 		}
 
 		initialTools := requestToolNames(client.requests[0])
-		if !slices.Contains(initialTools, "task") || !slices.Contains(initialTools, "read") {
-			t.Fatalf("initial tools = %v, want both read and task", initialTools)
+		if !slices.Contains(initialTools, "command") || !slices.Contains(initialTools, "read") {
+			t.Fatalf("initial tools = %v, want both read and command", initialTools)
 		}
 
 		windDownReq := client.requests[1]
@@ -302,20 +303,15 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 		if !slices.Contains(windDownTools, "read") || !slices.Contains(windDownTools, "command") {
 			t.Fatalf("wind-down Tools = %v, want read and command retained", windDownTools)
 		}
-		for _, withheld := range []string{"task", "instruct_worker", "answer_decision"} {
-			if slices.Contains(windDownTools, withheld) {
-				t.Fatalf("wind-down Tools retained withheld delegation tool %q: %v", withheld, windDownTools)
-			}
-		}
 		if !slices.ContainsFunc(windDownInstructions, func(s string) bool {
 			return strings.Contains(s, "[host:coordinator-spend-soft-stop]")
 		}) {
 			t.Fatalf("wind-down request missing rendered coordinator-spend-soft-stop instruction: %v", windDownInstructions)
 		}
 
-		wantExecuted := []string{"read(initial.go)", "read(final.go)"}
+		wantExecuted := []string{"read(initial.go)", "read(final.go) winding down"}
 		if !slices.Equal(*executed, wantExecuted) {
-			t.Fatalf("executed tools = %v, want %v (task must be dropped before execution)", *executed, wantExecuted)
+			t.Fatalf("executed tools = %v, want %v", *executed, wantExecuted)
 		}
 
 		closeoutReq := client.requests[2]
@@ -347,23 +343,20 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 					Content: "Closed out directly after reaching the session spend ceiling.",
 					ToolCalls: []api.ToolCall{
 						{Name: "read", ID: "stray-closeout-read", Args: map[string]any{"path": "stray.go"}},
-						{Name: "task", ID: "stray-closeout-task", Args: map[string]any{"path": "stray-task"}},
 					},
 				},
 			},
 		}
 		loop, sess, executed := newSpendSoftStopLoopFixture(t, forcedEngine, client)
 
-		bundled := anchor.RegistryFor(t.Context(), sess.ID)
-		templated := &anchor.Registry{}
-		templated.SetRules(bundled.Rules())
-		for _, binding := range bundled.AllInform() {
-			copy := *binding
-			if copy.On == anchor.TurnSpendSoftStop {
-				copy.HintCode = ""
-			}
-			templated.IndexBinding(&copy)
-		}
+		templated, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(extpackstest.StockCatalog(t), "host/bindings/spend-soft-stop", `
+on: turn.spend.soft_stop
+selector: {surface: coordinator}
+effect: inform
+render: coordinator-spend-soft-stop
+tier: builtin
+`))
+		testutil.FailErr(t, "load the template binding", err)
 		t.Cleanup(anchor.SetAnchorsFor(func(_ context.Context, sessionID string) *anchor.Registry {
 			if sessionID == sess.ID {
 				return templated

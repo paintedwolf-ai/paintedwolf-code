@@ -202,9 +202,10 @@ func TestFormatCloseoutGroundingReject_rendersFullCitationKick(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
@@ -238,7 +239,7 @@ func TestFormatCloseoutGroundingReject_rendersFullCitationKick(t *testing.T) {
 		draft,
 	)
 	testutil.FailErr(t, "guard.FormatCloseoutGroundingReject failed", err)
-	for _, want := range []string{"c2", "missing.go:1", "not_observed"} {
+	for _, want := range []string{"c2", "missing.go:1"} {
 		if !strings.Contains(nudge, want) {
 			t.Errorf("nudge lost supplied %q; got:\n%s", want, nudge)
 		}
@@ -329,7 +330,7 @@ func TestCitationsRequiredRendersObservedHandlesWhenPathsAreEmpty(t *testing.T) 
 		if code == policycode.SynthCitationsRequired.String() {
 			surface = "implement_synthesis"
 		}
-		out, err := rejectFmt.Format(code, map[string]any{
+		out, err := rejectFmt.Format(t.Context(), code, map[string]any{
 			"surface":                 surface,
 			"reject_observation":      "citations_required",
 			"observed_handles_sample": "command#1, terminal_session#2",

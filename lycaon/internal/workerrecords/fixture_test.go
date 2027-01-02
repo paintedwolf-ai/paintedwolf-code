@@ -1,8 +1,7 @@
 package workerrecords_test
 
 import (
-	"context"
-	"database/sql"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type fixture struct {
@@ -68,10 +68,14 @@ func (f *fixture) insertJob(t *testing.T, id, parent, child, status string) {
 	if child != "" {
 		childID = child
 	}
+	holdReason := ""
+	if status == string(api.WorkerStatusHeld) {
+		holdReason = "pause"
+	}
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', ?, 'prompt', 'brief', ?)`,
-		id, testdbseed.DefaultProjectID, parent, childID, status, stamp())
+			id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at
+		) VALUES (?, ?, ?, ?, 'implementer', ?, ?, 'prompt', 'brief', ?)`,
+		id, testdbseed.DefaultProjectID, parent, childID, status, holdReason, stamp())
 	testutil.FailErr(t, "insert job "+id, err)
 }
 
@@ -113,11 +117,18 @@ func (f *fixture) workerWithRound(t *testing.T, name, child, jobID string) (work
 	return w, childActor
 }
 
-func outboxHook(topic string) func(context.Context, *sql.Tx, any) error {
-	return func(ctx context.Context, tx *sql.Tx, _ any) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO event_outbox (event_id, topic, project_id, data_json, created_at) VALUES (?, ?, ?, '{}', ?)`,
-			topic+"-"+stamp(), topic, testdbseed.DefaultProjectID, stamp())
-		return err
+const receiptFault = "injected receipt fault"
+
+// refuseReceipts fails every operation at its last write until the returned
+// function is called.
+func refuseReceipts(t *testing.T, sqlDB *db.Store) func() {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `CREATE TRIGGER refuse_receipts AFTER INSERT ON worker_operations
+		BEGIN SELECT RAISE(ABORT, '`+receiptFault+`'); END`)
+	testutil.FailErr(t, "refuse receipts", err)
+	return func() {
+		_, err := sqlDB.ExecContext(t.Context(), `DROP TRIGGER refuse_receipts`)
+		testutil.FailErr(t, "accept receipts", err)
 	}
 }
 
@@ -126,6 +137,14 @@ func countRows(t *testing.T, sqlDB *db.Store, query string, args ...any) int {
 	var n int
 	testutil.FailErr(t, "count", sqlDB.QueryRowContext(t.Context(), query, args...).Scan(&n))
 	return n
+}
+
+// replyRequests reads a worker's stored reply requests in order.
+func (f *fixture) replyRequests(t *testing.T, workerID string) []db.WorkerReplyRequests {
+	t.Helper()
+	rows, err := db.New(f.db).ListWorkerReplyRequestsRange(t.Context(), db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
+	testutil.FailErr(t, "reply requests", err)
+	return rows
 }
 
 // settle ends a round as the completion transaction does.

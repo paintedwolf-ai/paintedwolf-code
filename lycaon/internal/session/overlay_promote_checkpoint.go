@@ -17,12 +17,12 @@ import (
 
 // RevalidateTaskCheckpointPreview checks whether any bound PromotionPreview target observations drifted.
 // Every checkpoint landing must supply a preview; nil is refused.
-func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview) error {
+func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview, approvedWritePaths ...string) error {
 	if bound == nil || task == nil || bound.SourceCheckpointID() == "" {
 		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	sourceID := bound.SourceCheckpointID()
-	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID)
+	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID, approvedWritePaths...)
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func taskPrimaryRoot(task *api.WorkerTask, roots []projectroot.RootRef) (id, dir
 		}
 	}
 	if task != nil {
-		return strings.TrimSpace(task.WorkspaceRootID), strings.TrimSpace(task.WorkspacePath)
+		return task.WorkspaceRootID, task.WorkspacePath
 	}
 	return "", ""
 }
@@ -89,7 +89,7 @@ func TargetRootsForTaskCheckpoint(task *api.WorkerTask, roots []projectroot.Root
 }
 
 // NewTaskCheckpointPromoter creates a checkpoint.Promoter bound to task's published checkpoint store and target roots.
-func NewTaskCheckpointPromoter(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, *checkpoint.Promoter, bool, error) {
+func NewTaskCheckpointPromoter(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, approvedWritePaths ...string) (*checkpoint.Store, checkpoint.Manifest, *checkpoint.Promoter, bool, error) {
 	store, manifest, ok, err := OpenTaskCheckpointStore(ctx, task, checkpointID)
 	if err != nil || !ok {
 		return nil, checkpoint.Manifest{}, nil, ok, err
@@ -100,6 +100,7 @@ func NewTaskCheckpointPromoter(ctx context.Context, task *api.WorkerTask, roots 
 	}
 	promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
 		Store: store, TargetRoots: targetRoots, PrimaryRoot: primaryRoot, RetainedGitObjects: workspace.BranchGitObjectStores(task.WorkspaceStateRoot, task.WorkspaceRoot),
+		ApprovedWritePaths: approvedWritePaths,
 	})
 	if err != nil {
 		return nil, checkpoint.Manifest{}, nil, true, err
@@ -140,21 +141,20 @@ func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, r
 // ApplyTaskCheckpoint joins a validated checkpoint preview and its Git ref effects to the
 // promotion transaction. It computes no preview itself and verifies freshness and target
 // observations before writing.
-func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, preview *checkpoint.PromotionPreview) error {
+func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, preview *checkpoint.PromotionPreview, approvedWritePaths ...string) (*checkpoint.PromotionJournalRecord, error) {
 	if preview == nil || task == nil || preview.SourceCheckpointID() == "" {
-		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	sourceID := preview.SourceCheckpointID()
-	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID)
+	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID, approvedWritePaths...)
 	if err != nil {
-		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if !ok {
-		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	if err := RevalidateTaskCheckpointPreview(ctx, task, roots, preview); err != nil {
-		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
+	if err := RevalidateTaskCheckpointPreview(ctx, task, roots, preview, approvedWritePaths...); err != nil {
+		return nil, errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	_, err = txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + sourceID, Preview: preview, ImportGitRefs: true})
-	return err
+	return txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + sourceID, Preview: preview, ImportGitRefs: true})
 }

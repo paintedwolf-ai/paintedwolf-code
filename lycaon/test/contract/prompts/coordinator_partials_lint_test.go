@@ -30,12 +30,13 @@ func coordinatorCoreVars(t *testing.T, surfaceID string, rootCount int) (vars ma
 	plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 	contractcheck.FailErr(t, "CompileSurfacePlan", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:       profiles,
+		Profiles:       sandbox.ProfilesFor(profiles, rootCount > 0),
 		RootCount:      rootCount,
 		HasGit:         rootCount > 0,
 		HasAnyGitRoot:  rootCount > 0,
 		WebSearch:      true,
 		SpawnAllowlist: spawn.AmbientAllowedAgents(),
+		SessionMode:    "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,

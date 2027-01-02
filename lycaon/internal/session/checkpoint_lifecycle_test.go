@@ -3,17 +3,16 @@ package session
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -22,14 +21,13 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Orphan checkpoints retain file copies without a live session.
-func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
+// Only the checkpoints of sessions that the store let go are removed.
+func TestRemoveSessionsKeepsTheCheckpointsOfOthers(t *testing.T) {
 	mgr, sessions := newTestManager(t)
 	dir := t.TempDir()
 	ctx := t.Context()
@@ -46,8 +44,12 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	testutil.FailErr(t, "open retiring anchor", err)
 	testutil.FailErr(t, "delete session rows", sessions.Sessions.Delete(ctx, dead.ID))
 
-	if removed := mgr.Chats.Captures.RemoveOrphanCheckpoints(ctx, dir); removed != 1 {
-		t.Fatalf("removed = %d, want 1", removed)
+	released, err := db.New(sessions.DB()).ReleasedFiles(ctx, db.ReleasedSession)
+	testutil.FailErr(t, "read released sessions", err)
+	gone, removed, err := sessioncheckpoint.RemoveSessions(mgr.Workspace.DataDir, released)
+	testutil.FailErr(t, "remove checkpoints", err)
+	if removed != 1 || !slices.Equal(gone, []string{dead.ID}) {
+		t.Fatalf("removed %d for %v, want 1 for %s", removed, gone, dead.ID)
 	}
 	if _, err := store.Load(t.Context(), liveSessionID, "anchor-live"); err != nil {
 		t.Fatalf("removed a checkpoint whose session is still live: %v", err)
@@ -57,15 +59,58 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	}
 }
 
-func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
+func TestDeleteSessionRemovesCheckpointsAndQueue(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
 	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	_, err := checkpoint.Open(t.Context(), sessionID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 
+	mgr.RewindRuntime.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
+	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 1 {
+		t.Fatalf("queue before deletion = %+v, want one entry", got)
+	}
+
 	testutil.FailErr(t, "delete session", mgr.Chats.Delete(t.Context(), sessionID))
 	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("checkpoint survived session deletion: %v", err)
+	}
+	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 0 || got.Revision != 0 {
+		t.Fatalf("queue survived session deletion: %+v", got)
+	}
+}
+
+type settlementsFunc func(context.Context, []string) error
+
+func (f settlementsFunc) StopSettlements(ctx context.Context, ids []string) error { return f(ctx, ids) }
+
+// A chat is deleted only once the unfinished file changes of its programs have
+// ended.
+func TestDeleteSessionEndsFileChangesFirst(t *testing.T) {
+	mgr, sessions := newTestManager(t)
+	ctx := t.Context()
+	parent, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	failure := errors.New("cannot end the file changes")
+	var ended []string
+	mgr.Chats.SetSettlements(settlementsFunc(func(ctx context.Context, ids []string) error {
+		for _, id := range ids {
+			if _, err := sessions.Sessions.Get(ctx, id); err != nil {
+				t.Errorf("session %s was deleted before its file changes ended: %v", id, err)
+			}
+		}
+		ended = ids
+		return failure
+	}))
+	if err := mgr.Chats.Delete(ctx, parent.ID); !errors.Is(err, failure) {
+		t.Fatalf("delete = %v, want the failure to end file changes", err)
+	}
+	if _, err := sessions.Sessions.Get(ctx, parent.ID); err != nil {
+		t.Fatalf("session is gone although its file changes could not be ended: %v", err)
+	}
+	failure = nil
+	testutil.FailErr(t, "delete session", mgr.Chats.Delete(ctx, parent.ID))
+	if !slices.Contains(ended, parent.ID) {
+		t.Fatalf("ended the file changes of %v, want %s", ended, parent.ID)
 	}
 }
 
@@ -118,7 +163,10 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 	}
 	receiver := *sess
 	receiver.ProviderID, receiver.Model = mgr.Runner.History.Model(ctx, sess)
-	cfg := mgr.Runner.History.Limits.Compaction(ctx, &receiver)
+	cfg, lookupErr := mgr.Runner.History.Limits.Compaction(ctx, &receiver)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	want := transcript + cfg.ColdStartOverhead(compaction.ResolveColdStartOverhead(""))
 	if got != want {
 		t.Fatalf("cold-start budget = %d want %d", got, want)
@@ -192,7 +240,7 @@ func TestCompactionFitThenReplace(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "what failed?")
 	testutil.FailErr(t, "mgr.Submissions.Prompt", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	canonical, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "canonical GetMessages", err)
@@ -223,21 +271,6 @@ func TestSettlementCannotCompleteWithOpenWorkflowGates(t *testing.T) {
 	testutil.FailErr(t, "settle incomplete workflow", mgr.Runner.Settlement.Settle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted))
 	if got := awaitIdleDisposition(t, eventsCh); got != api.SessionIdleDispositionTurnError {
 		t.Fatalf("disposition=%s", got)
-	}
-}
-
-func TestCoordinatorBatchPhaseToolGuard_packBoardInSynthesize(t *testing.T) {
-	sess := &api.Session{ID: "sess-1", Posture: api.SessionPostureBuild, AgentType: "coordinator"}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"pack_board",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		guard.BatchTurnGuard{},
-		gc,
-	)
-	if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.CoordinatorBatchWrongPhase.String()) {
-		t.Fatalf("want %s Decision for pack_board in synthesize", policycode.CoordinatorBatchWrongPhase)
 	}
 }
 
@@ -288,6 +321,7 @@ func TestCredentialAdvisoriesDistinguishWeakAndOtherLiterals(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: tc.name}, tc.tool, tc.args, "completed", 1, guidance.ToolResultFacts{})
+			output += facts.HostNote
 			if !facts.Succeeded() {
 				t.Fatalf("advisory changed outcome: %#v", facts)
 			}
@@ -302,22 +336,22 @@ func TestCredentialAdvisoriesDistinguishWeakAndOtherLiterals(t *testing.T) {
 }
 
 func TestCredentialRemediesUseOfferedToolSnapshot(t *testing.T) {
-	askSchemas := map[string]map[string]any{"ask_user": {"properties": map[string]any{"response_type": map[string]any{"type": "string", "enum": []string{"text", "choice", "secret"}}, "secret": map[string]any{"type": "object"}}}}
 	for _, offered := range []bool{false, true} {
 		mgr, _ := newWeakSecretMintGuidanceManager(t)
 		var names []string
 		if offered {
-			names = []string{"secret_generate", "ask_user"}
+			names = []string{"secret_generate", "command"}
 		}
-		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithSchemas(askSchemas))
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 		output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "remedies"}, "command",
 			map[string]any{"command": "example --password=password"}, "completed", 1, guidance.ToolResultFacts{})
+		output += facts.HostNote
 		if !facts.HasCode(policycode.WeakCredentialLiteral) {
 			t.Fatalf("credential advisory missing: %s", output)
 		}
-		for _, tool := range []string{"secret_generate", "ask_user"} {
-			if strings.Contains(output, "`"+tool) != offered {
-				t.Fatalf("remedy for %s disagrees with offered=%v: %s", tool, offered, output)
+		for _, remedy := range []string{"`secret_generate", "INSERT INTO user_questions"} {
+			if strings.Contains(output, remedy) != offered {
+				t.Fatalf("remedy %s disagrees with offered=%v: %s", remedy, offered, output)
 			}
 		}
 	}
@@ -333,23 +367,23 @@ func TestCredentialAdvisoriesKeepDistinctValueSubjects(t *testing.T) {
 }
 
 func TestCredentialRemediesDiscoverDeferredTools(t *testing.T) {
-	askSchemas := map[string]map[string]any{"ask_user": {"properties": map[string]any{"response_type": map[string]any{"type": "string", "enum": []string{"text", "choice", "secret"}}, "secret": map[string]any{"type": "object"}}}}
 	for _, value := range []string{"password", "A123456789012345"} {
 		for _, loaded := range []bool{false, true} {
 			mgr, _ := newWeakSecretMintGuidanceManager(t)
 			names := []string{"request_tools"}
 			if loaded {
-				names = append(names, "secret_generate", "ask_user")
+				names = append(names, "secret_generate", "command")
 			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(names, toolsurface.Compile(names, []string{"secret_generate", "ask_user"})).WithSchemas(askSchemas))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(names, toolsurface.Compile(names, []string{"secret_generate", "command"})))
 			output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "deferred-remedies"}, "write",
 				map[string]any{"content": "password=" + value}, "written", 1, guidance.ToolResultFacts{})
+			output += facts.HostNote
 			if !facts.HasCode(policycode.WeakCredentialLiteral) && !facts.HasCode(policycode.CredentialLiteral) {
 				t.Fatalf("credential observation lost: %s", output)
 			}
-			for _, tool := range []string{"secret_generate", "ask_user"} {
-				if !strings.Contains(output, "`"+tool) {
-					t.Fatalf("recoverable credential tool %s missing: %s", tool, output)
+			for _, remedy := range []string{"`secret_generate", "INSERT INTO user_questions"} {
+				if !strings.Contains(output, remedy) {
+					t.Fatalf("remedy %s missing: %s", remedy, output)
 				}
 			}
 			if strings.Contains(output, "`request_tools(") == loaded {
@@ -384,6 +418,7 @@ func TestCredentialRecognitionReloadFeedsOAR(t *testing.T) {
 	} {
 		active = step.ins
 		output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: step.name}, "external_tool", map[string]any{"ACCESS_VALUE": "password"}, "completed", 0, guidance.ToolResultFacts{}.WithOutcome(api.ToolResultOutcomeCompleted))
+		output += facts.HostNote
 		if facts.HasCode(policycode.WeakCredentialLiteral) != step.want || !facts.Succeeded() {
 			t.Fatalf("%s: unexpected OAR feedback: %#v", step.name, facts)
 		}

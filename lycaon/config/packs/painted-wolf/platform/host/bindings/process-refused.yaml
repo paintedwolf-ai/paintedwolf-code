@@ -1,11 +1,9 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': process.refused
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-process-refused
 tier: builtin
 invariants:
   trigger_class: wait_trigger
   fires_in:
-  - wait() process_done condition or live command/verify refusal notice while the job runs (even when completion is watched)
+  - wait() process_done condition or a live command job that went on after a refused program of it failed (even when completion is watched)

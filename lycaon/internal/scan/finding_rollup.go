@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sort"
 	"strings"
 
@@ -63,7 +62,9 @@ func refreshAssessmentRollups(ctx context.Context, q *db.Queries, series *Series
 
 func refreshAssessmentRollup(ctx context.Context, q *db.Queries, series *SeriesStore, id string) error {
 	pass, err := readFullPassByIDWith(ctx, q, series, id)
-	if errors.Is(err, ErrCorruptPassRoots) {
+	if db.IsDamaged(err) {
+		// What cannot be read establishes nothing, and does not keep the scan
+		// that just changed from being recorded.
 		if err := q.SetAssessmentComplete(ctx, db.SetAssessmentCompleteParams{AssessmentID: id, IsComplete: 0}); err != nil {
 			return err
 		}

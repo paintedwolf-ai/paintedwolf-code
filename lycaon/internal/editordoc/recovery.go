@@ -40,18 +40,6 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
 		}
 	}
-	if _, err := s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE NOT EXISTS(SELECT 1 FROM source_mutations m WHERE m.id=editor_retargets.source_operation_id)`); err != nil {
-		return err
-	}
-	retargets, err := s.pendingRetargets(ctx)
-	if err != nil {
-		return errors.Join(append(failures, err)...)
-	}
-	for _, id := range retargets {
-		if err := s.reconcileRetargetLocked(ctx, id); err != nil {
-			failures = append(failures, err)
-		}
-	}
 	return errors.Join(failures...)
 }
 

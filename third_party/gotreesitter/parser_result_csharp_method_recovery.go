@@ -352,13 +352,10 @@ func csharpReparseWrappedClassMember(source []byte, start, end uint32, p *Parser
 	if member == nil {
 		return nil, false
 	}
-	if !shiftNodeBytes(member, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(member, len(prefix), start, end) {
 		return nil, false
 	}
 	recomputeNodePointsFromBytes(member, source)
-	if member.startByte < start || member.endByte > end {
-		return nil, false
-	}
 	return member, true
 }
 

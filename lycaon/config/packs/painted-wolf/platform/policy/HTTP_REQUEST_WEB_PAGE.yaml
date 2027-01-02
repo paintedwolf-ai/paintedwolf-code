@@ -8,7 +8,7 @@ when: paintedwolf.http_request_web_page
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:http_request
-message: http_request delivered a web page as raw HTML
+message: The request returned a web page as raw HTML
 what: 'curl returned a {{ paintedwolf.bytes }}-byte HTML document from {{ paintedwolf.host }} as raw markup.'
 cause: 'The response is {{ paintedwolf.content_type }}; curl returns bodies verbatim, including scripts, styles, and navigation.'
 why: 'Raw markup spends context on page structure instead of the text you need.'

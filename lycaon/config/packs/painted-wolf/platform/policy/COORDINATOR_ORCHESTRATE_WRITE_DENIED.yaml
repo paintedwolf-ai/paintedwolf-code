@@ -3,18 +3,19 @@ id: COORDINATOR_ORCHESTRATE_WRITE_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.workers_in_flight, paintedwolf.results_pending, paintedwolf.direct_work_returns]
+requires_facts: [paintedwolf.next_steps, paintedwolf.open_handles, paintedwolf.rejection_code, paintedwolf.workers_in_flight, paintedwolf.results_pending, paintedwolf.direct_work_returns]
 when: paintedwolf.rejection_code == "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
 effect: block
 x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Coordinator attempted a product source write on an orchestrate surface
-what: 'This did not run. While workers hold the changes, this session reads and directs.'
-cause: '{{ paintedwolf.workers_in_flight }} worker(s) running, {{ paintedwolf.results_pending }} result(s) not yet landed, rejected or shelved.'
-why: '{% if paintedwolf.direct_work_returns %}Two writers on the same work produce conflicts neither can see. You work directly again when no worker is running and no result is waiting.{% else %}Two writers on the same work produce conflicts neither can see. In this session workers make the changes.{% endif %}'
+what: 'This did not run. While workers hold the changes, this session does not edit the project’s files.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}'
+cause: '{{ paintedwolf.workers_in_flight }} worker(s) running, {{ paintedwolf.results_pending }} result(s) not settled yet.'
+why: '{% if paintedwolf.direct_work_returns %}Two writers on the same work produce conflicts neither can see. You edit again when no worker is running and every result with changes is landed, rejected or shelved.{% else %}Two writers on the same work produce conflicts neither can see. In this session workers make the changes.{% endif %}'
 fix: '{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }}{% if paintedwolf.direct_work_returns %} If it can wait, finish reviewing and landing results, then do it yourself.{% endif %}{% else %}Use the current schemas and workflow phase to find the authorized next step, or report that this surface cannot perform the edit.{% endif %}'
 instead: Keep directing.
 x-paintedwolf-scenarios:
@@ -23,7 +24,7 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: edit
+      tool: write
       workers_in_flight: 1
       results_pending: 1
       direct_work_returns: true
@@ -32,7 +33,18 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: edit
+      tool: write
       workers_in_flight: 2
       results_pending: 0
       direct_work_returns: false
+  - id: open_terminal
+    vars:
+      profile: coordinator
+      tool: terminal_send
+      workers_in_flight: 1
+      results_pending: 0
+      direct_work_returns: true
+      none_open: false
+      open_handles: [pty-2]
+      can_terminal_read: true
+      can_terminal_close: true

@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -23,33 +25,6 @@ import (
 func (s *sqlTranscript) AppendMessages(ctx context.Context, id string, msgs ...api.Message) error {
 	_, err := s.commitAppend(ctx, id, func(*sql.Tx) ([]api.Message, error) { return msgs, nil }, nil)
 	return err
-}
-
-// AppendWorkerNotice appends one staged worker notice and binds it to notice
-// in the same transaction, rolling back with ErrWorkerNoticeObsolete if the
-// result is no longer pending.
-func (s *sqlTranscript) AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	rows, err := s.commitAppend(
-		ctx,
-		id,
-		func(*sql.Tx) ([]api.Message, error) { return []api.Message{msg}, nil },
-		func(tx *sql.Tx, appended []api.Message) error {
-			affected, err := s.core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
-				MessageID: appended[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
-			})
-			if err != nil {
-				return err
-			}
-			if affected == 0 {
-				return ErrWorkerNoticeObsolete
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
 }
 
 // AppendMessagesWith commits related state with the transcript rows.
@@ -129,8 +104,7 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 	for i := range msgs {
 		msg := &msgs[i]
 		*msg = api.NormalizeMessageProvenance(*msg)
-		stamped, err := applyCheckpointDecisionStampTx(ctx, tx, id, msg)
-		if err != nil {
+		if err := takeCallDecisionsTx(ctx, tx, id, msg); err != nil {
 			return err
 		}
 		if err := requireWorkflowRunStamp(*msg); err != nil {
@@ -170,6 +144,11 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			}
 			return err
 		}
+		if shown := owedresults.StillShown(msg.ShownEnds, msg.Loss); len(shown) > 0 {
+			if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, shown); err != nil {
+				return err
+			}
+		}
 		if msg.ID == AgentEnabledMessageID(id) {
 			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {
 				return err
@@ -191,11 +170,6 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 		}
 		if err := qtx.DeletePromptAttachmentAdmissions(ctx, msg.ID); err != nil {
 			return err
-		}
-		if stamped {
-			if err := deleteCheckpointDecisionStampTx(ctx, tx, id, *msg); err != nil {
-				return err
-			}
 		}
 		if err := search.SyncMessageWriteThrough(ctx, tx, projectID, id, *msg); err != nil {
 			return err
@@ -220,80 +194,91 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 	return qtx.TouchSessionUpdatedAt(ctx, db.TouchSessionUpdatedAtParams{UpdatedAt: at, ID: id})
 }
 
-// UpdateMessage replaces one message.
-func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, nil)
+// ChangeMessage changes one stored message and reports whether it was written.
+func (s *sqlTranscript) ChangeMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, messageWrite{})
 }
 
-// PromoteMessageIfCurrent promotes a message inside the immediate SQLite writer
-// transaction only if sessions.worker_generation and session_progress still
-// match guard; otherwise it rolls back and returns ErrStalePromotionVersion.
-func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, &guard)
+// StoreAnswer publishes the answer that ends the session's running turn and, in
+// the same transaction, marks the turn as finished but for its closeout. With a
+// guard it returns ErrStalePromotionVersion and writes nothing once the worker
+// generation or the progress document has moved on.
+func (s *sqlTranscript) StoreAnswer(ctx context.Context, sessionID, messageID string, change MessageChange, guard *PromotionVersionGuard) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, messageWrite{guard: guard, answer: true})
 }
 
-// ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
-func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil, nil)
+// RescreenMessage changes a message as ChangeMessage does and supersedes its
+// undelivered projections before publishing the patch.
+func (s *sqlTranscript) RescreenMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, messageWrite{rescreen: true})
 }
 
-// ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
-// A zero message means a newer mutation won.
-func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq, nil)
+// messageWrite says what one change of a message does besides the write.
+type messageWrite struct {
+	rescreen bool
+	guard    *PromotionVersionGuard
+	// answer ends the running turn with this message.
+	answer bool
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64, promoGuard *PromotionVersionGuard) (api.Message, error) {
+func changeMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, change MessageChange, write messageWrite) (api.Message, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	unlock := s.lockMutation(sessionID)
 	defer unlock()
-	msg = api.NormalizeMessageProvenance(msg)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
-	if promoGuard != nil {
-		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *promoGuard); err != nil {
-			return api.Message{}, err
+	if write.guard != nil {
+		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *write.guard); err != nil {
+			return api.Message{}, false, err
 		}
 	}
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
-	// Creation metadata is immutable.
-	existing, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
-		SessionID: sessionID,
-		ID:        messageID,
-	})
-	if expectedSeq != nil && errors.Is(err, sql.ErrNoRows) {
-		return api.Message{}, nil
-	}
+	// The whole row is written back, and other transactions write single columns
+	// of it, so the read must hold the write lock.
+	row, err := readMessageRowTx(ctx, qtx, sessionID, messageID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if expectedSeq != nil && existing.Seq != *expectedSeq {
-		return api.Message{}, nil
+	stored, err := messageFromRow(row)
+	if err != nil {
+		return api.Message{}, false, err
 	}
-	msg.Ord = existing.Ord
-	msg.WorkerID = db.StringFromNull(existing.WorkerJobID)
-	msg.AuthorPersonID = db.StringFromNull(existing.AuthorPersonID)
-	if preserved, parseErr := db.ParseTime(existing.Ts); parseErr == nil {
-		msg.CreatedAt = preserved
+	msg := stored
+	changed, err := change(&msg)
+	if err != nil {
+		return api.Message{}, false, err
 	}
-	carryCheckpointDecision(&msg, db.StringFromNull(existing.ToolResultJson))
+	if !changed && !write.answer {
+		return stored, false, nil
+	}
+	msg = api.NormalizeMessageProvenance(msg)
+	// Creation metadata is immutable.
+	msg.Ord = stored.Ord
+	msg.WorkerID = stored.WorkerID
+	msg.AuthorPersonID = stored.AuthorPersonID
+	msg.CreatedAt = stored.CreatedAt
+	carryCheckpointDecisions(&msg, stored)
+	screenCtx := messageScreenContext(ctx, projectID, sessionID)
+	msg = screenMessageForStore(screenCtx, msg)
 	encoded, err := encodeMessageJSONFields(msg)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
+	}
+	if err := keepUnreadableColumns(row, &encoded, write.rescreen, textRedactorForStore(screenCtx)); err != nil {
+		return api.Message{}, false, fmt.Errorf("change message %s: %w", messageID, err)
 	}
 	seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	msg.Seq = seq
 	n, err := qtx.UpdateMessage(ctx, db.UpdateMessageParams{
@@ -314,66 +299,74 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		ID:                   messageID,
 	})
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if n == 0 {
-		return api.Message{}, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
+		return api.Message{}, false, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
 	}
 	if err := updateMessageJSONColumns(ctx, tx, sessionID, messageID, encoded); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	msg.ID = messageID
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if err := search.SyncMessageWriteThrough(ctx, tx, projectID, sessionID, msg); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if err := visual.ClearMessageRefsTx(ctx, qtx, messageID); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, sessionID, msg)); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
-		SessionID: sessionID, MessageID: messageID,
-	}); err != nil {
-		return api.Message{}, err
+	// The change may have edited parts of stored in place.
+	before, err := messageFromRow(row)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	if err := settleCompactionSource(ctx, qtx, before, sessionID, seq, write.rescreen); err != nil {
+		return api.Message{}, false, err
 	}
 	observerMessage, err := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if rescreen {
+	if write.rescreen {
 		// Preserve append/patch delivery order for clients still catching up.
 		// Keep the sequence of each pending event and replace its rendered row.
 		projected, err := json.Marshal(observerMessage)
 		if err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, err
 		}
 		if err := qtx.RescreenPendingMessageEvents(ctx, db.RescreenPendingMessageEventsParams{
 			MessageData: string(projected), Topic: string(api.EventTopicMessage), TargetSessionID: sessionID, MessageID: messageID,
 		}); err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, err
 		}
 	}
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: sessionID}, api.MessageEvent{
 		SessionID: sessionID, Op: api.MessageChangePatch, Seq: observerMessage.Seq, Message: observerMessage,
 	}); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
+	}
+	if write.answer {
+		if err := endTurnWithAnswerTx(ctx, qtx, sessionID, messageID); err != nil {
+			return api.Message{}, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if rescreen {
+	if write.rescreen {
 		if database, ok := s.db.(*db.Store); ok {
 			database.RequestWALTruncation()
 		}
 	}
 	reclaimUnreferencedSpills(ctx, s, oldSpillRefs)
 	s.outbox.Notify()
-	return msg, nil
+	return msg, true, nil
 }
 
 // observedRowWithOrigin is the row as observers read it back: the transcript

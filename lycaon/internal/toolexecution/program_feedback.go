@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -35,6 +36,7 @@ type PreparedProgramFailure struct {
 	identity      tools.InvocationIdentity
 	memory        *toolcontract.ProgramMemory
 	policy        *toolfeedback.ProgramPolicyBlock
+	copy          map[string]string // the words of a refusal that its policy rendered
 	release       func()
 	mu            sync.Mutex
 	closed        bool
@@ -176,12 +178,9 @@ func PrepareProgramFailure(ctx context.Context, frame ProgramFrame, ledger Progr
 	if err != nil {
 		return nil, err
 	}
-	clone := *rejected
-	clone.Data = make(map[string]any, len(screened)+len(facts)+16)
-	for name, value := range screened {
-		clone.Data[name] = value
-	}
-	completeNativeRejection(operation, &clone)
+	shown := *rejected
+	shown.Data = screened
+	clone := completedNativeRejection(operation, &shown).Clone()
 	for name, value := range facts {
 		clone.Data[name] = value
 	}
@@ -202,7 +201,11 @@ func PrepareProgramFailure(ctx context.Context, frame ProgramFrame, ledger Progr
 	if policy != nil && !policy.MatchesOperation(operation) {
 		return nil, fmt.Errorf("program policy copy belongs to another execution")
 	}
-	return &PreparedProgramFailure{policy: policy, Rejection: &clone, diagnostic: diagnostic, operation: operation, identity: tc.Identity, memory: memory, release: func() { retained.Close(); releaseDiag(); releaseFrame() }}, nil
+	var copy map[string]string
+	if refused, ok := guidance.RefusalFromError(cause); ok && refused.Code() == rejected.Code {
+		copy = refused.Copy
+	}
+	return &PreparedProgramFailure{policy: policy, copy: copy, Rejection: clone, diagnostic: diagnostic, operation: operation, identity: tc.Identity, memory: memory, release: func() { retained.Close(); releaseDiag(); releaseFrame() }}, nil
 }
 
 func prepareFeedbackDiagnostic(ctx context.Context, memory *toolcontract.ProgramMemory, screen ProgramDiagnosticScreen, ownerData map[string]any) (toolcontract.NativeValue, map[string]any, func(), error) {

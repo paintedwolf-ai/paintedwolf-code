@@ -84,7 +84,7 @@ func (w *openCommandWindow) attachedCoverage(passErr error) []FolderCoverage {
 	out := make([]FolderCoverage, 0, len(w.roots))
 	for _, root := range w.roots {
 		switch {
-		case w.missedLaunch:
+		case w.noBaseline:
 			out = append(out, notObserved(root.ID, "", root.Path, api.SourceWindowGapBaselineIncomplete))
 		case passErr != nil:
 			out = append(out, notObserved(root.ID, "", root.Path, gapReason(passErr, api.SourceWindowGapTimeBudget, api.SourceWindowGapSettlementFailed)))
@@ -142,7 +142,7 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	if err := writeWindowCoverage(ctx, q, w.id, coverage); err != nil {
 		return err
 	}
-	if err := q.DeleteSourceCommandWindowObjects(ctx, w.id); err != nil {
+	if err := q.DeleteSourceCommandWindowStarts(ctx, w.id); err != nil {
 		return err
 	}
 	w.receiptMu.Lock()
@@ -179,17 +179,8 @@ func projectSignalRoots(ctx context.Context, q *db.Queries, w *openCommandWindow
 	if len(w.roots) > 0 {
 		return rootRefsOf(w.roots)
 	}
-	if rows, err := q.ListProjectRoots(ctx, w.projectID); err == nil {
-		refs := make([]projectroot.RootRef, 0, len(rows))
-		for _, row := range rows {
-			if row.Kind == "outside" || row.ID == "" {
-				continue
-			}
-			refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
-		}
-		if len(refs) > 0 {
-			return refs
-		}
+	if refs, err := attachedRootRefs(ctx, q, w.projectID); err == nil && len(refs) > 0 {
+		return refs
 	}
 	if w.outside != nil && w.outside.rootID != "" {
 		return []projectroot.RootRef{projectroot.OutsideRef(w.outside.rootID)}
@@ -197,11 +188,27 @@ func projectSignalRoots(ctx context.Context, q *db.Queries, w *openCommandWindow
 	return nil
 }
 
-// storeWindowCoverage writes coverage decided before the window's row ends.
-func (s *Commands) storeWindowCoverage(ctx context.Context, windowID string, coverage []FolderCoverage) error {
-	if len(coverage) == 0 {
-		return nil
+// attachedRootRefs reads the project's folders without its outside namespace.
+func attachedRootRefs(ctx context.Context, q *db.Queries, projectID string) ([]projectroot.RootRef, error) {
+	rows, err := q.ListProjectRoots(ctx, projectID)
+	if err != nil {
+		return nil, err
 	}
+	refs := make([]projectroot.RootRef, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind == "outside" || row.ID == "" {
+			continue
+		}
+		refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
+	}
+	return refs, nil
+}
+
+// publishCoverage stores coverage decided apart from the end of the window's row
+// and announces it, together with what also writes.
+func (s *Commands) publishCoverage(ctx context.Context, w *openCommandWindow, coverage []FolderCoverage, also func(*db.Queries) error) error {
+	var committedSignal *sourcefeed.StagedDelivery
+	defer func() { committedSignal.DeliverCommitted() }()
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
 	tx, err := s.sqlDB.BeginTx(ctx, nil)
@@ -209,10 +216,26 @@ func (s *Commands) storeWindowCoverage(ctx context.Context, windowID string, cov
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := writeWindowCoverage(ctx, s.queries.WithTx(tx), windowID, coverage); err != nil {
+	q := s.queries.WithTx(tx)
+	if err := writeWindowCoverage(ctx, q, w.id, coverage); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if also != nil {
+		if err := also(q); err != nil {
+			return err
+		}
+	}
+	var signal *sourcefeed.StagedDelivery
+	if roots := projectSignalRoots(ctx, q, w); len(roots) > 0 {
+		if signal, err = sourcefeed.EmitProjectSignalTx(ctx, tx, w.projectID, roots); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committedSignal = signal
+	return nil
 }
 
 // windowCoverage reads the stored coverage of windows, keyed by window id.
@@ -245,7 +268,7 @@ func (o *OpenCommandWindow) Coverage() []FolderCoverage {
 	w.mu.Lock()
 	out := append([]FolderCoverage(nil), w.coverage...)
 	// A missed launch decides the attached roots before settlement does.
-	missed := w.missedLaunch && w.coverage == nil
+	missed := w.noBaseline && w.coverage == nil
 	w.mu.Unlock()
 	if missed {
 		out = w.attachedCoverage(nil)
@@ -261,7 +284,7 @@ func (o *OpenCommandWindow) NoteMissedLaunch() {
 		return
 	}
 	o.window.mu.Lock()
-	o.window.missedLaunch = true
+	o.window.noBaseline = true
 	o.window.mu.Unlock()
 	o.window.outside.noteMissed()
 }

@@ -52,9 +52,23 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		addOperand(operands[*index], true)
 	}
 	switch argv.Command {
-	case "git clean", "git restore", "git rm", "git mv":
+	case "git apply":
+		for _, patch := range operands {
+			addOperand(patch, false)
+		}
+	case "git add", "git clean", "git restore", "git rm", "git mv":
+		// Staging, and restoring only the index, leaves the file as it is.
+		index := argv.Command == "git add" || argv.Command == "git restore" && has(argv, "-S") && !has(argv, "-W")
 		for _, path := range operands {
-			addOperand(path, writes)
+			addOperand(path, !index && writes)
+		}
+	case "git commit":
+		for _, path := range operands {
+			addOperand(path, false)
+		}
+	case "git init":
+		if len(operands) == 1 {
+			addOperand(operands[0], true)
 		}
 	case "git clone":
 		if len(operands) > 0 {
@@ -70,24 +84,14 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 			addOperand(path, true)
 		}
 	case "git reset":
-		for _, path := range afterDash {
-			addOperand(path, true)
-		}
-	case "git add", "git commit", "git apply", "git status", "git ls-files":
-		for _, path := range operands {
-			addOperand(path, false)
-		}
-	case "git blame":
-		addOperand(operands[len(operands)-1], false)
-	case "git grep":
-		// Without -e the first operand is still data, even after --.
-		if !has(argv, "-e") && len(parsed.beforeDash) == 0 && len(afterDash) > 0 {
-			afterDash = afterDash[1:]
-		}
-		fallthrough
-	case "git diff":
+		// Reset with pathspecs unstages in the index and leaves the worktree as it is.
 		for _, path := range afterDash {
 			addOperand(path, false)
+		}
+	}
+	if _, reads := readForms[argv.Command]; reads {
+		for _, path := range namedFiles(argv, parsed, directory) {
+			addOperand(commandprogram.Field{Value: path}, false)
 		}
 	}
 	return targets

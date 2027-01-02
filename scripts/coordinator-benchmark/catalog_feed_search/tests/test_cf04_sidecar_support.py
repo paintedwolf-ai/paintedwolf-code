@@ -8,6 +8,7 @@ from pathlib import Path
 import signal
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import urllib.error
@@ -134,8 +135,19 @@ class TestSidecarClient(unittest.TestCase):
                 "PATCH", "/v1/projects/p/roots/root", {"label": "Revised", "is_primary": True},
             )
             call.reset_mock()
-            client.detach_root("p", "root", force=False)
-            call.assert_called_once_with("DELETE", "/v1/projects/p/roots/root")
+            running, settled = (SimpleNamespace(status=200, json_body=body) for body in ({"operation_id": "running", "progress": {"phase": "preparing"}}, {"operation_id": "running", "root_state": "removed"}))
+            call.side_effect = [running, running, settled]
+            with patch.object(cf04.time, "sleep"):
+                self.assertTrue(cf04.root_detached(client.detach_root("p", "root", force=False)))
+            method, path, body = call.call_args_list[0].args
+            self.assertEqual((method, path, body["root_id"], body["force"]), ("POST", "/v1/projects/p/removals", "root", False))
+            self.assertEqual([item.args for item in call.call_args_list[1:]], [("GET", f"{path}/running")] * 2)
+            for status in (204, 405, 500):
+                call.side_effect = [SimpleNamespace(status=status, json_body={"root_state": "removed", "progress": {"phase": "chats"}})]
+                self.assertFalse(cf04.root_detached(client.detach_root("p", "root")), status)
+            with self.assertRaises(ValueError):
+                client.detach_root("p", "")
+            call.side_effect = None
             call.reset_mock()
             client.get_source_file("p", "root with space", "src/a+b.go", include_deleted=True)
             path = call.call_args.args[1]

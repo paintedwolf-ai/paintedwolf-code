@@ -147,7 +147,7 @@ func (b *eventBus) finish(dir, key string, epoch Epoch, done chan struct{}) {
 // notify publishes ev, assigning the next generation when the producer did
 // not reserve one.
 func (b *eventBus) notify(ctx context.Context, ev Event) {
-	if ev.ProjectDir == "" || ev.Kind == 0 {
+	if ev.ProjectDir == "" || !ev.Kind.Valid() {
 		return
 	}
 	dir := canonicalDir(ev.ProjectDir)

@@ -30,7 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -49,6 +49,16 @@ type fixtureConfinement struct{}
 
 func (fixtureConfinement) Available(context.Context, adapter.ProbeConfig) error    { return nil }
 func (fixtureConfinement) VerifyView(context.Context, *adapter.PreparedView) error { return nil }
+
+// incarnationOf names the program that cmd started.
+func incarnationOf(t *testing.T, cmd *osexec.Cmd) osprocess.Incarnation {
+	t.Helper()
+	started, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		t.Fatal("the started program has no identity")
+	}
+	return started
+}
 
 func differentDevice(path string) (bool, error) {
 	self, err := os.Stat(path)
@@ -131,9 +141,23 @@ func (f *layeredWorkerFixture) claim(t *testing.T) *api.WorkerTask {
 func surveyedPaths(t *testing.T, branchRoot string) map[string]bool {
 	t.Helper()
 	found := map[string]bool{}
-	err := workspace.OverlaySurveyWalk(t.Context(), branchRoot, sandbox.SurveyOptions{}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		found[entry.Rel] = true
-		return sandbox.SurveyContinue, nil
+	err := filepath.WalkDir(branchRoot, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == branchRoot {
+			return nil
+		}
+		rel, err := filepath.Rel(branchRoot, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".paintedwolf") {
+			return filepath.SkipDir
+		}
+		found[rel] = true
+		return nil
 	})
 	testutil.FailErr(t, "survey branch", err)
 	return found
@@ -265,7 +289,7 @@ func TestMaterializedWorkerReachesOnlyItsOwnBranch(t *testing.T) {
 	task := fixture.claim(t)
 	root := task.WorkspaceRoot
 	binding := &workspace.Binding{ID: task.ID, Root: root}
-	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("the default selector chose: ok=%v %+v", ok, snap.Adapter)
@@ -333,7 +357,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	binding := &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}
 	t.Cleanup(func() {
 		if !destroyed {
-			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding)
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding)
 		}
 	})
 	if snap.Readiness != claim.StateReady {
@@ -344,21 +368,10 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 		t.Fatalf("branch root is not a kernel mount: mounted=%v err=%v", mounted, err)
 	}
 
-	engine, ok := consumer.LookupBranchEngine(root)
-	if !ok {
+	if _, ok := consumer.LookupBranchEngine(root); !ok {
 		t.Fatal("claim registered no consumer engine")
 	}
 	view := requireMountedView(t, fixture.selector, root)
-	rootID := view.PrimaryRootID
-	for name, path := range map[string]string{
-		"backing store": filepath.Join(view.BackingDir, "journal"),
-		"source tree":   filepath.Join(fixture.source, "main.go"),
-	} {
-		if err := engine.GuardLiveConsumerPath(rootID, path); !errors.Is(err, consumer.ErrDirectBackingAccessForbidden) {
-			t.Fatalf("%s reachable by a live consumer: %v", name, err)
-		}
-	}
-
 	assertWorkerProcessIsDenied(t, root, fixture.source, view)
 
 	testutil.FailErr(t, "create on mount", os.WriteFile(filepath.Join(root, "added.go"), []byte("package added\n"), 0o644))
@@ -369,10 +382,10 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	if !paths["added.go"] || paths["gone.go"] {
 		t.Fatalf("survey does not reflect private changes: %v", paths)
 	}
-	evidence, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "main.go"})
+	edited, err := os.ReadFile(filepath.Join(root, "main.go"))
 	testutil.FailErr(t, "source read", err)
-	if string(evidence.Content) != "package changed\n" || evidence.Source != consumer.AccessSourceMountedView {
-		t.Fatalf("source read = %q from %s", evidence.Content, evidence.Source)
+	if string(edited) != "package changed\n" {
+		t.Fatalf("source read = %q", edited)
 	}
 
 	worktree, finish, managed, err := privategit.PrepareViewGitOperation(t.Context(), root, task.ID)
@@ -584,7 +597,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 
 	testutil.FailErr(t, "destroy first", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: first.ID, Root: first.WorkspaceRoot}))
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
 	})
 	if _, err := coordinator.LoadWorkerJournal(first.ID); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("destroy kept the journal: %v", err)
@@ -613,7 +626,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	go func() { waited <- writer.Wait() }()
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
-	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
+	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(incarnationOf(t, writer)))
 	coordinator := fixture.recovery
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
@@ -632,13 +645,13 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	record := workspace.BranchProcessRecorder(task.WorkspaceRoot)
 	for range 3 {
 		ended := osexec.Command("/usr/bin/true")
 		testutil.FailErr(t, "start", ended.Start())
-		testutil.FailErr(t, "record", record(ended.Process.Pid))
+		testutil.FailErr(t, "record", record(incarnationOf(t, ended)))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
 	identity, _, err := fixture.recovery.LoadMountIdentity(task.ID, task.ID)
@@ -653,7 +666,7 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
 	coordinator := fixture.recovery
@@ -697,7 +710,8 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	if len(got) == 0 || got[len(got)-1].PID != pid {
 		t.Fatalf("MCP launched in the view is not recorded: pid=%d %+v", pid, got)
 	}
-	testutil.FailErr(t, "wait MCP", server.Wait())
+	_, err = lexec.WaitPrepared(server)
+	testutil.FailErr(t, "wait MCP", err)
 }
 
 func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {

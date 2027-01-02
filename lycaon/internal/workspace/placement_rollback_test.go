@@ -97,7 +97,7 @@ func TestPlacementRollbackAfterSkeletonCreation(t *testing.T) {
 		var prior os.FileInfo
 		if resume {
 			roots := []projectroot.RootRef{{ID: projectroot.SingleRootID, Label: "source", Path: project, IsPrimary: true}}
-			decision, err := f.mgr.decidePlacement(t.Context(), logical, roots, roots)
+			decision, err := f.mgr.placement.decidePlacement(t.Context(), logical, roots, roots)
 			testutil.FailErr(t, "reserve worker", err)
 			lock = enginepaths.JobBranchDir(decision.Base, project, "worker") + provisionLockSuffix
 			testutil.FailErr(t, "create parent", os.MkdirAll(filepath.Dir(lock), 0o700))
@@ -165,7 +165,7 @@ func checkPlacementFailure(t *testing.T, project, point string, resume bool) {
 	testutil.FailErr(t, "acquire logical lock", err)
 	defer lock.close()
 	decide := func() workerplacement.Decision {
-		decision, err := f.mgr.decidePlacement(t.Context(), logical, layout.Roots, layout.Roots)
+		decision, err := f.mgr.placement.decidePlacement(t.Context(), logical, layout.Roots, layout.Roots)
 		testutil.FailErr(t, "decide placement", err)
 		if decision.Folder == nil {
 			t.Fatal("expected placement")
@@ -325,15 +325,15 @@ func TestPlacementPreservesNoncanonicalSiblings(t *testing.T) {
 			siblings = append(siblings, file)
 		}
 	}
-	trees, err := ListJobTrees(ctx, f.mgr.branchRoot)
+	trees, err := ListJobTrees(ctx, f.mgr.placement.branchRoot)
 	testutil.FailErr(t, "inventory siblings", err)
 	if len(trees) != 1 || trees[0].Root != binding.Root {
 		t.Errorf("unexpected inventory: %+v", trees)
 	}
-	if n, err := ReconcileStaleSandboxes(ctx, f.mgr.branchRoot, project, settle, keep); err != nil || n != 0 {
+	if n, err := ReconcileStaleSandboxes(ctx, f.mgr.placement.branchRoot, project, settle, testutil.AllBut(keep)); err != nil || n != 0 {
 		t.Errorf("live sweep removed=%d err=%v", n, err)
 	}
-	if n, err := ReconcileSandboxRoots(ctx, f.mgr.branchRoot, nil, settle, keep); err != nil || n != 0 {
+	if n, err := ReconcileSandboxRoots(ctx, f.mgr.placement.branchRoot, nil, settle, testutil.AllBut(keep)); err != nil || n != 0 {
 		t.Errorf("detached sweep removed=%d err=%v", n, err)
 	}
 	for _, path := range siblings {

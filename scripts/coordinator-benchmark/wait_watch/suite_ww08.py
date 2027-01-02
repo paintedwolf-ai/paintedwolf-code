@@ -4,7 +4,6 @@
 Sidecar lane slots (live against `lycaon-dev`):
   - C28-api-sse-reconnect
   - C31-rendered-request-ceilings
-  - C31-guidance-skill-export-parity
 
 Native Den guest/host helper (`--native-den-guest`):
   - Drives the real Linux Ubuntu Noble Xvfb native Den window
@@ -23,7 +22,6 @@ import platform
 import queue
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -43,7 +41,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from bootstrap_policy import open_request  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from portable_command.handle_await import parse_content_json  # noqa: E402
+from command_results import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
 from wait_watch.barriers import TimerGuard  # noqa: E402
@@ -53,6 +51,7 @@ from wait_watch.driver import (  # noqa: E402
     _git_head,
     _host_identity,
     _make_wait_watch_app_factory,
+    choose_watch_model,
 )
 from wait_watch import macos_navigation  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
@@ -63,25 +62,13 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     optional_file_sha256,
 )
-from harness_requests import tool_call
 
 SIDECAR_SLOTS = (
     "C28-api-sse-reconnect",
     "C31-rendered-request-ceilings",
-    "C31-guidance-skill-export-parity",
 )
 
 PROMPT_BUDGETS_PATH = REPO_ROOT / "lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml"
-WATCH_SCHEMA_PATH = REPO_ROOT / "lycaon/config/packs/painted-wolf/platform/tools/schemas/watch.yaml"
-WATCH_CONTROL_SCHEMA_PATH = REPO_ROOT / "lycaon/config/packs/painted-wolf/platform/tools/schemas/watch_control.yaml"
-PLATFORM_SKILLS_DIR = REPO_ROOT / "lycaon/config/packs/painted-wolf/platform/skills"
-WATCH_TOUCHING_SKILLS = (
-    "run-a-throwaway-service",
-    "test-stripe-webhooks",
-    "verify-a-change",
-    "run-the-project-stack",
-    "build-and-test-mobile-apps",
-)
 LINUX_NOBLE_IMAGE = "pw-bbash-den-noble:20261126-native"
 
 
@@ -224,6 +211,11 @@ def _parse_prompt_budgets(path: pathlib.Path = PROMPT_BUDGETS_PATH) -> dict[str,
     }
 
 
+def _model_bytes(measured: dict[str, Any]) -> int:
+    """The bytes that the model reads, without the result records that the harness payload adds."""
+    return measured["system_prompt_bytes"] + measured["non_system_messages_bytes"] + measured["tool_surface_bytes"]
+
+
 def _measure_pending_payload(pending: dict[str, Any]) -> dict[str, Any]:
     """Measure exact UTF-8 byte sizes and detect redundant reminders in a serialized /harness/llm/pending payload."""
     full_bytes = len(json.dumps(pending, sort_keys=True, ensure_ascii=False).encode("utf-8"))
@@ -244,11 +236,6 @@ def _measure_pending_payload(pending: dict[str, Any]) -> dict[str, Any]:
 
     system_bytes = sum(len(c.encode("utf-8")) for c in system_chunks)
     tool_surface_bytes = len(json.dumps(tool_schemas, sort_keys=True, ensure_ascii=False).encode("utf-8"))
-    by_tool = {
-        t.get("name"): len(json.dumps(t, sort_keys=True, ensure_ascii=False).encode("utf-8"))
-        for t in tool_schemas
-        if isinstance(t, dict) and t.get("name")
-    }
 
     # Check for redundant reminders: identical long guidance paragraphs repeated across system/developer chunks
     # or duplicated canonical watch/wait reminder lines within the same system prompt.
@@ -274,8 +261,6 @@ def _measure_pending_payload(pending: dict[str, Any]) -> dict[str, Any]:
         "system_prompt_bytes": system_bytes,
         "non_system_messages_bytes": non_system_bytes,
         "tool_surface_bytes": tool_surface_bytes,
-        "watch_schema_bytes": by_tool.get("watch", 0),
-        "watch_control_schema_bytes": by_tool.get("watch_control", 0),
         "redundant_reminder_count": len(redundant_reminders),
         "redundant_reminders": redundant_reminders,
         "payload_sha256": canonical_sha256(pending),
@@ -311,6 +296,7 @@ def run_slot_c28(
 
     try:
         application.ready()
+        choose_watch_model(application)
         sess_a, proj_a_id, _, _ = create_isolated_session(
             application, proj_a_dir, {"profile": "implement", "turns": [1, 2]}
         )
@@ -341,6 +327,7 @@ def run_slot_c28(
                 "prompt": "Check build status.",
                 "daily_run_cap": 4,
                 "time_zone": "UTC",
+                "allow_unpriced": True,
                 "conditions": [{"kind": "timer", "every_minutes": 60}],
             },
         )
@@ -376,7 +363,7 @@ def run_slot_c28(
         checks["cross_project_isolated_404"] = iso_status == 404
         details["cross_project_check"] = {"status": iso_status, "body": iso_body}
 
-        # 6. Register an agent watch via live scripted watch tool call on sess_a.
+        # 6. The agent proposes a standing watch on sess_a.
         source_obs = SourceObserver(clock_domain="system")
         rendered_obs = RenderedInputObserver(clock_domain="system")
         driver = WaitWatchDriver(
@@ -388,13 +375,13 @@ def run_slot_c28(
         )
         application.request(
             f"/v1/sessions/{sess_a}/prompts",
-            {"operation_id": str(uuid.uuid4()), "text": "WW08 C28 register agent watch."},
+            {"operation_id": str(uuid.uuid4()), "text": "WW08 C28 propose a watch."},
         )
-        _, _, watch_parsed = driver.call_watch(
-            {"conditions": [{"kind": "timer", "delay_ms": 300_000}], "delivery": "collect"}
+        proposal = driver.propose_standing_watch(
+            "WW08 C28 proposal", "Check the release.", [{"kind": "timer", "every_minutes": 120}],
         )
-        agent_handle = watch_parsed.get("handle") or ""
-        agent_id = watch_parsed.get("watch_id") or ""
+        agent_handle = proposal.get("handle") or ""
+        agent_id = proposal.get("watch_id") or ""
         checks["agent_watch_registered"] = bool(agent_handle and agent_id)
         ev2_c1 = client1.next_watch_event(timeout_s=min(10.0, timeout_s))
         ev2_c2 = client2.next_watch_event(timeout_s=min(10.0, timeout_s))
@@ -405,7 +392,7 @@ def run_slot_c28(
             and (ev2_c1.get("data") or {}).get("watch_id") == agent_id
         )
 
-        # 7. Disconnect client1 at last_cursor, then mutate standing watch + switch delivery + cancel agent watch.
+        # 7. Disconnect client1 at last_cursor, then change the standing watch twice and dismiss the proposal.
         client1.close()
         client1 = None
 
@@ -418,14 +405,14 @@ def run_slot_c28(
         )
         checks["standing_patch_rev_2"] = patch_ok_status == 200 and patched_sw.get("revision") == 2
 
-        deliv_status, deliv_body = _http_json(
+        second_status, second_sw = _http_json(
             application.url,
             application.token,
             "PATCH",
-            f"/v1/sessions/{sess_a}/watches/{agent_handle}",
-            {"delivery": "wake"},
+            f"/v1/projects/{proj_a_id}/watches/{sw_id}",
+            {"revision": patched_sw.get("revision"), "daily_run_cap": 5},
         )
-        checks["agent_delivery_switched"] = deliv_status == 200 and deliv_body.get("delivery") == "wake"
+        checks["standing_patch_rev_3"] = second_status == 200 and second_sw.get("revision") == 3
 
         cancel_status, cancel_body = _http_json(
             application.url,
@@ -434,7 +421,7 @@ def run_slot_c28(
             f"/v1/sessions/{sess_a}/watches/{agent_handle}/cancel",
             None,
         )
-        checks["agent_canceled_terminal"] = (
+        checks["agent_dismissed_terminal"] = (
             cancel_status == 200
             and (cancel_body.get("watch") or {}).get("state") == "terminal"
             and (cancel_body.get("receipt") or {}).get("handle") == agent_handle
@@ -451,7 +438,7 @@ def run_slot_c28(
         replayed_cursors = [e.get("cursor") for e in replayed_evs]
         checks["sse_reconnect_cursor_parity"] = bool(last_cursor and all(live_cursors)) and replayed_evs == live_evs
         checks["sse_reconnect_mutations_match"] = (
-            [(event.get("data") or {}).get("watch_id") for event in replayed_evs] == [sw_id, agent_id, agent_id]
+            [(event.get("data") or {}).get("watch_id") for event in replayed_evs] == [sw_id, sw_id, agent_id]
         )
         checks["sse_reconnect_zero_duplicates"] = (
             len(set(replayed_cursors)) == len(replayed_cursors)
@@ -506,7 +493,7 @@ def run_slot_c28(
         bool(sw_id and agent_id and sw_id in db_watches)
         and agent_row.get("handle") == agent_handle
         and agent_row.get("state") == "terminal"
-        and agent_row.get("terminal_outcome") == "canceled"
+        and agent_row.get("terminal_outcome") == "dismissed"
     )
     details["storage_watch_count"] = len(db_regs)
 
@@ -523,19 +510,6 @@ def run_slot_c28(
     }
     _write_json(slot_dir / "C28-api-sse-reconnect.json", result)
     return result
-
-
-def _registered_watches(pending: dict[str, Any], call_ids: set[str]) -> dict[str, tuple[str, str]]:
-    registrations = {}
-    for message in pending.get("messages") or []:
-        result = message.get("tool_result") or {}
-        call_id = result.get("tool_call_id")
-        if result.get("outcome") != "completed" or call_id not in call_ids:
-            continue
-        receipt = parse_content_json(result)
-        if receipt.get("watch_id") and receipt.get("handle"):
-            registrations[call_id] = (receipt["watch_id"], receipt["handle"])
-    return registrations
 
 
 def run_slot_c31_ceilings(
@@ -584,69 +558,50 @@ def run_slot_c31_ceilings(
         captures["idle_0_watches"] = _measure_pending_payload(idle_req)
         _write_json(slot_dir / "pending-idle-0-watches.json", idle_req)
 
-        # Register watch #1 (fast timer + long timer).
-        w1_id = str(uuid.uuid4())
-        application.request(
-            "/harness/llm/respond",
-            {
-                "id": idle_req["id"],
-                "tool_calls": [
-                    tool_call(
-                        w1_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
-                    )
-                ],
-            },
-        )
+        def subscribe(index: int) -> str:
+            return driver.call_subscribe(
+                f"--deliver collect \"$db/{proj_dir.name}.db\" \"SELECT path FROM observed_files WHERE path = 'made-{index}.txt'\""
+            )[2]
+
+        handles = [subscribe(1)]
         one_watch_req = driver.await_pending("c31:one_watch_pending")
         captures["active_1_watch"] = _measure_pending_payload(one_watch_req)
         _write_json(slot_dir / "pending-1-watch.json", one_watch_req)
 
-        one_registration = _registered_watches(one_watch_req, {w1_id})
-        checks["one_watch_registered"] = len(one_registration) == 1
+        checks["one_watch_registered"] = bool(handles[0])
 
-        # Register the remaining watches in two batches and vary the timers so
-        # repeat-call protection cannot silently collapse the burst fixtures.
-        calls = [
-            tool_call(
-                str(uuid.uuid4()), "watch", {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
-            )
-            for delay in (180_000, 190_000, 200_000, 210_000, 220_000, 1_000, 1_200)
-        ]
-        application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": calls[:4]})
-        intermediate = driver.await_pending("c31:five_watches_pending")
-        application.request("/harness/llm/respond", {"id": intermediate["id"], "tool_calls": calls[4:]})
-        eight_watches_req = driver.await_pending("c31:eight_watches_pending")
-        registrations = _registered_watches(eight_watches_req, {w1_id, *(call["id"] for call in calls)})
-        checks["eight_distinct_watches_registered"] = len(set(registrations.values())) == 8
+        handles += [subscribe(index) for index in range(2, 9)]
+        checks["eight_distinct_watches_registered"] = len({handle for handle in handles if handle}) == 8
         if not checks["eight_distinct_watches_registered"]:
-            raise ValueError(f"expected eight watch registrations, received {len(registrations)}")
+            raise ValueError(f"expected eight subscriptions, received {handles}")
 
-        burst_watches = [registrations[call["id"]] for call in calls[-2:]]
-        burst_ids = {watch_id for watch_id, _ in burst_watches}
+        burst_handles = set(handles[-2:])
+        for index in (7, 8):
+            (proj_dir / f"made-{index}.txt").write_text("made\n", encoding="utf-8")
 
         def observed_burst():
             snapshot = StorageObserver(ledger_path(app_dir)).snapshot(sess_id)
-            matched = {row.get("watch_id") for row in snapshot["tables"].get("watch_matches", [])}
-            return burst_ids <= matched
+            return burst_handles <= {
+                row.get("handle") for row in snapshot["tables"].get("watch_query_deliveries", []) if row.get("offered_at")
+            }
 
-        TimerGuard(timeout_s, phase="c31.timer_burst", dump_state=driver._dump_state).poll(
-            observed_burst, detail="both timer watches must fire before measuring the burst request",
+        TimerGuard(timeout_s, phase="c31.burst", dump_state=driver._dump_state).poll(
+            observed_burst, detail="both changed files must fire before measuring the burst request",
         )
-        _, read_result, _ = driver.call_command("cat README.md", progress_label="Read the C31 fixture")
+        _, read_result, _ = driver.call_command("cat README.md")
         checks["fixture_read_completed"] = (
             (read_result or {}).get("outcome") == "completed"
             and "# WW08 C31 ceilings fixture" in str(parse_content_json(read_result).get("stdout") or "")
         )
+        # The next turn opens with what the subscriptions found meanwhile.
+        driver.finish_turn(driver.await_pending("c31:burst_turn_end"), "Read the fixture.")
+        application.request(f"/v1/sessions/{sess_id}/prompts", {
+            "operation_id": str(uuid.uuid4()), "text": "WW08 C31 measure the turn after the burst.",
+        })
         burst_req = driver.await_pending("c31:eight_watches_burst_pending")
-        observations = "\n".join(
-            message["content"] for message in burst_req.get("messages", [])
-            if message.get("role") == "system"
-            and isinstance(message.get("content"), str)
-            and "Watch observations (receipt " in message["content"]
-        )
-        checks["both_timer_observations_rendered"] = all(
-            bool(re.search(rf"- (?:\[[^\]]+\] )?{re.escape(handle)} \[timer/", observations))
-            for _, handle in burst_watches
+        checks["both_fires_told"] = all(
+            any(f"Subscription {handle} has " in str(message.get("content") or "") for message in burst_req.get("messages", []))
+            for handle in burst_handles
         )
         captures["active_8_watches_burst"] = _measure_pending_payload(burst_req)
         _write_json(slot_dir / "pending-8-watches-burst.json", burst_req)
@@ -662,7 +617,7 @@ def run_slot_c31_ceilings(
             "system_bytes_8_vs_idle": burst_m["system_prompt_bytes"] - idle_m["system_prompt_bytes"],
             "tool_bytes_1_vs_idle": one_m["tool_surface_bytes"] - idle_m["tool_surface_bytes"],
             "tool_bytes_8_vs_idle": burst_m["tool_surface_bytes"] - idle_m["tool_surface_bytes"],
-            "full_bytes_burst_vs_1": burst_m["full_payload_bytes"] - one_m["full_payload_bytes"],
+            "model_bytes_burst_vs_1": _model_bytes(burst_m) - _model_bytes(one_m),
         }
         captures["deltas"] = deltas
 
@@ -670,23 +625,17 @@ def run_slot_c31_ceilings(
         # static template / projected provider tool surfaces (verified by Go contract tests), whereas
         # /harness/llm/pending carries the full runtime wire JSON (dynamic workspace + unprojected harness
         # tool schemas). Here we verify full wire payload <= max_prompt_request_bytes, zero redundant
-        # reminders, compact watch/watch_control schemas, and bounded incremental watch/burst overhead.
+        # reminders, and bounded incremental watch/burst overhead.
         for regime in ("idle_0_watches", "active_1_watch", "active_8_watches_burst"):
             m = captures[regime]
             checks[f"{regime}_full_within_request_max"] = m["full_payload_bytes"] <= ceilings["max_prompt_request_bytes"]
             checks[f"{regime}_zero_redundant_reminders"] = m["redundant_reminder_count"] == 0
 
-        checks["watch_schema_compact"] = 0 < idle_m["watch_schema_bytes"] <= 8_192
-        checks["watch_control_schema_compact"] = 0 < one_m["watch_control_schema_bytes"] <= 2_048
         checks["system_delta_1_watch_within_inject_ceiling"] = deltas["system_bytes_1_vs_idle"] <= ceilings["coordinator_injects"]
         checks["system_delta_8_watches_within_inject_ceiling"] = deltas["system_bytes_8_vs_idle"] <= ceilings["coordinator_injects"]
         checks["tool_delta_1_watch_bounded"] = deltas["tool_bytes_1_vs_idle"] <= 2_048
         checks["tool_delta_8_watches_bounded"] = deltas["tool_bytes_8_vs_idle"] <= 2_048
-        checks["burst_delta_bounded"] = deltas["full_bytes_burst_vs_1"] <= 32_768
-
-        # Watch control promotion check: idle should expose watch, active watch promotes watch_control.
-        checks["watch_offered_idle"] = "watch" in idle_m["tools"]
-        checks["watch_control_promoted_on_active"] = "watch_control" in one_m["tools"]
+        checks["burst_delta_bounded"] = deltas["model_bytes_burst_vs_1"] <= 32_768
     except Exception as exc:
         error_text = str(exc)
     finally:
@@ -704,188 +653,6 @@ def run_slot_c31_ceilings(
         "checks": checks,
     }
     _write_json(slot_dir / "C31-rendered-request-ceilings.json", result)
-    return result
-
-
-def run_slot_c31_guidance_parity(
-    out_dir: pathlib.Path,
-    *,
-    engine_bin: pathlib.Path | None,
-    timeout_s: float = 30.0,
-) -> dict[str, Any]:
-    """Run C31-guidance-skill-export-parity against live lycaon-dev and shipped schemas/skills."""
-    slot_dir = out_dir / "C31-guidance-skill-export-parity"
-    app_dir = slot_dir / "app"
-    proj_dir = slot_dir / "project"
-    proj_dir.mkdir(parents=True, exist_ok=True)
-    (proj_dir / "README.md").write_text("# WW08 C31 guidance parity fixture\n", encoding="utf-8")
-
-    application = _make_wait_watch_app_factory(engine_bin, WaitWatchApplication)(app_dir)
-    checks: dict[str, bool] = {}
-    details: dict[str, Any] = {}
-    error_text = ""
-
-    try:
-        application.ready()
-        sess_id, _, _, _ = create_isolated_session(
-            application, proj_dir, {"profile": "implement", "turns": [1, 2, 3]}
-        )
-        source_obs = SourceObserver(clock_domain="system")
-        rendered_obs = RenderedInputObserver(clock_domain="system")
-        driver = WaitWatchDriver(
-            application,
-            sess_id,
-            rendered_observer=rendered_obs,
-            source_observer=source_obs,
-            timeout_s=timeout_s,
-        )
-
-        application.request(
-            f"/v1/sessions/{sess_id}/prompts",
-            {"operation_id": str(uuid.uuid4()), "text": "WW08 C31 verify guidance, skill, and schema parity."},
-        )
-
-        # Capture idle serialized request.
-        idle_req = driver.await_pending("c31-parity:idle_pending")
-        idle_tools = set(idle_req.get("tools") or ())
-        idle_schemas = {t["name"]: t for t in (idle_req.get("tool_schemas") or ()) if isinstance(t, dict) and t.get("name")}
-
-        # 1. Verify live serialized `watch` schema matches shipped watch.yaml contract.
-        from vocab_catalog import load_tool_schema_properties, shipped_watch_contract
-        shipped_watch_props, shipped_delivery_enum, shipped_cond_kinds = shipped_watch_contract(WATCH_SCHEMA_PATH)
-        watch_props = ((idle_schemas.get("watch") or {}).get("schema") or {}).get("properties") or {}
-        delivery_enum = ((watch_props.get("delivery") or {}).get("enum")) or []
-        cond_kinds = (((watch_props.get("conditions") or {}).get("items") or {}).get("properties") or {}).get("kind", {}).get("enum") or []
-        expected_core_kinds = {"process_done", "timer", "file_change", "git_ref", "http_ready", "port_ready"} & shipped_cond_kinds
-        missing_kinds = sorted(expected_core_kinds - set(cond_kinds))
-        checks["live_watch_schema_present"] = "watch" in idle_schemas
-        checks["live_watch_delivery_enum_parity"] = bool(shipped_delivery_enum) and set(delivery_enum) == shipped_delivery_enum
-        checks["live_watch_conditions_parity"] = len(expected_core_kinds) == 6 and len(missing_kinds) == 0
-        checks["live_watch_standing_prop_parity"] = "standing" in watch_props and "standing" in shipped_watch_props
-        details["observed_watch_props"] = sorted(watch_props.keys())
-        details["observed_watch_condition_kinds"] = sorted(cond_kinds)
-        details["missing_watch_condition_kinds"] = missing_kinds
-
-        # 2. Verify shipped watch-touching skills exist, are non-empty, and stay within bundled budget (12KB).
-        skill_report: dict[str, dict[str, Any]] = {}
-        all_skills_ok = True
-        for name in WATCH_TOUCHING_SKILLS:
-            skill_md = PLATFORM_SKILLS_DIR / name / "SKILL.md"
-            exists = skill_md.is_file()
-            size = skill_md.stat().st_size if exists else 0
-            ok = exists and 0 < size <= 12_288
-            if not ok:
-                all_skills_ok = False
-            skill_report[name] = {"exists": exists, "bytes": size, "sha256": optional_file_sha256(skill_md)}
-        checks["bundled_watch_skills_present_and_bounded"] = all_skills_ok
-        details["skills"] = skill_report
-
-        # 3. Invoke `watch` and verify truthful readiness receipt + watch_control promotion + guidance parity.
-        w_call_id = str(uuid.uuid4())
-        application.request(
-            "/harness/llm/respond",
-            {
-                "id": idle_req["id"],
-                "tool_calls": [
-                    tool_call(
-                        w_call_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
-                    )
-                ],
-            },
-        )
-        post_watch_req = driver.await_pending("c31-parity:post_watch_pending")
-        post_tools = set(post_watch_req.get("tools") or ())
-        post_schemas = {t["name"]: t for t in (post_watch_req.get("tool_schemas") or ()) if isinstance(t, dict) and t.get("name")}
-
-        # Inspect the tool result message for w_call_id inside post_watch_req for a pending watch_match with a non-empty handle.
-        watch_receipt_text = ""
-        for msg in reversed(post_watch_req.get("messages") or ()):
-            if msg.get("role") == "tool" and isinstance(msg.get("content"), str):
-                call_id = msg.get("tool_call_id") or msg.get("call_id") or ""
-                if call_id == w_call_id or (not watch_receipt_text and not call_id):
-                    watch_receipt_text = msg["content"]
-                    if call_id == w_call_id:
-                        break
-        watch_receipt_ok = False
-        if watch_receipt_text:
-            try:
-                parsed_receipt = json.loads(watch_receipt_text)
-            except ValueError:
-                parsed_receipt = None
-            if isinstance(parsed_receipt, dict):
-                wait_cond = parsed_receipt.get("wait_condition")
-                wc_handles: list[str] = []
-                if isinstance(wait_cond, dict):
-                    raw_handles = wait_cond.get("handles")
-                    if isinstance(raw_handles, list):
-                        wc_handles.extend(str(h).strip() for h in raw_handles if str(h or "").strip())
-                    if str(wait_cond.get("handle") or "").strip():
-                        wc_handles.append(str(wait_cond["handle"]).strip())
-                top_handle = str(parsed_receipt.get("handle") or "").strip()
-                has_handle = bool(top_handle or wc_handles)
-                has_watch_match = (
-                    (isinstance(wait_cond, dict) and wait_cond.get("kind") == "watch_match")
-                    or parsed_receipt.get("kind") == "watch_match"
-                    or (
-                        isinstance(parsed_receipt.get("conditions"), list)
-                        and any(
-                            isinstance(c, dict) and c.get("kind") == "watch_match"
-                            for c in parsed_receipt["conditions"]
-                        )
-                    )
-                )
-                state = str(parsed_receipt.get("state") or "").strip().lower()
-                watch_receipt_ok = has_handle and has_watch_match and state != "terminal"
-            else:
-                handle_match = re.search(r'"handle"\s*:\s*"([^"]+)"', watch_receipt_text)
-                watch_receipt_ok = bool(handle_match and handle_match.group(1).strip()) and "watch_match" in watch_receipt_text
-        checks["watch_receipt_has_watch_match_condition"] = watch_receipt_ok
-        checks["watch_receipt_not_falsely_completed"] = '"state":"terminal"' not in watch_receipt_text.replace(" ", "")
-        checks["guidance_permitted_next_calls_parity"] = (
-            "wait" in post_tools
-            and "watch" in post_tools
-            and "watch_control" in post_tools
-            and "watch_control" in post_schemas
-        )
-
-        # Verify live watch_control schema matches shipped watch_control.yaml (handle + operation + delivery).
-        shipped_wc_props = load_tool_schema_properties(WATCH_CONTROL_SCHEMA_PATH)
-        shipped_wc_ops = ((shipped_wc_props.get("operation") or {}).get("enum")) or []
-        wc_props = ((post_schemas.get("watch_control") or {}).get("schema") or {}).get("properties") or {}
-        wc_op_enum = ((wc_props.get("operation") or {}).get("enum")) or []
-        checks["live_watch_control_schema_parity"] = (
-            "operation" in wc_props and "handle" in wc_props
-            and bool(shipped_wc_ops) and set(wc_op_enum) == set(shipped_wc_ops)
-            and "operation" in shipped_wc_props
-        )
-        details["observed_watch_control_props"] = sorted(wc_props.keys())
-        details["observed_watch_control_operations"] = sorted(wc_op_enum)
-        post_watch_props = ((post_schemas.get("watch") or {}).get("schema") or {}).get("properties") or {}
-        post_cond_kinds = (((post_watch_props.get("conditions") or {}).get("items") or {}).get("properties") or {}).get("kind", {}).get("enum") or []
-        details["post_watch_condition_kinds"] = sorted(post_cond_kinds)
-
-        details["idle_tools_count"] = len(idle_tools)
-        details["post_watch_tools_count"] = len(post_tools)
-        details["watch_receipt_excerpt"] = watch_receipt_text[:500]
-
-        driver.finish_turn(post_watch_req, "Verified C31 guidance and schema parity.")
-        application.request(f"/v1/sessions/{sess_id}/abort", {})
-    except Exception as exc:
-        error_text = str(exc)
-    finally:
-        application.close(cleanup=False)
-
-    passed = (not error_text) and bool(checks) and all(checks.values())
-    result = {
-        "slot_id": "C31-guidance-skill-export-parity",
-        "family": "C31",
-        "lane": "sidecar",
-        "status": "passed" if passed else "failed",
-        "error": error_text,
-        "checks": checks,
-        "details": details,
-    }
-    _write_json(slot_dir / "C31-guidance-skill-export-parity.json", result)
     return result
 
 
@@ -1247,7 +1014,6 @@ def main(argv: list[str] | None = None) -> int:
     runners = {
         "C28-api-sse-reconnect": run_slot_c28,
         "C31-rendered-request-ceilings": run_slot_c31_ceilings,
-        "C31-guidance-skill-export-parity": run_slot_c31_guidance_parity,
     }
 
     started_ms = time.monotonic() * 1000.0

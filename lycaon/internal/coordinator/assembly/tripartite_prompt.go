@@ -36,18 +36,19 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	if !ok && sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
 		rootCount = 1
 	}
-	roster := frame.Roster
-	if roster == nil {
-		declared := frame.RunContext.AllowedAgents
-		if len(declared) == 0 {
-			declared = spawn.AmbientAllowedAgents()
-		}
-		if sess.Mode == api.SessionModeAsk {
-			declared = prompts.ReadOnlyAgents(declared)
-		}
-		resolved := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, false, webSearchEnabled)
-		roster = &resolved
+	declared := frame.RunContext.AllowedAgents
+	if frame.Roster != nil && len(frame.Roster.Declared) > 0 {
+		declared = frame.Roster.Declared
+	} else if len(declared) == 0 {
+		declared = spawn.AmbientAllowedAgents()
 	}
+	// Keep the standing prompt independent of repoKnownEmpty; per-turn spawn
+	// guidance reports measured workspace emptiness.
+	resolved := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, false, webSearchEnabled)
+	if sess.Mode == api.SessionModeAsk {
+		resolved.ExcludeWriters()
+	}
+	roster := &resolved
 	previous := e.loadExecutionModeState(sess.ID).LastFamily
 	causes := []surface.ModeTransitionCause(nil)
 	if turn != nil {
@@ -75,12 +76,16 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 		ExecutionMode:     transition.ExecutionMode,
 		VerifyCommand:     strings.TrimSpace(implState.VerifyCommand),
 		DirectWorkReturns: directWorkReturns,
-		SiblingsInFlight:  implState.WorkersInFlight,
 		CustomTemplates:   hasCustomStandingTemplates(pe),
 	}.withReader(reader)
 	stableKey, err := in.cacheKey()
 	if err != nil {
 		return "", err
+	}
+	if turn != nil {
+		if turn.PrefixInputs, err = in.inputDigests(); err != nil {
+			return "", err
+		}
 	}
 	if cached, ok := e.cache.LoadStable(sess.ID, stableKey); ok {
 		if turn != nil {

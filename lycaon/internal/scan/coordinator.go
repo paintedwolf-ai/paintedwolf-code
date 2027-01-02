@@ -3,10 +3,13 @@ package scan
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/db"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -20,6 +23,7 @@ type HeadSHAReader interface {
 
 // EnqueueRequest is input for ScanCoordinator.Enqueue.
 type EnqueueRequest struct {
+	WorkerSource         *WorkerSource
 	BaseSnapshotID       string
 	Assessment           *AssessmentDraft
 	ProjectDir           string
@@ -38,8 +42,6 @@ type EnqueueRequest struct {
 	ExecutionManifest    *api.ScanExecutionManifest
 	ExecutionFingerprint string
 	Trigger              api.ScanTrigger
-	// SupersedesScanID excludes the source scan from replacement dedup.
-	SupersedesScanID string
 	// MultiRootPass indicates a secondary root binding to an existing multi-root pass assessment.
 	MultiRootPass bool
 }
@@ -54,7 +56,6 @@ type ScanCoordinator interface {
 	Get(ctx context.Context, id string) (*api.CodeScan, error)
 	Summary(ctx context.Context, id string) (*api.CodeScan, error)
 	ResolveID(ctx context.Context, canonicalPath, prefix string) (string, error)
-	List(ctx context.Context, canonicalPaths []string, limit int) ([]api.CodeScan, error)
 	ListPage(ctx context.Context, canonicalPaths []string, query PageQuery) (api.CodeScanPage, error)
 	ListByWorkflowRunID(ctx context.Context, workflowRunID string) ([]api.CodeScan, error)
 	ListBySessionID(ctx context.Context, sessionID string) ([]api.CodeScan, error)
@@ -73,6 +74,8 @@ type CoordinatorImpl struct {
 	snapshots *sourcesnapshot.Store
 	Settings  *settings.SecurityScannersStore
 	Registry  CodeScannerRegistry
+	// OnEnded tells the sessions a scan is bound to that it has ended.
+	OnEnded func(ctx context.Context, scan api.CodeScan)
 }
 
 // sourceVerify is the re-read policy a scan's source publication runs under.
@@ -81,7 +84,7 @@ func (c *CoordinatorImpl) sourceVerify() sourcesnapshot.Verify {
 		return sourcesnapshot.VerifyStat
 	}
 	if c.Settings.Effective().SourceVerify == settings.SourceVerifyContent {
-		return sourcesnapshot.VerifyContent
+		return sourcesnapshot.VerifyReread
 	}
 	return sourcesnapshot.VerifyStat
 }
@@ -174,7 +177,7 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		}
 	}
 	if req.ExecutionManifest == nil && c.Registry != nil {
-		contract, contractErr := SelectedScannerContract(ctx, c.Registry, canonicalPath, scannerID, categories...)
+		contract, contractErr := SelectedScannerContract(ctx, c.Registry, PolicyRoot(canonicalPath, req.WorkerSource), scannerID, categories...)
 		if contractErr != nil {
 			return nil, contractErr
 		}
@@ -191,11 +194,14 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 	if err != nil {
 		return nil, err
 	}
+	if req.WorkerSource != nil && (req.SourceSnapshotID == "" || req.TargetKind != api.ScanTargetPaths || req.BaseSnapshotID != "") {
+		return nil, fmt.Errorf("worker scans require named targets on a published snapshot without a baseline")
+	}
 	reuseKey, err := scanReuseKey(api.CodeScan{
 		ScannerID: scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
 		DeletedPaths: req.DeletedPaths, ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme: api.ScanFingerprintScheme,
-	}, req.BaseSnapshotID)
+	}, req.BaseSnapshotID, req.WorkerSource)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +243,6 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 			executionManifest:    req.ExecutionManifest,
 			executionFingerprint: req.ExecutionFingerprint,
 			reuseKey:             reuseKey,
-			supersedes:           strings.TrimSpace(req.SupersedesScanID),
 		})
 	}
 	if c.snapshots == nil {
@@ -267,7 +272,7 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 	queueIdentity := snapshotID
 	workflowRunID := strings.TrimSpace(req.WorkflowRunID)
 	sessionID := strings.TrimSpace(req.SessionID)
-	if existing, err := c.reuseDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, req.Paths, reuseKey, strings.TrimSpace(req.SupersedesScanID), req.AssessmentID, workflowRunID, sessionID); err != nil || existing != nil {
+	if existing, err := c.reuseDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, req.Paths, reuseKey, req.AssessmentID, workflowRunID, sessionID); err != nil || existing != nil {
 		return existing, err
 	}
 	rec := api.CodeScan{
@@ -292,9 +297,9 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme:    api.ScanFingerprintScheme,
 	}
-	if err := c.runs.Insert(ctx, rec, req.Paths, req.BaseSnapshotID); err != nil {
+	if err := c.runs.InsertForWorker(ctx, rec, req.Paths, req.BaseSnapshotID, req.WorkerSource); err != nil {
 		// The unique index resolves concurrent inserts to one scan.
-		if existing, dedupErr := c.reuseDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, req.Paths, reuseKey, strings.TrimSpace(req.SupersedesScanID), req.AssessmentID, workflowRunID, sessionID); dedupErr == nil && existing != nil {
+		if existing, dedupErr := c.reuseDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, req.Paths, reuseKey, req.AssessmentID, workflowRunID, sessionID); dedupErr == nil && existing != nil {
 			return existing, nil
 		}
 		return nil, err
@@ -320,11 +325,10 @@ type enqueueDraft struct {
 	executionManifest    *api.ScanExecutionManifest
 	executionFingerprint string
 	reuseKey             string
-	supersedes           string
 }
 
 func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft enqueueDraft) (*api.CodeScan, error) {
-	if existing, err := c.findDedup(ctx, draft.delegationID, draft.canonicalPath, api.SourceSnapshotWarming, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.supersedes); err != nil {
+	if existing, err := c.findDedup(ctx, draft.delegationID, draft.canonicalPath, api.SourceSnapshotWarming, draft.scannerID, draft.categories, draft.paths, draft.reuseKey); err != nil {
 		return nil, err
 	} else if existing != nil {
 		if err := c.ensureDraftAssessment(ctx, draft, api.SourceSnapshotWarming); err != nil {
@@ -339,7 +343,7 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 			return nil, currentErr
 		}
 		if current {
-			if existing, err := c.findDedup(ctx, draft.delegationID, draft.canonicalPath, headID, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.supersedes); err != nil {
+			if existing, err := c.findDedup(ctx, draft.delegationID, draft.canonicalPath, headID, draft.scannerID, draft.categories, draft.paths, draft.reuseKey); err != nil {
 				return nil, err
 			} else if existing != nil {
 				if err := c.ensureDraftAssessment(ctx, draft, headID); err != nil {
@@ -374,28 +378,28 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 	}
 	if err := c.runs.Insert(ctx, rec, draft.paths, ""); err != nil {
 		// The unique index resolves concurrent inserts to one warming scan.
-		if existing, dedupErr := c.reuseDedup(ctx, draft.delegationID, draft.canonicalPath, api.SourceSnapshotWarming, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.supersedes, draft.assessmentID, draft.workflowRunID, draft.sessionID); dedupErr == nil && existing != nil {
+		if existing, dedupErr := c.reuseDedup(ctx, draft.delegationID, draft.canonicalPath, api.SourceSnapshotWarming, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.assessmentID, draft.workflowRunID, draft.sessionID); dedupErr == nil && existing != nil {
 			return existing, nil
 		}
 		return nil, err
 	}
 	snapshot, snapshotErr := c.snapshots.EnsurePath(ctx, draft.canonicalPath, c.sourceVerify())
 	if snapshotErr != nil {
-		_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureSourceUnavailable, fmt.Sprintf("publish scan source snapshot: %v", snapshotErr))
+		c.failPending(ctx, rec.ID, FailureSourceUnavailable, fmt.Sprintf("publish scan source snapshot: %v", snapshotErr))
 		return nil, fmt.Errorf("publish scan source snapshot: %w", snapshotErr)
 	}
 	if draft.targetKind == api.ScanTargetPaths {
 		if _, targetErr := ValidateSnapshotTargets(ctx, c.snapshots, snapshot, draft.paths); targetErr != nil {
-			_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, "SCAN_TARGET_SNAPSHOT_MISMATCH", targetErr.Error())
+			c.failPending(ctx, rec.ID, "SCAN_TARGET_SNAPSHOT_MISMATCH", targetErr.Error())
 			return nil, targetErr
 		}
 	}
-	if existing, err := c.reuseDedup(ctx, draft.delegationID, draft.canonicalPath, snapshot.ID, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.supersedes, draft.assessmentID, draft.workflowRunID, draft.sessionID); err != nil {
-		_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureCommit, err.Error())
+	if existing, err := c.reuseDedup(ctx, draft.delegationID, draft.canonicalPath, snapshot.ID, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.assessmentID, draft.workflowRunID, draft.sessionID); err != nil {
+		c.failPending(ctx, rec.ID, FailureCommit, err.Error())
 		return nil, err
 	} else if existing != nil && existing.ID != rec.ID {
 		if _, bindErr := c.runs.BindPublishedSourceSnapshot(ctx, existing.ID, snapshot); bindErr != nil {
-			_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureCommit, bindErr.Error())
+			c.failPending(ctx, rec.ID, FailureCommit, bindErr.Error())
 			return nil, bindErr
 		}
 		won, supersedeErr := c.runs.MarkPendingSuperseded(ctx, rec.ID, existing.ID)
@@ -405,14 +409,45 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		if !won {
 			return nil, fmt.Errorf("scan %s could not be superseded by %s", rec.ID, existing.ID)
 		}
+		c.reportEnded(ctx, existing.ID)
 		return projectScanContexts(existing, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
 	}
 	bound, err := c.runs.BindPublishedSourceSnapshot(ctx, rec.ID, snapshot)
 	if err != nil {
-		_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureCommit, err.Error())
+		c.failPending(ctx, rec.ID, FailureCommit, err.Error())
 		return nil, err
 	}
 	return projectScanContexts(bound, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
+}
+
+// failPending ends a scan that never reached a scanner. The caller already
+// returns the cause, so an end that cannot be recorded is only logged.
+func (c *CoordinatorImpl) failPending(ctx context.Context, id, code, reason string) {
+	committed, err := c.runs.FinalizePendingFailure(ctx, id, code, reason)
+	if err != nil {
+		slog.ErrorContext(ctx, "record scan failure", "scan_id", id, "code", code, "reason", reason, "error", err)
+		return
+	}
+	if committed.Won {
+		c.reportEnded(ctx, id)
+	}
+}
+
+// reportEnded passes a scan that has ended to OnEnded, after a commit that ended
+// it or that bound a session to it.
+func (c *CoordinatorImpl) reportEnded(ctx context.Context, id string) {
+	if c.OnEnded == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	scan, err := c.reads.Get(ctx, id)
+	if err != nil {
+		slog.WarnContext(ctx, "read a scan that may have ended", "scan_id", id, "error", err)
+		return
+	}
+	if scan != nil && StatusTerminal(scan.Status) {
+		c.OnEnded(ctx, *scan)
+	}
 }
 
 func (c *CoordinatorImpl) ensureDraftAssessment(ctx context.Context, draft enqueueDraft, snapshotID string) error {
@@ -431,27 +466,14 @@ func (c *CoordinatorImpl) findDedup(
 	categories []api.ScanCategory,
 	paths []string,
 	reuseKey string,
-	supersedes string,
-) (*api.CodeScan, error) {
-	match, err := c.matchDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, paths, reuseKey)
-	if err != nil || match == nil {
-		return match, err
-	}
-	if supersedes != "" && match.ID == supersedes {
-		return nil, nil
-	}
-	return match, nil
-}
-
-func (c *CoordinatorImpl) matchDedup(
-	ctx context.Context,
-	delegationID, canonicalPath, queueIdentity, scannerID string,
-	categories []api.ScanCategory,
-	paths []string,
-	reuseKey string,
 ) (*api.CodeScan, error) {
 	if delegationID == "" && scannerID != "" {
-		return c.reads.FindReusableByPathScanner(ctx, canonicalPath, queueIdentity, scannerID, reuseKey)
+		match, err := c.reads.FindReusableByPathScanner(ctx, canonicalPath, queueIdentity, scannerID, reuseKey)
+		if db.IsDamaged(err) {
+			slog.WarnContext(ctx, "scan again instead of reusing", "scanner_id", scannerID, "error", err)
+			return nil, nil
+		}
+		return match, err
 	}
 	if delegationID != "" {
 		return c.reads.FindInFlightForDelegationSnapshot(ctx, delegationID, queueIdentity, categories, paths)
@@ -465,15 +487,6 @@ func (c *CoordinatorImpl) Get(ctx context.Context, id string) (*api.CodeScan, er
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
 	return c.reads.Get(ctx, id)
-}
-
-// List returns recent scans visible for canonicalPaths, newest first. limit <= 0 defaults to 20.
-func (c *CoordinatorImpl) List(ctx context.Context, canonicalPaths []string, limit int) ([]api.CodeScan, error) {
-	if c == nil || c.reads == nil {
-		return nil, fmt.Errorf("scan coordinator not configured")
-	}
-	page, err := c.findings.ListPageByCanonicalPaths(ctx, canonicalPaths, PageQuery{Limit: limit})
-	return page.Scans, err
 }
 
 // ListPage returns an ordered keyset page of scan summaries.

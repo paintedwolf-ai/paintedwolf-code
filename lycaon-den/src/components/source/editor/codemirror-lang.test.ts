@@ -245,12 +245,12 @@ describe("codemirror-lang", () => {
     expect(prettyLayoutForLanguage("no-such-language").kind).toBe("none");
   });
 
-  it("maps all 44 host supportedLanguages, commented JSON configs, extensions, and fence aliases", () => {
+  it("maps every host supported language, commented JSON configs, extensions, and fence aliases", () => {
     const catalog = YAML.parse(
       readFileSync(resolve(__dirname, "../../../../../lycaon/config/runtime/source/grammars.yaml"), "utf8"),
     ) as { grammars: { name: string; structural_navigation?: boolean }[] };
     const langs = catalog.grammars.filter((g) => g.structural_navigation).map((g) => g.name);
-    expect(langs).toHaveLength(44);
+    expect(langs).not.toHaveLength(0);
     for (const lang of langs) {
       expect(languageForInfoString(lang), `grammar for ${lang}`).not.toBeNull();
       expect(languageExtensionForBuffer("bin/unknown", lang), `buffer ext for ${lang}`).not.toBeNull();

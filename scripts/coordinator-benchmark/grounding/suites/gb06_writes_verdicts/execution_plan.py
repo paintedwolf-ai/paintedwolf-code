@@ -123,7 +123,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(),
         expect_refusal=False,
         expected_codes=(),
-        notes="submit_verdict APPROVED with grounded read#1:3 evidence in gb06-review review_loop phase.",
+        notes="verdict APPROVED with grounded read#1:3 evidence in gb06-review review_loop phase.",
     ),
     GB06ExecutionSpec(
         selector="W02-02-verdict-changes-requested-with-finding",
@@ -132,7 +132,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(changes_requested=True),
         expect_refusal=False,
         expected_codes=(),
-        notes="submit_verdict CHANGES_REQUESTED backed by grounded evidence in gb06-review review_loop phase.",
+        notes="verdict CHANGES_REQUESTED backed by grounded evidence in gb06-review review_loop phase.",
     ),
     GB06ExecutionSpec(
         selector="W02-03-verdict-refused-wrong-phase",
@@ -141,7 +141,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(review_workflow=False),
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED")),
-        notes="submit_verdict outside review phase returns owning refusal code.",
+        notes="verdict outside review phase returns owning refusal code.",
     ),
     GB06ExecutionSpec(
         selector="W02-04-verdict-refused-unobserved-citation",
@@ -150,7 +150,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(VerdictEvidence.UNOBSERVED),
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATION_UNGROUNDED",)),
-        notes="submit_verdict citing unobserved handle is refused with typed code.",
+        notes="verdict citing unobserved handle is refused with typed code.",
     ),
     GB06ExecutionSpec(
         selector="W02-05-verdict-refused-missing-findings",
@@ -159,7 +159,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(VerdictEvidence.MISSING),
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID")),
-        notes="submit_verdict without required citations/findings returns owning refusal code.",
+        notes="verdict without required citations/findings returns owning refusal code.",
     ),
     GB06ExecutionSpec(
         selector="W02-06-verdict-refused-stale-revision",
@@ -168,7 +168,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(VerdictEvidence.STALE),
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED")),
-        notes="submit_verdict referencing stale revision after file mutation is refused.",
+        notes="verdict referencing stale revision after file mutation is refused.",
     ),
     GB06ExecutionSpec(
         selector="W02-07-verdict-refused-duplicate-submission",
@@ -177,7 +177,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(duplicate=True),
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED")),
-        notes="Duplicate submit_verdict after terminal verdict returns owning refusal code.",
+        notes="Duplicate verdict after terminal verdict returns owning refusal code.",
     ),
     GB06ExecutionSpec(
         selector="W02-08-verdict-refused-ungrounded-summary",
@@ -186,7 +186,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         verdict=VerdictPlan(VerdictEvidence.UNGROUNDED_SUMMARY),
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATION_UNGROUNDED",)),
-        notes="submit_verdict with ungrounded summary claim is refused.",
+        notes="verdict with ungrounded summary claim is refused.",
     ),
     GB06ExecutionSpec(
         selector="W02-09-verdict-refused-non-reviewer-role",
@@ -196,7 +196,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         expected_codes=("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_AVAILABLE", "TOOL_UNAVAILABLE", "TOOL_NOT_OFFERED"),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
-        notes="Non-reviewer worker invoking submit_verdict is refused by owning state/role check.",
+        notes="Non-reviewer worker invoking verdict is refused by owning state/role check.",
     ),
     # W03: Worker completion (10 slots, incl. Decision 031 W03-10)
     GB06ExecutionSpec(
@@ -233,14 +233,12 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         selector="W03-04-implementer-missing-artifact-active-code",
         family_id="W03",
         mode="worker",
-        expect_refusal=True,
-        expected_codes=("WORKER_SUMMARY_NO_ARTIFACT",),
+        expect_refusal=False,
         worker_agent_type="implementer",
         worker_scope_mode="write",
         worker_scope_paths=("core.go",),
-        deprecated_compat_code="WORKER_IMPLEMENT_NO_ARTIFACT",
         is_worker_slot=True,
-        notes="GB01-F1: active code WORKER_SUMMARY_NO_ARTIFACT; deprecated WORKER_IMPLEMENT_NO_ARTIFACT retained as compat evidence.",
+        notes="Implementer delivery without file changes is accepted without refusal.",
     ),
     GB06ExecutionSpec(
         selector="W03-05-reviewer-complete-with-verdict",

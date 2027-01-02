@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A bare relative path resolves in the session's active root; @label/ selects
-// any attached root, whichever root is active.
+// A bare relative path resolves in the session's active root; @label/ and
+// $variable/ select any attached root, whichever root is active.
 func TestResolveAbsTwoRoots(t *testing.T) {
 	dir := t.TempDir()
 	primary := filepath.Join(dir, "lycaon")
@@ -23,7 +23,7 @@ func TestResolveAbsTwoRoots(t *testing.T) {
 	}
 	roots := []RootRef{
 		{ID: "p", Label: "lycaon", Path: primary, IsPrimary: true},
-		{ID: "d", Label: "lycaon-den", Path: secondary, IsPrimary: false},
+		{ID: "d", Label: "lycaon-den", Variable: "lycaon_den", Path: secondary, IsPrimary: false},
 	}
 	for _, tc := range []struct {
 		active, input, wantRoot, wantAbs, wantDisplay string
@@ -34,6 +34,12 @@ func TestResolveAbsTwoRoots(t *testing.T) {
 		{"d", "@lycaon-den/src", "d", filepath.Join(secondary, "src"), "src"},
 		{"d", "@lycaon/src", "p", filepath.Join(primary, "src"), "@lycaon/src"},
 		{"d", "src", "d", filepath.Join(secondary, "src"), "src"},
+		{"p", "$lycaon_den/src", "d", filepath.Join(secondary, "src"), "@lycaon-den/src"},
+		{"p", "${lycaon_den}/src", "d", filepath.Join(secondary, "src"), "@lycaon-den/src"},
+		{"d", "$lycaon_den", "d", secondary, "."},
+		// A name no folder carries, or one written as a file, stays a file name.
+		{"p", "$id/page.tsx", "p", filepath.Join(primary, "$id", "page.tsx"), "./$id/page.tsx"},
+		{"p", "./$lycaon_den/src", "p", filepath.Join(primary, "$lycaon_den", "src"), "./$lycaon_den/src"},
 	} {
 		abs, root, err := ResolveAbs(roots, tc.active, tc.input)
 		testutil.FailErr(t, "ResolveAbs "+tc.input, err)
@@ -261,15 +267,6 @@ func TestResolveAbsNoRoots(t *testing.T) {
 	_, _, err := ResolveAbs(nil, "", "src/foo")
 	if !errors.Is(err, ErrNoProjectRoots) {
 		t.Fatalf("err = %v want ErrNoProjectRoots", err)
-	}
-}
-
-func TestIsUnionDiscoveryPath(t *testing.T) {
-	for _, p := range []string{"", ".", "./", "src/foo"} {
-		want := p == "" || p == "." || p == "./"
-		if got := IsUnionDiscoveryPath(p); got != want {
-			t.Fatalf("IsUnionDiscoveryPath(%q) = %v want %v", p, got, want)
-		}
 	}
 }
 

@@ -21,6 +21,7 @@ type ConfinedForeground struct {
 	Runner         *hostcmd.Runner
 	Boundary       *sandbox.Boundary
 	ToolName       string
+	Effects        tools.ProgramEffectSink
 }
 
 // Run returns a finished result or a promoted live handle. The command's
@@ -45,6 +46,7 @@ func (c ConfinedForeground) Run(
 	default:
 		window.closeOnExit(ctx, c.Background, tctx.Identity.SessionID, outcome.Handle)
 	}
+	window.stateChanges(ctx, tctx, c.Effects)
 	outcome.SourceWindow = window.fact()
 	stateObservation(tctx, outcome.SourceWindow)
 	if err != nil || !outcome.Finished {
@@ -52,15 +54,6 @@ func (c ConfinedForeground) Run(
 	}
 	res := CommandResultFromOutcome(outcome, tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
 	res.Tail = rewriteTailDisplayPaths(tctx, res.Tail)
-
-	if err := rejectCommandNotFound(res, args); err != nil && !CaptureInvocation(args) {
-		outcome.IndexWatch.Release()
-		return nil, outcome, nameCatalogAlternates(err, tctx.Host.ExecutableAlternates)
-	}
-	if err := rejectCommandExecDenied(res, args); err != nil {
-		outcome.IndexWatch.Release()
-		return nil, outcome, err
-	}
 
 	appendBoundaryNotes(c.ToolName, tctx.Identity.SessionID, outcome, res)
 	return res, outcome, nil
@@ -86,18 +79,12 @@ func (c ConfinedForeground) dispatch(
 	if _, ok := args["terminal_capture"]; ok {
 		return runCommandTerminalCapture(
 			ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary,
-			args, tctx, nil, c.ToolName,
-		)
-	}
-	if _, ok := args["snapshot_capture"]; ok {
-		return runCommandSnapshotCapture(
-			ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary,
-			args, tctx, nil, c.ToolName,
+			args, tctx, c.ToolName,
 		)
 	}
 	return runCommandForeground(
 		ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary, args, tctx,
-		WaitBudget(args), true, nil, c.ToolName,
+		WaitBudget(args), true, c.ToolName,
 	)
 }
 

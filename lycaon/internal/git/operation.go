@@ -3,12 +3,10 @@ package git
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
@@ -16,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // OperationRequest describes a local repository effect, never arbitrary argv.
@@ -34,6 +33,10 @@ type OperationRequest struct {
 	ReinstateIndex   bool
 	// NoCommit stops a started merge before its commit, leaving it active.
 	NoCommit bool
+	// Pull records a merge or rebase as the pull it completes.
+	Pull bool
+	// EndBisect ends the bisect session once the checkout it returns to is made.
+	EndBisect bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
 	// ExpectedEntries are the index records from which a "stage" caller
@@ -41,8 +44,18 @@ type OperationRequest struct {
 	// exist in the stage scope; nil is refused.
 	ExpectedEntries []ExpectedIndexEntry
 	Review          func(context.Context, []RestoreFile) error
+	// Approved returns the context for a change that Review let pass, in which Git
+	// may read and change these places.
+	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
+	// ReviewSaved checks the files again that lose content once BeforeWorktree
+	// has saved unsaved text over them after Review.
+	ReviewSaved func(context.Context, []RestoreFile) error
+}
+
+func (r OperationRequest) appliesStash() bool {
+	return r.Kind == "stash" && (r.Action == "apply" || r.Action == "pop")
 }
 
 // RepositoryState is observed even when Git reports a failed or partial effect.
@@ -103,7 +116,103 @@ type OperationResult struct {
 	After         RepositoryState `json:"after"`
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
-	Diagnostics   string          `json:"diagnostics,omitempty"`
+	// Changed are the reviewed work-tree files that differ from before, even when
+	// the operation failed.
+	Changed     []ChangedFile `json:"-"`
+	Diagnostics string        `json:"diagnostics,omitempty"`
+	// Stash is what a stash operation did once it was attempted.
+	Stash           StashResult `json:"-"`
+	RehearsalFailed bool        `json:"-"`
+}
+
+// Observation distinguishes an unsuccessful rehearsal from an attempt
+// whose outcome could not be read in the working tree.
+func (r OperationResult) Observation() string {
+	switch {
+	case r.RehearsalFailed:
+		return "rehearsal"
+	case r.Attempted && !r.AfterObserved:
+		return "unobserved"
+	default:
+		return ""
+	}
+}
+
+// ChangedFile is a work-tree file after an operation. Reviewed says that it holds
+// exactly the content the operation was reviewed with, and Removed that there is
+// no file.
+type ChangedFile struct {
+	Path              string
+	Reviewed, Removed bool
+}
+
+// Effect reports what is known about whether this operation changed repository state.
+func (r OperationResult) Effect() toolcontract.EffectCertainty {
+	if !r.Attempted {
+		return toolcontract.EffectNone
+	}
+	switch r.Status {
+	case OperationCompleted, OperationConflicts:
+		return toolcontract.EffectCompleted
+	case OperationNoOp:
+		return toolcontract.EffectNone
+	case OperationFailed, "":
+	default:
+		if !r.AfterObserved {
+			if effect, known := r.stashEffect(); known && effect == toolcontract.EffectCompleted {
+				return toolcontract.EffectCompleted
+			}
+		}
+		return toolcontract.EffectUnknown
+	}
+	if !r.AfterObserved {
+		if effect, known := r.stashEffect(); known && effect == toolcontract.EffectCompleted {
+			return toolcontract.EffectCompleted
+		}
+		return toolcontract.EffectUnknown
+	}
+	if durableRepositoryStateChanged(r.Before, r.After) {
+		return toolcontract.EffectCompleted
+	}
+	if effect, known := r.stashEffect(); known {
+		return effect
+	}
+	if r.Before.Index != r.After.Index || r.Before.Dirty != r.After.Dirty {
+		return toolcontract.EffectAttempted
+	}
+	if len(r.Changed) > 0 {
+		return toolcontract.EffectUnknown
+	}
+	if r.Status == "" {
+		return toolcontract.EffectUnknown
+	}
+	return toolcontract.EffectNone
+}
+
+func durableRepositoryStateChanged(before, after RepositoryState) bool {
+	return before.Head != after.Head ||
+		before.Branch != after.Branch ||
+		before.MergeHead != after.MergeHead ||
+		before.Stash != after.Stash ||
+		before.StashLog != after.StashLog ||
+		!slices.Equal(before.Conflicts, after.Conflicts) ||
+		!slices.Equal(before.ConflictEntries, after.ConflictEntries)
+}
+
+func (r OperationResult) stashEffect() (toolcontract.EffectCertainty, bool) {
+	switch r.Stash.Step {
+	case StashUntouched:
+		if r.Stash.PutBack != "" || r.Stash.NotPutBack {
+			// Git dropped the entry of another command instead.
+			return toolcontract.EffectCompleted, true
+		}
+		return toolcontract.EffectNone, false
+	case StashPartlyApplied, StashApplied, StashDropped:
+		return toolcontract.EffectCompleted, true
+	case StashStillListed, StashDropUnknown:
+		return toolcontract.EffectUnknown, true
+	}
+	return toolcontract.EffectUnknown, true
 }
 
 // ObservedEffect classifies the repository effect observed across Before and
@@ -132,44 +241,157 @@ func (r OperationResult) StateChanged() bool {
 	return effect == ObservedEffectCompleted || effect == ObservedEffectAttempted
 }
 
+// NestedGitKind describes what kind of .git entry stands inside a folder that
+// a restore would replace with a file.
+type NestedGitKind string
+
+const (
+	NestedGitDirectory NestedGitKind = "directory"
+	NestedGitLink      NestedGitKind = "link"
+	NestedGitEntry     NestedGitKind = "entry"
+)
+
 // OperationError is a structured precondition, not a classification of Git stderr.
 type OperationError struct {
-	Reason string
+	Reason RefusalReason
 	Paths  []string
+	// Files counts what a folder holds when that is the reason.
+	Files int
+	// NestedKind describes the .git entry when Reason is RefusedFolderHoldsRepository.
+	NestedKind NestedGitKind
+	// Ref is the branch or stash entry the request named, for a refusal about it.
+	Ref string
+	// Operation is the merge or sequence that is, or is not, under way.
+	Operation string
 }
 
-func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }
+func (e *OperationError) Error() string         { return "Git operation precondition: " + string(e.Reason) }
 func (e *OperationError) Code() policycode.Code { return policycode.GitOperationPrecondition }
 
-func operationRefusal(reason string, paths ...string) error {
+// Data are the facts a refusal is told from.
+func (e *OperationError) Data() map[string]any {
+	data := map[string]any{
+		"reason": string(e.Reason), "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
+		"git_ref": e.Ref, "git_operation": e.Operation,
+	}
+	switch e.Reason {
+	case RefusedFolderHoldsRepository:
+		if len(e.Paths) >= 2 {
+			data["git_replaced_folder"], data["git_nested_repository"] = e.Paths[0], e.Paths[1]
+		}
+		data["git_nested_repository_is_link"] = e.NestedKind == NestedGitLink
+		data["git_nested_repository_is_entry"] = e.NestedKind == NestedGitEntry
+	case RefusedFolderHoldsManyFiles:
+		if len(e.Paths) >= 1 {
+			data["git_replaced_folder"], data["git_replaced_folder_files"], data["max_paths"] = e.Paths[0], e.Files, DefaultGitRestoreMaxPaths
+		}
+	}
+	return data
+}
+
+// Refusal is a refusal about paths, or about the repository when it names none.
+func Refusal(reason RefusalReason, paths ...string) *OperationError {
 	return &OperationError{Reason: reason, Paths: paths}
+}
+
+func operationRefusal(reason RefusalReason, paths ...string) error {
+	return Refusal(reason, paths...)
+}
+
+func refRefusal(reason RefusalReason, ref string) error {
+	return &OperationError{Reason: reason, Ref: ref}
+}
+
+func stateRefusal(reason RefusalReason, operation string) error {
+	return &OperationError{Reason: reason, Operation: operation}
 }
 
 // Operate releases the lease for review, then revalidates before applying the effect.
 func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest) (OperationResult, error) {
 	result := OperationResult{Paths: []string{}}
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		return result, ErrNotRepository
-	}
-	if repo.Root != gitrepo.CanonicalDir(root) {
-		return result, operationRefusal("repository_root_required")
-	}
-	prepared, err := prepareLeasedOperation(ctx, repo, req)
+	repo, err := gitrepo.Discover(root)
 	if err != nil {
 		return result, err
 	}
-	defer prepared.close()
-	result = prepared.result
-	if result.Status == OperationFailed {
-		return result, nil
+	if repo.Root != gitrepo.CanonicalDir(root) {
+		return result, operationRefusal(RefusedRepositoryRootRequired)
 	}
+	deferBeforeWorktree := req.overwrites()
+	var deferredPrepare func(context.Context) error
+	if deferBeforeWorktree && req.BeforeWorktree != nil {
+		deferredPrepare = req.BeforeWorktree
+		req.BeforeWorktree = nil
+	}
+	prepared, err := prepareLeasedOperation(ctx, repo, req)
+	if prepared == nil {
+		return result, err
+	}
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
+	if err != nil || prepared.result.Status == OperationFailed {
+		prepared.result.RehearsalFailed = true
+		return prepared.result, err
+	}
+	// The rehearsal describes the proposed change. Only a live observation
+	// can report a completed operation or conflicts in this checkout.
+	result = OperationResult{
+		Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
+		Status: OperationFailed, ExitCode: -1,
+	}
+	changing := ctx
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
+		if changing, err = openReviewed(ctx, req.Approved, repo.Root, prepared.files, req.Kind == "add"); err != nil {
+			return result, err
+		}
 	}
-	return prepared.apply(ctx, repo)
+	if deferredPrepare != nil {
+		// Revalidate before saving drafts so a stale precondition detected after
+		// review still refuses without saving unsaved editor drafts to disk.
+		if err := prepared.validateOutsideApply(ctx, repo); err != nil {
+			return result, err
+		}
+		if err := deferredPrepare(ctx); err != nil {
+			return result, err
+		}
+		prepared.close()
+		prepared = nil
+		prepared, err = prepareLeasedOperation(ctx, repo, req)
+		if prepared == nil {
+			return result, err
+		}
+		if err != nil || prepared.result.Status == OperationFailed {
+			prepared.result.RehearsalFailed = true
+			return prepared.result, err
+		}
+		result = OperationResult{
+			Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
+			Status: OperationFailed, ExitCode: -1,
+		}
+		if req.ReviewSaved != nil {
+			if err := req.ReviewSaved(ctx, prepared.files); err != nil {
+				return result, err
+			}
+		}
+	}
+	return prepared.apply(ctx, changing, repo, result)
+}
+
+func (p *preparedOperation) validateOutsideApply(ctx context.Context, repo gitrepo.Repo) error {
+	release, err := gitlease.Repository(ctx, repo.Root)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.validate(ctx, repo); err != nil {
+		return err
+	}
+	return p.validateRefs(ctx, repo.Root)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {
@@ -202,8 +424,9 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (result OperationResult, err error) {
-	result = p.result
+// apply checks under ctx that the repository is as it was reviewed, and makes the
+// change under changing.
+func (p *preparedOperation) apply(ctx, changing context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -220,54 +443,63 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	// An ignored file can appear during the review; status does not show it.
+	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
+		return result, err
+	}
+	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, gitstate.MutationPaths{Known: result.Paths})
 	if err != nil {
 		return result, err
 	}
-	defer func() {
-		if historyErr := finish(ctx); historyErr != nil {
-			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
-		}
-	}()
+	defer finish()
 	result.Attempted = true
-	out, code, runErr := p.run(ctx, repo.Root)
-	result.ExitCode = code
+	out, code, runErr := p.run(effect, repo.Root)
+	result.ExitCode, result.Stash = code, p.stashResult
+	if p.request.appliesStash() && result.Stash.Step == StashUntouched && p.partlyApplied(repo.Root) {
+		result.Stash.Step = StashPartlyApplied
+	}
 	result.Diagnostics = string(out)
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
-	// Cancellation can stop Git after it changes state. Observe with a fresh,
-	// bounded context so the receipt still tells the user where the repository is.
-	observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
+	var filesErr error
+	result.Changed, filesErr = observeFiles(repo.Root, p.files)
 	result.AfterObserved = false
-	result.After, err = readRepositoryState(observation, repo.Root)
-	notifyRepoChange(observation, repo.Root, repochange.HeadMoved)
+	result.After, err = readRepositoryState(effect, repo.Root)
+	notifyRepoChange(effect, repo.Root, repochange.HeadMoved)
 	if err != nil {
 		return result, fmt.Errorf("effect attempted; final Git state unavailable: %w", err)
 	}
 	result.AfterObserved = true
 	result.Status = operationStatus(result.Before, result.After, code, runErr)
 	if result.Status.Succeeded() || result.Status == OperationConflicts {
-		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.Stash != p.expectedState.Stash {
+		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || p.stashListDiffers(result.After) {
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(observation, repo.Root); err != nil {
-			result.Status = OperationFailed
-			result.Diagnostics += "\n" + err.Error()
+		if filesErr == nil {
+			filesErr = p.verifyIndex(effect, repo.Root)
 		}
+		if filesErr != nil {
+			result.Status = OperationFailed
+			result.Diagnostics += "\n" + filesErr.Error()
+		}
+	}
+	if p.request.EndBisect && result.Status.Succeeded() {
+		_, err := clearBisect(effect, repo.Root)
+		return result, err
 	}
 	return result, nil
 }
 
-func durableRepositoryStateChanged(before, after RepositoryState) bool {
-	return before.Head != after.Head ||
-		before.Branch != after.Branch ||
-		before.MergeHead != after.MergeHead ||
-		before.Stash != after.Stash ||
-		before.StashLog != after.StashLog ||
-		!slices.Equal(before.Conflicts, after.Conflicts)
+// stashListDiffers compares the top of the stash list with the reviewed one. An
+// operation on one entry says itself what became of it, and what another command
+// stashed meanwhile is no fault of it.
+func (p *preparedOperation) stashListDiffers(after RepositoryState) bool {
+	if p.request.Kind == "stash" && p.request.Action != "save" {
+		return false
+	}
+	return after.Stash != p.expectedState.Stash
 }
 
 func repositoryStateChanged(before, after RepositoryState) bool {
@@ -308,30 +540,18 @@ func hasNewOrChangedConflict(before, after RepositoryState) bool {
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
 	state := RepositoryState{Conflicts: []string{}}
-	repo, _ := gitrepo.Discover(dir)
-	headContent, err := readRestoreContent(filepath.Join(repo.GitDir, "HEAD"))
+	repo, err := gitrepo.Discover(dir)
 	if err != nil {
 		return state, err
 	}
-	headLine := strings.TrimSpace(string(headContent.Bytes))
-	if ref, ok := strings.CutPrefix(headLine, "ref:"); ok {
-		ref = strings.TrimSpace(ref)
-		state.Branch = strings.TrimPrefix(ref, "refs/heads/")
-		loose, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(ref)))
-		if oid := strings.TrimSpace(string(loose.Bytes)); validObjectID(oid) {
-			state.Head = oid
-		} else if oid, packedErr := resolvePackedRef(repo.CommonDir, ref); packedErr == nil && validObjectID(oid) {
-			state.Head = oid
-		} else if packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs")); loose.Exists || bytes.Contains(packed.Bytes, []byte(ref)) {
-			state.Head, err = ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+	branch, head, err := headFromFiles(repo)
+	state.Branch = branch
+	head, known := fromFiles(head, err)
+	state.Head = head
+	if !known {
+		if state.Head, err = resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}"); err != nil {
+			return state, err
 		}
-	} else if validObjectID(headLine) {
-		state.Head = headLine
-	} else {
-		state.Head, err = ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
-	}
-	if err != nil {
-		return state, err
 	}
 	index, err := readRestoreContent(filepath.Join(repo.GitDir, "index"))
 	if err != nil {
@@ -348,14 +568,8 @@ func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, e
 		return state, err
 	}
 	state.StashLog = stashLog.SHA256
-	stashRef, _ := readRestoreContent(filepath.Join(repo.CommonDir, "refs", "stash"))
-	if oid := strings.TrimSpace(string(stashRef.Bytes)); validObjectID(oid) {
-		state.Stash = oid
-	} else if oid, packedErr := resolvePackedRef(repo.CommonDir, "refs/stash"); packedErr == nil && validObjectID(oid) {
-		state.Stash = oid
-	} else if packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs")); stashLog.Exists || stashRef.Exists || bytes.Contains(packed.Bytes, []byte("refs/stash")) {
-		state.Stash, err = ResolveOptionalObject(ctx, dir, "refs/stash")
-		if err != nil {
+	if state.Stash, known = referenceFromFiles(repo, "refs/stash"); !known {
+		if state.Stash, err = resolveOptionalObjectWithGit(ctx, dir, "refs/stash"); err != nil {
 			return state, err
 		}
 	}
@@ -402,89 +616,45 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	return state, string(raw), err
 }
 
-// ResolveOptionalObject reads an object selector. An absent selector returns
-// an empty identity; failures other than Git's exact absence status remain errors.
-func ResolveOptionalObject(ctx context.Context, dir, ref string) (string, error) {
-	if ctx.Err() == nil {
-		oid, handled, err := resolveOptionalObjectFast(ctx, dir, ref)
-		if err != nil {
-			return "", err
-		}
-		if handled {
-			return oid, nil
-		}
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"rev-parse", "--verify", "--quiet", "--end-of-options", ref}, hermeticOpts(0))
+// untrackedFiles lists files that Git neither tracks nor ignores.
+func untrackedFiles() []string { return []string{"ls-files", "--others", "--exclude-standard", "-z"} }
+
+// cachedFiles lists files recorded in the Git index.
+func cachedFiles() []string { return []string{"ls-files", "--cached", "-z"} }
+
+// UncommittedPaths returns the files below dir whose content on disk is in no
+// commit that HEAD holds, relative to dir. Ignored files are left out.
+func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) {
+	head, err := resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if code == 1 {
-		return "", nil
+	changed := cachedFiles()
+	if head != "" {
+		changed = []string{"--no-optional-locks", "diff", "--name-only", "--no-renames", "--relative", "-z", head, "--"}
 	}
-	if code != 0 {
-		return "", fmt.Errorf("resolve Git selector failed: %s", out)
+	out := map[string]bool{}
+	for _, args := range [][]string{changed, untrackedFiles()} {
+		paths, err := gitPaths(ctx, dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			out[path] = true
+		}
 	}
-	oid := strings.TrimSpace(string(out))
-	if !validObjectID(oid) {
-		return "", fmt.Errorf("malformed Git selector identity")
-	}
-	return oid, nil
+	return out, nil
 }
 
-func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bool, error) {
-	base, commitOnly := strings.CutSuffix(ref, "^{commit}")
-	if base == "HEAD" {
-		if state, err := readRepositoryMetadata(ctx, dir); err == nil && validObjectID(state.Head) {
-			kind, _, ok, lErr := readLooseGitObject(dir, state.Head)
-			if lErr != nil {
-				return "", false, lErr
-			}
-			if ok && kind == "commit" {
-				return state.Head, true, nil
-			}
-		}
-		return "", false, nil
+// UntrackedEntries returns what Git does not track below paths, or anywhere, and
+// with ignored only what it ignores. A folder with nothing tracked in it is one
+// entry and ends with a slash.
+func UntrackedEntries(ctx context.Context, dir string, ignored bool, paths ...string) ([]string, error) {
+	args := []string{"--literal-pathspecs", "ls-files", "--others", "--directory", "-z"}
+	if ignored {
+		args = append(args, "--ignored", "--exclude-standard")
 	}
-	if validObjectID(base) {
-		kind, _, ok, lErr := readLooseGitObject(dir, base)
-		if lErr != nil {
-			return "", false, lErr
-		}
-		if ok && (!commitOnly || kind == "commit") {
-			return base, true, nil
-		}
-		return "", false, nil
-	}
-	if strings.HasPrefix(base, "refs/") && !strings.Contains(base, "..") {
-		repo, ok := gitrepo.Discover(dir)
-		if !ok || repo.CommonDir == "" {
-			return "", false, nil
-		}
-		looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))
-		looseCommon, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(base)))
-		oid := strings.TrimSpace(string(looseGit.Bytes))
-		if !validObjectID(oid) {
-			oid = strings.TrimSpace(string(looseCommon.Bytes))
-		}
-		if !validObjectID(oid) {
-			oid, _ = resolvePackedRef(repo.CommonDir, base)
-		}
-		if validObjectID(oid) {
-			kind, _, ok, lErr := readLooseGitObject(dir, oid)
-			if lErr != nil {
-				return "", false, lErr
-			}
-			if ok && (!commitOnly || kind == "commit") {
-				return oid, true, nil
-			}
-			return "", false, nil
-		}
-		packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs"))
-		if !looseGit.Exists && !looseCommon.Exists && !bytes.Contains(packed.Bytes, []byte(base)) {
-			return "", true, nil
-		}
-	}
-	return "", false, nil
+	return gitPaths(ctx, dir, append(append(args, "--"), paths...)...)
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {
@@ -495,7 +665,7 @@ func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error)
 			return err
 		}
 		if filepath.IsAbs(p) || p == ".." || strings.HasPrefix(filepath.Clean(p), ".."+string(filepath.Separator)) {
-			return operationRefusal("invalid_repository_path", p)
+			return operationRefusal(RefusedPathOutsideRepository, p)
 		}
 		paths = append(paths, p)
 		return nil

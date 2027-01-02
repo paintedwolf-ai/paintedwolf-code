@@ -10,12 +10,13 @@ when: paintedwolf.rejection_code == "MEASURE_SELECTOR_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: measure_page selector matched more than one node
 what: Selector {{ paintedwolf.measure_selector }} matched {{ paintedwolf.count }} DOM nodes.
 cause: The selector is too broad for a single-node rect probe.
 why: measure_page requires exactly one node per selector so numbers are deterministic.
 fix: Narrow the selector to the one intended node using an observed unique attribute or context. Do not choose an arbitrary first match merely to obtain geometry.
-instead: Branch on Code MEASURE_SELECTOR_AMBIGUOUS; narrow the selector
+instead: Narrow the selector
 x-paintedwolf-scenarios:
   - id: default
     vars:

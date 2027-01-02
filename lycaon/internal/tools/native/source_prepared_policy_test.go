@@ -19,20 +19,21 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return chmodAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), 0o600)
 		},
 		"rename": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), deleteTreeSummary{}, nil)
+			_, err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), deleteTreeSummary{}, nil)
+			return err
 		},
 		"directory create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), nil)
 			return err
 		},
 		"file remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), fseffect.RemoveFile, "", nil, nil)
+			return removeAgentPath(ctx, tc, nothingUnread(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "source.txt")), fseffect.RemoveFile, "", nil, nil)
 		},
 		"link remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "alias")), fseffect.RemoveLink, "", nil, nil)
+			return removeAgentPath(ctx, tc, nothingUnread(filepath.Join(root, "alias")), testMutationTarget(filepath.Join(root, "alias")), fseffect.RemoveLink, "", nil, nil)
 		},
 		"directory remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentTree(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil)
+			return removeAgentTreeWithDrafts(ctx, tc, nothingUnread(filepath.Join(root, "tree")), testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil, nil)
 		},
 		"link create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			path := filepath.Join(root, "destination")
@@ -87,7 +88,7 @@ func TestDirectoryReplacementRechecksPolicyBeforeDisplacingDestination(t *testin
 		change()
 		return nil
 	}
-	err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), testMutationTarget(destination), inspectedTree(t, destination), nil)
+	_, err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), testMutationTarget(destination), inspectedTree(t, destination), nil)
 	if !errors.Is(err, stale) {
 		t.Fatalf("directory replacement = %v, want stale policy", err)
 	}

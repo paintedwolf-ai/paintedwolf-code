@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -31,8 +32,8 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	ctx := context.Background()
 	sessStore := storetest.New(t, testdbseed.DefaultProjectID)
 	sqlDB := sessStore.DB()
-	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	_ = session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := t.TempDir()
 	rootID := testdbseed.InsertProjectRoot(t, sqlDB, sess.ProjectID, projectDir)
@@ -44,6 +45,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	wireIsolatedWorkspaceFixture(t, sqlDB, records, queue, tasks)
 	rt := workertopology.New(records, queue, tasks)
+	rt.Coordination = admissiontest.Allow()
 
 	var claimMu sync.Mutex
 	const legs = 2
@@ -85,7 +87,13 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 				return nil, err
 			}
 			for _, leg := range live {
-				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{Status: "complete", Summary: "ok"})
+				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{
+					Status:  "complete",
+					Summary: "ok",
+					CompletionReport: &api.WorkerCompletionReport{
+						LegStatus: api.CompletionLegStatusComplete,
+					},
+				})
 				if err != nil {
 					return nil, err
 				}

@@ -126,7 +126,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -303,7 +303,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -352,7 +352,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -603,6 +603,28 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "list",
+          "when": [
+            {
+              "any_option": [
+                "--stat",
+                "--name-only",
+                "--name-status",
+                "--numstat",
+                "--shortstat",
+                "--quiet"
+              ],
+              "no_option": [
+                "-U",
+                "--unified"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -649,7 +671,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -985,6 +1007,103 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--follow"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-follow",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-S"
+          ],
+          "arity": 1,
+          "value_role": "pattern",
+          "fixture_id": "git log-option-S-pickaxe",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "-G"
+          ],
+          "arity": 1,
+          "value_role": "pattern",
+          "fixture_id": "git log-option-G-pickaxe",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "--numstat"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-numstat",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--shortstat"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-shortstat",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--date"
+          ],
+          "arity": 1,
+          "value_role": "date",
+          "fixture_id": "git log-option-date",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "iso"
+          ]
+        },
+        {
+          "spellings": [
+            "--diff-filter"
+          ],
+          "arity": 1,
+          "value_role": "mode",
+          "fixture_id": "git log-option-difffilter",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "A"
+          ]
+        },
+        {
+          "spellings": [
+            "-i",
+            "--regexp-ignore-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-i-regexpignorecase",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-n N|-N] [--oneline] [REF_RANGE] [--] [PATH ...]",
@@ -997,9 +1116,22 @@
       "effects": [
         {
           "requires": [
+            "list"
+          ],
+          "mode": "list"
+        },
+        {
+          "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-p"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1046,7 +1178,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1076,7 +1208,15 @@
         "git log-option-grep",
         "git log-option-abbrevcommit",
         "git log-option-nocolor",
-        "git log-option-nopager-global"
+        "git log-option-nopager-global",
+        "git log-option-follow",
+        "git log-option-S-pickaxe",
+        "git log-option-G-pickaxe",
+        "git log-option-numstat",
+        "git log-option-shortstat",
+        "git log-option-date",
+        "git log-option-difffilter",
+        "git log-option-i-regexpignorecase"
       ],
       "explicit_environment": true,
       "reads_worktree": false,
@@ -1225,6 +1365,53 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "-p",
+            "--patch"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git show-option-p-patch",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--numstat"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git show-option-numstat",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--shortstat"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git show-option-shortstat",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--date"
+          ],
+          "arity": 1,
+          "value_role": "date",
+          "fixture_id": "git show-option-date",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "iso"
+          ]
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [--stat] [REF[:PATH]]",
@@ -1240,6 +1427,23 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "list",
+          "when": [
+            {
+              "any_option": [
+                "--stat",
+                "--name-only",
+                "--name-status",
+                "-s"
+              ],
+              "no_operand_with": ":"
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1286,7 +1490,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1304,7 +1508,11 @@
         "git show-option-format",
         "git show-option-oneline",
         "git show-option-nocolor",
-        "git show-option-nopager-global"
+        "git show-option-nopager-global",
+        "git show-option-p-patch",
+        "git show-option-numstat",
+        "git show-option-shortstat",
+        "git show-option-date"
       ],
       "explicit_environment": true,
       "reads_worktree": false,
@@ -1479,7 +1687,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1750,7 +1958,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1927,7 +2135,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -2115,7 +2323,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -2164,7 +2372,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -2382,7 +2590,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -2538,7 +2746,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -2686,7 +2894,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -2871,7 +3079,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -3011,7 +3219,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -3158,7 +3366,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -3196,7 +3404,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-s|--stage] [--exclude-standard] [-z] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-s|--stage] [--exclude-standard] [-u|--unmerged] [-i|--ignored] [--directory] [--error-unmatch] [--full-name] [-z] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -3316,9 +3524,66 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--error-unmatch"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git ls-files-option-errorunmatch",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-u",
+            "--unmerged"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git ls-files-option-u-unmerged",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-i",
+            "--ignored"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git ls-files-option-i-ignored",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--directory"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git ls-files-option-directory",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--full-name"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git ls-files-option-fullname",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-s|--stage] [--exclude-standard] [-z] [--] [PATH ...]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-s|--stage] [--exclude-standard] [-u|--unmerged] [-i|--ignored] [--directory] [--error-unmatch] [--full-name] [-z] [--] [PATH ...]",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -3328,7 +3593,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -3377,7 +3642,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -3395,7 +3660,12 @@
         "git ls-files-option-d-deleted",
         "git ls-files-option-s-stage",
         "git ls-files-option-excludestandard",
-        "git ls-files-option-z"
+        "git ls-files-option-z",
+        "git ls-files-option-errorunmatch",
+        "git ls-files-option-u-unmerged",
+        "git ls-files-option-i-ignored",
+        "git ls-files-option-directory",
+        "git ls-files-option-fullname"
       ],
       "explicit_environment": true,
       "operation_modes": [
@@ -3406,7 +3676,8 @@
               "any_option": [
                 "-m",
                 "-o",
-                "-d"
+                "-d",
+                "-i"
               ]
             }
           ],
@@ -3431,6 +3702,194 @@
           "group": "Inspecting Git",
           "headline_tier": 1,
           "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
+    },
+    {
+      "name": "git check-ignore",
+      "aliases": [],
+      "family": "git",
+      "owner": "git",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] check-ignore [-v|--verbose] [-n|--non-matching] [-q|--quiet] [--no-index] [--] PATH ...",
+      "forms": [
+        {
+          "spellings": [
+            "-C"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "git check-ignore-option-C-global",
+          "scope": "global",
+          "consumption": "fixed",
+          "sample_values": [
+            "./input"
+          ]
+        },
+        {
+          "spellings": [
+            "-c"
+          ],
+          "arity": 1,
+          "value_role": "allowed-config",
+          "fixture_id": "git check-ignore-option-c-global",
+          "scope": "global",
+          "consumption": "fixed",
+          "sample_values": [
+            "core.fsmonitor=false"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-pager"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git check-ignore-option-nopager-global",
+          "scope": "global",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-v",
+            "--verbose"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git check-ignore-option-v-verbose",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-n",
+            "--non-matching"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git check-ignore-option-n-nonmatching",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-q",
+            "--quiet"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git check-ignore-option-q-quiet",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-index"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git check-ignore-option-noindex",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        }
+      ],
+      "operands": "Paths relative to the command directory. A tracked path is not ignored unless --no-index is given.",
+      "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
+      "statuses": {
+        "0": "at least one path is ignored",
+        "1": "no path is ignored",
+        "2": "usage or host refusal",
+        "128": "repository or path failure"
+      },
+      "effects": [
+        {
+          "requires": [
+            "read"
+          ],
+          "mode": "query"
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "git check-ignore -v -- input",
+        "stdout": "",
+        "status": 1,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Bundled Git's check-ignore through the Git owner's read door. Status 1 is the answer that no path is ignored.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/gitcmd/read.go",
+        "tests": [
+          "lycaon/internal/tools/native/gitcmd/read_test.go"
+        ],
+        "extension": "Reuse typed native operation; add complete CLI presentation/operand semantics. Pure new forms use host-controlled standard-library primitives; no copied native algorithm.",
+        "evidence_kind": "existing operation and adjacent regression references; not new-command qualification"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": true,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "git-check-ignore-operands-valid",
+        "git-check-ignore-rejection",
+        "git check-ignore-option-C-global",
+        "git check-ignore-option-c-global",
+        "git check-ignore-option-nopager-global",
+        "git check-ignore-option-v-verbose",
+        "git check-ignore-option-n-nonmatching",
+        "git check-ignore-option-q-quiet",
+        "git check-ignore-option-noindex"
+      ],
+      "explicit_environment": true,
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "headline_tier": 1,
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "headline_tier": 1,
+          "label": "Check Git status",
           "phase": "inspect"
         }
       ]
@@ -3720,7 +4179,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -3971,7 +4430,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -4176,7 +4635,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -4306,7 +4765,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4355,7 +4814,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -4546,7 +5005,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4595,7 +5054,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -4739,9 +5198,22 @@
       "effects": [
         {
           "requires": [
+            "list"
+          ],
+          "mode": "list"
+        },
+        {
+          "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-p"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -4788,7 +5260,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -5013,7 +5485,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -5261,7 +5733,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -5603,7 +6075,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -5745,7 +6217,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -5792,7 +6265,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -5943,7 +6416,8 @@
           "alternative": {
             "next_action": "dry_run_preview",
             "add_option": "--dry-run"
-          }
+          },
+          "reviews_each_file": true
         },
         {
           "requires": [
@@ -6003,7 +6477,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -6174,7 +6648,8 @@
           "alternative": {
             "next_action": "dry_run_preview",
             "add_option": "--dry-run"
-          }
+          },
+          "reviews_each_file": true
         },
         {
           "requires": [
@@ -6234,7 +6709,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -6409,7 +6884,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -6555,7 +7030,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -6699,7 +7174,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -6841,7 +7316,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -6985,7 +7460,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -7125,7 +7600,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -7289,7 +7764,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -7439,7 +7914,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -7588,7 +8063,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -7789,7 +8264,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -7921,7 +8396,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -7968,7 +8444,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -8100,6 +8576,18 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "-f",
+            "--force"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git checkout-option-f-force",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-b BRANCH] [REF] [--] [PATH ...]",
@@ -8118,7 +8606,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8165,7 +8654,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -8179,7 +8668,8 @@
         "git checkout-option-b",
         "git checkout-option-detach",
         "git checkout-option-q-quiet",
-        "git checkout-option-nopager-global"
+        "git checkout-option-nopager-global",
+        "git checkout-option-f-force"
       ],
       "explicit_environment": true,
       "reads_worktree": true,
@@ -8232,7 +8722,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] switch [-q] [-c BRANCH | --detach] [REF]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] switch [-q] [--discard-changes] [-c BRANCH | --detach] [REF]",
       "forms": [
         {
           "spellings": [
@@ -8308,6 +8798,19 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--discard-changes",
+            "-f",
+            "--force"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git switch-option-discardchanges",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-c BRANCH] [REF]",
@@ -8326,7 +8829,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8373,7 +8877,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -8387,7 +8891,8 @@
         "git switch-option-c",
         "git switch-option-detach",
         "git switch-option-q-quiet",
-        "git switch-option-nopager-global"
+        "git switch-option-nopager-global",
+        "git switch-option-discardchanges"
       ],
       "explicit_environment": true,
       "reads_worktree": true,
@@ -8571,7 +9076,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8618,7 +9124,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -8764,7 +9270,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8811,7 +9318,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -8963,7 +9470,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9010,7 +9518,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -9140,7 +9648,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9187,7 +9696,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -9331,7 +9840,25 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
+        },
+        {
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ],
+          "mode": "drop",
+          "when": [
+            {
+              "first_operand": [
+                "drop"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -9378,7 +9905,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -9569,7 +10096,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9616,7 +10144,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -9676,7 +10204,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] clean (-f|-n) [-d] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] clean (-f|-n) [-d] [-x|-X] [-q] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -9761,6 +10289,28 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "-x"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git clean-option-x",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-X"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git clean-option-X",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] -f [-d] [--] PATH ...",
@@ -9779,7 +10329,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9826,7 +10377,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -9841,7 +10392,9 @@
         "git clean-option-d",
         "git clean-option-n-dryrun",
         "git clean-option-q-quiet",
-        "git clean-option-nopager-global"
+        "git clean-option-nopager-global",
+        "git clean-option-x",
+        "git clean-option-X"
       ],
       "explicit_environment": true,
       "reads_worktree": true,
@@ -9998,7 +10551,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -10218,7 +10771,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -10394,7 +10947,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -10535,7 +11088,8 @@
             "recovery",
             "egress"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -10582,7 +11136,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -10754,7 +11308,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -10922,7 +11476,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -11051,7 +11605,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -11066,6 +11620,213 @@
       ],
       "child": {
         "source": "subcommand"
+      },
+      "installed_program": {
+        "options": [
+          "-p",
+          "--paginate",
+          "-P",
+          "--no-pager",
+          "--no-replace-objects",
+          "--no-lazy-fetch",
+          "--no-optional-locks",
+          "--no-advice",
+          "--bare",
+          "--literal-pathspecs",
+          "--no-literal-pathspecs",
+          "--glob-pathspecs",
+          "--noglob-pathspecs",
+          "--icase-pathspecs"
+        ],
+        "value_options": [
+          "-C",
+          "-c",
+          "--exec-path",
+          "--git-dir",
+          "--work-tree",
+          "--namespace",
+          "--config-env",
+          "--attr-source",
+          "--super-prefix",
+          "--shallow-file"
+        ],
+        "answering_options": [
+          "-h",
+          "--help",
+          "-v",
+          "--version",
+          "--exec-path",
+          "--html-path",
+          "--man-path",
+          "--info-path",
+          "--list-cmds"
+        ],
+        "subcommands": [
+          "add",
+          "am",
+          "annotate",
+          "apply",
+          "archive",
+          "backfill",
+          "bisect",
+          "blame",
+          "branch",
+          "bugreport",
+          "bundle",
+          "cat-file",
+          "check-attr",
+          "check-ignore",
+          "check-mailmap",
+          "check-ref-format",
+          "checkout",
+          "checkout-index",
+          "cherry",
+          "cherry-pick",
+          "clean",
+          "clone",
+          "column",
+          "commit",
+          "commit-graph",
+          "commit-tree",
+          "config",
+          "count-objects",
+          "credential",
+          "credential-cache",
+          "credential-store",
+          "cvsexportcommit",
+          "cvsimport",
+          "cvsserver",
+          "daemon",
+          "describe",
+          "diagnose",
+          "diff",
+          "diff-files",
+          "diff-index",
+          "diff-pairs",
+          "diff-tree",
+          "difftool",
+          "fast-export",
+          "fast-import",
+          "fetch",
+          "fetch-pack",
+          "filter-branch",
+          "fmt-merge-msg",
+          "for-each-ref",
+          "for-each-repo",
+          "format-patch",
+          "fsck",
+          "fsck-objects",
+          "gc",
+          "get-tar-commit-id",
+          "grep",
+          "hash-object",
+          "help",
+          "history",
+          "hook",
+          "http-backend",
+          "http-fetch",
+          "http-push",
+          "imap-send",
+          "index-pack",
+          "init",
+          "init-db",
+          "instaweb",
+          "interpret-trailers",
+          "last-modified",
+          "log",
+          "ls-files",
+          "ls-remote",
+          "ls-tree",
+          "mailinfo",
+          "mailsplit",
+          "maintenance",
+          "merge",
+          "merge-base",
+          "merge-file",
+          "merge-index",
+          "merge-octopus",
+          "merge-one-file",
+          "merge-ours",
+          "merge-recursive",
+          "merge-recursive-ours",
+          "merge-recursive-theirs",
+          "merge-resolve",
+          "merge-subtree",
+          "merge-tree",
+          "mergetool",
+          "mktag",
+          "mktree",
+          "multi-pack-index",
+          "mv",
+          "name-rev",
+          "notes",
+          "p4",
+          "pack-objects",
+          "pack-refs",
+          "patch-id",
+          "pickaxe",
+          "prune",
+          "prune-packed",
+          "pull",
+          "push",
+          "quiltimport",
+          "range-diff",
+          "read-tree",
+          "rebase",
+          "receive-pack",
+          "reflog",
+          "refs",
+          "remote",
+          "remote-ext",
+          "remote-fd",
+          "repack",
+          "replace",
+          "replay",
+          "repo",
+          "request-pull",
+          "rerere",
+          "reset",
+          "restore",
+          "rev-list",
+          "rev-parse",
+          "revert",
+          "rm",
+          "send-email",
+          "send-pack",
+          "shell",
+          "shortlog",
+          "show",
+          "show-branch",
+          "show-index",
+          "show-ref",
+          "sparse-checkout",
+          "stage",
+          "stash",
+          "status",
+          "stripspace",
+          "submodule",
+          "switch",
+          "symbolic-ref",
+          "tag",
+          "unpack-file",
+          "unpack-objects",
+          "update-index",
+          "update-ref",
+          "update-server-info",
+          "upload-archive",
+          "upload-pack",
+          "var",
+          "verify-commit",
+          "verify-pack",
+          "verify-tag",
+          "version",
+          "worktree",
+          "write-tree"
+        ],
+        "synonyms": {
+          "init-db": "init",
+          "stage": "add"
+        }
       },
       "explicit_environment": true,
       "activity": [

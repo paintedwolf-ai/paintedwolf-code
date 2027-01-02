@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -34,7 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
-	"golang.org/x/sys/unix"
 )
 
 // A claim on a second volume stores only its logical address, survives the
@@ -591,7 +592,7 @@ func TestLandingHistory(t *testing.T) {
 
 func assertLandingHistoryOutcome(t *testing.T, folder, scenario, path, target string, link bool, body []byte, history *landingHistory, row *api.WorkerTask, result api.WorkerMergeResult, err error) {
 	t.Helper()
-	if folder == "live" && (link || scenario == "from link" || scenario == "link to folder" || scenario == "large") {
+	if folder == "live" && (link || scenario == "from link" || scenario == "link to folder") {
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 || result.OverlayPromotion != nil {
 			t.Fatal("refusal changed history or claim")
@@ -762,21 +763,6 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	}
 }
 
-type promoteSessionHook struct {
-	onListLive func()
-}
-
-func (h promoteSessionHook) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return nil, nil
-}
-
-func (h promoteSessionHook) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	if h.onListLive != nil {
-		h.onListLive()
-	}
-	return nil, nil
-}
-
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 	type scenario struct {
 		name        string
@@ -839,7 +825,7 @@ func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 			if tc.mutateAt == "before_first" {
 				svc.Captures = promoteCaptureHook(mutate)
 			} else {
-				svc.Sessions = promoteSessionHook{onListLive: mutate}
+				svc.beforeSettle = func(context.Context) { mutate() }
 			}
 			var in api.PromoteOverlayInput
 			if tc.action != "" {
@@ -894,7 +880,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 				svc := newMergeServiceForFixture(t, f)
 				if mutateDuring {
 					mutated := false
-					svc.Sessions = promoteSessionHook{onListLive: func() {
+					svc.beforeSettle = func(context.Context) {
 						if mutated {
 							return
 						}
@@ -915,7 +901,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 							testutil.FailErr(t, "append huge", writeErr)
 							testutil.FailErr(t, "close huge", f.Close())
 						}
-					}}
+					}
 				}
 
 				resolutions := []api.WorkerPromoteResolution{{Path: dropPath, Action: api.WorkerPromoteResolutionActionDrop}}

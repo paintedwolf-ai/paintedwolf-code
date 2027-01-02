@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -49,6 +50,14 @@ func (q *spillQuota) ReserveSpill(_ context.Context, n int64) (func(), error) {
 			q.used -= n
 		}
 	}, nil
+}
+
+func (q *spillQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return q.ReserveSpill(ctx, n)
+}
+
+func (q *spillQuota) NewSpillHold() tooloutput.SpillHold {
+	return testutil.NewSpillHold(q.ReserveSpill, q.ReserveFreeSpill)
 }
 
 // batchLog is the evaluator's nested-command port: every batch is recorded

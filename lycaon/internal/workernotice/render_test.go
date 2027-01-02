@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func loadWorkerFailureNoticeCatalog(t *testing.T) *usernotice.Catalog {
@@ -114,20 +115,42 @@ func TestRenderExecuteFailureNamesTheFolderOfAWorkerThatCannotBeReadBack(t *test
 	}
 }
 
-func TestRenderExecuteFailureInspectionDistinguishesFoundAndUnavailableFolder(t *testing.T) {
+func TestRenderExecuteFailureClaimRefusalUsesPackCopyForEveryRefusal(t *testing.T) {
 	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
-
-	found := renderer.RenderExecuteFailure(&worker.UnsavedChangesError{
-		Folder: "/workers/found", Inspection: true, FolderFound: true,
-	})
-	if !strings.Contains(found.Message, "remain in /workers/found") {
-		t.Fatalf("found folder message = %q, want files remain in folder", found.Message)
+	generic := renderer.RenderExecuteFailure(errors.New("generic failure"))
+	for _, ref := range api.AllWorkerRoundNextRefusedValues() {
+		out := renderer.RenderExecuteFailure(&worker.ClaimRefusalError{Refusal: ref})
+		if strings.TrimSpace(out.Message) == "" {
+			t.Fatalf("refusal %q rendered empty message", ref)
+		}
+		if out.Message == generic.Message {
+			t.Fatalf("refusal %q fell back to generic message %q", ref, out.Message)
+		}
+		if strings.TrimSpace(out.Title) == "" || out.Title == generic.Title {
+			t.Fatalf("refusal %q title = %q, want non-empty title distinct from generic %q", ref, out.Title, generic.Title)
+		}
+		if strings.TrimSpace(out.SuggestedAction) == "" || out.SuggestedAction == generic.SuggestedAction {
+			t.Fatalf("refusal %q suggested_action = %q, want non-empty action distinct from generic %q", ref, out.SuggestedAction, generic.SuggestedAction)
+		}
+		if strings.Contains(out.Message, "continuation round refused at claim") {
+			t.Fatalf("refusal %q leaked Go error text: %q", ref, out.Message)
+		}
 	}
+}
 
-	missing := renderer.RenderExecuteFailure(&worker.UnsavedChangesError{
-		Folder: "/workers/gone", Inspection: true, FolderFound: false,
-	})
-	if !strings.Contains(missing.Message, "/workers/gone") || strings.Contains(missing.Message, "remain in") {
-		t.Fatalf("unavailable folder message = %q, want last known path without claiming files remain", missing.Message)
+func TestUnsavedChangesNameOnlyAFolderThatCanBeRead(t *testing.T) {
+	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
+	for _, place := range []workspace.FilesPlace{
+		workspace.FilesInFolder, workspace.FilesMounted, workspace.FilesUnmounted, workspace.FilesRecovered, workspace.FilesGone,
+	} {
+		for _, continues := range []bool{false, true} {
+			notice := renderer.RenderExecuteFailure(&worker.UnsavedChangesError{
+				Files: workspace.WorkerFiles{Place: place, Folder: "/workers/one"}, Continues: continues,
+			})
+			named := strings.Contains(notice.Message, "/workers/one")
+			if want := place == workspace.FilesInFolder || place == workspace.FilesRecovered || place == workspace.FilesMounted && !continues; named != want {
+				t.Fatalf("%s continues=%v names the folder: %v, want %v: %q", place, continues, named, want, notice.Message)
+			}
+		}
 	}
 }

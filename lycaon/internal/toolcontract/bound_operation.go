@@ -1,6 +1,9 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // BoundOperation is immutable effect metadata for one reached native child.
 // It grants no capability, review, revision base or authority to descendants.
@@ -11,6 +14,7 @@ type BoundOperation struct {
 	mode        string
 	effects     CommandEffects
 	publication PublicationKind
+	namesOnly   bool
 }
 
 func BindOperation(definition OperationDefinition, invocation OperationInvocation, command, mode string, child *CommandEffects) (BoundOperation, error) {
@@ -32,7 +36,7 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 				if err != nil {
 					return BoundOperation{}, err
 				}
-				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects}, nil
+				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects, namesOnly: requirement.NamesOnly() && !requirement.DispatchesChild()}, nil
 			}
 		}
 	}
@@ -65,14 +69,10 @@ func composeChildEffects(effects CommandEffects, child *CommandEffects) (Command
 	if child == nil {
 		return effects, nil
 	}
-	if *child == 0 || *child & ^CommandEffects(15) != 0 {
+	if !child.valid() {
 		return 0, fmt.Errorf("valid composed effect set required")
 	}
-	effects |= *child
-	if effects & ^commandEffectBit(CommandReadOnly) != 0 {
-		effects &^= commandEffectBit(CommandReadOnly)
-	}
-	return effects, nil
+	return (effects | *child).withoutImpliedRead(), nil
 }
 
 // BindRefusedStage attributes a reached stage the host refused before its
@@ -110,6 +110,55 @@ func (b BoundOperation) Invocation() OperationInvocation { return b.invocation }
 func (b BoundOperation) Command() string                 { return b.command }
 func (b BoundOperation) Mode() string                    { return b.mode }
 func (b BoundOperation) Effects() CommandEffects         { return b.effects }
+
+// ReviewsEachFile reports an operation that asks about each file it changes
+// before it changes the first.
+func (b BoundOperation) ReviewsEachFile() bool {
+	for _, spec := range b.definition.ReadOnlyFacts().Commands {
+		if spec.Name == b.command {
+			return slices.ContainsFunc(spec.Effects, func(effect EffectRequirement) bool { return effect.Mode == b.mode && effect.ReviewsEachFile })
+		}
+	}
+	return false
+}
+
+// OnlyReads reports an operation that changes nothing, starts no program outside
+// the host and sends nothing.
+func (b BoundOperation) OnlyReads() bool { return b.ReadUse().OnlyReads }
+
+// ReadUse is what the operation does with a file it reads.
+func (b BoundOperation) ReadUse() ReadUse { return ReadUseOf(b.effects) }
+
+// ReadUse is what the reader of a file declares about itself. The zero value
+// keeps the content in the program and may change files.
+type ReadUse struct {
+	OnlyReads bool
+	MaySend   bool
+}
+
+// ReadUseOf derives a command's use from its declared effects.
+func ReadUseOf(effects CommandEffects) ReadUse {
+	return ReadUse{
+		OnlyReads: effects == commandEffectBit(CommandReadOnly),
+		MaySend:   effects&commandEffectBit(CommandNetworkEgress) != 0,
+	}
+}
+
+// NamesOnly reports whether the operation shows files without their content.
+func (b BoundOperation) NamesOnly() bool { return b.namesOnly }
+
+// WithChildren is the operation once it is known whether a child it runs may
+// read what a file holds.
+func (b BoundOperation) WithChildren(readContent bool) BoundOperation {
+	b.namesOnly = false
+	for _, spec := range b.definition.ReadOnlyFacts().Commands {
+		if spec.Name == b.command && !readContent {
+			requirement, _ := spec.Effect(b.mode)
+			b.namesOnly = requirement.NamesOnly()
+		}
+	}
+	return b
+}
 
 // PublicationKind identifies host preparation and syntax redirects independently
 // of lexical utility commands. These are reached write-owner bindings.

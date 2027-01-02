@@ -133,8 +133,15 @@ Local host-integrity and credential-store rules may intentionally omit that filt
 
 - `awslocal`, or `--endpoint-url` / `--endpoint` / `--base-url` to loopback
 - structured `endpoint_url` / `endpoint` / `base_url` arguments to loopback
-- `AWS_ENDPOINT_URL*` / `LOCALSTACK_HOST*` in the action env pointing at loopback
-- Cargo / npm / PyPI publish or yank/unpublish to a loopback or in-root `file:` registry
+- `aws` and `awslocal` commands whose environment points the called service at
+  loopback: `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>`, and
+  `LOCALSTACK_HOST*` for `awslocal`. An endpoint for one service says nothing
+  about another, and nothing about other programs
+- Cargo / PyPI publish or yank to a loopback or in-root `file:` registry
+- npm-family publish or unpublish when every registry the client may choose is
+  loopback or in-root: the `--registry` option, `publishConfig` in the package's
+  `package.json`, its scope's registry, and for `npm` the environment and the
+  project `.npmrc`. A scoped package with no visible scope registry is unproven
 - npm/pip/uv registry redirect flags (`--registry`, `--index-url`, `config set registry`, …) to loopback
 - `GOPROXY=…` to loopback
 - every path operand of `rm`, `rmdir`, `unlink`, `shred`, `truncate`, `find`,
@@ -213,14 +220,25 @@ subjects to closed consequence fields such as `ActionEffect`, `TargetScope`, and
 `CredentialPersistence`. Every subject/tool regular expression must anchor the
 complete registry identity. A device may add provider-specific mappings in
 `<configdir>/detection-action-semantics.yaml`; mappings are additive only.
-Rules for native actions may pair an exact `Tool` identity with normalized
-`TargetFile` paths already supplied by the approval adapter. Use anchored path
-categories and mutation-tool allowlists; reading a sensitive path or writing a
-lookalike project path must remain silent.
+A rule that protects a file selects on `WrittenFile` with an anchored path, and on
+nothing else (except `hardlink-classified-location`, where the named source in
+`TargetFile` is the subject). The host fills it with every file the action writes, replaces, removes
+or changes the mode of, whichever program or tool does it: the bound operands decide
+before the run, and the prepared changes decide at the write. Reading the file, copying
+from it, or changing only its Git index entry adds nothing. `TargetFile` holds every
+path the action names, read or written. Both give a file its written and its physical
+name, with the home folder as `~/`, so a link or another spelling does not hide it. Name a `Tool` only when the operation itself is
+the subject, never to say that a file changes: a list of writing tools misses the next
+program. Writing a lookalike project path must remain silent.
 
-Command and verify pipelines use the same canonical command projection as execution,
-so `PipelineCommandLine` rules see both string commands and structured `pipeline`
-arrays without flattening away stage order.
+A command reaches rules as the stages it runs. `Argv`, `CommandLine` and `Image` come
+from the words each stage runs with, for built-in and installed programs alike.
+`PipelineCommandLine` is that stage inside its pipeline: its own words are expanded, the
+variables the program set for it stand in front of it as they were written, whether for
+it alone (`NAME=value program`) or exported earlier, and so do its neighbors. `EffectReach` judges each stage from the
+directory it runs in. Rehearsal decodes a fixture's command into the same stages, so a
+case names what the command writes in `written_files` and what it only reads in
+`target_files`.
 
 ## Authoring loop
 

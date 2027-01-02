@@ -40,14 +40,17 @@ func TestRefusalIsEvaluatedOncePerRecipient(t *testing.T) {
 	}
 	recipients := map[oarproducers.RefusalRecipient]bool{}
 	for _, cell := range cells {
-		recipient := cell.RefusalRecipient()
-		recipients[recipient] = true
-		got := reusing.ObserveRejectedToolOnce(ctx, cell, recipient, "unknown database", "command", nil, rejection)
+		recipients[cell.RefusalRecipient()] = true
+	}
+	err = runCellSweeps(ctx, cells, &CartesianSummary{}, func(ctx context.Context, _ int, cell oarproducers.AuthCell, _ *CartesianSummary) error {
+		got := reusing.ObserveRejectedToolOnce(ctx, cell, cell.RefusalRecipient(), "unknown database", "command", nil, rejection)
 		want := each.ObserveRejectedTool(ctx, cell, "command", nil, rejection)
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("%s received another recipient's refusal:\n%+v\nwant\n%+v", cell.Label, got, want)
+			return fmt.Errorf("%s received another recipient's refusal:\n%+v\nwant\n%+v", cell.Label, got, want)
 		}
-	}
+		return nil
+	})
+	contractcheck.FailErr(t, "deliver the refusal to every cell", err)
 	if len(recipients) == len(cells) {
 		t.Fatalf("no two of %d cells share a recipient", len(cells))
 	}

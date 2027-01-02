@@ -1,0 +1,70 @@
+spec_version: "1.0"
+id: UNREAD_CHANGE_REPLACED
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_unknown, paintedwolf.changed_outside, paintedwolf.changing_agents, paintedwolf.earlier_content, paintedwolf.earlier_content_missing, paintedwolf.staged_by_unknown, paintedwolf.staged_text_objects, paintedwolf.unread_change_replaced, paintedwolf.unread_removed, paintedwolf.unread_replaced, paintedwolf.unread_saved_during_run, paintedwolf.unread_staged_unknown, paintedwolf.unread_unstaged]
+when: paintedwolf.unread_change_replaced
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:unread_change_replaced
+message: a command replaced a file that held an unread change
+what: >-
+  {% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}{% if paintedwolf.unread_staged_unknown %} This command may have taken staged text of {{ paintedwolf.unread_staged_unknown }} out of the index. The index could not be read after the command.{% endif %}
+cause: >-
+  {% if paintedwolf.changed_by_person %}Changed by the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} Changed by {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_outside %} Changed outside Painted Wolf Code: {{ paintedwolf.changed_outside }}.{% endif %}{% if paintedwolf.changed_by_unknown %} Changed after your last reading, and the record does not show by whom: {{ paintedwolf.changed_by_unknown }}.{% endif %}{% if paintedwolf.staged_by_unknown %} The record does not show who wrote the staged text of {{ paintedwolf.staged_by_unknown }}.{% endif %}
+fix: >-
+  {% if paintedwolf.earlier_content %}The content that is gone is kept in {{ paintedwolf.earlier_content }}. Read it with cat, or copy it back with cp.{% endif %}{% if paintedwolf.earlier_content_missing %} No earlier content is kept for {{ paintedwolf.earlier_content_missing }}.{% endif %}{% if paintedwolf.unread_unstaged %} Git still keeps the staged text of {{ paintedwolf.unread_unstaged }}.{% endif %}{% if paintedwolf.unread_staged_unknown %} Git still keeps the text that was staged for {{ paintedwolf.unread_staged_unknown }}.{% endif %}{% if paintedwolf.staged_text_objects %} Read it with git cat-file -p and the name of its object: {{ paintedwolf.staged_text_objects }}.{% endif %}
+instead: If the new content already includes the change, no step is needed
+x-paintedwolf-scenarios:
+  - id: unstaged
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_unstaged: [src/main.go]
+      staged_by_unknown: [src/main.go]
+      staged_text_objects: [8baef1b4abc478178b004d62031cf7fe6db6f903]
+    expect_contains:
+      - '8baef1b4abc478178b004d62031cf7fe6db6f903'
+  - id: index_not_read
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_staged_unknown: [src/main.go]
+      changed_by_person: [src/main.go]
+      staged_text_objects: [8baef1b4abc478178b004d62031cf7fe6db6f903]
+    expect_contains:
+      - '8baef1b4abc478178b004d62031cf7fe6db6f903'
+  - id: unknown_replaced
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_replaced: [src/main.go]
+      changed_by_unknown: [src/main.go]
+      earlier_content: [/tmp/versions/v1/src/main.go]
+    expect_contains:
+      - 'does not show by whom: src/main.go'
+  - id: several_authors
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_replaced: [src/a.go, src/b.go]
+      changed_by_person: [src/a.go]
+      changed_by_agents: [src/b.go]
+      changing_agents: [implement-1]
+      earlier_content: [/tmp/versions/v1/src/a.go]
+      earlier_content_missing: [src/b.go]
+  - id: saved_during_run
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_saved_during_run: [src/main.go]
+      changed_by_person: [src/main.go]
+      earlier_content: [/tmp/versions/v1/src/main.go]
+  - id: removed
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_removed: [src/main.go]
+      changed_outside: [src/main.go]
+      earlier_content: [/tmp/versions/v1/src/main.go]

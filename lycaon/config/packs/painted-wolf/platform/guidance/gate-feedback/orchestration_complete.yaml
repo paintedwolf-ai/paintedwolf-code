@@ -9,4 +9,4 @@ missing_signals:
     fix: "Finish verify-phase coordinator acknowledgment and any open worker legs before terminal advance."
 satisfy:
   - "Ensure verify gates pass and no active worker cycle remains."
-  - "Call workflow_advance when orchestration_complete evaluates true."
+  - "Leave the phase with a row in `phase_exits` when orchestration_complete evaluates true."

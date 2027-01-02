@@ -57,7 +57,7 @@ func ulimitFixtureWith(t *testing.T, limits ResourceLimits) (*evalFixture, *byte
 	f := newEvalFixture(t)
 	stderr := &bytes.Buffer{}
 	f.ports.Streams.Error = stderr
-	f.ports.Refusals = func(w io.Writer, report RefusalReport) {
+	f.ports.Refusals = func(_ context.Context, w io.Writer, report RefusalReport) {
 		fmt.Fprintf(w, "%s: %s: [%s]\n", report.Operation, report.Operand, report.Code)
 	}
 	f.ports.ResourceLimits = limits

@@ -1,0 +1,31 @@
+spec_version: "1.0"
+id: WATCH_RESULT_UNREADABLE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.handle, paintedwolf.rejection_code, paintedwolf.watch_permission_unknown]
+when: paintedwolf.rejection_code == "WATCH_RESULT_UNREADABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: outside
+message: The results of {{ paintedwolf.handle }} cannot be read now
+what: The wait ended without an answer.
+cause: '{% if paintedwolf.watch_permission_unknown %}The host could not check whether this session may still read what {{ paintedwolf.handle }} watches.{% else %}The host could not read its records of {{ paintedwolf.handle }}.{% endif %}'
+why: The failed read says nothing about whether a result is waiting.
+fix: Run wait {{ paintedwolf.handle }} again.
+instead: Do not take this for a query without changes, and do not subscribe a second time
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      handle: w_0b6c1f
+      profile: coordinator
+      tool: command
+  - id: permission_unknown
+    vars:
+      handle: w_0b6c1f
+      watch_permission_unknown: true
+      profile: coordinator
+      tool: command

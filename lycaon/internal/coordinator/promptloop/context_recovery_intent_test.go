@@ -2,11 +2,13 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -14,6 +16,23 @@ import (
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func TestOverflowRecoveryRequiresReadableSettings(t *testing.T) {
+	model := &modelTurn{}
+	unread := errors.New("settings unreadable")
+	model.Deps.CompactionConfig = func(context.Context, *api.Session) (compaction.CompactionConfig, error) {
+		return compaction.CompactionConfig{}, unread
+	}
+	model.Deps.CompactAfterContextOverflow = func(context.Context, *api.Session, []api.Message, int) ([]api.Message, error) {
+		t.Fatal("overflow changed history before reading the project settings")
+		return nil, nil
+	}
+	state := &promptLoopTurnState{history: []api.Message{{ID: "request"}}}
+	got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", state.history, state, "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+	if !errors.Is(err, unread) || got != nil || len(state.history) != 1 || state.history[0].ID != "request" {
+		t.Fatalf("overflow recovery returned %v, %v with history %v", got, err, state.history)
+	}
+}
 
 func TestOverflowRecoveryPreservesCanonicalInstruction(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
@@ -24,7 +43,8 @@ func TestOverflowRecoveryPreservesCanonicalInstruction(t *testing.T) {
 		if reloadDropsIntent {
 			model.Deps.CompactAfterContextOverflow = func(context.Context, *api.Session, []api.Message, int) ([]api.Message, error) { return rows[1:], nil }
 		}
-		got := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", rows, nil, "", "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+		got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", rows, nil, "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+		testutil.FailErr(t, "recover from context overflow", err)
 		found := 0
 		for _, row := range got {
 			if row.ID == opener.ID {

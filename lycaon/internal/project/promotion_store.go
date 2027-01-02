@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -42,6 +43,37 @@ func clonePromotion(promotion *Promotion) *Promotion {
 	return &out
 }
 
+func resolveAndLockPromotionDestination(ctx context.Context, destPath string) (folder, identity string, unlock func(), err error) {
+	folder, err = resolvePromotionDestination(destPath)
+	if err != nil {
+		return "", "", nil, err
+	}
+	unlock, err = LockAttachmentPaths(ctx, folder)
+	if err != nil {
+		return "", "", nil, err
+	}
+	folder, err = resolvePromotionDestination(folder)
+	if err != nil {
+		unlock()
+		return "", "", nil, err
+	}
+	identity, err = fspath.EntryIdentity(folder)
+	if err != nil {
+		unlock()
+		return "", "", nil, fmt.Errorf("identify promotion destination: %w", err)
+	}
+	return folder, identity, unlock, nil
+}
+
+func nextPromotionTimestamp(lock *folderLock) time.Time {
+	now := time.Now().UTC()
+	if !now.After(lock.lastPromotionAt) {
+		now = lock.lastPromotionAt.Add(time.Nanosecond)
+	}
+	lock.lastPromotionAt = now
+	return now
+}
+
 func (r *SQLRegistry) CreatePromotion(
 	ctx context.Context,
 	projectID, destPath string,
@@ -50,14 +82,11 @@ func (r *SQLRegistry) CreatePromotion(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	folder, err := resolvePromotionDestination(destPath)
+	folder, destinationIdentity, unlock, err := resolveAndLockPromotionDestination(ctx, destPath)
 	if err != nil {
 		return nil, err
 	}
-	destinationIdentity, err := fspath.EntryIdentity(folder)
-	if err != nil {
-		return nil, fmt.Errorf("identify promotion destination: %w", err)
-	}
+	defer unlock()
 	p, err := r.createPromotionLocked(ctx, projectID, folder, destinationIdentity, initGit)
 	if err == nil {
 		r.notifyProjectEvents()
@@ -82,7 +111,7 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 		return nil, err
 	}
 	stagePath, reservationPath := promotionPaths(projectID, folder)
-	now := time.Now().UTC()
+	now := nextPromotionTimestamp(lock)
 	if err := q.CreateProjectPromotion(ctx, db.CreateProjectPromotionParams{
 		ProjectID:           projectID,
 		RootID:              root.ID,
@@ -112,12 +141,16 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
+	advance, err := r.databases.advanceEpoch(ctx, tx, root.ID)
+	if err != nil {
+		return nil, err
+	}
 	// An outcome left by an earlier promotion must not show on this one.
 	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.databases.advanceEpoch(root.ID)
+	advance()
 	lock.changes.Add(1)
 	return promotion, nil
 }
@@ -136,21 +169,23 @@ func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Prom
 	if err != nil {
 		return nil, err
 	}
-	return promotionFromRow(row)
+	promotion, err := promotionFromRow(row)
+	if err != nil {
+		return nil, &UnreadableProjectError{ProjectID: projectID, Err: err}
+	}
+	return promotion, nil
 }
 
-func (r *SQLRegistry) ListPromotions(ctx context.Context) ([]Promotion, error) {
+// PromotingProjects names the projects with a stored promotion, also where the
+// promotion itself cannot be read.
+func (r *SQLRegistry) PromotingProjects(ctx context.Context) ([]string, error) {
 	rows, err := r.queries.ListProjectPromotions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Promotion, 0, len(rows))
+	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		promotion, parseErr := promotionFromRow(row)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		out = append(out, *promotion)
+		out = append(out, row.ProjectID)
 	}
 	return out, nil
 }
@@ -339,6 +374,10 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, nil, ErrDraftRootInvariant
 	}
+	// Roots are held from here to the commit, so a removal cannot take the folder unseen.
+	if identity, err := fspath.EntryIdentity(promotion.DestinationPath); err != nil || identity != destinationIdentity {
+		return nil, nil, errors.Join(fmt.Errorf("installed workspace changed before commit"), err)
+	}
 	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
 	retired := r.assignmentReserved(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {
@@ -348,36 +387,8 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 		retired[root.Variable] = struct{}{}
 	}
 	promotedVariable := AllocateRootVariable(promotedLabel, nil, retired)
-	if err := q.PromoteProjectRoot(ctx, db.PromoteProjectRootParams{
-		Path:      promotion.DestinationPath,
-		Label:     promotedLabel,
-		Variable:  promotedVariable,
-		ID:        promotion.RootID,
-		ProjectID: projectID,
-	}); err != nil {
+	if err := applyCommittedPromotionTx(ctx, tx, q, projectID, promotion, promotedLabel, promotedVariable, destinationIdentity); err != nil {
 		return nil, nil, err
-	}
-	if err := q.BumpProjectRootsGeneration(ctx, projectID); err != nil {
-		return nil, nil, err
-	}
-	if folderName := NameFromFolderPath(promotion.DestinationPath); folderName != "" {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE projects SET name = ?
-			WHERE id = ? AND (name IS NULL OR TRIM(name) = '')
-		`, db.NullString(folderName), projectID); err != nil {
-			return nil, nil, err
-		}
-	}
-	n, err := q.CommitProjectPromotion(ctx, db.CommitProjectPromotionParams{
-		DestinationIdentity: destinationIdentity,
-		UpdatedAt:           timelayout.Format(time.Now().UTC()),
-		ProjectID:           projectID,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	if n != 1 {
-		return nil, nil, ErrPromotionPhase
 	}
 	after, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
@@ -390,16 +401,62 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, nil, err
 	}
+	advance, err := r.databases.advanceEpoch(ctx, tx, root.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
 	publish()
+	advance()
 	lock.changes.Add(1)
-	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
 		r.retired.record(projectID, root.Variable)
 	}
 	return p, after, nil
+}
+
+func applyCommittedPromotionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	q *db.Queries,
+	projectID string,
+	promotion *Promotion,
+	promotedLabel, promotedVariable, destinationIdentity string,
+) error {
+	if err := q.PromoteProjectRoot(ctx, db.PromoteProjectRootParams{
+		Path:      promotion.DestinationPath,
+		Label:     promotedLabel,
+		Variable:  promotedVariable,
+		ID:        promotion.RootID,
+		ProjectID: projectID,
+	}); err != nil {
+		return err
+	}
+	if err := q.BumpProjectRootsGeneration(ctx, projectID); err != nil {
+		return err
+	}
+	if folderName := NameFromFolderPath(promotion.DestinationPath); folderName != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE projects SET name = ?
+			WHERE id = ? AND (name IS NULL OR TRIM(name) = '')
+		`, db.NullString(folderName), projectID); err != nil {
+			return err
+		}
+	}
+	n, err := q.CommitProjectPromotion(ctx, db.CommitProjectPromotionParams{
+		DestinationIdentity: destinationIdentity,
+		UpdatedAt:           timelayout.Format(time.Now().UTC()),
+		ProjectID:           projectID,
+	})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrPromotionPhase
+	}
+	return nil
 }
 
 func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) error {

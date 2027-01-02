@@ -157,12 +157,10 @@ type launchDraftSaveStub struct {
 
 var _ tools.EditorDocuments = (*launchDraftSaveStub)(nil)
 
-func (*launchDraftSaveStub) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (*launchDraftSaveStub) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 func (*launchDraftSaveStub) RememberAgentRead(string, string, tools.EditorDocumentText) {}
-func (*launchDraftSaveStub) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
-}
 func (*launchDraftSaveStub) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
 }
 func (*launchDraftSaveStub) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
@@ -176,8 +174,17 @@ func (*launchDraftSaveStub) PreviewAgentEdits(context.Context, string, []tools.E
 func (*launchDraftSaveStub) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
 	return tools.EditorDocumentText{}, false, nil
 }
+func (*launchDraftSaveStub) DraftFile(context.Context, string, string, int64) (tools.EditorDraftFile, error) {
+	return tools.EditorDraftFile{}, nil
+}
 func (*launchDraftSaveStub) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
+}
+func (*launchDraftSaveStub) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (*launchDraftSaveStub) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
 }
 func (*launchDraftSaveStub) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (*launchDraftSaveStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
@@ -203,7 +210,7 @@ func (s *launchDraftSaveStub) SaveForAgentLaunch(_ context.Context, _ string, _ 
 			return tools.EditorLaunchSave{}, err
 		}
 	}
-	return tools.EditorLaunchSave{Published: true}, nil
+	return tools.EditorLaunchSave{}, nil
 }
 
 // Starting an external process through the command tool must fail without

@@ -27,16 +27,13 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WireGroundingAndFindings wires grounding coordinators, progress, visual, and decision tools.
@@ -46,7 +43,7 @@ func (r *Runtime) WireGroundingAndFindings(ctx context.Context) error {
 	if err := r.wireGroundingCoordinators(); err != nil {
 		return err
 	}
-	if err := r.wireFindingAndProgressTools(); err != nil {
+	if err := r.wireFindingsAndProgress(); err != nil {
 		return err
 	}
 	if err := r.wireVisualAndRenderTools(ctx); err != nil {
@@ -76,12 +73,11 @@ func (r *Runtime) wireGroundingCoordinators() error {
 		State:     grounding.NewStateStore(),
 		Ledger:    r.deps.Storage.Sessions.Evidence,
 		RejectFmt: r.deps.Execution.Rejections,
-		Nudger:    r.deps.Sessions.Manager.Coordinator.Guidance,
 	}
 	return nil
 }
 
-func (r *Runtime) wireFindingAndProgressTools() error {
+func (r *Runtime) wireFindingsAndProgress() error {
 	r.Findings = findings.NewSQLStore(r.deps.Storage.Database)
 	if r.deps.Events != nil && r.deps.Events.Outbox != nil {
 		r.Findings.SetEventOutbox(r.deps.Events.Outbox)
@@ -91,7 +87,8 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
+	r.WorkerMessages = &workermessaging.Delivery{Records: r.WorkerRecords}
+	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
@@ -100,31 +97,12 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 		}
 	}
 	r.deps.Sessions.Manager.SetJobNames(r.WorkerRecords)
-	if err := native.RegisterMessageCoordinatorTool(r.deps.Execution.Host.Registry, workertools.MessageCoordinatorDeps{
-		Records:    r.WorkerRecords,
-		NeedsReply: r.deps.Sessions.Manager.Coordinator.Workers.MessageNeedsReply,
-	}); err != nil {
-		return fmt.Errorf("message_coordinator tool: %w", err)
-	}
-	if err := native.RegisterRecordFindingTool(r.deps.Execution.Host.Registry, reporttools.RecordFindingGates{
-		Grounding: r.Grounding,
-	}, r.Findings, r.rootSessionKey); err != nil {
-		return fmt.Errorf("record_finding tool: %w", err)
-	}
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
 	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
-	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress, r.rootSessionKey)
-	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.rootSessionKey, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
-		return fmt.Errorf("update_progress tool: %w", err)
-	}
-	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
-		return fmt.Errorf("complete_leg tool: %w", err)
-	}
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)); err != nil {
-		return fmt.Errorf("recall tool: %w", err)
-	}
+	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress)
+	r.Recall = recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
 	return nil
 }
 
@@ -173,7 +151,10 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	})
 	r.deps.Sessions.Manager.SetVisualStore(r.Visual)
 	releaseVisual := providerwire.SetVisualBytesResolver(func(sessionID, artifactID string) ([]byte, string, bool) {
-		root := sessiontree.RootID(context.WithoutCancel(ctx), r.deps.Storage.Sessions.Sessions, sessionID)
+		root, err := sessiontree.RootOf(context.WithoutCancel(ctx), r.deps.Storage.Sessions.Sessions, sessionID)
+		if err != nil {
+			return nil, "", false
+		}
 		res := r.Visual.Resolve(context.WithoutCancel(ctx), root, artifactID)
 		if !res.IsPresent() {
 			return nil, "", false
@@ -182,7 +163,7 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	})
 	r.deps.Resources.Track("visual-bytes-resolver", 22, func(context.Context) error { releaseVisual(); return nil })
 	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
-		r.deps.Workflows.Manager.SetVisualArtifacts(r.Visual, r.rootSessionKey)
+		r.deps.Workflows.Manager.SetVisualArtifacts(r.Visual)
 	}
 	if err := visual.RegisterTestProducer(r.deps.Execution.Host.Registry); err != nil {
 		return fmt.Errorf("emit_visual_fixture tool: %w", err)
@@ -209,12 +190,11 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	}
 	screen := visualscreen.NewGate(visualscreen.NewScanner(nil).WithRenderedReferences(browser.RenderLoadsReference), matcher, r.deps.Security.Ask(r.deps.Execution.Host.Executor.Secrets, r.deps.Execution.Host.Authority.ApprovalsDisabled))
 	if err := native.RegisterViewImageTool(r.deps.Execution.Host.Registry, page.ViewImageDeps{
-		Boundary:      r.deps.Execution.Host.Boundary,
-		Raster:        r.BrowserRaster,
-		HandleStore:   handleStore,
-		VisualStore:   r.Visual,
-		Screen:        screen,
-		RootSessionID: r.rootSessionKey,
+		Boundary:    r.deps.Execution.Host.Boundary,
+		Raster:      r.BrowserRaster,
+		HandleStore: handleStore,
+		VisualStore: r.Visual,
+		Screen:      screen,
 	}); err != nil {
 		return fmt.Errorf("view_image tool: %w", err)
 	}
@@ -236,32 +216,14 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Decisions = decisions.NewSQL(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.SetDecisionStore(r.deps.Sessions.Decisions)
 	shown := workerroster.NewShownQuestions()
-	r.AnswerDecision = &worker.AnswerDecisionService{
+	r.DecisionAnswers = &worker.DecisionAnswerRows{
+		Database:  r.deps.Storage.Database,
 		Queue:     r.deps.Workers.Queue,
-		Tasks:     r.deps.Workers.Tasks,
 		Decisions: r.deps.Sessions.Decisions,
 		Resolver:  worker.NewSQLDecisionResolver(r.deps.Storage.Sessions, r.deps.Workers.Queue),
-		Reject:    r.deps.Execution.Rejections,
 		Shown:     shown,
 	}
-	if err := native.RegisterRequestDecisionTool(r.deps.Execution.Host.Registry, workertools.RequestDecisionDeps{
-		Recorder:      r.deps.Sessions.Decisions,
-		Artifacts:     r.Visual,
-		RootSessionID: r.rootSessionKey,
-	}); err != nil {
-		return fmt.Errorf("request_decision tool: %w", err)
-	}
-	callLookup := call.StoreSessionLookup{Get: func(ctx context.Context, id string) (string, error) {
-		sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if sess == nil {
-			return "", call.ErrSessionNotFound
-		}
-		return sess.WorkspacePath, nil
-	}}
-	r.Calls = call.NewSQLManager(r.deps.Storage.Database, callLookup)
+	r.Calls = call.NewSQLManager(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
 
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
@@ -272,16 +234,17 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetSessionWorkerAbort(r.deps.Workers.Cancel)
 	roster := workerroster.Source{
 		Reader:         r.WorkerReader(),
-		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
+		Preparation:    r.deps.Workers.Queue.Branches.WorkspacePreparation,
+		ReadPaths:      r.deps.Storage.Sessions.Evidence.ReadPaths,
 		Shown:          shown,
-		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
+		ChangedSummary: r.deps.Sessions.Manager.Workers.Changed.Summary,
 
 		ResultUnreadable: session.ResultUnreadable,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
-	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
+		r.Snapshot.OverlayMergePlan = roster.MergePlan
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
@@ -303,38 +266,27 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
 		Records:      reader.Records,
 		Decisions:    reader.Decisions,
-		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		Readiness:    reader.Readiness,
 		ApprovalWait: reader.ApprovalWait,
 	})
-	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
-		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
-	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
-		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
+		return roster.Reader.CountState(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
-		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
+		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
-	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
-		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), workerops.AffordanceScope{
-			ActiveIntentSince:  scope.ActiveIntentSince,
-			ActiveIntentJobIDs: scope.ActiveIntentJobIDs,
-			HasPlan:            scope.HasPlan,
-			HasPendingPlan:     scope.HasPendingPlan,
-			ResumedAssignment:  scope.ResumedAssignment,
-		})
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID))
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}
 		return workeroutcomes.AffordanceSnapshot{
-			Tools:          aff.ToolNames(),
 			ObservedKnown:  true,
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})
-
-	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
-		return fmt.Errorf("handoff tools: %w", err)
+	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
+		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
 	}
 	return nil
 }
@@ -353,7 +305,6 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		Cause:       briefingstore.NewCausal(r.deps.Storage.Database),
 		Workers:     r.deps.Workers.Tasks,
 		Progress:    r.Progress,
-		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,
 		Router:      briefings.Router,
 		Pins:        briefings.Store,
@@ -361,21 +312,6 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		EnabledFn:   enabledFn,
 	})
 	r.deps.Execution.Host.Executor.Approvals.SetAIRationaleAttacher(attacher)
-}
-
-type sessionRootResolver struct {
-	store sessiontree.Reader
-}
-
-func (s sessionRootResolver) RootSessionID(ctx context.Context, sessionID string) string {
-	return sessiontree.RootID(ctx, s.store, sessionID)
-}
-
-// ReleaseAccounted lets the checklist latch release worker finishes whose
-// results an operation accounted for.
-func (r *Runtime) ReleaseAccounted(sessionID string, jobIDs []string) {
-	ctx := context.Background()
-	r.deps.Sessions.Manager.Coordinator.ProgressClosure.Release(r.rootSessionKey(ctx, sessionID), jobIDs)
 }
 
 func (r *Runtime) bindRoundCheckpoints() {

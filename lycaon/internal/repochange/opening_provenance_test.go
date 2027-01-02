@@ -361,12 +361,14 @@ func TestRefObserverArmRegistersExistingBranchFolders(t *testing.T) {
 	testutil.FailErr(t, "write feat/one", os.WriteFile(filepath.Join(featDir, "one"), []byte("1111111111111111111111111111111111111111\n"), 0o644))
 	testutil.FailErr(t, "write team/sub/two", os.WriteFile(filepath.Join(nestedDir, "two"), []byte("2222222222222222222222222222222222222222\n"), 0o644))
 
-	obs := &refObserver{root: root, physicalRoot: root}
-	var registered []string
-	obs.arm(func(dir string) addOutcome {
+	f := newRepositoryFixture(t)
+	_ = f.checkout(root)
+	f.mu.Lock()
+	registered := make([]string, 0, len(f.added))
+	for dir := range f.added {
 		registered = append(registered, dir)
-		return addRegistered
-	})
+	}
+	f.mu.Unlock()
 	for _, want := range []string{
 		filepath.Join(gitDir, "refs", "heads"),
 		featDir,

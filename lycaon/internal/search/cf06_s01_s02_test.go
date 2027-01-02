@@ -1,3 +1,8 @@
+//go:build !race
+
+// The seeded sweeps run in ordinary builds. Under -race every SQLite and catalog
+// call pays checkptr on transpiled C; focused tests cover the concurrent paths.
+
 package search
 
 import (

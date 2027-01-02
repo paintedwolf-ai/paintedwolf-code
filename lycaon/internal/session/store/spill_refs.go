@@ -93,7 +93,7 @@ func writePendingCompactionSpillRefs(ctx context.Context, q *db.Queries, session
 }
 
 func spillPathsForMessage(msg api.Message) []string {
-	if msg.Role != api.MessageRoleTool {
+	if msg.Role != api.MessageRoleTool && msg.WorkerSummary == nil {
 		return nil
 	}
 	seen := make(map[string]struct{})
@@ -108,6 +108,9 @@ func spillPathsForMessage(msg api.Message) []string {
 		}
 	}
 	appendPaths(msg.Content)
+	for _, part := range msg.ContentParts {
+		appendPaths(part.Content)
+	}
 	if msg.ToolResult != nil {
 		appendPaths(msg.ToolResult.Content)
 	}
@@ -115,14 +118,14 @@ func spillPathsForMessage(msg api.Message) []string {
 }
 
 func reclaimUnreferencedSpills(ctx context.Context, s *sqlCore, refs []messageSpillRef) {
-	lifecycle := bloblifecycle.ForDevice(s.dataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(s.dataDir)
+	if !ok {
 		for _, ref := range refs {
 			s.spillReconciled.Delete(ref.ProjectID)
 		}
 		return
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	cutoff := time.Now().Add(-spillReclaimGrace)
 	for _, ref := range refs {
 		count, err := s.queries.CountMessageSpillRefsByPath(ctx, db.CountMessageSpillRefsByPathParams{

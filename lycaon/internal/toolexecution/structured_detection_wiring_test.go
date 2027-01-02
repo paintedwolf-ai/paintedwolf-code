@@ -80,9 +80,9 @@ func TestNativeTargetFilesReachProductionDetection(t *testing.T) {
 	}{
 		{"git restore", "git_restore", map[string]any{"paths": []string{"src/main.go"}}, "Discard local changes with Git restore"},
 		{"ssh access", "write", map[string]any{"path": "~/.ssh/authorized_keys", "content": "fixture"}, "Change SSH authorized keys"},
-		{"shell startup", "edit", map[string]any{"path": "~/.zshrc", "old_string": "before", "new_string": "after"}, "Change a shell startup file"},
+		{"shell startup", "write", map[string]any{"path": "~/.zshrc", "content": "fixture"}, "Change a shell startup file"},
 		{"service definition", "write", map[string]any{"path": "~/Library/LaunchAgents/example.plist", "content": "fixture"}, "Change an automatic service definition"},
-		{"security config", "edit", map[string]any{"path": "/etc/ssh/sshd_config", "old_string": "before", "new_string": "after"}, "Change a host access-control configuration"},
+		{"security config", "write", map[string]any{"path": "/etc/ssh/sshd_config", "content": "fixture"}, "Change a host access-control configuration"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,15 +139,14 @@ func TestInspectionArgsFolderVariablesAndDetectionReach(t *testing.T) {
 	writeRoots := []string{apiDir, scratchDir}
 
 	// Pre-run readers see the words that run: a program expands folder
-	// variables, a terminal and a capture run them as written. The executable
+	// variables, a terminal and a terminal capture run them as written. The executable
 	// command source stays as it is.
 	const written = `rm -rf "$api/build"`
 	resolved := `rm -rf "` + apiDir + `/build"`
 	for _, call := range []struct{ tool, capture, want string }{
 		{"command", "", resolved},
-		{"verify", "", resolved},
 		{"command", tools.CommandTerminalCapture, written},
-		{"command", tools.CommandSnapshotCapture, written},
+		{"command", tools.CommandSnapshotCapture, resolved},
 		{"terminal_open", "", written},
 	} {
 		toolName, wantCmd := call.tool, call.want
@@ -167,12 +166,11 @@ func TestInspectionArgsFolderVariablesAndDetectionReach(t *testing.T) {
 		}
 	}
 
-	// Pipeline array form is also resolved for pre-run readers.
-	pipeOrig := map[string]any{"pipeline": []any{`cat "$api/go.mod"`, `wc -l`}}
-	pipeInspect := b.inspectionArgsForFolderVariables(t.Context(), "command", pipeOrig, baseTC)
-	gotPipe, ok := pipeInspect["pipeline"].([]any)
-	if !ok || len(gotPipe) != 2 || gotPipe[0] != `cat "`+apiDir+`/go.mod"` || gotPipe[1] != "wc -l" {
-		t.Fatalf("pipeline inspection = %#v", pipeInspect["pipeline"])
+	// Every stage of a pipeline is resolved for pre-run readers.
+	pipe := map[string]any{"command": `cat "$api/go.mod" | wc -l`}
+	inspected := b.inspectionArgsForFolderVariables(t.Context(), "command", pipe, baseTC)
+	if want := `cat "` + apiDir + `/go.mod" | wc -l`; inspected["command"] != want {
+		t.Fatalf("pipeline inspection = %q, want %q", inspected["command"], want)
 	}
 
 	// Changed IFS preserves executable source untouched and leaves unquoted $api unproven.

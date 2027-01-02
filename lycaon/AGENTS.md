@@ -7,7 +7,7 @@ Package-specific rules for the Go sidecar (`lycaon/`). Universal policy: [`../AG
 ## Tools (envelope + host-coupled)
 
 - **Envelope-only / safe-command:** implement first-party tools as Go handlers under `internal/tools/native` or one of its family subpackages ([package layering](../docs/package-layering.md#native-tool-family-subpackages)) and consume `internal/tools/safecmd`; external tools use confined MCP. See [`../docs/tools.md` § Safe-command envelope](../docs/tools.md#safe-command-envelope) and [`../docs/tools.md` § Adding a tool](../docs/tools.md#adding-a-tool). Do not re-implement confinement/caps/path/shape/reject outside `internal/tools/safecmd`.
-- **Host-coupled** operations (`read` / `write` / `edit` and the other operations of `command`): Go handlers that also own their live host dependencies ([Adding a tool](../docs/tools.md#adding-a-tool)).
+- **Host-coupled** operations (`read` / `write` / `delete` and the other operations of `command`): Go handlers that also own their live host dependencies ([Adding a tool](../docs/tools.md#adding-a-tool)).
 - **Workspace mutations go through the write door** — `internal/tools/native/source_write.go` (`applyAgentFile` / `applyAgentStream` / `removeAgentPath` / `renameAgentEntry`). Applying and recording are one call: a tool that writes without recording leaves the change unattributed and the watcher logs it as external. Never call `fseffect.Replace`, `os.Rename`, `os.Remove` or `os.WriteFile` elsewhere in that package — `source_write_contract_test.go` scans for it.
 - **Durable files elsewhere replace through `internal/fseffect`** — it is the only atomic-replace implementation in the repo. [`forbidden-calls/durable-writes-go-through-one-door`](test/contract/invariants/forbiddencalls/write_door.go) fails any other `os.Rename`, and any `os.WriteFile` under a governed tree; a genuinely different primitive (directory promotion, exclusive publish, stream-then-name content addressing) goes in `doorExemptions` with the reason.
 - Guidance timing is Anchor+OAR (`policy/<CODE>.yaml`) — no new Go kick.
@@ -75,7 +75,7 @@ counts still apply.
 Never add ad-hoc reject/nudge/kick prose in Go. Use the registry + pongo pipeline:
 
 1. Register `SCREAMING_SNAKE` in `config/packs/painted-wolf/<pack>/policy/<CODE>.yaml` (include scenarios). Optionally `./task codegen:guidance-registry` (stock pack union → `schemas/guidance_registry.json`).
-2. Host kicks → template in `config/packs/painted-wolf/platform/guidance/` + `KickEngine`, not a raw `QueuePendingText` call.
+2. Host kicks → template in `config/packs/painted-wolf/platform/guidance/` + `KickEngine`, not a `QueuePendingGuidance` call outside `internal/session/guidancedelivery`.
 3. Guards return `ErrGroundingNudge`; wire via `guidance.FormatCoordinatorNudge` / `StaticRejectFormatter.Format`.
 4. Extend `test/contract/architecture/guidance_emission_contract_test.go` — CI rejects inline prose.
 

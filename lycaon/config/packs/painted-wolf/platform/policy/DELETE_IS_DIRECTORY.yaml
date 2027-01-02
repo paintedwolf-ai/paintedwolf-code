@@ -8,11 +8,12 @@ when: paintedwolf.operation == "delete" && paintedwolf.rejection_code == "DELETE
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:delete
-message: This delete call is restricted to files
-what: This delete call is restricted to files, but the selected path is a directory.
-cause: Exact rm translation preserves rm's default refusal to remove directories.
+x-paintedwolf-decided-by: outside
+message: A directory needs its own removal
+what: This removal covers files only, and the path is a directory.
+cause: Without a flag for directories, a removal leaves every directory in place.
 why: Removing even an empty directory is a distinct destructive action.
-fix: If the user explicitly requested removal of the empty directory, call delete again without files_only.
+fix: If the user explicitly requested removal of the empty directory, remove it with a form that is meant for directories.
 instead: Do not broaden the target set or remove a non-empty directory
 x-paintedwolf-scenarios:
   - id: default

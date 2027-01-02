@@ -31,8 +31,8 @@ func (fixedTurnPricer) NoCharge(string, string) bool { return false }
 
 type fixedTurnLimits struct{}
 
-func (fixedTurnLimits) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 10}
+func (fixedTurnLimits) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 10}, nil
 }
 
 type scriptedTurnStreamClient struct {
@@ -69,7 +69,7 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 		repos, sess := watchTurnSession(t, 2)
 
 		tracker := cost.NewSQLTracker(repos.DB(), fixedTurnPricer{})
-		guard := spendguard.New(nil, fixedTurnLimits{}, tracker)
+		guard := spendguard.New(fixedTurnLimits{}, tracker)
 		guard.SetRunSpendLookup(func(lookupCtx context.Context, sessionID string) (cost.RunSpend, error) {
 			return cost.ActiveWatchSpend(lookupCtx, repos.DB(), sessionID)
 		})
@@ -238,7 +238,7 @@ func TestProseRetryWatchReceipts(t *testing.T) {
 				chunk := modelcall.StreamChunk{ProviderID: "mock", Model: "priced", Done: true,
 					Usage: modelcall.TokenUsage{PromptTokens: 10, CompletionTokens: len(ids)}}
 				if len(ids) == 1 {
-					chunk.ToolCalls = []api.ToolCall{{ID: "up-1", Name: "update_progress"}}
+					chunk.ToolCalls = []api.ToolCall{{ID: "up-1", Name: "skills_read"}}
 				} else if tc.retryState == "reported" {
 					chunk.Content = "summary"
 				} else {

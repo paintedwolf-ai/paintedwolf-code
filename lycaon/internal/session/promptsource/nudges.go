@@ -39,7 +39,7 @@ type Nudges struct {
 	// RoundUsage measures a worker round's tokens and spend.
 	RoundUsage RoundUsage
 	// RoundNotice delivers a round notice to the worker's coordinator.
-	RoundNotice func(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts)
+	RoundNotice func(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error
 }
 
 // RoundUsage sums one session's model calls since a time.
@@ -105,15 +105,17 @@ func (m *Nudges) WorkerJob(_ context.Context, workerJobID string) (*api.WorkerTa
 }
 
 // consumptionNotice measures a worker round and tells its coordinator.
-func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) {
+func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int, threshold int64) error {
 	if m == nil || m.RoundNotice == nil || sess == nil {
-		return
+		return nil
 	}
 	task, ok := m.WorkerJob(ctx, workerJobID)
 	if !ok || task == nil {
-		return
+		return nil
 	}
-	facts := kick.WorkerRoundNoticeFacts{JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeConsumption, ModelCalls: modelCalls}
+	facts := kick.WorkerRoundNoticeFacts{
+		JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeConsumption, ModelCalls: modelCalls, Threshold: threshold,
+	}
 	if since := roundStart(task); m.RoundUsage != nil && !since.IsZero() {
 		if usage, err := m.RoundUsage.SessionUsageSince(ctx, sess.ID, since); err == nil {
 			facts.Tokens, facts.SpendNanoUSD, facts.SpendPriced = usage.Tokens, usage.SpendNanoUSD, usage.Priced
@@ -121,7 +123,7 @@ func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, worke
 			slog.WarnContext(ctx, "measure worker round", "worker_job_id", task.ID, "error", err)
 		}
 	}
-	m.RoundNotice(ctx, sess.ParentSessionID, facts)
+	return m.RoundNotice(ctx, sess.ParentSessionID, facts)
 }
 
 // roundStart is when the job began running, or when it was created.

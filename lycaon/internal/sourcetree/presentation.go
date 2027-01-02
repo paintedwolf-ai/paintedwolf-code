@@ -31,10 +31,9 @@ type presentationWorkerRoot struct {
 
 type presentationWorker struct {
 	workspace WorkerWorkspace
-	expanded  bool
+	open      bool
 	mounted   bool
 	marks     *workerworkspace.ChangeMarks
-	rows      int64
 	roots     []presentationWorkerRoot
 }
 
@@ -48,26 +47,52 @@ type Presentation struct {
 }
 
 func (v *View) Capture(ctx context.Context) (*Presentation, error) {
+	return v.capture(ctx, true)
+}
+
+func (v *View) capture(ctx context.Context, consume bool) (*Presentation, error) {
 	v.mu.Lock()
-	preparationError := v.prepareError
-	intent := v.revision
+	preparationError, preparationSeq, intent := v.prepareError, v.prepareSeq, v.revision
 	v.mu.Unlock()
 	frame, err := v.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer frame.Close()
+	if preparationError != nil && consume {
+		v.mu.Lock()
+		if v.prepareSeq == preparationSeq && v.revision == intent {
+			v.prepareError = nil
+		}
+		v.mu.Unlock()
+	}
 	if !frame.complete {
 		if preparationError != nil {
 			return nil, &PreparationError{Err: preparationError}
 		}
-		v.Prepare()
+		if consume {
+			v.Prepare()
+		}
 		return nil, pagedview.ErrPreparing
 	}
-	result := &Presentation{revision: frame.revision, extent: pagedview.Extent{Rows: frame.total(), Complete: true}}
+	result, err := frame.presentation()
+	if err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	current := !v.closed && v.revision == intent
+	v.mu.Unlock()
+	if !current {
+		result.Close()
+		return nil, pagedview.ErrRevision
+	}
+	return result, nil
+}
+
+func (s *snapshot) presentation() (*Presentation, error) {
+	result := &Presentation{revision: s.revision, extent: pagedview.Extent{Rows: s.total(), Complete: true}}
 	result.refs.Store(1)
-	for i := range frame.roots {
-		root := &frame.roots[i]
+	for root := range s.folderRoots {
 		pin, err := root.projection.Navigation.Retain()
 		if err != nil {
 			result.Close()
@@ -77,14 +102,13 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 			rows: root.rows, pin: pin, review: root.projection.Review, releaseReview: root.releaseReview})
 		root.releaseReview = nil
 	}
-	for i := range frame.workers {
-		w := &frame.workers[i]
+	for i := range s.workers {
+		w := &s.workers[i]
 		pw := presentationWorker{
 			workspace: w.workspace,
-			expanded:  w.expanded,
+			open:      w.open,
 			mounted:   w.mounted,
 			marks:     w.marks,
-			rows:      w.rows,
 		}
 		for j := range w.roots {
 			rp := &w.roots[j]
@@ -103,13 +127,6 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 			})
 		}
 		result.workers = append(result.workers, pw)
-	}
-	v.mu.Lock()
-	current := !v.closed && v.revision == intent
-	v.mu.Unlock()
-	if !current {
-		result.Close()
-		return nil, pagedview.ErrRevision
 	}
 	return result, nil
 }
@@ -163,10 +180,9 @@ func (p *Presentation) snapshot(ctx context.Context) (*snapshot, error) {
 	for _, w := range p.workers {
 		wp := workerWorkspaceProjection{
 			workspace: w.workspace,
-			expanded:  w.expanded,
+			open:      w.open,
 			mounted:   w.mounted,
 			marks:     w.marks,
-			rows:      w.rows,
 		}
 		for _, rp := range w.roots {
 			nav, err := rp.pin.OpenNavigation(ctx)
@@ -192,6 +208,7 @@ func (p *Presentation) snapshot(ctx context.Context) (*snapshot, error) {
 		}
 		frame.workers = append(frame.workers, wp)
 	}
+	frame.nestWorkerFolders()
 	return frame, nil
 }
 

@@ -2,8 +2,11 @@ package checkpoint
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -22,30 +25,80 @@ type capturedView struct {
 	blobs                   *stagedBlobs
 }
 
-// captureView reads the view. The worker's writes wait for it, so it copies and leaves the flushing to
-// stageCheckpoint.
-func (p *Publisher) captureView(req PublishRequest) (view capturedView, err error) {
-	enumerated, err := p.cfg.Core.EnumerateChanges(true)
+// copyBeforeHold copies the changed files while writes go on, so that the hold reads only those written
+// since. What was written or removed meanwhile is for the hold to judge.
+func (p *Publisher) copyBeforeHold(ctx context.Context, req PublishRequest, blobs *stagedBlobs) error {
+	changes, _, err := p.changes(func(string) bool { return false })
 	if err != nil {
-		return capturedView{}, err
+		return err
 	}
-	// A repository a worker created in its view is private nodes in Core. .git is never promoted as files.
-	changes := make([]layeredfs.ChangeEntry, 0, len(enumerated))
+	// Do not refuse on the pre-hold list: a worker may still remove files before
+	// the hold. Skip pre-copying when over the limit and let the hold decide.
+	if p.checkFileLimit(changes) != nil {
+		return nil
+	}
+	linked := make(map[layeredfs.NodeID]struct{})
+	for _, ce := range changes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, copied := linked[ce.NodeID]
+		if !copied && !ce.Deleted && ce.Kind == layeredfs.EntryRegular && !blobs.has(ce.Final.SHA256, ce.Final.Size) {
+			linked[ce.NodeID] = struct{}{}
+			ce.Final.SHA256, ce.Final.Size = "", -1 // a write may change it while it is read
+			sha, err := p.stageWorkingNode(blobs, ce)
+			if errors.Is(err, layeredfs.ErrStaleHandle) || errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			p.cfg.Core.RememberContent(ce, sha)
+		}
+		for _, base := range append([]layeredfs.BaseCapture{ce.Base}, req.CandidateBases[ce.Path]...) {
+			if !hasContent(base) {
+				continue
+			}
+			if _, err := p.stageBase(blobs, base); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// changes lists the view's changes, and apart from them those that are no files of the result. A
+// repository a worker created in its view is private nodes in Core. .git is never promoted as files.
+func (p *Publisher) changes(reads func(rel string) bool) (changes, left []layeredfs.ChangeEntry, err error) {
+	enumerated, err := p.cfg.Core.EnumerateChangesReading(true, reads)
+	if err != nil {
+		return nil, nil, err
+	}
+	changes = make([]layeredfs.ChangeEntry, 0, len(enumerated))
 	for _, ce := range enumerated {
-		if !sandbox.OmitWorkerPath(ce.Path.Rel) {
+		if sandbox.OmitWorkerPath(ce.Path.Rel) {
+			left = append(left, ce)
+		} else {
 			changes = append(changes, ce)
 		}
 	}
-	if p.cfg.MaxCheckpointFiles > 0 && len(changes) > p.cfg.MaxCheckpointFiles {
-		return capturedView{}, fmt.Errorf("%w: got %d files, limit %d", ErrOverlayFileLimitExceeded, len(changes), p.cfg.MaxCheckpointFiles)
-	}
+	return changes, left, nil
+}
 
-	view = capturedView{entries: make([]ManifestEntry, 0, len(changes)), blobs: p.cfg.Store.stageBlobs()}
-	defer func() {
-		if err != nil {
-			view.blobs.discard()
-		}
-	}()
+func (p *Publisher) checkFileLimit(changes []layeredfs.ChangeEntry) error {
+	if p.cfg.MaxCheckpointFiles > 0 && len(changes) > p.cfg.MaxCheckpointFiles {
+		return fmt.Errorf("%w: got %d files, limit %d", ErrOverlayFileLimitExceeded, len(changes), p.cfg.MaxCheckpointFiles)
+	}
+	return nil
+}
+
+// captureView adds the contents of changes that blobs does not have yet. The worker's writes wait for it,
+// so it copies and leaves the flushing to stageCheckpoint.
+func (p *Publisher) captureView(req PublishRequest, changes []layeredfs.ChangeEntry, blobs *stagedBlobs) (capturedView, error) {
+	if err := p.checkFileLimit(changes); err != nil {
+		return capturedView{}, err
+	}
+	view := capturedView{entries: make([]ManifestEntry, 0, len(changes)), blobs: blobs}
 	seenLinkGroups := make(map[string]struct{})
 	for _, ce := range changes {
 		me, cBytes, bBytes, refs, err := p.stageChangeBlobs(view.blobs, ce, req.CandidateBases[ce.Path], seenLinkGroups)
@@ -67,6 +120,8 @@ func (p *Publisher) stageCheckpoint(
 	view capturedView,
 	inject func(FaultStage) error,
 ) (Manifest, []string, error) {
+	retained := uniqueSortedStrings(view.blobRefs)
+	view.blobs.keepOnly(retained)
 	if err := view.blobs.commit(); err != nil {
 		return Manifest{}, nil, err
 	}
@@ -74,6 +129,10 @@ func (p *Publisher) stageCheckpoint(
 		return Manifest{}, nil, err
 	}
 
+	parentCheckpoints := append([]string(nil), p.cfg.ParentCheckpoints...)
+	if len(req.ParentCheckpoints) > 0 {
+		parentCheckpoints = append([]string(nil), req.ParentCheckpoints...)
+	}
 	entries, changedBytes := view.entries, view.changedBytes
 	metaBytes, err := estimateMetadataBytes(entries, req.SourceObservations, req.PrivateGit)
 	if err != nil {
@@ -103,7 +162,7 @@ func (p *Publisher) stageCheckpoint(
 		ProjectID:          p.cfg.ProjectID,
 		SourceGeneration:   p.cfg.SourceGeneration,
 		SelectedRoots:      append([]layeredfs.RootSpec(nil), p.cfg.SelectedRoots...),
-		ParentCheckpoints:  append([]string(nil), p.cfg.ParentCheckpoints...),
+		ParentCheckpoints:  parentCheckpoints,
 		Trigger:            req.Trigger,
 		CoalescedTriggers:  triggers,
 		Entries:            entries,
@@ -135,7 +194,7 @@ func (p *Publisher) stageCheckpoint(
 	if err != nil {
 		return Manifest{}, nil, err
 	}
-	return manifest, uniqueSortedStrings(view.blobRefs), nil
+	return manifest, retained, nil
 }
 
 func (p *Publisher) stageChangeBlobs(
@@ -162,7 +221,7 @@ func (p *Publisher) stageChangeBlobs(
 		}
 	}
 
-	if ce.Base.Kind == layeredfs.EntryRegular && (ce.Base.BackingFile != "" || ce.Base.SHA256 != "") {
+	if hasContent(ce.Base) {
 		bSHA, err := p.stageBase(blobs, ce.Base)
 		if err != nil {
 			return ManifestEntry{}, 0, 0, nil, err
@@ -175,7 +234,7 @@ func (p *Publisher) stageChangeBlobs(
 
 	var storedCandidates []layeredfs.BaseCapture
 	for _, cand := range candidates {
-		if cand.Kind == layeredfs.EntryRegular && (cand.BackingFile != "" || cand.SHA256 != "") {
+		if hasContent(cand) {
 			cSHA, err := p.stageBase(blobs, cand)
 			if err != nil {
 				return ManifestEntry{}, 0, 0, nil, err
@@ -201,7 +260,14 @@ func (p *Publisher) stageChangeBlobs(
 	return me, cBytes, bBytes, refs, nil
 }
 
+func hasContent(base layeredfs.BaseCapture) bool {
+	return base.Kind == layeredfs.EntryRegular && (base.BackingFile != "" || base.SHA256 != "")
+}
+
 func (p *Publisher) stageWorkingNode(blobs *stagedBlobs, ce layeredfs.ChangeEntry) (string, error) {
+	if blobs.has(ce.Final.SHA256, ce.Final.Size) {
+		return ce.Final.SHA256, nil
+	}
 	rc, err := p.cfg.Core.OpenBackingReader(ce.NodeID, ce.Generation)
 	if err != nil {
 		return "", err
@@ -211,6 +277,9 @@ func (p *Publisher) stageWorkingNode(blobs *stagedBlobs, ce layeredfs.ChangeEntr
 }
 
 func (p *Publisher) stageBase(blobs *stagedBlobs, base layeredfs.BaseCapture) (string, error) {
+	if blobs.has(base.SHA256, base.Size) {
+		return base.SHA256, nil
+	}
 	if base.BackingFile != "" {
 		bf, err := os.Open(base.BackingFile)
 		if err != nil {
@@ -240,6 +309,7 @@ func clonePrivateGit(in PrivateGitSnapshot) PrivateGitSnapshot {
 			out.Roots[id] = root
 		}
 	}
+	out.Unsaved = slices.Clone(in.Unsaved)
 	out.ObjectCheckpoints = slices.Clone(in.ObjectCheckpoints)
 	if len(in.RetainedObjects) > 0 {
 		out.RetainedObjects = append([]string(nil), in.RetainedObjects...)
@@ -259,11 +329,20 @@ func mergeBatchRequests(p *Publisher, batch []*pendingPublish) PublishRequest {
 		if r.PrivateGit.HeadRef != "" {
 			first.PrivateGit = r.PrivateGit
 		}
+		if r.Git != nil {
+			first.Git = r.Git
+		}
 		for k, v := range r.CandidateBases {
 			if first.CandidateBases == nil {
 				first.CandidateBases = make(map[layeredfs.QualifiedPath][]layeredfs.BaseCapture)
 			}
 			first.CandidateBases[k] = v
+		}
+		if len(r.ParentCheckpoints) > 0 && len(first.ParentCheckpoints) == 0 {
+			first.ParentCheckpoints = append([]string(nil), r.ParentCheckpoints...)
+		}
+		if r.CommitRetention != nil && first.CommitRetention == nil {
+			first.CommitRetention = r.CommitRetention
 		}
 		if r.FaultInjector != nil {
 			first.FaultInjector = r.FaultInjector

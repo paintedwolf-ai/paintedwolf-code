@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_ARGS_MALFORMED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_args
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [invalid_arguments, undecoded_arguments]
 message: Tool {{ tool }} arguments were not valid JSON — the object never parsed, so none of it reached the tool.
 what: Tool {{ tool }} arguments were not valid JSON — the object never parsed, so none of it reached the tool.
@@ -18,4 +19,4 @@ instead: Repair the arguments object without changing the intended payload
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      tool: summarize
+      tool: command

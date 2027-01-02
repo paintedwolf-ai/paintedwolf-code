@@ -77,7 +77,7 @@ func TestScanFailsWhenTheBoundSnapshotIsNotResident(t *testing.T) {
 
 	ran := false
 	runner := &Runner{
-		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, database: sqlStore.DB(), Snapshots: snapshots, Broker: backgroundwork.Process(),
+		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, Snapshots: snapshots, Broker: backgroundwork.Process(),
 		Registry: recordingRegistry{onRun: func(scanbase.ScanRequest) { ran = true }},
 	}
 	claimed, err := sqlStore.Runs.ClaimNext(t.Context())
@@ -117,7 +117,7 @@ func TestScanUsesIsolatedSnapshotWhileLiveFilesMove(t *testing.T) {
 
 	var scanned []string
 	runner := &Runner{
-		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, database: sqlStore.DB(), Snapshots: snapshots, Broker: backgroundwork.Process(),
+		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, Snapshots: snapshots, Broker: backgroundwork.Process(),
 		Registry: recordingRegistry{onRun: func(req scanbase.ScanRequest) {
 			scanned = req.Paths
 			if req.ProjectDir == canonical {
@@ -169,7 +169,7 @@ func TestScanAcceptsIdenticalContentWithNewMetadata(t *testing.T) {
 	modified := info.ModTime().Add(time.Hour)
 	testutil.FailErr(t, "touch identical content", os.Chtimes(path, modified, modified))
 	runner := &Runner{
-		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, database: sqlStore.DB(), Snapshots: snapshots, Broker: backgroundwork.Process(),
+		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, Snapshots: snapshots, Broker: backgroundwork.Process(),
 		Registry: recordingRegistry{},
 	}
 	claimed, err := sqlStore.Runs.ClaimNext(t.Context())
@@ -191,12 +191,12 @@ func (r recordingRegistry) Get(id string) (scanbase.CodeScanner, error) {
 	return recordingScanner{id: id, onRun: r.onRun}, nil
 }
 
-func (r recordingRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta {
+func (r recordingRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	entry := scancatalog.ScannerEntry{
 		ID: "scanner-1", Driver: "mock", Engine: "mock", ScopeKind: string(scancatalog.ScopeCustom),
 		Categories: []string{string(api.ScanCategorySecurity)},
 	}
-	return []scanbase.ScannerMeta{{ID: entry.ID, Categories: entry.CategoriesAPI(), Contract: entry.Contract()}}
+	return []scanbase.ScannerMeta{{ID: entry.ID, Categories: entry.CategoriesAPI(), Contract: entry.Contract()}}, nil
 }
 
 func (r recordingRegistry) RunBest(_ context.Context, _ []api.ScanCategory, req scanbase.ScanRequest) (*scanoutput.Result, error) {
@@ -222,4 +222,41 @@ func (s recordingScanner) Run(_ context.Context, req scanbase.ScanRequest) (*sca
 		s.onRun(req)
 	}
 	return &scanoutput.Result{}, nil
+}
+
+// No engine gets a file that the capture could not read, so the run itself
+// names it.
+func TestScanNamesWhatItsSourceCouldNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	sqlStore := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
+	snapshots := snapshottest.Open(t, sqlStore.DB(), t.TempDir())
+	root := t.TempDir()
+	writeScanSource(t, root, "main.go", "package main\n")
+	writeScanSource(t, root, "locked.go", "package main\n")
+	locked := filepath.Join(root, "locked.go")
+	testutil.FailErr(t, "lock file", os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+
+	created, err := scanbase.NewCoordinator(sqlStore, nil, snapshots).Enqueue(t.Context(), scanbase.EnqueueRequest{
+		ProjectDir: root, Categories: []api.ScanCategory{api.ScanCategorySecurity}, ScannerID: "scanner-1",
+	})
+	testutil.FailErr(t, "enqueue scan", err)
+	runner := &Runner{
+		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, Snapshots: snapshots, Broker: backgroundwork.Process(),
+		Registry: recordingRegistry{},
+	}
+	claimed, err := sqlStore.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim scan", err)
+	runner.execute(t.Context(), claimed)
+
+	final, err := sqlStore.Reads.Get(t.Context(), created.ID)
+	testutil.FailErr(t, "load scan", err)
+	if final.Status != api.CodeScanStatusComplete || final.CoverageStatus != api.ScanCoveragePartial {
+		t.Errorf("scan = %s with %s coverage", final.Status, final.CoverageStatus)
+	}
+	if len(final.Warnings) != 1 || final.Warnings[0].File != "locked.go" || final.Warnings[0].Kind != api.ScanWarningTargetUnscanned {
+		t.Errorf("gaps = %+v, want only locked.go", final.Warnings)
+	}
 }

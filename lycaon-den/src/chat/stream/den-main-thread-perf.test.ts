@@ -128,27 +128,6 @@ describe("den-main-thread-perf", () => {
     vi.useRealTimers();
   });
 
-  it("names platform timer throttling apart from a main-thread stall", () => {
-    vi.stubEnv("VITE_DEN_SCROLL_DEBUG", "2");
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    // Background timer throttling leaves the main thread idle.
-    vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    vi.useFakeTimers();
-    let clock = 1000;
-    vi.spyOn(performance, "now").mockImplementation(() => clock);
-
-    installMainThreadPerfObserver();
-    clock = 2000;
-    vi.advanceTimersByTime(250);
-
-    const lines = info.mock.calls.map((c) => String(c[0]));
-    expect(lines.find((s) => s.includes("loop-throttled"))).toBeDefined();
-    expect(lines.find((s) => s.includes("loop-stall"))).toBeUndefined();
-
-    vi.clearAllTimers();
-    vi.useRealTimers();
-  });
-
   it("summarizes fast work without logging each sample", () => {
     vi.stubEnv("VITE_DEN_SCROLL_DEBUG", "2");
     vi.useFakeTimers();

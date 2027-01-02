@@ -47,7 +47,9 @@ func TestIdentifySkipsSymlinksAndBoundsHashSize(t *testing.T) {
 	testutil.FailErr(t, "symlink", os.Symlink(outside, link))
 
 	store := openSnapshotStore(t)
-	base := &observed{rootPath: rootDir, pending: make(map[string]observation)}
+	base, err := store.newObserved(ctx, rootDir)
+	testutil.FailErr(t, "open observations", err)
+	defer base.close()
 
 	// Negative: symlink is skipped via Lstat check.
 	if _, err := store.identify(ctx, base, nil, fileRef{Path: "sym.txt", Abs: link}, VerifyContent); !errors.Is(err, errSkipped) {
@@ -81,7 +83,7 @@ func TestResurveyDoesNotFollowSymlinks(t *testing.T) {
 	defer cand.close(ctx, store)
 
 	testutil.FailErr(t, "update inside file", os.WriteFile(filepath.Join(rootDir, "inside.txt"), []byte("v2"), 0o644))
-	testutil.FailErr(t, "resurvey", store.resurvey(ctx, req, cand, SurveyPhaseConfirm, SurveyIncompleteWatcher))
+	testutil.FailErr(t, "resurvey", store.resurvey(ctx, req, cand, SurveyPhaseConfirm, SurveyMomentUnproven))
 
 	manifest, err := cand.manifest(ctx, store)
 	testutil.FailErr(t, "manifest after resurvey", err)

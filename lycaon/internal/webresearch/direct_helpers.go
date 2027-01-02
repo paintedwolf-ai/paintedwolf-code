@@ -179,7 +179,7 @@ func (p *seedPlan) mergeLeadHosts() {
 }
 
 func (crawler *Crawler) fetchTextURL(ctx context.Context, rawURL string) (string, error) {
-	body, status, err := crawler.fetchIndexBody(ctx, rawURL)
+	body, status, err := crawler.fetchIndexBody(ctx, rawURL, turnForIndex)
 	if err != nil {
 		return "", err
 	}
@@ -192,13 +192,13 @@ func (crawler *Crawler) fetchTextURL(ctx context.Context, rawURL string) (string
 // indexBodyByteLimit is the index or robots page prefix discovery reads.
 const indexBodyByteLimit = 1 << 20
 
-func (crawler *Crawler) fetchIndexBody(ctx context.Context, rawURL string) (body string, status int, err error) {
+func (crawler *Crawler) fetchIndexBody(ctx context.Context, rawURL string, turn turnKind) (body string, status int, err error) {
 	u, err := normalizeFetchURL(rawURL)
 	if err != nil {
 		return "", 0, err
 	}
 	stats := statsFrom(ctx)
-	if stats != nil && !stats.acquireCrawlFetch() {
+	if turn == turnForIndex && stats != nil && !stats.acquireCrawlFetch() {
 		stats.addCrawlFetchCapped()
 		return "", 0, context.Canceled
 	}
@@ -221,7 +221,7 @@ func (crawler *Crawler) fetchIndexBody(ctx context.Context, rawURL string) (body
 			FetchMs:  elapsed.Milliseconds(),
 		})
 	}()
-	resp, _, err := crawler.politeGuardedGet(ctx, u, researchAcceptHeader, indexBodyByteLimit, false)
+	resp, _, err := crawler.politeGuardedGet(ctx, u, researchAcceptHeader, indexBodyByteLimit, turn, false)
 	if err != nil {
 		return "", 0, err
 	}
@@ -232,14 +232,6 @@ func (crawler *Crawler) fetchIndexBody(ctx context.Context, rawURL string) (body
 		return "", resp.StatusCode, readErr
 	}
 	return string(raw), resp.StatusCode, nil
-}
-
-func (crawler *Crawler) fetchRobotsTxt(ctx context.Context, siteBase string) string {
-	body, status, err := crawler.fetchIndexBody(ctx, siteBase+"/robots.txt")
-	if err != nil || status < 200 || status >= 300 {
-		return ""
-	}
-	return body
 }
 
 func robotsSitemapURLs(robotsBody, siteBase string) []string {

@@ -286,9 +286,6 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, rec
 			break
 		}
 	}
-	if observedRevision == "" && resp.EvidenceSummary != nil {
-		observedRevision = strings.TrimSpace(resp.EvidenceSummary.RuntimeImageID)
-	}
 
 	persistedPubs, err := receiptStore.LoadPublications(resp.ExecutionID)
 	contractcheck.FailErr(t, "load persisted publications", err)

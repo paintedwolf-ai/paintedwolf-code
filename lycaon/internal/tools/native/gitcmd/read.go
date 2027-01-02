@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -184,6 +183,13 @@ func tagOperands(spec toolcontract.CommandSpecification, bound commandprogram.Bo
 	return nil
 }
 
+func checkIgnoreOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
+	if len(bound.Operands()) == 0 {
+		return operandInvalid(spec, spec.Name, "at least one PATH")
+	}
+	return nil
+}
+
 func revListOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	if len(bound.Operands()) == 0 {
 		return operandInvalid(spec, spec.Name, "a REF_RANGE")
@@ -304,7 +310,15 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	diagnostics, status, err := (git.CommandReader{}).ReadCommand(ctx, dir, p.command.args, p.command.config, out)
+	read, err := p.pin(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	places, err := p.reviewObjects(ctx, tc, repo.Root, read.objects)
+	if err != nil {
+		return 0, err
+	}
+	diagnostics, status, err := p.read(ctx, dir, repo.Root, read, places, out)
 	if out.err != nil {
 		return 0, out.err
 	}

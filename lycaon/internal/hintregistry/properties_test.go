@@ -18,6 +18,7 @@ import (
 
 func expectedSandboxPostInvokeCodes() []string {
 	codes := []string{
+		policycode.CommandOutputLeftOpen.String(),
 		policycode.CommandSettledProcesses.String(),
 		policycode.GitSshTransportDenied.String(),
 		policycode.GitSshTransportDialFailed.String(),
@@ -25,6 +26,8 @@ func expectedSandboxPostInvokeCodes() []string {
 		policycode.GitSshTransportSetupFailed.String(),
 		policycode.RemotePackageExecutionDestinationDenied.String(),
 		policycode.SandboxBoundaryRefused.String(),
+		policycode.SandboxRefusedProgramFailed.String(),
+		policycode.SandboxRefusedProgramStopped.String(),
 		policycode.SshAgentIdentitiesRequested.String(),
 		policycode.SshAgentUnavailable.String(),
 		policycode.SshHostKeyChanged.String(),
@@ -39,8 +42,6 @@ func expectedSandboxPostInvokeCodes() []string {
 func expectedPeerSharedCodes() []string {
 	codes := []string{
 		policycode.DoomLoopRepeat.String(),
-		policycode.FindPathNotFound.String(),
-		policycode.GrepPathNotFound.String(),
 		policycode.ReadPathNotFound.String(),
 		policycode.SurveyPathEscape.String(),
 	}
@@ -102,8 +103,6 @@ func TestDeclaredFamilyParity(t *testing.T) {
 	}
 
 	wantPathNotFound := []string{
-		policycode.FindPathNotFound.String(),
-		policycode.GrepPathNotFound.String(),
 		policycode.ReadPathNotFound.String(),
 	}
 	slices.Sort(wantPathNotFound)
@@ -201,6 +200,22 @@ func TestDecodePropertiesRejectsMalformedDeclarations(t *testing.T) {
 				"x-paintedwolf-prerequisite-tool: nonexistent_tool_xyz\nmessage: m\n",
 			wantErr: hintregistry.ErrUnknownPrerequisiteTool,
 		},
+		{
+			name: "prerequisite record nobody writes",
+			body: "spec_version: '1.0'\nid: TEST_BAD_RECORD\nkind: policy\non: tool.rejected\n" +
+				"selector: {}\nwhen: 'false'\neffect: block\n" +
+				"x-paintedwolf-emit: guard:test\n" +
+				"x-paintedwolf-prerequisite-record: commands\nmessage: m\n",
+			wantErr: hintregistry.ErrUnknownPrerequisiteRecord,
+		},
+		{
+			name: "unknown decided_by value",
+			body: "spec_version: '1.0'\nid: TEST_BAD_DECIDED_BY\nkind: policy\non: tool.rejected\n" +
+				"selector: {}\nwhen: 'false'\neffect: block\n" +
+				"x-paintedwolf-emit: guard:test\n" +
+				"x-paintedwolf-decided-by: everywhere\nmessage: m\n",
+			wantErr: hintregistry.ErrUnknownDecidedBy,
+		},
 	}
 
 	for _, tc := range cases {
@@ -235,6 +250,56 @@ func TestDecodePropertiesRejectsMalformedDeclarations(t *testing.T) {
 		testutil.FailErr(t, "List valid category control", err)
 		if len(entries) != 1 || entries[0].Properties.UIVisibility != api.ToolResultUiVisibilityBenign {
 			t.Fatalf("valid category control returned unexpected entries: %+v", entries)
+		}
+	})
+
+	t.Run("decided_by defaults to unknown and accepts host or outside", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			body     string
+			want     hintregistry.RefusalBasis
+			wantHost bool
+		}{
+			{
+				name: "omitted defaults to unknown",
+				body: "spec_version: '1.0'\nid: TEST_OMITTED\nkind: policy\non: tool.rejected\n" +
+					"selector: {}\nwhen: 'false'\neffect: block\n" +
+					"x-paintedwolf-emit: guard:test\nmessage: m\n",
+				want:     hintregistry.RefusalBasisUnknown,
+				wantHost: false,
+			},
+			{
+				name: "oar host",
+				body: "spec_version: '1.0'\nid: TEST_HOST\nkind: policy\non: tool.rejected\n" +
+					"selector: {}\nwhen: 'false'\neffect: block\n" +
+					"x-paintedwolf-emit: guard:test\nx-paintedwolf-decided-by: host\nmessage: m\n",
+				want:     hintregistry.RefusalBasisHost,
+				wantHost: true,
+			},
+			{
+				name: "oar outside",
+				body: "spec_version: '1.0'\nid: TEST_OUTSIDE\nkind: policy\non: tool.rejected\n" +
+					"selector: {}\nwhen: 'false'\neffect: block\n" +
+					"x-paintedwolf-emit: guard:test\nx-paintedwolf-decided-by: outside\nmessage: m\n",
+				want:     hintregistry.RefusalBasisOutside,
+				wantHost: false,
+			},
+			{
+				name:     "flat copy unit host",
+				body:     "category: recoverable\nemit: guard:test\ndecided_by: host\nmessage: m\n",
+				want:     hintregistry.RefusalBasisHost,
+				wantHost: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				testutil.FailErr(t, "write policy", os.WriteFile(filepath.Join(dir, "TEST.yaml"), []byte(tc.body), 0o600))
+				entries, err := hintregistry.List(extpacks.OnDisk(dir))
+				testutil.FailErr(t, "List", err)
+				if len(entries) != 1 || entries[0].Properties.DecidedBy != tc.want || entries[0].Properties.DecidedByHost() != tc.wantHost {
+					t.Fatalf("DecidedBy=%q DecidedByHost=%t, want %q %t", entries[0].Properties.DecidedBy, entries[0].Properties.DecidedByHost(), tc.want, tc.wantHost)
+				}
+			})
 		}
 	})
 }

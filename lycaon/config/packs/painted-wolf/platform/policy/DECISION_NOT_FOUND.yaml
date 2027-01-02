@@ -2,18 +2,17 @@ spec_version: "1.0"
 id: DECISION_NOT_FOUND
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - answer_decision
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.worker]
 when: paintedwolf.rejection_code == "DECISION_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: Worker {{ paintedwolf.worker }} has no pending decision to answer.
-what: Worker {{ paintedwolf.worker }} has no pending decision to answer.
-cause: The worker has not asked a decision question, or no worker has that name.
-why: An answer resumes the worker that asked.
+x-paintedwolf-decided-by: outside
+message: No question waits for an answer under this request_id.
+what: '{% if paintedwolf.worker %}The question of worker {{ paintedwolf.worker }} does not wait for an answer any more.{% else %}No worker of this chat has asked a question with this `request_id`.{% endif %}'
+cause: '{% if paintedwolf.worker %}It was answered already, or withdrawn when the worker was stopped.{% else %}The `request_id` is not one of your workers'' questions.{% endif %}'
+why: An answer belongs to exactly one open question and is taken once.
 fix: '{{ paintedwolf.next_steps }}'
 instead: Answer only a worker the roster shows as asking.
 x-paintedwolf-scenarios:

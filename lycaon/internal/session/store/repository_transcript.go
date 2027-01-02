@@ -24,12 +24,9 @@ type PromotionVersionGuard struct {
 	ProgressRootID   string
 }
 
-// GuardedMessagePromoter promotes a provisional message to the transcript only
-// if the observed worker parent generation and progress document version still
-// match inside the same immediate SQLite write transaction.
-type GuardedMessagePromoter interface {
-	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error)
-}
+// MessageChange edits the stored message and reports whether to write it back.
+// It runs inside the write transaction, so it must not use the database.
+type MessageChange = func(msg *api.Message) (bool, error)
 
 // TranscriptRepository persists canonical messages and their durable presentation metadata.
 type TranscriptRepository interface {
@@ -37,13 +34,14 @@ type TranscriptRepository interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error
 	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
-	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error)
 	CountDraftVersions(ctx context.Context, sessionID, slotID string) (int, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
 	GetWorkerJobMessages(ctx context.Context, sessionID, workerJobID string) ([]api.Message, error)
 	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
+	UndeliveredDecisions(ctx context.Context, sessionID string) ([]WaitingDecision, error)
 	LastAssistantMessageContent(ctx context.Context, sessionID string) (string, error)
 	LastTurnMessageContent(ctx context.Context, sessionID string) (string, error)
 	ListDraftVersions(ctx context.Context, sessionID, slotID string) ([]api.DraftVersion, error)
@@ -51,17 +49,16 @@ type TranscriptRepository interface {
 	MessageIDsBelowScreenGeneration(ctx context.Context, sessionID string, generation uint64) ([]string, error)
 	MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error)
 	MessageEventsOutboxed() bool
-	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
 	PatchMessageViewContext(ctx context.Context, sessionID, messageID string, view api.ViewContext) (api.Message, error)
 	PrefixRevision(ctx context.Context, sessionID string, q PrefixRevisionQuery) (PrefixRevisionProof, error)
 	ReadMessageWindow(ctx context.Context, id string, window messageview.MessageWindow) ([]api.Message, error)
 	ReadTranscriptSnapshot(ctx context.Context, id string, read func(TranscriptSnapshot) error) error
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
-	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	RescreenMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error)
+	StoreAnswer(ctx context.Context, sessionID, messageID string, change MessageChange, guard *PromotionVersionGuard) (api.Message, bool, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
-	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	HoldsToolCall(ctx context.Context, sessionID, toolCallID string) (bool, error)
 	UserIntentBefore(ctx context.Context, sessionID string, before time.Time) (time.Time, error)
 }

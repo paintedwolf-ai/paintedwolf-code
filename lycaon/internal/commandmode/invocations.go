@@ -10,26 +10,29 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ChildArgv is the command line a dispatching utility runs, read from where
+// ChildArgvs are the command lines a dispatching utility runs, read from where
 // its catalog entry declares the child. dispatches is false for a command
 // that declares no child.
-func ChildArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecification, argv commandprogram.Fields) ([]string, bool) {
+func ChildArgvs(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecification, argv commandprogram.Fields) (children [][]string, dispatches bool) {
 	child := spec.Child
 	if child == nil {
 		return nil, false
 	}
 	bound, err := binder.Bind(spec, argv)
 	if err != nil {
+		bound, err = BindSearchArgv(spec, argv)
+	}
+	if err != nil {
 		return nil, child.Source != toolcontract.ChildFromSubcommand
 	}
 	operands := bound.Operands().Values()
 	switch child.Source {
 	case toolcontract.ChildFromOperands:
-		return operands, true
+		return childArgvs(operands), true
 	case toolcontract.ChildAfterAssignments:
 		for i, op := range operands {
 			if strings.IndexByte(op, '=') <= 0 {
-				return operands[i:], true
+				return childArgvs(operands[i:]), true
 			}
 		}
 		return nil, true
@@ -37,14 +40,21 @@ func ChildArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecif
 		if len(operands) == 0 {
 			return nil, false
 		}
-		return append([]string{argv[0].Value}, operands...), true
+		return childArgvs(append([]string{argv[0].Value}, operands...)), true
 	case toolcontract.ChildFromOptionValues:
-		if option, ok := bound.Last(child.Option); ok {
-			return option.Values.Values(), true
+		for _, option := range bound.Options(child.Option) {
+			children = append(children, childArgvs(option.Values.Values())...)
 		}
-		return nil, true
+		return children, true
 	}
 	return nil, false
+}
+
+func childArgvs(argv []string) [][]string {
+	if len(argv) == 0 {
+		return nil
+	}
+	return [][]string{argv}
 }
 
 var backtickedSpan = regexp.MustCompile("`([^`\n]+)`")
@@ -60,7 +70,7 @@ func MutatingMixedModeInvocationsIn(corpus string) []string {
 	var out []string
 	for _, m := range backtickedSpan.FindAllStringSubmatch(corpus, -1) {
 		for _, seg := range splitBacktickedStatements(strings.TrimSpace(m[1])) {
-			words := tokenizeBacktickedWords(seg)
+			words := Words(seg)
 			if cmd := mutatingMixedModeCommand(ctx, words, 0); cmd != "" && !seen[cmd] {
 				seen[cmd] = true
 				out = append(out, cmd)
@@ -96,15 +106,11 @@ func mutatingMixedModeCommand(ctx context.Context, words []string, depth int) st
 	for i, w := range words {
 		fields[i] = commandprogram.Field{Value: w}
 	}
-	child, _ := ChildArgv(commandprogram.CatalogBinder{}, spec, fields)
-	if len(child) == 0 {
-		return ""
-	}
-	if !toolcontract.CommandLanguageReachable(child[0], map[string]bool{"command": true}) {
-		return spec.Name
-	}
-	if mutatingCommand(ctx, child, depth+1) {
-		return spec.Name
+	children, _ := ChildArgvs(commandprogram.CatalogBinder{}, spec, fields)
+	for _, child := range children {
+		if !toolcontract.CommandLanguageReachable(child[0], map[string]bool{"command": true}) || mutatingCommand(ctx, child, depth+1) {
+			return spec.Name
+		}
 	}
 	return ""
 }
@@ -136,66 +142,18 @@ func resolveReadOnly(ctx context.Context, words []string) (BoundInvocation, bool
 
 func splitBacktickedStatements(span string) []string {
 	var out []string
-	var cur strings.Builder
-	var quote byte
-	for i := 0; i < len(span); i++ {
-		c := span[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-			cur.WriteByte(c)
-			continue
+	start := 0
+	cut := func(end int) {
+		if s := strings.TrimSpace(span[start:end]); s != "" {
+			out = append(out, s)
 		}
-		if c == '\'' || c == '"' {
-			quote = c
-			cur.WriteByte(c)
-			continue
-		}
-		if c == ';' || c == '|' || c == '&' {
-			if s := strings.TrimSpace(cur.String()); s != "" {
-				out = append(out, s)
-			}
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(c)
+		start = end + 1
 	}
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		out = append(out, s)
-	}
+	ScanShell(span, func(at int, role ByteRole) {
+		if role == Plain && strings.IndexByte(";|&", span[at]) >= 0 {
+			cut(at)
+		}
+	})
+	cut(len(span))
 	return out
-}
-
-func tokenizeBacktickedWords(seg string) []string {
-	var words []string
-	var cur strings.Builder
-	var quote byte
-	flush := func() {
-		if cur.Len() > 0 {
-			words = append(words, cur.String())
-			cur.Reset()
-		}
-	}
-	for i := 0; i < len(seg); i++ {
-		c := seg[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			} else {
-				cur.WriteByte(c)
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"':
-			quote = c
-		case ' ', '\t':
-			flush()
-		default:
-			cur.WriteByte(c)
-		}
-	}
-	flush()
-	return words
 }

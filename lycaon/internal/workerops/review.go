@@ -3,7 +3,10 @@ package workerops
 import (
 	"context"
 	"errors"
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
 // ErrReviewNoChanges refuses a review of a result whose round changed nothing:
@@ -24,8 +27,7 @@ func (e *ReviewSettledError) Error() string {
 // Review names the subject a review of resultID binds: a settled result with
 // changes neither landed nor rejected, whatever its worker is doing now. It
 // records nothing; StartWorkerRound accounts for the result in the same
-// transaction as the reviewer's round, and NoteReviewAccounted releases the
-// in-memory progress latch after commit.
+// transaction as the reviewer's round.
 func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error) {
 	ref, err := s.Reader.Records.Result(ctx, actor, resultID)
 	if err != nil {
@@ -53,6 +55,14 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 		}
 		if !source.Changed() {
 			return workerrecords.ReviewSubject{}, ErrReviewNoChanges
+		}
+		rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
+		if err != nil {
+			return workerrecords.ReviewSubject{}, err
+		}
+		ops := workerstate.DeriveResult(snap.Facts, rf)
+		if !slices.Contains(ops, workerstate.OpReview) {
+			return workerrecords.ReviewSubject{}, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpReview)
 		}
 		return workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, CheckpointID: source.CheckpointID}, nil
 	}

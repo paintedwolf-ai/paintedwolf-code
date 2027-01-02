@@ -3,6 +3,7 @@ package sessions
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"slices"
 	"testing"
@@ -76,6 +77,21 @@ func TestCredentialReadSkipsAuthoredAndManagedValues(t *testing.T) {
 	}
 	if !got["person-typed-token"] || len(got) != 1 {
 		t.Fatalf("harvested %v, want only the value nobody else accounts for", got)
+	}
+}
+
+// A value built around a managed secret is found by that secret wherever it is
+// sent, so its file adds no second one to ask about.
+func TestCredentialReadSkipsValuesAroundAManagedOne(t *testing.T) {
+	const managed = "a0VBKPXTbWzsjo2Il49ko0ng"
+	files := credentialFilesFixture(t, managed)
+	testutil.FailErr(t, "deliver read", files.Delivered(t.Context(), tools.CredentialFileRead{
+		ProjectID: "proj-1", RootSessionID: "root", RootID: "r1", Path: ".env", Container: ".env",
+		Content: "DATABASE_URL=postgres://app:" + managed + "@db/app\nAUTH=" + base64.StdEncoding.EncodeToString([]byte("user:"+managed)) +
+			"\nAPI_TOKEN=person-typed-token\n",
+	}))
+	if got := harvestedSecrets(files, "root"); !got["person-typed-token"] || len(got) != 1 {
+		t.Fatalf("harvested %d values, want only the one without the managed secret", len(got))
 	}
 }
 

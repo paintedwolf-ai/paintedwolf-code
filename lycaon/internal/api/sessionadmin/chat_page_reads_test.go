@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,7 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -113,12 +117,15 @@ func (f fixedFrame) BuildCoordinatorTurnFrame(context.Context, string, *wire.Ses
 	return inject.CoordinatorTurnFrame{RunContext: f.run}, f.err
 }
 
-// A run that cannot continue was read: its chat opens and names it.
+// A run that cannot continue was read, and so was one whose host hold is
+// unread: its chat opens and names it, so that a person can leave it.
 func TestSessionBootstrapNamesARunThatCannotContinue(t *testing.T) {
 	run := wire.CoordinatorRunContext{RunID: "run-1", WorkflowID: "review", CurrentPhase: "check"}
 	for name, refusal := range map[string]error{
 		"blocked review":       &runstate.NotRunnableError{RunID: run.RunID, Reason: runstate.ReviewBlockedReason},
 		"unavailable workflow": &runstate.WorkflowVersionUnavailableError{WorkflowID: run.WorkflowID, Version: "1"},
+		"missing phase":        &workflowdef.PhaseMissingError{WorkflowID: run.WorkflowID, Version: "1", Phase: run.CurrentPhase},
+		"unread host hold":     &runstate.HostHoldUnreadError{Cause: runstate.Unread("host obligations of phase", errUnreadable)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server, _, sess := contractfixture.NewCheckpointHandlerFixture(t)
@@ -131,5 +138,40 @@ func TestSessionBootstrapNamesARunThatCannotContinue(t *testing.T) {
 				t.Fatalf("chat page = %d with coordinator %+v, want %+v", w.Code, page.Coordinator, run)
 			}
 		})
+	}
+}
+
+func TestBootstrapMarksMalformedWorkerBranch(t *testing.T) {
+	server, _, sess := contractfixture.NewCheckpointHandlerFixture(t)
+	database := testdbfixture.Open(t, "workers.db")
+	testdbseed.InsertSession(t, database, sess.ID, sess.ProjectID)
+	svc := worker.NewSQLServices(database, 4)
+	q := svc.Queue
+	server.Admin.SessionAdmin.Bootstrap.Tasks = svc.Tasks
+	enqueue := func(prompt string) string {
+		id, err := q.Enqueue(t.Context(), wire.WorkerTask{
+			ProjectID: sess.ProjectID, ParentSessionID: sess.ID, AgentType: "implementer",
+			Prompt: prompt, Brief: prompt, ExecutionTarget: wire.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "enqueue worker", err)
+		return id
+	}
+	bad, good := enqueue("one"), enqueue("two")
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_baselines(id,job_id,created_at) VALUES('bad',?,CURRENT_TIMESTAMP)`, bad)
+	testutil.FailErr(t, "seed malformed identity", err)
+	for _, field := range []string{"workspace_relpath", "workspace_baseline_id", "workspace_overlay_id"} {
+		_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath=NULL, workspace_baseline_id=NULL, workspace_overlay_id=NULL, `+field+`='bad' WHERE id=?`, bad)
+		testutil.FailErr(t, "damage workspace", err)
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/sessions/"+sess.ID+"/bootstrap", nil))
+		var page wire.SessionBootstrap
+		testutil.FailErr(t, "decode bootstrap", json.Unmarshal(w.Body.Bytes(), &page))
+		unreadable := make(map[string]bool, len(page.Workers))
+		for _, job := range page.Workers {
+			unreadable[job.ID] = job.WorkspaceKind == wire.WorkerWorkspaceKindUnreadable
+		}
+		if w.Code != http.StatusOK || !maps.Equal(unreadable, map[string]bool{bad: true, good: false}) {
+			t.Errorf("%s bootstrap = %d workers=%+v", field, w.Code, page.Workers)
+		}
 	}
 }

@@ -6,7 +6,14 @@ import (
 	"sync"
 )
 
-// refusalLines writes one JSON line per refusal to the action's feed. A lost
+// ReportLine is one line of the action's feed: a refusal, or the approved host
+// port a process now listens on.
+type ReportLine struct {
+	Refusal
+	Listening uint16 `json:"listening,omitempty"`
+}
+
+// refusalLines writes one JSON line per report to the action's feed. A lost
 // line degrades the record, never the decision.
 type refusalLines struct {
 	mu sync.Mutex
@@ -14,7 +21,11 @@ type refusalLines struct {
 	w io.Writer
 }
 
-func (r *refusalLines) report(x Refusal) {
+func (r *refusalLines) report(x Refusal) { r.write(ReportLine{Refusal: x}) }
+
+func (r *refusalLines) listens(port uint16) { r.write(ReportLine{Listening: port}) }
+
+func (r *refusalLines) write(x ReportLine) {
 	if r == nil || r.w == nil {
 		return
 	}

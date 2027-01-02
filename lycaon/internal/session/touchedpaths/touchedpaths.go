@@ -2,6 +2,7 @@ package touchedpaths
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
@@ -28,7 +29,8 @@ type AuthoredSource interface {
 
 // List returns deduplicated paths the session authored or observed, capped at max
 // when max > 0. Authored paths come first (roots in attachment order, paths sorted),
-// followed by observed ledger paths (newest handle first).
+// followed by observed ledger paths (newest handle first). With an error, the
+// paths are those that could be read.
 func List(
 	ctx context.Context,
 	projectID, sessionID, activeRootID string,
@@ -36,7 +38,7 @@ func List(
 	ledger LedgerSource,
 	authored AuthoredSource,
 	max int,
-) []Path {
+) ([]Path, error) {
 	activeID := resolveActiveRootID(roots, activeRootID)
 	rootsByID := make(map[string]projectroot.RootRef, len(roots))
 	for _, r := range roots {
@@ -78,6 +80,7 @@ func List(
 
 	seen := make(map[Path]struct{})
 	var out []Path
+	var unread error
 	full := func() bool {
 		return max > 0 && len(out) >= max
 	}
@@ -98,7 +101,8 @@ func List(
 				continue
 			}
 			rawPaths, err := authored.SessionAuthoredPaths(ctx, projectID, sessionID, root.ID)
-			if err != nil || len(rawPaths) == 0 {
+			if err != nil {
+				unread = errors.Join(unread, err)
 				continue
 			}
 			sorted := make([]string, 0, len(rawPaths))
@@ -110,18 +114,18 @@ func List(
 			sort.Strings(sorted)
 			for _, rel := range sorted {
 				if !add(Path{RootID: root.ID, RelPath: rel}) {
-					return out
+					return out, unread
 				}
 			}
 		}
 	}
 
 	if full() || ledger == nil || sessionID == "" {
-		return out
+		return out, unread
 	}
 	ev, err := ledger.LoadLedger(ctx, sessionID)
 	if err != nil {
-		return out
+		return out, errors.Join(unread, err)
 	}
 
 	for _, h := range evidence.HandlesNewestFirst(ev) {
@@ -132,13 +136,13 @@ func List(
 		for _, id := range evidence.PathIdentitiesForRecord(rec) {
 			if p, ok := canonicalize(id.RootID, id.ScopeRel); ok {
 				if !add(p) {
-					return out
+					return out, unread
 				}
 			}
 		}
 	}
 
-	return out
+	return out, unread
 }
 
 func resolveActiveRootID(roots []projectroot.RootRef, activeRootID string) string {

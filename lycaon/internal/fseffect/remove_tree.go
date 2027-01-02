@@ -8,14 +8,18 @@ import (
 	"path"
 )
 
+// RemovalNamePrefix starts the name of an entry held aside while it is removed.
+const RemovalNamePrefix = ".paintedwolf-remove-"
+
 // TreeEntry is one planned entry in a tree snapshot, in deterministic copy order.
 type TreeEntry struct {
-	Rel    string      `json:"-"`
-	Kind   string      `json:"kind"`
-	Mode   os.FileMode `json:"mode,omitempty"`
-	SHA256 string      `json:"sha256,omitempty"`
-	Size   int64       `json:"size,omitempty"`
-	Target string      `json:"-"`
+	Rel         string      `json:"-"`
+	Kind        string      `json:"kind"`
+	Mode        os.FileMode `json:"mode,omitempty"`
+	SHA256      string      `json:"sha256,omitempty"`
+	Size        int64       `json:"size,omitempty"`
+	XattrSHA256 string      `json:"xattr_sha256,omitempty"`
+	Target      string      `json:"-"`
 }
 
 // TreeRemoval deletes a tree through held directories without following links.
@@ -89,5 +93,5 @@ func (r TreeRemoval) permitsDirectory(rel string) bool {
 // extending the original basename or claiming an unrelated temporary file.
 func (entry TreeEntry) RemovalPath(nonce string) string {
 	sum := sha256.Sum256([]byte(nonce + "\x00" + entry.Rel))
-	return path.Join(path.Dir(entry.Rel), ".paintedwolf-remove-"+hex.EncodeToString(sum[:16]))
+	return path.Join(path.Dir(entry.Rel), RemovalNamePrefix+hex.EncodeToString(sum[:16]))
 }

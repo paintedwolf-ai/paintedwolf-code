@@ -2,12 +2,15 @@ package invariants_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
@@ -66,6 +69,48 @@ func TestWorkflowInputs(t *testing.T) {
 			hostConfig + "posture-rules/vet.yaml": "rules: []",
 		}),
 	})
+}
+
+func TestPlanRuleInputs(t *testing.T) {
+	const rule = "rules:\n  - {id: demo, then: {deny: {code: EXAMPLE, message: Example}}, when: {stub_invalid: true"
+	checkInputs(t, catalogload.Family, []inputPair{
+		catalogPair("plan-rules-match-some-plan", hostConfig+"posture-rules/build.yaml", 2, "demo", rule+", stub_valid: true}}", rule+"}}", map[string]string{
+			"lycaon/internal/rules/when.go": "package rules\nfunc CanonicalWhenLeaves() {}\nfunc MatchWhen() {}\n",
+		}),
+	})
+}
+
+// The bundled rules refuse research once a run skips it, so a later phase that
+// waits for research asks for a call no work can unlock.
+func TestPlanRejectionInputs(t *testing.T) {
+	const file = workflowPack + "plan/workflows/plan/workflow.yaml"
+	const invoked = workflowPack + "implement/workflows/implement/workflow.yaml"
+	const gates = "gates: [evidence_passed:plan_review]"
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), name))
+		contractcheck.FailErr(t, "read "+name, err)
+		return string(data)
+	}
+	shipped := read(file)
+	manifest, err := workflowdef.ParseManifestYAML([]byte(shipped))
+	contractcheck.FailErr(t, "parse the plan workflow", err)
+	if strings.Count(shipped, gates) != 1 {
+		t.Fatalf("%s has no single phase with %q", file, gates)
+	}
+	rule := invariantstest.Rule(t, catalogload.Family, "plan-rejections-lead-to-an-accepted-call")
+	evaluate := func(text string) invariants.Result {
+		return invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			file:                                 text,
+			invoked:                              read(invoked),
+			"lycaon/internal/rules/engine.go":    "package rules\nfunc NewPostureRuleEngine() {}\n",
+			"lycaon/internal/conditions/plan.go": "package conditions\nfunc RenderPlanCopy() {}\n",
+		}), rule)
+	}
+	invariantstest.Expect(t, evaluate(shipped), invariantstest.Passes, 0)
+	res := evaluate(strings.Replace(shipped, gates, "gates: [research_satisfied, evidence_passed:plan_review]", 1))
+	invariantstest.Expect(t, res, invariantstest.Violates, 0)
+	key := workflowdef.ManifestKey(manifest.ID, manifest.Version) + ":review:workers.insert repo-researcher"
+	invariantstest.ExpectSite(t, res.Violations, file, 1, 0, invariants.ID{Call: "check", Finding: "violation", Key: key})
 }
 
 func TestWorkflowPredicateInputs(t *testing.T) {

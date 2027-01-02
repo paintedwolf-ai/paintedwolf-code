@@ -41,12 +41,12 @@ func TestCheckDoomLoopUsesRejectFormatter(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Nudges: NudgesDeps{
 			DoomLoop: guard,
-			FormatDoomLoopReject: func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+			FormatDoomLoopReject: func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 				data := map[string]any{"count": count, "tool": tool}
 				if repeatedCode != "" {
 					data["code"] = repeatedCode
 				}
-				block, ferr := fmttr.Format("DOOM_LOOP_REPEAT", data)
+				block, ferr := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 				if ferr != nil {
 					return nil, ferr
 				}
@@ -76,7 +76,9 @@ func TestRunExecutesRegisteredTool(t *testing.T) {
 	var appended []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			Tools:  reg,
 			Policy: &recordingToolPolicy{},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
@@ -138,10 +140,10 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 	var appended []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
 				lim := settings.DefaultSessionLimits()
 				lim.MaxIterations = 2
-				return lim
+				return lim, nil
 			},
 			Tools:  reg,
 			Policy: &recordingToolPolicy{},
@@ -172,7 +174,7 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 						ChecklistHash:     "h1",
 					},
 				})
-				return enriched.Output, enriched.Facts
+				return enriched.Body, enriched.Facts
 			},
 		},
 		Projection: ProjectionDeps{
@@ -214,11 +216,11 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 	}
 }
 
-func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
+func TestPromptLoop_GateBlockedResultSkipsDoomLoopRecord(t *testing.T) {
 	guard := &memoryDoomLoopGuard{counts: map[string]map[string]int{}}
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("workflow_advance", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return `{"error":"phase_gate_unmet","failed_gate":"research_satisfied","phase":"research"}`, nil
+	_ = reg.Register("skills_read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		return `{"scans":[]}`, nil
 	})
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -238,11 +240,11 @@ func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
 	_ = loop.Tools.executeToolCall(context.Background(), sess, "s1", "", nil, api.ToolCall{
-		Name: "workflow_advance",
+		Name: "skills_read",
 		Args: map[string]any{},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1"}}, nil, 0, "", api.CoordinatorRunContext{})
 	if got := guard.counts["s1"]; len(got) != 0 {
-		t.Fatalf("doom-loop count for gate-blocked advance = %v want empty", got)
+		t.Fatalf("doom-loop count for a gate-blocked result = %v want empty", got)
 	}
 }
 
@@ -354,15 +356,20 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	}{
 		{"deferred loading offered", policycode.ToolNotOffered, []string{"command"}, []string{"request_tools"}, "request_tools", true},
 		{"deferred loading unavailable", policycode.ToolNotOffered, []string{"command"}, []string{"read"}, "request_tools", false},
-		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"task"}, []string{"request_tools"}, "describing the operation and target", true},
-		{"alternatives without loader", policycode.ToolNotOffered, []string{"task"}, []string{"read"}, "request_tools", false},
+		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"web_search"}, []string{"request_tools"}, "describing the operation and target", true},
+		{"alternatives without loader", policycode.ToolNotOffered, []string{"web_search"}, []string{"read"}, "request_tools", false},
 		{"unavailable name", policycode.ToolNotOffered, nil, []string{"request_tools"}, "request_tools", false},
-		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"complete_leg"}, "complete_leg", true},
-		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "complete_leg", false},
+		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"command"}, "INTO deliveries", true},
+		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "INTO deliveries", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator"}
-			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred)}}, tc.code, nil)
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRecordsDatabase(`"$db/records.db"`).
+				WithRecordWrites(map[string]bool{"deliveries.insert": true}).
+				WithRecordRelations(func(string, string) bool { return true }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return true })
+			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred), TurnPrograms: programs}}, tc.code, nil)
 			if reject.Code().String() != tc.code.String() || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
 				t.Fatalf("pre-executor refusal lost decision: %+v", reject)
 			}
@@ -427,7 +434,7 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator", ParentSessionID: tc.parent}
 			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: tc.tool}, tools.ToolContext{
 				Identity: tools.InvocationIdentity{Agent: "coordinator"},
-				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"recall"})},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"skills_read"})},
 			}, policycode.ToolNotOffered, nil)
 			if reject.Code() != policycode.ToolNotOffered || reject.Copy == nil {
 				t.Fatalf("refusal = %+v", reject)

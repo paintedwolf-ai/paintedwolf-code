@@ -84,7 +84,7 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 		operand := inDir(inv.paths, dir, *name)
 		bound, err := inv.bindStructured(operand)
 		if err != nil {
-			return nil, selectionError(operand, err)
+			return nil, err
 		}
 		*name = bound.Resolved.Abs
 	}
@@ -102,6 +102,9 @@ func (inv *invocation) defaultPatchName(dir, name string) (string, error) {
 		return name, nil
 	}
 	info, found, err := inv.paths.LookupOperand(inv.ctx, inDir(inv.paths, dir, parent))
+	if projectpaths.Reviewable(inv.tc, err, inv.paths.Absolute(inDir(inv.paths, dir, parent)), true) {
+		return name, nil
+	}
 	if err != nil {
 		return "", err
 	}

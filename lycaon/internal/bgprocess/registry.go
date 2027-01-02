@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/processruns"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,16 +79,18 @@ type processTable struct {
 	workDirs         map[string]string
 	ports            map[string][]string
 	pids             map[string][]int
-	detachingRoots   map[string][]string
+	detachingRoots   map[string][]Folder
 	deletingProjects map[string]bool
 	fencedProjects   map[string]int
 	deletingSessions map[string]bool
 	sequences        map[string]*outputSequence
-	closed           bool
-	maxBackground    int
-	maxAwaited       int
-	maxRecent        int
-	onHandleEvicted  func(sessionID, handle string)
+	// leftPrograms are the sessions of which a stop was incomplete.
+	leftPrograms    map[string]bool
+	closed          bool
+	maxBackground   int
+	maxAwaited      int
+	maxRecent       int
+	onHandleEvicted func(sessionID, handle string)
 }
 
 // Terminal owns held PTY interaction and sealed captures.
@@ -114,6 +115,7 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	changed         func(sessionID string, beyondOutput bool)
 	mono            func() time.Duration
 	// epoch identifies this store. Its sequences and offsets end with it.
 	epoch string
@@ -163,7 +165,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		workDirs:         make(map[string]string),
 		ports:            make(map[string][]string),
 		pids:             make(map[string][]int),
-		detachingRoots:   make(map[string][]string),
+		detachingRoots:   make(map[string][]Folder),
 		deletingProjects: make(map[string]bool),
 		fencedProjects:   make(map[string]int),
 		deletingSessions: make(map[string]bool),
@@ -303,45 +305,6 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 		r.cleanupHandleAuxLocked(sessionID, proc.ProjectID, proc.Handle)
 		r.noticeForgottenLocked(proc)
 	}
-}
-
-// ProcessesUnderRoot returns live background jobs in projectID or sessionIDs
-// whose canonical working directory is within rootPath.
-func (r *Registry) ProcessesUnderRoot(projectID string, sessionIDs map[string]struct{}, rootPath string) []RootProcess {
-	if r == nil || r.jobs == nil {
-		return nil
-	}
-	projectID = strings.TrimSpace(projectID)
-	rootPath = strings.TrimSpace(rootPath)
-	r.jobs.mu.Lock()
-	defer r.jobs.mu.Unlock()
-	var out []RootProcess
-	for sessionID, procs := range r.jobs.sessions {
-		for handle, proc := range procs {
-			if proc == nil || !proc.running || proc.silent {
-				continue
-			}
-			if !matchesProjectOrSessions(proc, sessionID, projectID, sessionIDs) {
-				continue
-			}
-			workDir := r.jobs.workDirs[handle]
-			if rootPath != "" && !projectroot.PathWithinRoot(rootPath, workDir) {
-				continue
-			}
-			out = append(out, RootProcess{
-				Handle:    handle,
-				SessionID: sessionID,
-				Cwd:       workDir,
-			})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].SessionID == out[j].SessionID {
-			return out[i].Handle < out[j].Handle
-		}
-		return out[i].SessionID < out[j].SessionID
-	})
-	return out
 }
 
 func matchesProjectOrSessions(proc *Process, sessionID, projectID string, sessionIDs map[string]struct{}) bool {

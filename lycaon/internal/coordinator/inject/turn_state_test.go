@@ -2,12 +2,14 @@ package inject_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -20,11 +22,12 @@ func TestRenderTurnStateBlock(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
-	withProgress, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
+	withProgress, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
 		Plan:      plans["implement_investigate"],
@@ -32,9 +35,10 @@ func TestRenderTurnStateBlock(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader implement_investigate", err)
 	withoutProgress, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, []string{"read_file"}, map[string]bool{"read_file": true}),
@@ -56,24 +60,24 @@ func TestRenderTurnStateBlock(t *testing.T) {
 		}
 	})
 
-	t.Run("progress missing with update_progress", func(t *testing.T) {
+	t.Run("progress missing with a plan", func(t *testing.T) {
 		block, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-progress", inject.TurnStateInjectInput{
 			ProgressMissing: true,
 			Reader:          withProgress,
 		})
 		testutil.FailErr(t, "RenderTurnStateBlock", err)
-		if !strings.Contains(block, "No progress rows are stored") {
+		if !strings.Contains(block, "`plan` table") {
 			t.Fatalf("expected missing-progress warning, got: %q", block)
 		}
 	})
 
-	t.Run("progress missing without update_progress", func(t *testing.T) {
+	t.Run("progress missing without a plan", func(t *testing.T) {
 		block, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-progress-no-tool", inject.TurnStateInjectInput{
 			ProgressMissing: true,
 			Reader:          withoutProgress,
 		})
 		testutil.FailErr(t, "RenderTurnStateBlock", err)
-		if strings.Contains(block, "No progress rows are stored") {
+		if strings.Contains(block, "`plan` table") {
 			t.Fatalf("unexpected missing-progress warning without tool, got: %q", block)
 		}
 	})
@@ -104,21 +108,22 @@ func TestTurnStateCarriesCurrentProgressSnapshot(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
-	withProgress, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
+	withProgress, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
 		Plan:      plans["implement_investigate"],
 		Offered:   (plans["implement_investigate"]).ImmediateNames(),
 	})
 	testutil.FailErr(t, "NewReader implement_investigate", err)
-	snapshot := `{"rows":[{"id":"p1","state":"pending","label":"Deliver"}],"summary":{"pending":1,"done":0,"na":0,"optional":0},"unaccounted_results":[{"handle":"res-worker-1","worker":"worker-one","status":"done","summary":"completed"}]}`
-	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "snapshot", inject.TurnStateInjectInput{ProgressSnapshot: snapshot, Reader: withProgress})
+	snapshot := `{"rows":[{"id":4,"state":"pending","label":"Deliver"}],"summary":{"pending":1,"done":0,"na":0,"optional":0},"unaccounted_results":[{"handle":"res-worker-1","worker":"worker-one","status":"done","summary":"completed"}]}`
+	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "snapshot", inject.TurnStateInjectInput{ProgressSnapshot: snapshot, OpenPlanItem: 4, Reader: withProgress})
 	testutil.FailErr(t, "render current progress", err)
-	for _, value := range []string{"p1", "res-worker-1", "worker-one", "Deliver"} {
+	for _, value := range []string{"WHERE id = 4", "res-worker-1", "worker-one", "Deliver"} {
 		if !strings.Contains(block, value) {
 			t.Fatalf("snapshot omitted %q: %s", value, block)
 		}
@@ -126,62 +131,48 @@ func TestTurnStateCarriesCurrentProgressSnapshot(t *testing.T) {
 }
 
 // Every roster state renders its row and the values the host supplied, and
-// names a tool only when the request offers it.
+// states an act only when the reader can do it.
 func TestTurnStateRosterRendersEveryState(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	stateTools := map[string][]string{
-		"asking":     {"answer_decision"},
-		"delivered":  {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "instruct_worker"},
-		"failed":     {"instruct_worker"},
-		"idle":       {"instruct_worker"},
+	stateActs := map[string][]string{
+		"asking":     nil,
+		"delivered":  {"FROM result_changes", "INTO landings", "INTO rejections", "INTO shelvings", "INTO instructions"},
+		"failed":     {"INTO instructions"},
+		"idle":       {"INTO instructions"},
 		"working":    nil,
 		"waiting":    nil,
 		"planned":    nil,
 		"recovering": nil,
 	}
-	var allVisible []string
-	allLoaded := map[string]bool{}
-	for _, tools := range stateTools {
-		for _, tool := range tools {
-			if !allLoaded[tool] {
-				allLoaded[tool] = true
-				allVisible = append(allVisible, tool)
-			}
-		}
-	}
-	withStateTools, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+	withRecords := coordinatorTurnReader(t)
+	withoutRecords, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, allVisible, allLoaded),
+		Offered:   []string{"skills_read"},
 		Declared:  true,
 	})
-	testutil.FailErr(t, "NewReader withStateTools", err)
-	withoutStateTools, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
-		ProfileID: prompts.CoordinatorProfileID,
-		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, []string{"recall"}, map[string]bool{"recall": true}),
-		Declared:  true,
-	})
-	testutil.FailErr(t, "NewReader withoutStateTools", err)
-	for state, tools := range stateTools {
+	testutil.FailErr(t, "NewReader withoutRecords", err)
+	for state, acts := range stateActs {
 		row := map[string]any{
 			"name": "w-" + state, "agent": "implementer", "scope_mode": "write", "state": state,
 			"about": "about-" + state, "question": "question-" + state,
 			"result_handle": "handle-" + state, "result_disposition": "open",
 			"changed": []string{"changed/" + state}, "read": []string{"read/" + state},
+			"takes_instruction": slices.Contains(acts, "INTO instructions"), "has_conversation": true,
+		}
+		if state == "delivered" {
+			row["result_ops"] = []string{"preview", "promote", "reject", "shelve"}
 		}
 		for _, offered := range []bool{true, false} {
-			in := inject.TurnStateInjectInput{Workers: []map[string]any{row}, Reader: withoutStateTools}
+			in := inject.TurnStateInjectInput{Workers: []map[string]any{row}, Reader: withoutRecords}
 			if offered {
-				in.Reader = withStateTools
+				in.Reader = withRecords
 			}
 			block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "roster-"+state, in)
 			testutil.FailErr(t, "render roster "+state, err)
@@ -190,28 +181,35 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 					t.Errorf("%s (offered=%v) omitted %q: %s", state, offered, value, block)
 				}
 			}
-			for _, tool := range tools {
-				if strings.Contains(block, "`"+tool+"`") != offered {
-					t.Errorf("%s (offered=%v) mentions %s wrongly: %s", state, offered, tool, block)
+			for _, act := range acts {
+				if strings.Contains(block, act) != offered {
+					t.Errorf("%s (offered=%v) states %s wrongly: %s", state, offered, act, block)
 				}
 			}
 		}
 	}
 }
 
-func TestTurnStateNamesOmittedWorkers(t *testing.T) {
-	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+func coordinatorTurnReader(t *testing.T) prompts.Reader {
+	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	coordReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
+	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader coordinator", err)
+	return reader
+}
+
+func TestTurnStateNamesOmittedWorkers(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader := coordinatorTurnReader(t)
 	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "roster-omitted", inject.TurnStateInjectInput{
 		Reader:         coordReader,
 		Workers:        []map[string]any{{"name": "shown", "agent": "explorer", "state": "idle"}},
@@ -220,5 +218,61 @@ func TestTurnStateNamesOmittedWorkers(t *testing.T) {
 	testutil.FailErr(t, "render omitted roster", err)
 	if !strings.Contains(block, "shown") || !strings.Contains(block, "7") {
 		t.Fatalf("omitted workers not counted: %s", block)
+	}
+}
+
+func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader := coordinatorTurnReader(t)
+	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-working", inject.TurnStateInjectInput{
+		Reader: coordReader,
+		Workers: []map[string]any{{
+			"name":                     "builder",
+			"agent":                    "implementer",
+			"scope_mode":               "write",
+			"state":                    "working",
+			"about":                    "Second round",
+			"result_handle":            "result-job-1",
+			"result_disposition":       "open",
+			"result_ops":               []string{"preview", "promote", "review"},
+			"earlier_unresolved_count": 2,
+		}},
+	})
+	testutil.FailErr(t, "RenderTurnStateBlock", err)
+	for _, want := range []string{"FROM result_changes", "INTO landings", "`worker_rounds`", "2"} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("turn-state missing %q:\n%s", want, block)
+		}
+	}
+	for _, forbid := range []string{"INTO rejections", "INTO shelvings"} {
+		if strings.Contains(block, forbid) {
+			t.Fatalf("turn-state offered %s while working:\n%s", forbid, block)
+		}
+	}
+
+	// Delivered worker with open changes takes every decision.
+	deliveredBlock, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-delivered", inject.TurnStateInjectInput{
+		Reader: coordReader,
+		Workers: []map[string]any{{
+			"name":               "builder",
+			"agent":              "implementer",
+			"scope_mode":         "write",
+			"state":              "delivered",
+			"about":              "Second round",
+			"result_handle":      "result-job-2",
+			"result_disposition": "open",
+			"result_ops":         []string{"preview", "promote", "reject", "shelve", "review"},
+		}},
+	})
+	testutil.FailErr(t, "RenderTurnStateBlock delivered", err)
+	for _, want := range []string{"FROM result_changes", "INTO landings", "INTO rejections", "INTO shelvings"} {
+		if !strings.Contains(deliveredBlock, want) {
+			t.Fatalf("delivered turn-state missing %q:\n%s", want, deliveredBlock)
+		}
+	}
+	for _, line := range strings.Split(deliveredBlock, "\n") {
+		if strings.Contains(line, "INTO landings") && !strings.Contains(line, "'result-job-2'") {
+			t.Fatalf("the landing statement does not name the result:\n%s", line)
+		}
 	}
 }

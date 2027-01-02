@@ -51,15 +51,23 @@ Attaching, renaming and reordering folders move no content: the host advances th
 
 ### Lifecycle mutations are exclusive against running work
 
-A transition could otherwise change a boundary under work that already read it. Each is refused with a machine code while another transition runs, a session is busy, a worker's result awaits landing or setting aside, or, for detach and delete, a command runs or a document is open in scope. Refusing rather than queueing lets the client say what holds the boundary. Detach and delete offer a forced route that stops the dependents and tells the person what was stopped. A message is not refused: its turn waits until the transition ends and then runs on the changed project. Stopping the chat ends that wait, and deleting the project refuses the turn.
+A transition must preserve the boundary that work has already read. Another transition, an active turn, a worker or its open changes can hold the project in place. A folder removal checks for open documents and commands running in that folder or any folder inside it. Deleting the whole project checks all its documents and commands, including commands that run outside attached folders. The person can stop that work and discard the changes. If anything remains active, the folder or project stays and the person sees what remains and can try again.
+
+A forced removal first tries to undo any merge interrupted by a crash. If a file has since changed and recovery would overwrite it, the files stay as they are. The removal question or notice names the files the merge left changed.
+
+A new turn waits until the transition ends and then runs on the changed project. Stopping the chat ends that wait, and deleting the project refuses the turn.
 
 ## Root model
 
 Each root has a stable id, location, label and position; the first is primary, and a session may choose another for unqualified paths. Paths resolve through root identity because the same relative path can exist in several roots. Every root mutation advances a generation, so cached policy, trust and source inventories cannot outlive a changed boundary. Traversal is descriptor-relative and jailed, so a symlink cannot escape the tree.
 
-Each root's label also yields a stored variable name. Den, prompts and structured tool path fields use the label (`@label`); command programs see the folder as an unexported `$name` variable. Changing one folder never renames another's variable. A folder's [chat databases](chat-databases.md#names-across-folder-changes) follow its id through a rename or promotion.
+Each root's label also yields a stored variable name. Den and displayed paths use the label (`@label`); command programs and every process they start see the folder as the environment variable `name`, as direct Python does, and structured tool path fields take either. Changing one folder never renames another's variable. A folder's [chat databases](chat-databases.md#names-across-folder-changes) follow its id through a rename or promotion.
 
 Attaching and detaching are human-only, because project scope is authority, not agent preference. The draft scratch root is the one root the host creates itself.
+
+A worker keeps the folders its chat used when it sent the job, including a Git worktree selected for the chat. These locations survive a restart. Landing a result checks the folders it writes to, including any destination for Git references. If a destination has disappeared or changed, the result stays pending. An untouched folder does not block the merge.
+
+A worker with open changes, including an unsettled result it builds on, needs the same folders for another round. Once those changes have been settled, the worker can start afresh in the chat’s current folders.
 
 ### Protected paths in attached folders
 
@@ -87,7 +95,11 @@ Project secrets are host-held state keyed by project id, with values in the cred
 
 A background name from the first prompt never beats a human rename, and renames change labels, never references or grants.
 
-`.paintedwolf/` is committable project content ([Project overlay](project-overlay.md)). Attachments, spills, indexes, caches and worker workspaces live under the host config directory by project id ([host spill paths](host-contract.md#agent-visible-host-spill-paths)). Deletion is one durable host operation with a receipt that never touches attached folders; optional extension cleanup runs only after it commits and keeps any extension whose other uses are unknown. Idle projects are recompressed, never pruned.
+`.paintedwolf/` is committable project content ([Project overlay](project-overlay.md)). Attachments, spills, indexes, caches and worker workspaces live under the host config directory by project id ([host spill paths](host-contract.md#agent-visible-host-spill-paths)). Idle projects are recompressed, never pruned.
+
+Deleting a project and removing one of its folders leave the attached folders on disk. Both produce a receipt. Repeating a request returns the recorded outcome. A new request for the same removal while it runs follows that operation unless it chooses different extensions, in which case the host refuses it. Optional extension cleanup runs only after project deletion and keeps extensions whose other uses are unknown.
+
+After a restart the host records what it finds without repeating the removal. It keeps track of unfinished cleanup and messages to affected chats. The host tells those chats before reopening the project. If delivery fails, the chat gets the message before its next turn or at the next start.
 
 ## Detection and repository briefs
 
@@ -105,4 +117,4 @@ Detection and the pre-attach preview are advisory: they never widen the boundary
 
 ## Machine truth
 
-Wire: `docs/openapi/paths/projects`. Identity and roots: `lycaon/internal/project`, `lycaon/internal/projectroot`. Promotion: `lycaon/internal/project/promotion_engine.go`. Exclusivity: `lycaon/internal/project/mutation_gate.go`. Scope and traversal: `lycaon/internal/sandbox`, `lycaon/internal/fseffect`. Protected paths: `lycaon/internal/confine`, `lycaon/internal/sourcescope`. Deletion: `lycaon/internal/projectremoval`. Idle tiering: `lycaon/config/runtime/storage/density.yaml`.
+Wire: `docs/openapi/paths/projects`. Identity and roots: `lycaon/internal/project`, `lycaon/internal/projectroot`. Promotion: `lycaon/internal/project/promotion_engine.go`. Exclusivity: `lycaon/internal/project/mutation_gate.go`. Scope and traversal: `lycaon/internal/sandbox`, `lycaon/internal/fseffect`. Protected paths: `lycaon/internal/confine`, `lycaon/internal/sourcescope`. Deletion and folder removal: `lycaon/internal/projectremoval`. Idle tiering: `lycaon/config/runtime/storage/density.yaml`.

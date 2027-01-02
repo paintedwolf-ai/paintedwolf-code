@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -94,7 +96,7 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			msg, err := f.sqlStore.Transcript.GetMessage(t.Context(), f.sess.ID, "observation")
 			testutil.FailErr(t, "read source", err)
 			msg.Content = strings.Repeat("edited clue ", 12)
-			_, err = f.sqlStore.Transcript.UpdateMessage(t.Context(), f.sess.ID, "observation", msg)
+			_, err = storetest.ReplaceMessage(t.Context(), f.sqlStore.Transcript, f.sess.ID, "observation", msg)
 			testutil.FailErr(t, "edit source", err)
 		}},
 		{"published coverage", func(t *testing.T, f *attemptFixture) {
@@ -363,7 +365,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		}
 		<-occupied
 		f.clock.advance(transientRetryDelays[0])
-		f.svc.Runner.Wait()
+		waitForBaseline(t, f.svc.Runner)
 		if pending := f.clock.pending(); f.provider.count() != 1 || len(pending) != 1 || pending[0] != transientRetryDelays[0] {
 			t.Fatalf("declined retry: calls=%d timers=%v", f.provider.count(), pending)
 		}
@@ -466,7 +468,7 @@ func TestAttemptSourceFollowsStoreSemantics(t *testing.T) {
 	msg, err := sql.Transcript.GetMessage(t.Context(), sess.ID, "first")
 	testutil.FailErr(t, "read row", err)
 	msg.Content = "edited"
-	_, err = sql.Transcript.UpdateMessage(t.Context(), sess.ID, "first", msg)
+	_, err = storetest.ReplaceMessage(t.Context(), sql.Transcript, sess.ID, "first", msg)
 	testutil.FailErr(t, "edit row", err)
 	if current() {
 		t.Fatal("an edit left the attempted source current")

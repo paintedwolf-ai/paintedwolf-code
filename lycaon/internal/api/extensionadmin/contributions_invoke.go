@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/promptadmin"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -95,7 +97,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 	}
 	commandID, err := contribution.ParseID(httpio.EncodedPathID(r, "command_id"))
 	if err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "command_id", "reason": "is not a contribution id"}, "command_id is not a contribution id")
+		s.responses.InvalidField(w, "command_id", "is not a contribution id")
 		return
 	}
 
@@ -494,7 +496,7 @@ func OperationOutputFailure() (int, wire.CommandInvokeResponse, bool) {
 // editorPromptVars is the closed prompt variable set.
 func editorPromptVars(ctx wire.CommandInvokeContext, roots []projectroot.RootRef, activeRootID string) map[string]any {
 	return map[string]any{
-		"path":         strings.TrimSpace(ctx.Path),
+		"path":         ctx.Path,
 		"path_display": editorPathDisplay(roots, activeRootID, ctx),
 		"root_id":      strings.TrimSpace(ctx.RootID),
 		"start_line":   ctx.StartLine,
@@ -507,17 +509,21 @@ func editorPromptVars(ctx wire.CommandInvokeContext, roots []projectroot.RootRef
 
 // editorPathDisplay renders the structured target in the canonical
 // session-folder spelling, matching the attachment fence for the same
-// reference; an unresolvable target falls back to the raw path.
+// reference; an unresolvable target falls back to the raw path. Paths with
+// edge whitespace are quoted so the prompt cannot hide them.
 func editorPathDisplay(roots []projectroot.RootRef, activeRootID string, ctx wire.CommandInvokeContext) string {
-	path := strings.TrimSpace(ctx.Path)
-	if path == "" {
+	path := ctx.Path
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
-	abs, root, err := projectroot.ResolveAbs(roots, ctx.RootID, path)
-	if err != nil {
-		return path
+	display := path
+	if abs, root, err := projectroot.ResolveAbs(roots, ctx.RootID, path); err == nil {
+		display = projectroot.DisplayPath(roots, activeRootID, root.ID, projectroot.ScopeRel(root, abs))
 	}
-	return projectroot.DisplayPath(roots, activeRootID, root.ID, projectroot.ScopeRel(root, abs))
+	if strings.TrimSpace(display) != display {
+		return strconv.Quote(display)
+	}
+	return display
 }
 
 // renderEditorPrompt renders captured prompt bytes.

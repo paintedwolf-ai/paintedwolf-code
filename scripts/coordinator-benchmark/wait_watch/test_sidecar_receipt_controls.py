@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from capture_storage import ledger_path
-from wait_watch import suite_ww04, suite_ww05, suite_ww06, suite_ww07, suite_ww08
+from wait_watch import suite_ww04, suite_ww06, suite_ww07, suite_ww08
 from wait_watch.barriers import BarrierTimeoutError
 
 
@@ -40,10 +40,7 @@ class CommandHandoffControls(unittest.TestCase):
                         patch.object(suite_ww04, "WaitWatchDriver", return_value=sidecar):
                     bundle = suite_ww04.run_slot_c12(root, engine_bin=None, seed=1, timeout_s=1)
 
-                sidecar.call_wait.assert_called_once_with(
-                    [{"kind": "process_done", "handles": ["bg-one", "bg-two"]}],
-                    until_complete=True, timeout_ms=1000, reason="WW04 C12 wait for bg group",
-                )
+                sidecar.call_wait.assert_called_once_with("wait bg-one bg-two", timeout_ms=1000)
                 self.assertTrue(bundle["checks"]["quoted_ampersand_stays_foreground"])
                 self.assertTrue(bundle["checks"]["two_bg_jobs_launched"])
                 self.assertEqual(bundle["checks"]["shell_status_separate_from_delivery"], qualified)
@@ -54,25 +51,6 @@ class CommandHandoffControls(unittest.TestCase):
 
 
 class WatchStorageControls(unittest.TestCase):
-    def test_file_attribution_uses_the_selected_root_and_parses_only_matching_receipts(self):
-        project = Path("/fixture/second")
-        app = Mock()
-        app.request.return_value = {"projects": [{"id": "p", "roots": [
-            {"id": "r1", "path": "/fixture/first", "label": "@wrong"},
-            {"id": "r2", "path": str(project), "label": "@selected"},
-        ]}]}
-        self.assertEqual(suite_ww05._resolve_root_label(app, "p", "r2", project), "selected")
-        self.assertEqual(suite_ww05._resolve_root_label(app, "p", "", project), "selected")
-        self.assertEqual(suite_ww05._resolve_root_label(app, "p", "missing", project), "missing")
-        evidence = {"kind": "file_change", "path": "note.txt"}
-        snapshot = {"tables": {"watch_matches": [
-            {"watch_id": "other", "evidence_json": json.dumps(evidence)},
-            {"watch_id": "watch", "evidence_json": json.dumps(evidence)},
-            {"watch_id": "watch", "evidence_json": "invalid"},
-            None,
-        ]}}
-        rows = suite_ww05._parse_watch_match_rows(snapshot, "watch")
-        self.assertEqual([row["evidence"] for row in rows], [evidence, {}])
 
     def test_stop_fence_requires_terminal_history_only_for_the_selected_session(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -120,22 +98,16 @@ class WatchStorageControls(unittest.TestCase):
                 untouched = db.execute("SELECT status FROM prompt_submissions WHERE session_id='other'").fetchone()
                 self.assertEqual(untouched, ("running",))
 
-    def test_cold_restart_delivery_accepts_coalescing_and_requires_the_explicit_match_once(self):
-        row = {"delivery_id": "receipt", "watch_ids_json": '["derived", "explicit"]'}
-        for match_ids, qualified in (
-            (["derived-match", "explicit-match"], True),
-            (["derived-match"], False),
-            (["explicit-match", "explicit-match"], False),
+    def test_cold_restart_needs_one_delivery_that_was_read(self):
+        read = {"presentation_id": "before", "shown_ref": "call"}
+        for deliveries, qualified in (
+            ([read], True), ([], False), ([read, {**read, "presentation_id": "after"}], False),
+            ([{**read, "presentation_id": "after"}], False), ([{**read, "shown_ref": None}], False),
         ):
-            with self.subTest(match_ids=match_ids):
+            with self.subTest(deliveries=deliveries):
                 checks, errors = {}, []
-                delivery = {**row, "match_ids_json": json.dumps(match_ids)}
-                suite_ww06._check_cold_restart_delivery(
-                    [delivery], "receipt", "explicit", "explicit-match", checks, errors,
-                )
-                self.assertEqual(checks["committed_delivery_count"], 1)
-                self.assertTrue(checks["receipt_correlated_to_sqlite_delivery"])
-                self.assertEqual(checks["sqlite_delivery_contains_match"], qualified)
+                suite_ww06._check_cold_restart_delivery(deliveries, "before", checks, errors)
+                self.assertEqual(checks["delivery_count"], len(deliveries))
                 self.assertEqual(not errors, qualified)
 
     def test_standing_watch_audit_scopes_rows_and_orders_restarted_runs(self):
@@ -161,7 +133,6 @@ class SelectionAndBudgetControls(unittest.TestCase):
     def test_sidecar_selection_refuses_duplicate_work_before_creating_receipts(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stderr(io.StringIO()):
             for suite, slot, selection in (
-                (suite_ww05, suite_ww05.WW05_SLOTS[0], lambda s: ["--slot", s, "--slot", s]),
                 (suite_ww06, suite_ww06.WW06_SIDECAR_SLOTS[0], lambda s: ["--slot", s, "--slot", s]),
                 (suite_ww07, suite_ww07.ALL_SLOTS[0], lambda s: ["--slots", s, s]),
             ):
@@ -189,12 +160,11 @@ class SelectionAndBudgetControls(unittest.TestCase):
         request = {
             "messages": [{"role": "system", "content": message}, {"role": "developer", "content": message},
                          {"role": "user", "content": "é"}],
-            "tools": ["watch"],
-            "tool_schemas": [{"name": "watch", "schema": {"description": "é"}}],
+            "tools": ["command"],
+            "tool_schemas": [{"name": "command", "schema": {"description": "é"}}],
         }
         measurement = suite_ww08._measure_pending_payload(request)
         self.assertEqual(measurement["system_prompt_bytes"], 2 * len(message.encode("utf-8")))
         self.assertEqual(measurement["non_system_messages_bytes"], 2)
         self.assertEqual(measurement["redundant_reminder_count"], 1)
-        self.assertGreater(measurement["watch_schema_bytes"], 0)
-        self.assertEqual(measurement["watch_control_schema_bytes"], 0)
+        self.assertGreater(measurement["tool_surface_bytes"], 0)

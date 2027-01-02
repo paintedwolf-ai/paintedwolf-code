@@ -73,6 +73,10 @@ func applySingleEntryToView(w *entryWriter, e checkpoint.ManifestEntry) error {
 		}
 		return raw, nil
 	})
+	return w.apply(e, content)
+}
+
+func (w *entryWriter) apply(e checkpoint.ManifestEntry, content func() ([]byte, error)) error {
 	if err := w.applyToCore(e, content); err != nil {
 		return err
 	}

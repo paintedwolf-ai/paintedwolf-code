@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -40,11 +41,11 @@ func TestAskRoundUpgradeEnablesNativeWriteAndRewind(t *testing.T) {
 					{ID: "blocked-external", Name: "command", Args: map[string]any{"command": "/bin/echo outside"}},
 				}}
 			case 2:
-				return askRoundToolCall("plan", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [ ] wiring test plan\n"))
+				return askRoundToolCall("plan", "command", h.PlanCommand(t, ctx, id, "## Progress\n- [ ] wiring test plan\n"))
 			case 3:
 				return askRoundToolCall("write", "command", map[string]any{"command": "printf 'created\n' > result.txt"})
 			case 4:
-				return askRoundToolCall("progress", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [x] wiring test plan\n"))
+				return askRoundToolCall("progress", "command", h.PlanCommand(t, ctx, id, "## Progress\n- [x] wiring test plan\n"))
 			default:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Wrote the requested result.", "")}
 			}
@@ -114,7 +115,7 @@ func assertAskUpgradeRounds(t *testing.T, requests []modelcall.CompletionRequest
 		t.Fatalf("round 1 Ask command DescriptionParts = %v, want [base]", round1Cmd.DescriptionParts)
 	}
 	round1Props, _ := round1Cmd.ArgsSchema["properties"].(map[string]any)
-	for _, pruned := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+	for _, pruned := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture"} {
 		if _, present := round1Props[pruned]; present {
 			t.Fatalf("round 1 Ask command schema still includes pruned field %q", pruned)
 		}
@@ -131,7 +132,7 @@ func assertAskUpgradeRounds(t *testing.T, requests []modelcall.CompletionRequest
 		t.Fatalf("round 2 Agent command DescriptionParts = %v, expected mutation", round2Cmd.DescriptionParts)
 	}
 	round2Props, _ := round2Cmd.ArgsSchema["properties"].(map[string]any)
-	for _, restored := range []string{"capability_request", "verification"} {
+	for _, restored := range []string{"capability_request"} {
 		if _, present := round2Props[restored]; !present {
 			t.Fatalf("round 2 Agent command schema missing restored field %q", restored)
 		}
@@ -209,13 +210,13 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 				return modelcall.Completion{Content: "Turn 2 continued in Ask mode [note.txt:1]."}
 			case 3:
 				if r == 1 {
-					return askRoundToolCall("agent-plan-1", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [ ] between-turn upgrade\n"))
+					return askRoundToolCall("agent-plan-1", "command", h.PlanCommand(t, ctx, id, "## Progress\n- [ ] between-turn upgrade\n"))
 				}
 				if r == 2 {
 					return askRoundToolCall("agent-write-1", "command", map[string]any{"command": "printf 'upgraded\\n' > between.txt"})
 				}
 				if r == 3 {
-					return askRoundToolCall("agent-progress-1", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [x] between-turn upgrade\n"))
+					return askRoundToolCall("agent-progress-1", "command", h.PlanCommand(t, ctx, id, "## Progress\n- [x] between-turn upgrade\n"))
 				}
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Completed between-turn upgrade write.", "")}
 			default:

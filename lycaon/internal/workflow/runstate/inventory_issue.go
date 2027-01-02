@@ -1,6 +1,8 @@
 package runstate
 
 import (
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 )
@@ -15,12 +17,9 @@ type InventoryIssue struct {
 	Regressed []string
 }
 
-// Bounds on the refusal's structured facts: ids stay complete for any inventory
-// a review can hold; full rows carry locations for the first groups.
-const (
-	inventoryIDLimit  = 64
-	inventoryRowLimit = 24
-)
+// inventoryExamples bounds the groups a refusal names. How many there are is
+// stated beside them, and a set-aside selects groups by scanner and paths.
+const inventoryExamples = 5
 
 // Details are the refusal facts beside the bounded offender sample.
 func (i *InventoryIssue) Details() map[string]any {
@@ -28,23 +27,18 @@ func (i *InventoryIssue) Details() map[string]any {
 	details["reason"] = i.Reason
 	details["offender_count"] = i.Count
 	details["offenders_omitted"] = max(0, i.Count-len(i.Offenders))
-	ids := make([]string, 0, min(len(i.Unaccounted), inventoryIDLimit))
-	rows := make([]map[string]any, 0, min(len(i.Unaccounted), inventoryRowLimit))
-	for n, g := range i.Unaccounted {
-		if n < inventoryIDLimit {
-			ids = append(ids, g.ID)
+	examples := make([]string, 0, inventoryExamples)
+	for _, g := range i.Unaccounted[:min(len(i.Unaccounted), inventoryExamples)] {
+		facts := []string{g.Scanner, g.RuleID}
+		if len(g.Paths) > 0 {
+			facts = append(facts, g.Paths[0])
 		}
-		if n < inventoryRowLimit {
-			rows = append(rows, map[string]any{
-				"id": g.ID, "scanner": g.Scanner, "level": string(g.Level), "rule_id": g.RuleID,
-				"paths": append([]string(nil), g.Paths...),
-			})
-		}
+		examples = append(examples, g.ID+" ("+strings.Join(facts, ", ")+")")
 	}
-	details["unaccounted_group_ids"] = ids
-	details["unaccounted_omitted"] = max(0, len(i.Unaccounted)-inventoryIDLimit)
-	details["unaccounted_groups"] = rows
-	details["unaccounted_groups_omitted"] = max(0, len(i.Unaccounted)-inventoryRowLimit)
-	details["regressed_group_ids"] = append([]string(nil), i.Regressed...)
+	details["unaccounted_examples"] = examples
+	details["unaccounted_omitted"] = len(i.Unaccounted) - len(examples)
+	regressed := i.Regressed[:min(len(i.Regressed), inventoryExamples)]
+	details["regressed_group_ids"] = append([]string(nil), regressed...)
+	details["regressed_omitted"] = len(i.Regressed) - len(regressed)
 	return details
 }

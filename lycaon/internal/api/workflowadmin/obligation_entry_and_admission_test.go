@@ -148,7 +148,7 @@ func TestObligationEntryIdentityAndNoOpPendingReconcile(t *testing.T) {
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "obligation-entry-reconcile-flow", WorkflowVersion: "1.0.0", Request: "verify",
@@ -344,7 +344,7 @@ func setupObligationAdmissionFixture(t *testing.T, flowID string) (*routesFixtur
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: flowID, WorkflowVersion: "1.0.0", Request: "verify",
@@ -696,14 +696,12 @@ type recordingTreeCanceler struct {
 func (r *recordingTreeCanceler) CancelActiveTree(
 	ctx context.Context,
 	target *wire.WorkflowRun,
-	reason string,
-	posture wire.SessionPosture,
-	teardowns map[string]*runstate.TeardownIntent,
+	exit runstate.TreeExit,
 ) ([]wire.WorkflowRun, error) {
 	if r.onEnter != nil {
 		r.onEnter(target)
 	}
-	return r.TreeCancellation.CancelActiveTree(ctx, target, reason, posture, teardowns)
+	return r.TreeCancellation.CancelActiveTree(ctx, target, exit)
 }
 
 type recordingStartActivator struct {
@@ -798,7 +796,7 @@ func setupParentChildObligationFixture(t *testing.T, prefix string) (*routesFixt
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	parent, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: parentFlowID, WorkflowVersion: "1.0.0", Request: "parent",
@@ -828,7 +826,7 @@ func testChildRunSerializesWithParentTreeCancel(t *testing.T) {
 	wfMgr := f.handler.RunControl.Workflows
 
 	// Unrelated session control: must not block while sessionA holds its session admission lock.
-	otherSess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	otherSess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject unrelated", err)
 	otherParent, err := wfMgr.Starts.StartHuman(ctx, otherSess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "child-tree-sync-parent", WorkflowVersion: "1.0.0", Request: "other",
@@ -1214,7 +1212,7 @@ func setupSessionLockRevalidationRun(t *testing.T, flowID string) (*routesFixtur
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID:      flowID,
@@ -1269,7 +1267,7 @@ func testSessionLockReplacementRefusesDifferentActive(t *testing.T) {
 	}
 
 	// While holding the session lock, end run1 and activate a different run2.
-	_, err := wfMgr.Controls.Trees.CancelActiveTree(ctx, run1, "run1 ended", "", nil)
+	_, err := wfMgr.Controls.Trees.CancelActiveTree(ctx, run1, runstate.TreeExit{Reason: "run1 ended"})
 	testutil.FailErr(t, "CancelActiveTree run1", err)
 
 	now := time.Now().UTC()

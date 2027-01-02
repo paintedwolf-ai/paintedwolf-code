@@ -19,7 +19,7 @@ import (
 )
 
 func TestExecutionCapturesLearnCompleteLiteralFacts(t *testing.T) {
-	for _, kind := range []string{"stream", "opened", "bytes", "decoded-source"} {
+	for _, kind := range []string{"stream", "bytes", "decoded-source"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPinnedDiskFixture(t, nil)
 			content := "NeedleToken\n" + strings.Repeat("x", sourceBlockBytes+1024) + "\ntail-token\n"
@@ -35,15 +35,6 @@ func TestExecutionCapturesLearnCompleteLiteralFacts(t *testing.T) {
 				testutil.FailErr(t, "capture stream", err)
 				// Learning is complete before any replay byte is requested.
 				testutil.FailErr(t, "close unread stream", stream.Reader.Close())
-			case "opened":
-				file, err := os.Open(path)
-				testutil.FailErr(t, "open capture descriptor", err)
-				defer file.Close()
-				_, pinned, err := f.revisions.PinOpened(t.Context(), resolved, file)
-				testutil.FailErr(t, "pin opened input", err)
-				if !pinned {
-					t.Fatal("regular input was not pinned")
-				}
 			case "bytes":
 				capture, err := f.revisions.CaptureBytes(t.Context(), f.tctx, path, int64(len(content)))
 				testutil.FailErr(t, "capture bytes", err)
@@ -162,7 +153,7 @@ func TestExecutionCaptureMetadataConflictReleasesObservation(t *testing.T) {
 	before, err := file.Stat()
 	testutil.FailErr(t, "stat before metadata change", err)
 	testutil.FailErr(t, "change capture metadata", os.Chtimes(resolved.Abs, before.ModTime(), before.ModTime().Add(time.Second)))
-	_, err = f.revisions.scanFile(t.Context(), resolved, file, before, true)
+	_, err = f.revisions.scanFileAt(t.Context(), resolved, nil, file, before, true)
 	var conflict *ExecutionRevisionConflict
 	if !errors.As(err, &conflict) || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("conflict=%v memory=%+v", err, memory.InUse())

@@ -2,12 +2,14 @@ package bgprocess
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +20,9 @@ type Snapshot struct {
 	ExitCode          int
 	// SettledProcesses counts live processes the host ended when the launch
 	// settled after the command's own process exited.
-	SettledProcesses int
+	SettledProcesses osprocess.Ended
+	// OutputLeftOpen is exec.PipelineResult.OutputLeftOpen.
+	OutputLeftOpen bool
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 	Stages  []hostcmd.StageResult
@@ -73,6 +77,7 @@ func (r *Registry) Snapshot(ctx context.Context, sessionID, handle string, tailB
 		HasExit:           proc.hasExit,
 		ExitCode:          proc.exitCode,
 		SettledProcesses:  proc.settledProcesses,
+		OutputLeftOpen:    proc.outputLeftOpen,
 		Failure:           proc.failure,
 		Stages:            append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
@@ -109,6 +114,62 @@ func (r *Registry) RequireRunning(sessionID, handle string) error {
 		return ErrProcessNotRunning
 	}
 	return nil
+}
+
+// ProcessOwnership identifies the launches and direct PIDs belonging to one
+// running background process handle.
+type ProcessOwnership struct {
+	Lineages []string
+	PIDs     []int
+}
+
+// RunningOwnership reports the launch lineages and direct PIDs of a running
+// process in sessionID.
+func (r *Registry) RunningOwnership(sessionID, handle string) (ProcessOwnership, error) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return ProcessOwnership{}, err
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if !proc.running {
+		return ProcessOwnership{}, ErrProcessNotRunning
+	}
+	var out ProcessOwnership
+	if proc.facts.Action != nil {
+		if id := strings.TrimSpace(proc.facts.Action.LineageID()); id != "" {
+			out.Lineages = append(out.Lineages, id)
+		}
+	}
+	for _, id := range proc.program.lineages {
+		if id = strings.TrimSpace(id); id != "" {
+			out.Lineages = append(out.Lineages, id)
+		}
+	}
+	for _, lease := range proc.program.live {
+		if id := strings.TrimSpace(lease.LineageID()); id != "" {
+			out.Lineages = append(out.Lineages, id)
+		}
+	}
+	for _, pid := range r.jobs.pids[proc.Handle] {
+		if pid > 0 {
+			out.PIDs = append(out.PIDs, pid)
+		}
+	}
+	if proc.pty != nil {
+		if pid := proc.pty.Pid(); pid > 0 {
+			out.PIDs = append(out.PIDs, pid)
+		}
+	}
+	if len(out.Lineages) > 0 {
+		slices.Sort(out.Lineages)
+		out.Lineages = slices.Compact(out.Lineages)
+	}
+	if len(out.PIDs) > 0 {
+		slices.Sort(out.PIDs)
+		out.PIDs = slices.Compact(out.PIDs)
+	}
+	return out, nil
 }
 
 // State reports ownership and liveness without reading command output.
@@ -201,14 +262,13 @@ type RawOutput struct {
 
 // OutputSnapshot combines process output with its confinement.
 type OutputSnapshot struct {
-	ExitObservation   *ExitObservation
 	ProgramStopCode   string
 	Unstarted         UnstartedStatements
 	Activity          *api.BackgroundProcessActivity
 	TerminationReason TerminationReason
 	Output            RawOutput
 	Confinement       JobConfinement
-	SettledProcesses  int
+	SettledProcesses  osprocess.Ended
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 }
@@ -223,13 +283,13 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	r.jobs.mu.Lock()
 	running, hasExit, exitCode, failure := proc.running, proc.hasExit, proc.exitCode, proc.failure
 	liveness := proc.livenessLocked()
-	settledProcesses := 0
+	var settledProcesses osprocess.Ended
 	if hasExit {
 		settledProcesses = proc.settledProcesses
 	}
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
-	observation, stopCode, unstarted := proc.exitObservationLocked(), proc.programStopCode, proc.unstarted
+	stopCode, unstarted := proc.programStopCode, proc.unstarted
 	activity := proc.settledActivityLocked()
 	var terminationReason TerminationReason
 	if hasExit {
@@ -249,7 +309,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Unstarted: unstarted, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ProgramStopCode: stopCode, Unstarted: unstarted, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.
@@ -458,20 +518,49 @@ func (r *Registry) LookupByLineage(lineageID string) (LineageJob, bool) {
 	return LineageJob{}, false
 }
 
+// RunsByLineage maps each launch of the session to the handle of the recorded
+// run it belongs to. A program's stage belongs to the program. Terminals have
+// no recorded run.
+func (r *Registry) RunsByLineage(sessionID string) map[string]string {
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	out := map[string]string{}
+	for _, proc := range r.jobs.sessions[sessionID] {
+		if proc.facts.Action == nil || proc.run.Handle == "" {
+			continue
+		}
+		if id := proc.facts.Action.LineageID(); id != "" {
+			out[id] = proc.run.Handle
+		}
+	}
+	for _, proc := range r.jobs.sessions[sessionID] {
+		for _, id := range proc.program.lineages {
+			out[id] = proc.run.Handle
+		}
+	}
+	return out
+}
+
 // CountLivePTYs returns the number of running pty-backed handles in a session.
 func (r *Registry) CountLivePTYs(sessionID string) int {
+	return len(r.LivePTYs(sessionID))
+}
+
+// LivePTYs returns a session's running pty-backed handles, sorted.
+func (r *Registry) LivePTYs(sessionID string) []string {
 	if r == nil {
-		return 0
+		return nil
 	}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
-	n := 0
+	var handles []string
 	for _, proc := range r.jobs.ownedProcessesLocked(strings.TrimSpace(sessionID)) {
 		if (proc.running || proc.pendingDrainLocked()) && proc.kind == processKindPTY {
-			n++
+			handles = append(handles, proc.Handle)
 		}
 	}
-	return n
+	sort.Strings(handles)
+	return handles
 }
 
 // exitState reads the wait goroutine's exit fields under r.jobs.mu.

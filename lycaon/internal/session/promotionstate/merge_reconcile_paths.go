@@ -1,85 +1,82 @@
 package promotionstate
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
-	"strings"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetMergeReconcilePaths registers editable promotion paths.
-func (m *Service) SetMergeReconcilePaths(sessionID string, paths []string) {
-	if m == nil {
+type conflictPaths map[sandbox.ReconcilePath]struct{}
+
+// A new preview replaces only that result's allowances. A settlement
+// supplies no conflicts, leaving the other results in the session intact.
+func (m *Service) SetMergeReconcilePaths(sessionID, jobID string, paths []sandbox.ReconcilePath) {
+	if m == nil || sessionID == "" || jobID == "" {
 		return
 	}
-
+	set := make(conflictPaths, len(paths))
+	for _, p := range paths {
+		if filepath.IsAbs(p.Root) && filepath.IsLocal(p.Rel) && p.Rel != "." && !sandbox.HasParentTraversal(p.Rel) {
+			set[p] = struct{}{}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
+	jobs, _ := m.mergeReconcile.Load(sessionID)
+	if len(set) == 0 {
+		delete(jobs, jobID)
+		if len(jobs) == 0 {
+			m.mergeReconcile.Delete(sessionID)
+		}
 		return
 	}
-	normalized := normalizeMergeReconcilePaths(paths)
-	if len(normalized) == 0 {
-		m.mergeReconcile.Delete(sessionID)
-		return
+	if jobs == nil {
+		jobs = make(map[string]conflictPaths)
 	}
-	set := make(map[string]struct{}, len(normalized))
-	for _, p := range normalized {
-		set[p] = struct{}{}
-	}
-	m.mergeReconcile.Store(sessionID, set)
+	jobs[jobID] = set
+	m.mergeReconcile.Store(sessionID, jobs)
 }
 
-// ClearMergeReconcilePaths drops reconcile edit allowances for a session.
-func (m *Service) ClearMergeReconcilePaths(sessionID string) {
-	if m == nil {
-		return
-	}
-
+func (m *Service) Conflicts(sessionID, projectDir, relPath string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return
+	jobs, _ := m.mergeReconcile.Load(sessionID)
+	path := sandbox.ReconcilePath{Root: projectDir, Rel: relPath}
+	var ids []string
+	for id, set := range jobs {
+		if _, ok := set[path]; ok {
+			ids = append(ids, id)
+		}
 	}
-	m.mergeReconcile.Delete(sessionID)
+	slices.Sort(ids)
+	return ids
 }
 
-// Allowed reports whether relPath is in the active merge-reconcile set for sessionID.
-func (m *Service) Allowed(sessionID, relPath string) bool {
-	if m == nil {
-		return false
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	relPath = filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath)))
-	if sessionID == "" || relPath == "" || relPath == "." || sandbox.HasParentTraversal(relPath) {
-		return false
-	}
-	set, ok := m.mergeReconcile.Load(sessionID)
-	if !ok {
-		return false
-	}
-	_, ok = set[relPath]
-	return ok
+// A later round can settle an earlier result. A preview alone never
+// authorizes a write after the result was landed, rejected or shelved.
+type ConflictWrites struct {
+	Previews *Service
+	ReadTask func(context.Context, string) (*api.WorkerTask, bool, error)
 }
 
-func normalizeMergeReconcilePaths(paths []string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, raw := range paths {
-		p := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
-		if p == "" || p == "." || sandbox.HasParentTraversal(p) {
+func (w ConflictWrites) Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error) {
+	var readErr error
+	for _, id := range w.Previews.Conflicts(sessionID, projectDir, relPath) {
+		task, ok, err := w.ReadTask(ctx, id)
+		if err != nil {
+			readErr = errors.Join(readErr, err)
 			continue
 		}
-		if _, ok := seen[p]; ok {
+		if !ok || task == nil || task.ParentSessionID != sessionID || !task.MergeStatus.IsUnclaimed() {
 			continue
 		}
-		seen[p] = struct{}{}
-		out = append(out, p)
+		if task.ResultDisposition == api.WorkerResultOpen || (task.WorkerRecordID == "" && task.ResultHandle == "") {
+			return true, nil
+		}
 	}
-	return out
+	return false, readErr
 }

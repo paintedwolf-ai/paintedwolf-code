@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
+import plan_rows
 from capture_storage import ledger_path
 from wea import tb05_sidecar_runner as runner
 
@@ -51,30 +52,28 @@ def capture_version(profile, call, operation):
 class SidecarEditControls(unittest.TestCase):
     def test_route_fixtures_preserve_the_outside_span_and_differ_at_the_target(self):
         for route in runner.D14_EDIT_ROUTES:
-            for method in ("full_read", "full_summarize"):
-                with self.subTest(route=route.route_id, method=method):
-                    name, before, after, outside, target, patch_body = runner._fixture_for_route(route, read_form=method)
-                    self.assertNotEqual(before, after)
-                    self.assertIn(outside, before)
-                    self.assertIn(outside, after)
-                    self.assertIn(target, range(1, len(before.splitlines()) + 1))
-                    if patch_body:
-                        self.assertIn(f"+++ b/{name}", patch_body)
+            with self.subTest(route=route.route_id):
+                name, before, after, outside, patch_body = runner._fixture_for_route(route)
+                self.assertNotEqual(before, after)
+                self.assertIn(outside, before)
+                self.assertIn(outside, after)
+                if patch_body:
+                    self.assertIn(f"+++ b/{name}", patch_body)
 
     def test_e01_requires_real_dispatch_evidence_even_if_a_callable_is_named(self):
         with isolated_editor() as (root, profile, app, calls):
             self.assertEqual(runner._extract_dispatcher_operation(
-                ledger_path(profile), call_id="missing", dispatched_tool="code_rewrite",
-                expected_operation="code_rewrite",
+                ledger_path(profile), call_id="missing", dispatched_tool="restore_version",
+                expected_operation="restore_version",
             )["dispatched_operations"], [])
-            slot = CATALOG["E01-edit-full_read"]
+            slot = CATALOG["E01-write-full_read"]
             target = root / "project" / "target.txt"
-            capture_version(profile, "mutation", "edit")
+            capture_version(profile, "mutation", "write")
 
             def answer(_app, _session, name, args, **_opts):
                 self.assertEqual(name, "command")
                 command = args["command"]
-                if command.startswith("edit "):
+                if command.startswith("tee "):
                     target.write_bytes(target.read_bytes().replace(b"beta\n", b"BETA\n", 1))
                     return "mutation", {"outcome": "completed"}, {}
                 return "read", {"outcome": "completed"}, {}
@@ -82,11 +81,9 @@ class SidecarEditControls(unittest.TestCase):
             calls.side_effect = answer
             receipt = runner._run_e01_slot(app, profile, root, slot, {})
             self.assertTrue(receipt["verdict"]["passed"])
-            self.assertEqual(receipt["typed_result"]["dispatcher_operation"]["dispatched_operations"], ["edit"])
+            self.assertEqual(receipt["typed_result"]["dispatcher_operation"]["dispatched_operations"], ["write"])
             self.assertIn(b"BETA\n", target.read_bytes())
-            self.assertEqual(calls.call_args_list[0].args[-1]["progress_update"], {
-                "replace": [{"label": slot["slot_id"]}],
-            })
+            self.assertEqual(calls.call_args_list[0].args[-1], plan_rows.add(slot["slot_id"]))
 
     def test_one_model_response_hosts_the_ordered_read_and_write_calls(self):
         app = Mock()
@@ -107,7 +104,7 @@ class SidecarEditControls(unittest.TestCase):
         )), patch.object(runner, "_wait_tool_result", side_effect=observed):
             replies = runner._send_batch_tool_calls(app, "session", [
                 ("command", {"command": "cat fixture.txt"}),
-                ("command", {"command": "edit --path fixture.txt --old-string before --new-string after"}),
+                ("command", {"command": "sed -i 's|before|after|' fixture.txt"}),
             ])
         self.assertEqual(requested[0]["tool_calls"][0]["name"], "request_tools")
         self.assertEqual(requested[1]["id"], "ordered")
@@ -123,9 +120,9 @@ class SidecarEditControls(unittest.TestCase):
 
                 def answer(_app, _session, _name, args, **_opts):
                     command = args["command"]
-                    if not command.startswith("edit "):
+                    if not command.startswith("tee "):
                         return "call", {"outcome": "completed"}, {}
-                    if "L5_AGENT" in command:
+                    if "L5_AGENT" in command and "L4_AGENT" not in command:
                         target.write_text("L1_PERSON\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n")
                         return "edit", {"outcome": "completed"}, {}
                     return "refused", {"outcome": "rejected", "codes": ["EDITOR_DOCUMENT_CHANGING"]}, {}
@@ -177,10 +174,8 @@ class SidecarEditControls(unittest.TestCase):
                     command = args["command"]
                     if command.startswith("cat "):
                         initial.append(target.read_bytes())
-                    if command.startswith(("edit ", "replace-lines ")):
+                    if command.startswith("sed "):
                         source = target.read_bytes()
-                        if b"binary" in source:
-                            return "edit", {"outcome": "rejected"}, {}
                         if source.startswith(b"\xff\xfe"):
                             replaced = source.decode("utf-16").replace("TARGET", "EDITED").encode("utf-16")
                         else:
@@ -188,8 +183,16 @@ class SidecarEditControls(unittest.TestCase):
                         target.write_bytes(replaced)
                     return "call", {"outcome": "completed"}, {}
 
+                def request_side_effect(path, *a, **kw):
+                    if "/source/versions/" in path and "/restore" in path:
+                        target.write_bytes(initial[0])
+                        return {"version_id": "ver-restored"}
+                    return {}
+
+                app.request.side_effect = request_side_effect
                 calls.side_effect = answer
-                receipt = runner._run_e08_slot(app, profile, root, slot, {})
+                with patch.object(runner, "_recorded_source_change", return_value=("ver-before", "file-1", "root-1")):
+                    receipt = runner._run_e08_slot(app, profile, root, slot, {})
                 self.assertTrue(receipt["verdict"]["passed"])
                 self.assertEqual(receipt["independent_observation"]["pre_disk_sha256"], hashlib.sha256(initial[0]).hexdigest())
                 self.assertEqual(target.read_bytes() == initial[0], slot["scenario"] == "invalid_utf8_and_binary")

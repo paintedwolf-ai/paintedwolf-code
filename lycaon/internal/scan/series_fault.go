@@ -48,10 +48,13 @@ func (row *SeriesRow) ClearUnavailable() {
 	row.UnavailableContractIdentity = ""
 }
 
-func seriesFromDB(s *SeriesStore, row db.ScanSeries) SeriesRow {
-	out := seriesFromRow(row)
+func seriesFromDB(s *SeriesStore, row db.ScanSeries) (SeriesRow, error) {
+	out, err := seriesFromRow(row)
+	if err != nil {
+		return SeriesRow{}, err
+	}
 	applySeriesRuntimeState(s, &out)
-	return out
+	return out, nil
 }
 
 func applySeriesRuntimeState(s *SeriesStore, row *SeriesRow) {
@@ -90,19 +93,19 @@ func storeSeriesRuntimeState(s *SeriesStore, row SeriesRow) {
 	})
 }
 
+func finishUpsertSeries(s *SeriesStore, row SeriesRow, err error) error {
+	if err == nil && s != nil {
+		storeSeriesRuntimeState(s, row)
+		s.Changed.Notify()
+	}
+	return err
+}
+
 func finishDeleteSeries(s *SeriesStore, canonicalPath, scannerID string, err error) error {
 	if err == nil && s != nil {
 		s.runtimeStates.Delete(seriesRuntimeKey{
 			canonicalPath: canonicalPath, scannerID: scannerID,
 		})
-	}
-	return err
-}
-
-func finishUpsertSeries(s *SeriesStore, row SeriesRow, err error) error {
-	if err == nil && s != nil {
-		storeSeriesRuntimeState(s, row)
-		s.Changed.Notify()
 	}
 	return err
 }

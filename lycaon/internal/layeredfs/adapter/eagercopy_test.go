@@ -129,9 +129,9 @@ func verifyFixedSourceVisibilityAndCheckpoint(t *testing.T, ctx context.Context,
 		t.Fatalf("direct edit in workspace failed: %v", err)
 	}
 
-	receipt, releaseBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
-	if err != nil || !receipt.DirtyDataFlushed {
-		t.Fatalf("CheckpointBarrier failed: receipt=%+v err=%v", receipt, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier failed: %v", err)
 	}
 	changes, err := view.Core.EnumerateChanges(true)
 	if err != nil {
@@ -290,13 +290,13 @@ func verifyPreservedModesAndIntentionalRoDirChmod(
 		t.Fatalf("expected seeded script.sh mode 0750 on disk, err=%v mode=%v", err, fileInfo.Mode())
 	}
 
-	receipt, relBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
+	_, relBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
 	if err != nil {
 		t.Fatalf("unchanged CheckpointBarrier failed: %v", err)
 	}
-	if !receipt.DirtyDataFlushed || view.Core.Stats().LogicalChanges != 0 {
+	if view.Core.Stats().LogicalChanges != 0 {
 		_ = relBarrier()
-		t.Fatalf("expected DirtyDataFlushed and 0 LogicalChanges on unchanged capture, receipt=%+v stats=%+v", receipt, view.Core.Stats())
+		t.Fatalf("expected 0 LogicalChanges on unchanged capture, stats=%+v", view.Core.Stats())
 	}
 	changes, err := view.Core.EnumerateChanges(false)
 	if err != nil || len(changes) != 0 {
@@ -404,5 +404,25 @@ func verifySeedMetadataFailuresCleanUp(
 	}
 	if _, accErr := adp.CommandAccess("meta-xattr-fail"); accErr == nil {
 		t.Fatalf("expected failed Prepare not to publish ready view on xattr error")
+	}
+}
+
+func TestWritePathXattrsUnsupportedNamesFileAndAttribute(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "tagged.txt")
+	origHook := writePathXattrsHook
+	t.Cleanup(func() { writePathXattrsHook = origHook })
+	writePathXattrsHook = func(p, name string, value []byte) error {
+		return syscall.ENOTSUP
+	}
+	err := WritePathXattrs(target, map[string][]byte{
+		"user.pw_second": []byte("2"),
+		"user.pw_first":  []byte("1"),
+	})
+	if !errors.Is(err, syscall.ENOTSUP) {
+		t.Fatalf("WritePathXattrs error = %v want ENOTSUP", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, target) || !strings.Contains(msg, "user.pw_first") {
+		t.Fatalf("unsupported xattr error %q must name both path %q and attribute user.pw_first", msg, target)
 	}
 }

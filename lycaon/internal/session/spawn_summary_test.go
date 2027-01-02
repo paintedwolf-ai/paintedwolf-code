@@ -3,18 +3,31 @@ package session_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -22,12 +35,16 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -101,11 +118,70 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, "<task") {
 		t.Fatalf("envelope = %v want completion envelope", msgs[2].WorkerSummary)
 	}
-	if strings.Contains(msgs[2].WorkerSummary.Envelope, long) {
-		t.Fatalf("envelope still contains the uncapped survey")
+	for _, part := range msgs[2].ContentParts {
+		if strings.Contains(part.Content, long) {
+			t.Fatalf("the model is shown %d characters of a report over the limit of %d", len(part.Content), max)
+		}
+		if fromHost := part.Origin == api.MessageOriginHost; fromHost != strings.Contains(part.Content, policycode.WorkerSummaryTooLong.String()) || fromHost == strings.Contains(part.Content, long[:max/2]) {
+			t.Fatalf("host check and worker words are not in their own parts: %s part %.400q", part.Origin, part.Content)
+		}
 	}
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
 		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
+	}
+}
+
+// The data folder is set after the host is built. A long report lies there, and
+// the chat that reads its card opens it at the path the card names.
+func TestALongReportIsKeptInTheDataFolderOfTheHost(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "default"))
+	dataDir := filepath.Join(t.TempDir(), "other")
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	mgr.SetDataDir(dataDir)
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	mgr.SetOARPipeline(sessionTestOARPipeline(t), oar.NewRenderer(nil, nil))
+	parent, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "web-researcher"})
+	testutil.FailErr(t, "create worker", err)
+	opts, err := mgr.Workers.WorkerSummaryFinalizeOpts(t.Context(), child)
+	testutil.FailErr(t, "read the report limit", err)
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-1", child.ID)
+	_, err = mgr.Workers.Summaries.Append(t.Context(), parent.ID, workeroutcomes.SummaryInput{
+		Report: workercompletion.WorkerCompletionReport{Brief: strings.Repeat("An observation.\n", opts.MaxChars/8) + "END_MARKER", LegStatus: "complete"},
+		JobID:  "job-1", ChildSessionID: child.ID, AgentType: "web-researcher",
+	})
+	testutil.FailErr(t, "deliver the report", err)
+
+	messages, err := store.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read chat", err)
+	var paths []string
+	for _, part := range messages[len(messages)-1].ContentParts {
+		if part.Origin == api.MessageOriginHost {
+			paths = append(paths, tooloutput.SpillPaths(part.Content)...)
+		}
+	}
+	if len(paths) != 1 {
+		t.Fatalf("the card names %d files, want 1: %+v", len(paths), messages[len(messages)-1].ContentParts)
+	}
+	reader, err := mgr.ToolContext.BuildSourceContext(t.Context(), parent, "coordinator")
+	testutil.FailErr(t, "build the chat's tool context", err)
+	resolved, err := projectpaths.ResolveRead(t.Context(), nil, reader, "@output/"+paths[0])
+	testutil.FailErr(t, "resolve the path on the card", err)
+	if want := tooloutput.DiskPath(project.HostDataDir(dataDir, parent.ProjectID), paths[0]); filepath.Clean(resolved.Abs) != filepath.Clean(want) {
+		t.Fatalf("the card's path leads to %s, want %s", resolved.Abs, want)
+	}
+	file, err := os.Open(resolved.Abs)
+	testutil.FailErr(t, "open the kept report", err)
+	defer func() { _ = file.Close() }()
+	kept, err := zstdcodec.ReadBounded(file, 1<<22)
+	testutil.FailErr(t, "read the kept report", err)
+	if !strings.Contains(string(kept), "END_MARKER") {
+		t.Fatal("the kept report lost its end")
+	}
+	if _, err := os.Stat(project.HostDataDir("", parent.ProjectID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the default folder holds project data: %v", err)
 	}
 }
 
@@ -207,15 +283,6 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 		Status:         "complete",
 	})
 	testutil.FailErr(t, "AppendWorkerSummary", err)
-	var artifact api.CitationGroundingCheckStatus
-	for _, check := range grounding.Checks {
-		if check.ID == "implementer_artifact" {
-			artifact = check.Status
-		}
-	}
-	if artifact != api.CitationGroundingCheckStatusAdvisory {
-		t.Fatalf("historical worker artifact = %q, want unknown", artifact)
-	}
 	if status != "open" {
 		t.Fatalf("status = %q want open", status)
 	}
@@ -233,6 +300,13 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 	}
 	if summary.Status != api.WorkerSummaryStatusOpen {
 		t.Fatalf("worker_summary.status = %q", summary.Status)
+	}
+	parsed, ok := workercompletion.ParseWorkerCompletionEnvelope(summary.Envelope)
+	if !ok {
+		t.Fatalf("parse historical envelope: %q", summary.Envelope)
+	}
+	if parsed.Proof.Changed != nil || len(parsed.Proof.ChangedPaths) != 0 || parsed.Proof.RoundChanges != workercompletion.RoundChangesUnknown {
+		t.Fatalf("historical round without stored inspection claimed changes: %+v", parsed.Proof)
 	}
 }
 
@@ -461,20 +535,20 @@ func (s *currentWorkerSettings) GetForProjectRoots([]string) (llm.ModelPolicy, e
 func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	code := policycode.WorkerSummaryTooLong.String()
 	for _, tc := range []struct {
-		name        string
-		result      api.WorkerResult
-		budgetReads int
+		name    string
+		result  api.WorkerResult
+		checked bool
 	}{
-		{"unevaluated", api.WorkerResult{Status: "complete"}, 1},
-		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, 0},
-		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"what": "Summary exceeds the limit."}}}, 0},
-		{"failed", api.WorkerResult{Status: "failed"}, 0},
+		{"unevaluated", api.WorkerResult{Status: "complete"}, true},
+		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, false},
+		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"message": "Summary exceeds the limit"}}}, false},
+		{"failed", api.WorkerResult{Status: "failed"}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.budgetReads) })
+		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.checked) })
 	}
 }
 
-func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudgetReads int) {
+func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, checked bool) {
 	ctx := t.Context()
 	db := testdbfixture.Open(t, "recovered-worker.db")
 	dir := t.TempDir()
@@ -531,7 +605,7 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 			t.Fatalf("recovered summary status = %q, want %q", summary.Status, result.Status)
 		}
 		if result.PolicyFeedback != nil {
-			wantWhat := result.PolicyFeedback.Copy["what"]
+			wantWhat := result.PolicyFeedback.Copy["message"]
 			if !strings.Contains(msg.Content, wantWhat) && !strings.Contains(summary.Envelope, wantWhat) {
 				t.Fatalf("recovered feedback text missing %q: content=%q envelope=%q", wantWhat, msg.Content, summary.Envelope)
 			}
@@ -543,20 +617,18 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 				t.Fatalf("recovered summary missing saved text %q: content=%q envelope=%q", result.Summary, msg.Content, summary.Envelope)
 			}
 		}
-		if wantBudgetReads == 0 {
+		if !checked {
 			continue
 		}
 		if summary.Grounding == nil {
 			t.Fatal("missing worker audit")
 		}
-		var status api.CitationGroundingCheckStatus
-		for _, check := range summary.Grounding.Checks {
-			if check.ID == "implementer_artifact" {
-				status = check.Status
-			}
+		parsed, ok := workercompletion.ParseWorkerCompletionEnvelope(summary.Envelope)
+		if !ok {
+			t.Fatalf("parse recovered envelope: %q", summary.Envelope)
 		}
-		if status != api.CitationGroundingCheckStatusAdvisory {
-			t.Fatalf("artifact audit = %q, want unknown", status)
+		if parsed.Proof.Changed != nil || len(parsed.Proof.ChangedPaths) != 0 || parsed.Proof.WorkspaceDirty {
+			t.Fatalf("recovered round without stored inspection claimed changes: %+v", parsed.Proof)
 		}
 	}
 	if summaries != 1 {
@@ -568,10 +640,145 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 	if len(pending) != 0 {
 		t.Fatalf("still pending: %+v", pending)
 	}
-	if current.budgetReads != wantBudgetReads {
-		t.Fatalf("receiver policy read %d times, want %d", current.budgetReads, wantBudgetReads)
+	if current.budgetReads != 1 {
+		t.Fatalf("one delivery read the receiver policy %d times", current.budgetReads)
 	}
 	if len(current.reads) != 0 {
 		t.Fatalf("read current settings for a historical gap: %v", current.reads)
+	}
+}
+
+// windowedClient refuses every request that is larger than its window.
+type windowedClient struct {
+	modelcall.LLMClient
+	window   int
+	unnamed  bool
+	refused  int
+	accepted [][]api.Message
+}
+
+func (c *windowedClient) admit(req modelcall.CompletionRequest) error {
+	if used := modelcall.EstimateRequestInput(req); used > c.window {
+		c.refused++
+		if c.unnamed {
+			return &failure.ProviderContextTooSmallError{}
+		}
+		return &failure.ProviderContextTooSmallError{PromptTokens: used, MaxContext: c.window}
+	}
+	c.accepted = append(c.accepted, slices.Clone(req.Messages))
+	return nil
+}
+
+func (c *windowedClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if err := c.admit(req); err != nil {
+		return nil, err
+	}
+	return c.LLMClient.Complete(ctx, req)
+}
+
+func (c *windowedClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	if err := c.admit(req); err != nil {
+		return nil, err
+	}
+	return c.LLMClient.Stream(ctx, req)
+}
+
+// A report that no file holds and that is larger than the model goes out
+// shortened, the same way in each request, and its card keeps all of it.
+func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		known        int
+		unnamed      bool
+		wantRefusals int
+	}{
+		{name: "the host knows the window", known: 120_000},
+		{name: "the provider names a smaller window", known: 400_000, wantRefusals: 1},
+		{name: "the provider names no window", known: 400_000, unnamed: true, wantRefusals: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &windowedClient{window: 120_000, unnamed: tc.unnamed, LLMClient: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Noted."}}})}
+			fix := setupContextualToolsFixtureWithLLM(t, api.SessionPostureBuild, client)
+			mgr, store, parent := fix.Mgr, fix.Store, fix.Sess
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
+			mgr.SetOARPipeline(sessionTestOARPipeline(t), oar.NewRenderer(nil, nil))
+			cfg := compaction.DefaultCompactionConfig()
+			cfg.WindowSource, cfg.ModelContextWindow = compaction.WindowSourceExplicit, tc.known
+			cfg.MaxLiveBudgetTokens = tc.known
+			mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+			blocked := filepath.Join(t.TempDir(), "a-file")
+			testutil.FailErr(t, "block the folder for kept reports", os.WriteFile(blocked, nil, 0o600))
+			_, err := mgr.Submissions.Prompt(t.Context(), parent.ID, "Survey the sources")
+			testutil.FailErr(t, "open the chat", err)
+			child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "web-researcher"})
+			testutil.FailErr(t, "create worker", err)
+			testdbseed.InsertWorkerJob(t, store.DB(), "job-1", child.ID)
+			mgr.SetDataDir(blocked)
+			_, err = mgr.Workers.Summaries.Append(t.Context(), parent.ID, workeroutcomes.SummaryInput{
+				Report: workercompletion.WorkerCompletionReport{Brief: strings.Repeat("An observation of the survey.\n", 20_000) + "END_MARKER", LegStatus: "complete"},
+				JobID:  "job-1", ChildSessionID: child.ID, AgentType: "web-researcher",
+			})
+			testutil.FailErr(t, "deliver the report", err)
+
+			readers := &recordrelations.Readers{}
+			recall.NewService(store.DB().(db.ReadHandle), t.TempDir()).BindRelations(readers, recall.RelationCaller{Topology: recordrelations.Topology{SessionID: parent.ID}})
+			isReport := func(msg api.Message) bool { return msg.WorkerSummary != nil }
+			var shown []string
+			for range 2 {
+				sess, err := store.Sessions.Get(t.Context(), parent.ID)
+				testutil.FailErr(t, "read chat", err)
+				history, err := store.Transcript.GetMessages(t.Context(), parent.ID)
+				testutil.FailErr(t, "read messages", err)
+				stored := slices.IndexFunc(history, isReport)
+				if stored < 0 || !strings.Contains(history[stored].ContentParts[len(history[stored].ContentParts)-1].Content, "END_MARKER") {
+					t.Fatal("the stored card lost part of the report")
+				}
+				before := len(client.accepted)
+				deps := mgr.Coordinator.RuntimeDependencies().LoopDeps()
+				// The app grants a chat its records; this session has no such authority.
+				deps.Tools.ProgramReach = func(context.Context, string, string) *toolreach.ProgramTable {
+					return promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+				}
+				_, err = promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
+					SessionID: parent.ID, Session: sess, History: history, ProfileID: "coordinator", HostTurn: true,
+				})
+				testutil.FailErr(t, "run the turn on the report", err)
+				if len(client.accepted) == before {
+					t.Fatal("no request reached the model")
+				}
+				for _, request := range client.accepted[before:] {
+					at := slices.IndexFunc(request, isReport)
+					if at < 0 {
+						t.Fatal("the request lost the report")
+					}
+					shown = append(shown, request[at].Content)
+					if !slices.ContainsFunc(request[at].ContentParts, func(part api.MessageContentPart) bool {
+						return part.Source == api.ContentSourceWorkerReportShortened && strings.Contains(part.Content, request[at].ID)
+					}) {
+						t.Error("the host's note does not name the record that holds the whole report")
+					}
+					words := request[at].ContentParts[len(request[at].ContentParts)-1].Content
+					start, _ := datamark.Unwrap(words)
+					start = strings.TrimRight(start, "\n")
+					rows, _, err := readers.Messages(t.Context(), recordrelations.Request{Equal: map[string]any{"message_id": request[at].ID}})
+					testutil.FailErr(t, "read the report back", err)
+					if len(rows) != 1 {
+						t.Fatalf("the chat's records hold the report %d times", len(rows))
+					}
+					if rest, ok := strings.CutPrefix(rows[0].Body, start); !ok || start == "" || !strings.Contains(rest, "END_MARKER") {
+						t.Errorf("the chat's records hold %d bytes of the report, which do not continue the %d the request shows", len(rows[0].Body), len(start))
+					}
+				}
+			}
+			if client.refused != tc.wantRefusals {
+				t.Errorf("%d requests were refused, want %d", client.refused, tc.wantRefusals)
+			}
+			if !strings.Contains(shown[0], "An observation of the survey.") || strings.Contains(shown[0], "END_MARKER") {
+				t.Errorf("the request does not show the start of the report alone: %.3000q", shown[0])
+			}
+			if len(slices.Compact(shown)) != 1 {
+				t.Error("later requests show the report differently")
+			}
+		})
 	}
 }

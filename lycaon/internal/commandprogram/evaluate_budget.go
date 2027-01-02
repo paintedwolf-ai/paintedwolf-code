@@ -8,17 +8,13 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// Settlement reservation per live execution, from the catalog's
-// settlement_reservation rule: a child is admitted only while every started
-// execution and the parent keep their final-settlement trace capacity.
 const (
-	settlementEvents = 32
-	settlementBytes  = 16384
 	traceRecordBytes = 256
 	// A retained diagnostic includes its error reference and at most one
 	// stdout endpoint token. It never retains the closed pipe graph.
@@ -27,7 +23,8 @@ const (
 
 type evaluationLimits map[string]int64
 
-var evaluationLimitIDs = []string{"statement_visits", "loop_iterations", "function_depth", "source_depth", "child_executions", "concurrent_processes", "trace_events", "trace_bytes", "pipeline_stages", "stream_bytes"}
+var evaluationLimitIDs = []string{"statement_visits", "loop_iterations", "function_depth", "source_depth", "child_executions", "concurrent_processes", "trace_events", "trace_bytes", "pipeline_stages", "stream_bytes",
+	"child_reserve_events", "child_reserve_bytes", "parent_reserve_events", "parent_reserve_bytes"}
 
 var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
@@ -38,6 +35,9 @@ var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 	for _, limit := range catalog.Language.Limits {
 		limits[limit.ID] = limit.Maximum
 	}
+	reserve := catalog.Language.SettlementReserve
+	limits["child_reserve_events"], limits["child_reserve_bytes"] = reserve.ChildEvents, reserve.ChildBytes
+	limits["parent_reserve_events"], limits["parent_reserve_bytes"] = reserve.ParentEvents, reserve.ParentBytes
 	for _, id := range evaluationLimitIDs {
 		if limits[id] < 1 {
 			return nil, fmt.Errorf("compiled language has no %s ceiling", id)
@@ -53,6 +53,10 @@ type evaluation struct {
 	waits       *executionWaits
 	limits      evaluationLimits
 	programName string
+	// position is the root command being run and directory the one the program
+	// started in; only the foreground writes them.
+	position  *resumePoint
+	directory string
 
 	mu           sync.Mutex
 	counters     map[string]int64
@@ -65,6 +69,13 @@ type evaluation struct {
 	procSubstFDs map[int]bool
 	// cpuUnmeasured is set when a time report counted native operations.
 	cpuUnmeasured atomic.Bool
+	// unrecordedLostFailure is set when an unrecorded local-state builtin
+	// ends nonzero outside a handled context.
+	unrecordedLostFailure atomic.Bool
+	// pristine is the root frame as the program found it, which a check's own
+	// command text starts from.
+	pristineMu sync.Mutex
+	pristine   *frame
 }
 
 // charge counts one unit of a cumulative program ceiling before the work it
@@ -127,13 +138,14 @@ func (f *frame) beginRecorded(ctx context.Context, loc commandsurface.SyntaxLoca
 	return child, nil
 }
 
-// begin allocates a dynamic execution for a reached node. Its trace capacity is
-// reserved until close records exactly one settlement.
+// begin allocates a dynamic execution for a reached node. It is admitted only
+// while it, every started execution and the parent keep the trace capacity to
+// record how they ended. close gives its part back with exactly one settlement.
 func (f *frame) begin(loc commandsurface.SyntaxLocation, command string) (*childRun, error) {
 	e := f.e
 	e.mu.Lock()
-	events := e.traceEvents + (e.live+2)*settlementEvents
-	bytes := e.traceBytes + (e.live+2)*settlementBytes
+	events := e.traceEvents + (e.live+1)*e.limits["child_reserve_events"] + e.limits["parent_reserve_events"]
+	bytes := e.traceBytes + (e.live+1)*e.limits["child_reserve_bytes"] + e.limits["parent_reserve_bytes"]
 	if events > e.limits["trace_events"] || bytes > e.limits["trace_bytes"] {
 		e.mu.Unlock()
 		limit, observed := "trace_events", events
@@ -145,7 +157,7 @@ func (f *frame) begin(loc commandsurface.SyntaxLocation, command string) (*child
 	e.live++
 	e.mu.Unlock()
 	inv := NextExecution(f.parent, string(loc.ID), loc.Span)
-	return &childRun{frame: f, inv: inv, producer: true, record: ChildRecord{Identity: inv.Identity, SourceUnitID: inv.SourceUnitID, Span: loc.Span, Command: command}}, nil
+	return &childRun{frame: f, inv: inv, producer: true, record: ChildRecord{Identity: inv.Identity, SourceUnitID: inv.SourceUnitID, Span: loc.Span, Command: command, FailureHandled: f.failureHandled || f.errexitIgnored}}, nil
 }
 
 func (c *childRun) settle(ctx context.Context, result toolcontract.ProducerResult, diagnostic error) {
@@ -197,8 +209,9 @@ func (e *evaluation) outcome(root *frame) ProgramOutcome {
 	defer e.mu.Unlock()
 	out := ProgramOutcome{Status: root.state.control.Status(), Comparison: root.state.control.comparison, Exited: root.state.control.Exited(),
 		Children: append([]ChildRecord(nil), e.children...), Sources: append([]SourceRecord(nil), e.sources...), Jobs: append([]string(nil), e.jobs...),
-		Starts:            root.starts,
-		CPUTimeUnmeasured: e.cpuUnmeasured.Load()}
+		Starts:                root.starts,
+		CPUTimeUnmeasured:     e.cpuUnmeasured.Load(),
+		unrecordedLostFailure: &e.unrecordedLostFailure}
 	if stop, ok := root.state.latch.Stop(); ok {
 		out.Stop = &stop
 	}

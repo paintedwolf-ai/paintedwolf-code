@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
@@ -46,18 +47,24 @@ func TestOverflowDuringCheckRemainsStale(t *testing.T) {
 	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
 
 	workerCtx := workercontext.WithJob(ctx, jobID)
-	// Start a real verification program and pause it while running using deterministic channels (no sleeping).
-	program := programtest.NewWaitingProgram(programtest.NewManualClock(), func(now time.Time) commandprogram.WaitState {
-		return commandprogram.WaitState{Statement: "verify", Until: now.Add(200 * time.Millisecond)}
-	})
+	// Hold the check open from right after it reads its source.
+	began, resume := make(chan struct{}), make(chan struct{})
 	pf := programtest.New(t, programtest.Options{Session: child.ID})
-	pf.Runtime.Evaluate = program.Evaluate
-	pf.Runtime.Clock = program.Clock
+	pf.Runtime.Evaluate = func(ctx context.Context, snapshot commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		read := ports.Checks.Reading
+		ports.Checks.Reading = func(ctx context.Context) commandprogram.SourceReading {
+			reading := read(ctx)
+			close(began)
+			<-resume
+			return reading
+		}
+		return commandprogram.Evaluate(ctx, snapshot, ports)
+	}
 	out := &tools.ToolInvocationOut{}
 
 	// Perform fixture setup (which may call t.Fatalf) on the test goroutine before launching the worker goroutine.
 	var prepared tools.ToolContext
-	_, setupErr := pf.Invoke(t, workerCtx, "verify", map[string]any{"command": "verify"}, func(callCtx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+	_, setupErr := pf.Invoke(t, workerCtx, "command", map[string]any{"command": "true | verify"}, func(callCtx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Identity.WorkerJobID = jobID
 		enriched, enrichErr := mgr.Workers.Workspaces.Enrich(callCtx, child, tc)
 		if enrichErr != nil {
@@ -66,7 +73,6 @@ func TestOverflowDuringCheckRemainsStale(t *testing.T) {
 		if len(enriched.Source.Roots) > 0 {
 			enriched.Source.ActiveRootID = enriched.Source.Roots[0].ID
 		}
-		enriched.Execution.VerificationCheck = true
 		enriched.Effects.Out = out
 		prepared = enriched
 		return "", nil
@@ -75,18 +81,18 @@ func TestOverflowDuringCheckRemainsStale(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, runErr := pf.Runtime.Run(workerCtx, "verify", map[string]any{"command": "verify"}, prepared)
+		_, runErr := pf.Runtime.Run(workerCtx, "command", map[string]any{"command": "true | verify"}, prepared)
 		done <- runErr
 	}()
 
 	// Wait until the verification check is actively running, then deliver a watcher overflow.
 	select {
-	case <-program.Blocked:
+	case <-began:
 	case runErr := <-done:
-		t.Fatalf("verify program exited before blocking: %v", runErr)
+		t.Fatalf("verify program ended before its check began: %v", runErr)
 	}
 	mgr.Workers.Workspaces.RecordWatcherOverflow(jobID, "", "overflow_during_check")
-	program.EndWait()
+	close(resume)
 
 	testutil.FailErr(t, "verify run", <-done)
 	if out.SourceRun == nil {
@@ -94,7 +100,7 @@ func TestOverflowDuringCheckRemainsStale(t *testing.T) {
 	}
 
 	// Bind the passing check at completion (production path).
-	mgr.Verification.RecordSourceRunEvidence(workerCtx, child.ID, child, verification.ProducerVerify, *out.SourceRun)
+	mgr.Verification.RecordSourceRunEvidence(workerCtx, child.ID, child, verification.ProducerCommand, *out.SourceRun)
 
 	res, binding, ok := mgr.Verification.EvaluateCheckFreshness(workerCtx, child, out.SourceRun.CheckID)
 	if !ok {

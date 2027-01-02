@@ -11,6 +11,9 @@ import "unicode/utf8"
 // json.Number, string, []any, and *OrderedObject). Note that the maximum width
 // and trailing strings on truncation may be changed in the future.
 func Preview(v any) string {
+	if kind, ok := v.(valueKind); ok {
+		return string(kind)
+	}
 	bs := jsonLimitedMarshal(v, 32)
 	if l := 30; len(bs) > l {
 		var trailing string

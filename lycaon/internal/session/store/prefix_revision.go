@@ -88,7 +88,7 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 	out.BoundOrd = boundOrd
 
 	// 3. Exact indexed seek for boundOrd row (verifies existence even with gapped ordinals
-	//    and digests content/tool_calls to detect live tail PatchLiveProjection).
+	//    and digests content/tool_calls to detect in-place tail edits).
 	if boundOrd == 0 {
 		out.PrefixPresent = true
 	} else {

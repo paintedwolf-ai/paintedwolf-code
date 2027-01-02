@@ -1,0 +1,22 @@
+spec_version: "1.0"
+id: WORKFLOW_FANOUT_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.phase, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WORKFLOW_FANOUT_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: expected_behavior
+x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: outside
+message: 'No phase is waiting for a plan of workers.'
+what: 'No phase is waiting for a plan of workers.'
+cause: '{% if paintedwolf.phase %}The workflow is in phase `{{ paintedwolf.phase }}`, which takes no plan.{% else %}No workflow is running.{% endif %}'
+why: 'A plan of workers belongs to a phase that asks for one.'
+fix: 'Follow the duties of the current phase.'
+instead: 'Do not start a workflow only to plan workers.'
+x-paintedwolf-scenarios:
+  - id: phase
+    vars: {phase: implement}
+  - id: none
+    vars: {}

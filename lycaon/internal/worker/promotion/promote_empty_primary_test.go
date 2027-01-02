@@ -25,16 +25,15 @@ func TestPromoteOverlayLandsNewFilesOnPrimary(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "src", "engine", "pieces.py"), []byte("pieces\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-empty-primary",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		WorkspaceBaselinePath: baseline,
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-empty-primary",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, overlay, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	store := &mergeStoreStub{}

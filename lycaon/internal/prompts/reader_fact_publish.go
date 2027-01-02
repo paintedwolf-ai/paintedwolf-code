@@ -2,10 +2,12 @@ package prompts
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -25,10 +27,12 @@ func publishSessionScalars(sessionPub *ReaderSourcePublisher, host HostFacts, ha
 		PublishReaderScalar(sessionPub, ReaderFactHasGit, host.HasGit),
 		PublishReaderScalar(sessionPub, ReaderFactHasAnyGitRoot, hasAnyGit),
 		PublishReaderScalar(sessionPub, ReaderFactOnWorkerBranch, host.OnWorkerBranch),
+		PublishReaderScalar(sessionPub, ReaderFactWorkerLeg, host.WorkerLeg),
 		PublishReaderScalar(sessionPub, ReaderFactReviewsConfinedWrites, host.ReviewsConfinedWrites),
 		PublishReaderScalar(sessionPub, ReaderFactSessionMode, host.SessionMode),
 		PublishReaderScalar(sessionPub, ReaderFactSessionScratchDir, strings.TrimSpace(host.SessionScratchDir)),
 		PublishReaderScalar(sessionPub, ReaderFactRootCount, host.RootCount),
+		PublishReaderScalar(sessionPub, ReaderFactClosedPersonalPlaces, host.ClosedPersonalPlaces),
 		PublishReaderScalar(sessionPub, ReaderFactCommandExternalHidden, host.CommandExternalHidden),
 	)
 }
@@ -56,7 +60,8 @@ func publishAllReaderFamilies(
 	pub *ReaderPublisher,
 	vocab ReaderFactVocabulary,
 	webSearch bool,
-	offeredSet, rawCanRequest, reachHeld map[string]bool,
+	offeredSet, rawCanRequest, reachHeld, mints map[string]bool,
+	readable, writable []string,
 	deps *factToolRecorder,
 ) error {
 	profileHasPub, err := pub.ForSource(readerSourceProfileHas)
@@ -77,7 +82,7 @@ func publishAllReaderFamilies(
 	if err != nil {
 		return err
 	}
-	if err := publishMintsFamily(mintsPub, vocab, reachHeld); err != nil {
+	if err := publishMintsFamily(mintsPub, vocab, mints); err != nil {
 		return err
 	}
 	receiptPub, err := pub.ForSource(readerSourceReceiptKind)
@@ -92,6 +97,27 @@ func publishAllReaderFamilies(
 		return err
 	}
 	if err := publishCanRunFamily(canRunPub, reachHeld, deps); err != nil {
+		return err
+	}
+	canReadPub, err := pub.ForSource(readerSourceCanRead)
+	if err != nil {
+		return err
+	}
+	if err := publishCanReadFamily(canReadPub, readable, deps); err != nil {
+		return err
+	}
+	canWritePub, err := pub.ForSource(readerSourceCanWrite)
+	if err != nil {
+		return err
+	}
+	if err := publishCanWriteFamily(canWritePub, writable, deps); err != nil {
+		return err
+	}
+	deliveryPub, err := pub.ForSource(readerSourceDeliveryForm)
+	if err != nil {
+		return err
+	}
+	if err := publishDeliveryFormFamily(deliveryPub, vocab, writable, deps); err != nil {
 		return err
 	}
 	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
@@ -162,9 +188,8 @@ func publishProfileCanRequestFamily(
 func publishMintsFamily(
 	mintsPub *ReaderSourcePublisher,
 	vocab ReaderFactVocabulary,
-	reachHeld map[string]bool,
+	minted map[string]bool,
 ) error {
-	minted := evidenceMints(reachHeld)
 	for kind := range vocab.EvidenceKinds {
 		if err := PublishReaderFamilyMember(mintsPub, ReaderFamilyMints, kind, minted[kind]); err != nil {
 			return err
@@ -177,7 +202,7 @@ func publishReceiptKindFamily(
 	receiptPub *ReaderSourcePublisher,
 	vocab ReaderFactVocabulary,
 ) error {
-	kinds := evidence.ActiveBinding().ReceiptKinds()
+	kinds := evidence.ActiveBinding().ToolKinds()
 	for name := range vocab.ReceiptTools {
 		if err := PublishReaderFamilyMember(receiptPub, ReaderFamilyReceiptKind, name, kinds[name]); err != nil {
 			return err
@@ -194,6 +219,54 @@ func publishCanRunFamily(
 	for _, program := range toolcontract.DeclaredCommandPrograms() {
 		reachable := deps.bool("can_run."+program, toolcontract.CommandLanguageReachable(program, reachHeld), "command")
 		if err := PublishReaderFamilyMember(canRunPub, ReaderFamilyCanRun, program, reachable); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishCanReadFamily(
+	canReadPub *ReaderSourcePublisher,
+	readable []string,
+	deps *factToolRecorder,
+) error {
+	for _, t := range recordrelations.QueryTables() {
+		can := deps.bool("can_read."+t.Name, slices.Contains(readable, t.Name), "command")
+		if err := PublishReaderFamilyMember(canReadPub, ReaderFamilyCanRead, t.Name, can); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishCanWriteFamily(
+	canWritePub *ReaderSourcePublisher,
+	writable []string,
+	deps *factToolRecorder,
+) error {
+	for _, id := range recordrelations.WriteOperations() {
+		name := recordOperationFact(id)
+		can := deps.bool("can_write."+name, slices.Contains(writable, id), "command")
+		if err := PublishReaderFamilyMember(canWritePub, ReaderFamilyCanWrite, name, can); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishDeliveryFormFamily(
+	deliveryPub *ReaderSourcePublisher,
+	vocab ReaderFactVocabulary,
+	writable []string,
+	deps *factToolRecorder,
+) error {
+	delivers := slices.Contains(writable, deliveriesInsert)
+	for column, form := range vocab.DeliveryForms {
+		if !delivers {
+			form = ""
+		}
+		deps.bool("delivery_form."+column, delivers, "command")
+		if err := PublishReaderFamilyMember(deliveryPub, ReaderFamilyDeliveryForm, column, form); err != nil {
 			return err
 		}
 	}

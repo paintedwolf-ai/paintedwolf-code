@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
@@ -45,10 +48,66 @@ type Runtime struct {
 	UpgradeReady func() error
 	// CommitObserver sees each write transaction on the store as it commits.
 	CommitObserver db.CommitObserver
+	// WatchRevisions configures transactional table revision tracking on the host DB.
+	WatchRevisions *db.WatchRevisionConfig
+	watchWake      *watchWakeSlot
+}
+
+type watchWakeSlot struct {
+	mu sync.RWMutex
+	fn func([]db.WakeHintEntry)
+}
+
+// SetWatchWakeHintHandler registers the live wake-hint consumer for committed
+// transactional watched-table writes.
+func (b *Runtime) SetWatchWakeHintHandler(fn func([]db.WakeHintEntry)) {
+	if b.watchWake == nil {
+		b.watchWake = &watchWakeSlot{}
+	}
+	b.watchWake.mu.Lock()
+	b.watchWake.fn = fn
+	b.watchWake.mu.Unlock()
+}
+
+func (b *Runtime) dispatchWatchWakeHint(entries []db.WakeHintEntry) {
+	if b.watchWake == nil {
+		return
+	}
+	b.watchWake.mu.RLock()
+	fn := b.watchWake.fn
+	b.watchWake.mu.RUnlock()
+	if fn != nil {
+		fn(entries)
+	}
+}
+
+func defaultWatchRevisionTables() map[string]bool {
+	tables := map[string]bool{}
+	for _, rel := range recordrelations.All() {
+		if rel.Watch == nil || rel.Watch.UnwatchableReason != "" {
+			continue
+		}
+		for _, inp := range rel.Watch.RevisionInputs {
+			if inp.Contract == recordrelations.WatchContractTransactional && inp.Table != "" {
+				tables[strings.ToLower(strings.TrimSpace(inp.Table))] = true
+			}
+		}
+		for _, ke := range rel.Watch.Kinds {
+			for _, inp := range ke.RevisionInputs {
+				if inp.Contract == recordrelations.WatchContractTransactional && inp.Table != "" {
+					tables[strings.ToLower(strings.TrimSpace(inp.Table))] = true
+				}
+			}
+		}
+	}
+	return tables
 }
 
 func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotocol.Sink, logger *slog.Logger, resources ResourceLifetime) error {
 	b.startup, b.logger, b.resources = startup, logger, resources
+	if b.watchWake == nil {
+		b.watchWake = &watchWakeSlot{}
+	}
 	var err error
 	// Hold the store lease across restore, schema setup, and serving.
 	claim, err := hostlock.AcquireStore(dbPath)
@@ -85,6 +144,15 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 		b.logger.WarnContext(ctx, "LYCAON_DB_FRESH ignored on the production channel", "path", dbPath)
 	}
 	db.SetRunningAppVersion(version.Version)
+	if b.WatchRevisions == nil {
+		if tables := defaultWatchRevisionTables(); len(tables) > 0 {
+			b.WatchRevisions = &db.WatchRevisionConfig{
+				StoreName:     "main",
+				WatchedTables: tables,
+				OnWakeHint:    b.dispatchWatchWakeHint,
+			}
+		}
+	}
 	b.Database, err = b.openUpgradeableStore(ctx, dbPath)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)

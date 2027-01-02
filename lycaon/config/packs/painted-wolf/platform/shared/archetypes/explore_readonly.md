@@ -1,6 +1,6 @@
 {% include "partials/coordination-loop.md" %}
 
-**Survey** — take the survey-ladder first move. Named paths already in the task skip the map step.
+**Survey** — orient first, as described below. Named paths already in the task skip the listing step.
 
 {{ units.orientation }}
 

@@ -8,12 +8,13 @@ when: paintedwolf.operation == "chmod" && paintedwolf.rejection_code == "CHMOD_S
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chmod
+x-paintedwolf-decided-by: host
 message: chmod rejected setuid, setgid, or sticky bits
 what: chmod rejected special permission bits in mode {{ paintedwolf.mode }}.
 cause: Setuid, setgid and sticky bits are outside this tool’s permitted modes.
 why: Special permission bits change execution or directory-access semantics beyond ordinary rwx permissions.
 fix: Use an ordinary allowed permission mode that satisfies the task. If special bits are actually required, report this limitation instead of substituting broader access.
-instead: Branch on Code CHMOD_SPECIAL_BIT_DENIED; do not request special permission bits
+instead: Do not request special permission bits
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/debugretention"
 	"github.com/lycaon/lycaon/internal/enginework"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -87,6 +86,9 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 			}}
 		}
 	}
+	if b.watchQueries != nil {
+		byName["watch-queries"] = registration{run: b.watchQueries.Run}
+	}
 	if b.worker.poller != nil {
 		byName["worker-poller"] = registration{run: b.worker.poller.Run}
 	}
@@ -110,6 +112,7 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 		byName["source-blob-gc"] = registration{run: func(ctx context.Context) error {
 			return b.storage.SourceLedger.Retention.RunBlobGC(ctx, sourceledger.BlobGCInterval, sourceledger.BlobGCRetry)
 		}}
+		byName["interrupted-outside-folders"] = registration{run: b.storage.SourceLedger.Commands.RecordInterruptedFolders, mode: runnerBackgroundOnce}
 	}
 	if b.storage.Database != nil && b.storage.Directory != "" {
 		byName["content-blob-gc"] = registration{run: func(ctx context.Context) error {
@@ -156,9 +159,12 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 	}
 }
 
-// reconcileStoreCoupledStorage removes host storage the registry no longer
-// names. It refuses once the store path is replaced: the registry then describes
-// another store and every tree would look orphaned.
+// reconcileStoreCoupledStorage removes host storage that the store let go: the
+// checkpoints of deleted sessions, detached roots' catalogs, released worker
+// folders and the results of deleted scans. Files the store has no record of
+// stay, and project data and drafts go only with the recorded removal of their
+// project. It refuses once the store path is replaced: the registry then
+// describes another store and every tree would look orphaned.
 func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if err := b.storage.Verify(); err != nil {
 		return err
@@ -167,17 +173,14 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ids := make(map[string]struct{}, len(projects))
 	var roots []string
 	for i := range projects {
-		ids[projects[i].ID] = struct{}{}
 		for _, root := range projects[i].Roots {
 			roots = append(roots, root.Path)
 		}
 	}
-	removedHost, hostErr := project.ReconcileHostStorage(b.storage.Directory, ids)
-	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
-	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
+	removedCheckpoints, checkpointErr := removeReleasedCheckpoints(ctx, db.New(b.storage.Database), b.storage.Directory)
+	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx, roots)
 	var removedSandboxes int
 	var sandboxErr error
 	if b.workerRuntime != nil {
@@ -185,13 +188,22 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	}
 	removedSpills, spillErr := scan.ReconcileSpills(ctx, b.storage.Directory, b.scanning.Store)
 	removedWork, workErr := exec.RemoveEndedWork()
-	if removedHost+removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills+removedWork > 0 {
+	if removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills+removedWork > 0 {
 		slog.InfoContext(ctx, "reconciled orphan store-coupled storage",
-			"host_trees", removedHost, "checkpoint_roots", removedCheckpoints,
+			"session_checkpoints", removedCheckpoints,
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
 			"scan_spills", removedSpills, "ended_process_work", removedWork)
 	}
-	return errors.Join(hostErr, checkpointErr, catalogErr, sandboxErr, spillErr, workErr)
+	return errors.Join(checkpointErr, catalogErr, sandboxErr, spillErr, workErr)
+}
+
+func removeReleasedCheckpoints(ctx context.Context, q *db.Queries, dataDir string) (int, error) {
+	sessions, err := q.ReleasedFiles(ctx, db.ReleasedSession)
+	if err != nil || len(sessions) == 0 {
+		return 0, err
+	}
+	gone, removed, err := sessioncheckpoint.RemoveSessions(dataDir, sessions)
+	return removed, errors.Join(err, q.ForgetReleased(ctx, db.ReleasedSession, gone))
 }
 
 func (b *serveBuilder) registerRecovery(e bootrecovery.Entry) error {
@@ -218,6 +230,10 @@ func (b *serveBuilder) reportRecovery(report bootrecovery.Report, err error) err
 		log = slog.Default()
 	}
 	for _, outcome := range report.Outcomes {
+		for _, item := range outcome.Unsettled {
+			log.Error("startup recovery left an item unsettled", "entry", outcome.Name,
+				"item_kind", item.Kind, "item", item.ID, "error", item.Err)
+		}
 		if !outcome.Degraded() && !outcome.Skipped() {
 			log.Debug("startup recovery settled", "entry", outcome.Name, "kind", string(outcome.Kind),
 				"phase", string(outcome.Phase), "duration", outcome.Duration)

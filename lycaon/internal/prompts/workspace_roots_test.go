@@ -43,12 +43,12 @@ func TestRootsChangedNoticeNamesEachChange(t *testing.T) {
 		before, after []projectroot.RootRef
 		want          []string
 	}{
-		{"added", []projectroot.RootRef{docs}, []projectroot.RootRef{docs, api}, []string{"Folders changed: added $api.", "  • $api"}},
-		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, []string{"Folders changed: removed $web."}},
-		{"renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamed}, []string{"Folders changed: renamed $web → $site."}},
-		{"moved and renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamedMoved}, []string{"Folders changed: renamed $web → $site."}},
-		{"several", []projectroot.RootRef{docs, web}, []projectroot.RootRef{moved, api}, []string{"added $api; removed $web."}},
-		{"last removed", []projectroot.RootRef{docs}, nil, []string{"removed $docs.", "No folder is attached now."}},
+		{"added", []projectroot.RootRef{docs}, []projectroot.RootRef{docs, api}, []string{"$api"}},
+		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, []string{"$web"}},
+		{"renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamed}, []string{"$web", "$site"}},
+		{"moved and renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamedMoved}, []string{"$web", "$site"}},
+		{"several", []projectroot.RootRef{docs, web}, []projectroot.RootRef{moved, api}, []string{"$api", "$web"}},
+		{"last removed", []projectroot.RootRef{docs}, nil, []string{"$docs"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -129,7 +129,7 @@ func TestRootsChangedNoticeNamesNewPrimary(t *testing.T) {
 	a2, b2 := a, b
 	a2.IsPrimary, b2.IsPrimary = false, true
 	out := renderRootsChanged(t, []projectroot.RootRef{a, b}, []projectroot.RootRef{a2, b2}, "")
-	if !strings.Contains(out, "Folders changed: primary is now $web.") || !strings.Contains(out, "start in $web (session folder)") {
+	if change, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); !strings.Contains(change, "$web") || strings.Contains(change, "$api") {
 		t.Fatalf("primary notice = %q", out)
 	}
 }

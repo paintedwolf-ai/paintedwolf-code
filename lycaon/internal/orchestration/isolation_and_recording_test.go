@@ -15,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -100,6 +102,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 
 			makeOrch := func(mode string) *orchestration.OrchestratorImpl {
 				rt := workertopology.New(f.records, f.queue, f.tasks)
+				rt.Coordination = admissiontest.Allow()
 				agentReg := orchestration.NewMemoryAgentRegistry()
 				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
 				w := &isolatedDispatchWorkers{
@@ -168,18 +171,18 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); !errors.Is(err, context.Canceled) {
 				t.Fatalf("stop before dispatch err = %v, want context.Canceled", err)
 			}
-			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
-			})
+			}))
 			testutil.FailErr(t, "reconcile in pre-job gap", err)
 
 			// Gap 2: restart ended after job admission, before claim/start; cleanup runs in the gap.
 			if _, err := makeOrch("stop_after_job_before_claim").Run(ctx, req); !errors.Is(err, context.Canceled) {
 				t.Fatalf("stop after job admission err = %v, want context.Canceled", err)
 			}
-			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
-			})
+			}))
 			testutil.FailErr(t, "reconcile in post-job pre-claim gap", err)
 
 			// Settle the already-admitted pending jobs through the real claim path on restart.
@@ -217,7 +220,15 @@ func wireIsolatedWorkspaceFixture(t *testing.T, sqlDB db.Handle, records *worker
 	sqlQueue := queue.(*worker.SQLQueue)
 	sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 	sqlQueue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-	sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(sqlDB))
+	projects := project.NewSQLRegistry(sqlDB)
+	sqlQueue.Branches.SetProjectStore(projects)
+	sqlQueue.Branches.SetSessionRootsResolver(func(ctx context.Context, _ string) ([]projectroot.RootRef, error) {
+		p, err := projects.Get(ctx, testdbseed.DefaultProjectID)
+		if err != nil {
+			return nil, err
+		}
+		return project.RootRefsFrom(p), nil
+	})
 	sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
 		Lanes:       workerlane.New(wsMgr, records),
 		Records:     records,
@@ -266,8 +277,9 @@ func claimAndCompleteIsolatedUnit(
 		testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
 	}
 	_, err = f.queue.Complete(dCtx, branched, api.WorkerResult{
-		Status:  "complete",
-		Summary: "done:" + unitID,
+		Status:           "complete",
+		Summary:          "done:" + unitID,
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 	})
 	return err
 }
@@ -329,7 +341,11 @@ func settlePendingIsolatedJobs(
 			testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
 		}
 		claimedRoots[claimed.ID] = branched.WorkspaceRoot
-		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + claimed.ID})
+		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{
+			Status:           "complete",
+			Summary:          "settled:" + claimed.ID,
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
+		})
 		testutil.FailErr(t, "Complete pending job", err)
 	}
 	if len(settledIDs) != len(expectedPending) {
@@ -382,8 +398,9 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			}
 
 			won, err := f.queue.Complete(ctx, branched, api.WorkerResult{
-				Status:  "complete",
-				Summary: "finished isolated read",
+				Status:           "complete",
+				Summary:          "finished isolated read",
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 			})
 			testutil.FailErr(t, "complete isolated read job", err)
 			if !won {
@@ -429,11 +446,6 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 func assertNoPendingOverlaysForSession(t *testing.T, ctx context.Context, f *reworkFixture) {
 	t.Helper()
 	q := db.New(f.sqlDB)
-	pendingJobs, err := q.ListPendingOverlayWorkerJobs(ctx)
-	testutil.FailErr(t, "ListPendingOverlayWorkerJobs", err)
-	if len(pendingJobs) != 0 {
-		t.Fatalf("pending overlay worker jobs = %d, want 0", len(pendingJobs))
-	}
 	pendingIDs, err := q.ListPendingWorkerOverlayIDsByParent(ctx, db.ListPendingWorkerOverlayIDsByParentParams{
 		ProjectID:       f.sess.ProjectID,
 		ParentSessionID: db.NullString(f.sess.ID),
@@ -481,7 +493,11 @@ func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *te
 
 			switch terminal {
 			case "completed":
-				won, err := f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "done"})
+				won, err := f.queue.Complete(ctx, branched, api.WorkerResult{
+					Status:           "complete",
+					Summary:          "done",
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
+				})
 				testutil.FailErr(t, "Complete", err)
 				if !won {
 					t.Fatal("Complete did not commit")
@@ -616,6 +632,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 
 		// Pre-create and settle the single stage before runPipeline reads records.
 		rt := workertopology.New(f.records, f.queue, f.tasks)
+		rt.Coordination = admissiontest.Allow()
 		batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 			SessionID: f.sess.ID, ProjectID: f.sess.ProjectID, WorkspacePath: f.dir,
 			Task: "pre-settled", Pattern: orchestration.TopologyPipeline, Status: orchestration.TopologyBatchActive,
@@ -626,6 +643,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 		testutil.FailErr(t, "create batch", err)
 		_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[0].ID, api.WorkerResult{
 			Status: "complete", Summary: "settled between readings",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 		})
 		testutil.FailErr(t, "settle stage before pipeline reading", err)
 
@@ -678,6 +696,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 			// Settle prep first; for "build", also settle build in SQLite while
 			// runPipeline is transitioning between readings.
 			rt := workertopology.New(f.records, f.queue, f.tasks)
+			rt.Coordination = admissiontest.Allow()
 			batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 				SessionID: f.sess.ID, ProjectID: f.sess.ProjectID, WorkspacePath: f.dir,
 				Task: "between-readings", Pattern: orchestration.TopologyPipeline, Status: orchestration.TopologyBatchActive,
@@ -689,6 +708,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 			testutil.FailErr(t, "create batch", err)
 			_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[0].ID, api.WorkerResult{
 				Status: "complete", Summary: "prep settled",
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 			})
 			testutil.FailErr(t, "settle prep", err)
 			if settleStage == "build" {
@@ -697,6 +717,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 				testutil.FailErr(t, "advance to build", advErr)
 				_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[1].ID, api.WorkerResult{
 					Status: "complete", Summary: "build settled",
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 				})
 				testutil.FailErr(t, "settle build", err)
 			}
@@ -743,6 +764,8 @@ func TestPipelineReentersPhaseDuringLastWave(t *testing.T) {
 			testutil.FailErr(t, "start run", err)
 
 			rt := workertopology.New(f.records, f.queue, f.tasks)
+
+			rt.Coordination = admissiontest.Allow()
 			var mu sync.Mutex
 			dispatches := map[string]int{}
 			reworkedOnce := false
@@ -762,6 +785,7 @@ func TestPipelineReentersPhaseDuringLastWave(t *testing.T) {
 					mu.Unlock()
 					settled, sErr := workertopologytest.DispatchAndSettle(dCtx, rt, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
 						Status: "complete", Summary: "done:" + u.WorkID,
+						CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 					})
 					if sErr != nil {
 						return nil, sErr

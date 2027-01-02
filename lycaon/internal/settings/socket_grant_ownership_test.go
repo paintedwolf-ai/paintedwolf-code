@@ -64,7 +64,7 @@ func TestSocketStoreReleasesOwnersWithoutDiscardingRestartIntent(t *testing.T) {
 			if len(store.SocketPathsForProject("project")) != 1 {
 				t.Fatal("installed reference unavailable")
 			}
-			reopened, err := NewApprovalStoreAt(store.globalPath)
+			reopened, err := NewApprovalStoreAt(store.global.Path())
 			testutil.FailErr(t, "reload saved socket intent", err)
 			defer reopened.Close()
 			if rows := reopened.GlobalGrants(); len(rows) != 1 || !rows[0].Unavailable || len(reopened.SocketPathsForProject("project")) != 0 {
@@ -80,6 +80,12 @@ func TestSocketStoreReleasesOwnersWithoutDiscardingRestartIntent(t *testing.T) {
 				testutil.FailErr(t, "revoke socket", err)
 			}
 			assertSocketBindingReleased(t, grant.Binding)
+			if end == "revoke" {
+				if rows := reopened.GlobalGrants(); len(rows) != 0 {
+					t.Fatal("a grant revoked elsewhere still counts")
+				}
+				return
+			}
 			if rows := reopened.GlobalGrants(); len(rows) != 1 || rows[0].Binding != grant.Binding || !rows[0].Unavailable {
 				t.Fatal("restart lost unavailable intent")
 			}
@@ -93,13 +99,15 @@ func TestSocketStoreFailedWriteKeepsOldOwnerAndReleasesNewOwner(t *testing.T) {
 	_, err := store.UpsertGlobalGrant(old)
 	testutil.FailErr(t, "install original durable socket", err)
 	oldOwner.Close()
-	originalPath := store.globalPath
+	originalPath := store.global.Path()
 	before, err := os.ReadFile(originalPath)
 	testutil.FailErr(t, "read saved intent", err)
 	incoming, incomingOwner := capture("incoming")
-	store.globalPath = filepath.Dir(originalPath)
+	testutil.FailErr(t, "set the file aside", os.Rename(originalPath, originalPath+".aside"))
+	testutil.FailErr(t, "block the path", os.Mkdir(originalPath, 0o700))
 	_, err = store.UpsertGlobalGrant(incoming)
-	store.globalPath = originalPath
+	testutil.FailErr(t, "free the path", os.Remove(originalPath))
+	testutil.FailErr(t, "return the file", os.Rename(originalPath+".aside", originalPath))
 	if err == nil {
 		t.Fatal("write over directory succeeded")
 	}
@@ -123,7 +131,7 @@ func TestSocketStoreUnavailableRealizationPreservesIntentWithoutAuthority(t *tes
 	owner.Close()
 	grant.Binding = socketref.Binding{Enforcement: socketref.NoRealization}
 	testutil.FailErr(t, "preserve unavailable intent", store.PutGlobal(ApprovalConfig{Grants: []ApprovalGrant{grant}}))
-	restored, err := NewApprovalStoreAt(store.globalPath)
+	restored, err := NewApprovalStoreAt(store.global.Path())
 	testutil.FailErr(t, "restore unavailable realization", err)
 	defer restored.Close()
 	rows := restored.GlobalGrants()

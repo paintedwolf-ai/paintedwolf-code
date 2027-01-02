@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -63,6 +64,9 @@ func (s *RunControl) HandleStartWorkflowRun(w http.ResponseWriter, r *http.Reque
 			"run_id", run.ID,
 			"error", err,
 		)
+		if held := s.Workflows.Children.HoldForRecovery(context.WithoutCancel(ctx), run, err); held != nil {
+			run = held
+		}
 	}
 	out := *run
 	out.ContinuationID = s.commitAction(ctx, action, run)

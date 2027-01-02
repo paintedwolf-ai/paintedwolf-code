@@ -1,13 +1,7 @@
 facts:
-  - name: agent_tools
-    type: "[]map[string]any"
-    states: Offered worker tools with required argument summaries.
   - name: can_any_git_read
     type: bool
     states: At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command.
-  - name: can_ask_user_secret
-    type: bool
-    states: Ask-user is offered and its projected schema accepts response_type secret and the secret object.
   - name: can_command_external_selector
     type: bool
     states: Command is offered with external execution and the explicit external selector is visible.
@@ -23,6 +17,9 @@ facts:
   - name: can_git_read
     type: bool
     states: Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command.
+  - name: can_command_file_search
+    type: bool
+    states: Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f.
   - name: can_orient
     type: bool
     states: An inline workspace orientation tool is offered on this turn.
@@ -41,30 +38,18 @@ facts:
   - name: can_spawn_implementer
     type: bool
     states: The active spawn roster includes at least one mutation-capable worker.
-  - name: can_spawn_web_research
-    type: bool
-    states: The active spawn roster includes at least one external web-research worker.
   - name: can_spawn_workers
     type: bool
     states: At least one worker agent is spawnable in the active roster.
   - name: caps.vision
     type: bool
     states: The active model accepts image inputs.
-  - name: card_edit_deferred
-    type: bool
-    states: The surface card holds edit tools as loadable rather than on the floor.
   - name: card_may_dispatch
     type: bool
     states: The surface card can dispatch worker tasks.
-  - name: card_may_edit
-    type: bool
-    states: The surface card can reach edit tools.
-  - name: card_may_run
-    type: bool
-    states: The surface card can reach command mutation or terminal execution.
-  - name: card_only_tools
+  - name: closed_personal_places
     type: "[]string"
-    states: Surface card tool list when the surface offers a fixed read-only floor.
+    states: The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved.
   - name: command_external_hidden
     type: bool
     states: The explicit external selector on command is hidden for this session.
@@ -74,6 +59,12 @@ facts:
   - name: command_on_floor
     type: bool
     states: Command is immediately offered on the floor without request_tools.
+  - name: coordination_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.
+  - name: folder_databases
+    type: string
+    states: Backticked sqlite3 operand(s) of the attached folder databases (comma-separated when several) when this reader can query folder tables; empty otherwise.
   - name: execution_mode
     type: string
     states: Active coordinator execution mode family.
@@ -92,24 +83,27 @@ facts:
   - name: is_coordinator
     type: bool
     states: The reader is a coordinator surface rather than a worker.
-  - name: lane_s_sync_tools
-    type: "[]string"
-    states: Offered tools that synchronize on the serial lane.
-  - name: more_tools_loadable
-    type: bool
-    states: Deferred tools remain loadable via request_tools on this turn.
   - name: multi_root
     type: bool
     states: More than one workspace root is attached to the session.
-  - name: native_edit_limit_mib
-    type: int
-    states: Maximum file size in MiB accepted by native file edit tools.
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: worker_start_limits
+    type: "[]map[string]any"
+    states: Bounded fields of a worker's start, each with its most entries or characters.
+  - name: plan_research_depths
+    type: "[]map[string]any"
+    states: Research depths a plan may declare, each with its id and when to choose it.
+  - name: plan_stub_headings
+    type: "[]string"
+    states: Section headings the plan stub gate requires, in document order.
   - name: profile_can_park_command
     type: bool
     states: The offered command schema accepts until_complete.
+  - name: command_runs_programs
+    type: bool
+    states: The command tool runs programs on files, not only on the session records and skill files.
   - name: profile_command_external_exec
     type: bool
     states: The executor admits command programs that run external executables.
@@ -119,9 +113,12 @@ facts:
   - name: profile_command_network_egress
     type: bool
     states: The executor admits command programs that make outbound network requests.
-  - name: profile_has_code_rewrite
+  - name: token_await_host_condition
     type: bool
-    states: Structural code rewrite is offered directly or through command.
+    states: The executor admits command programs that wait for a job, watch, or host condition.
+  - name: token_session_owned_process_control
+    type: bool
+    states: The executor admits command programs that stop the session's own jobs and processes.
   - name: python_resolves_secrets
     type: bool
     states: Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
@@ -134,15 +131,6 @@ facts:
   - name: profile_has_retrieval
     type: bool
     states: At least one external retrieval tool is offered on this turn.
-  - name: profile_has_scan_drilldown
-    type: bool
-    states: At least one scan drill-down tool is offered on this turn.
-  - name: profile_has_summarize
-    type: bool
-    states: Summarize is offered directly or through command.
-  - name: profile_has_survey_repo
-    type: bool
-    states: Repository survey is offered directly or through command.
   - name: profile_has_terminal_capture
     type: bool
     states: Command admits external execution for one-shot terminal capture.
@@ -158,18 +146,12 @@ facts:
   - name: progress_gated_tools
     type: "[]string"
     states: Offered tools gated on an active progress checklist item.
-  - name: progress_ungated_lifecycle_tools
-    type: "[]string"
-    states: Offered worker-lifecycle tools that run without an active progress checklist item.
   - name: read_globs
     type: "[]string"
     states: Readable path globs for this coordinator surface.
-  - name: recall_may_widen
+  - name: read_scope_set
     type: bool
-    states: Recall supports widening beyond the current leg.
-  - name: reject_codes
-    type: "[]map[string]any"
-    states: Recoverable rejection codes reachable by this reader's tools.
+    states: The profile names the project paths it can read. Without names, every project path is in its read scope.
   - name: requestable_capabilities
     type: "[]string"
     states: Capability group labels for tools loadable via request_tools.
@@ -206,6 +188,12 @@ facts:
   - name: runner_loopback_connect_tools
     type: "[]string"
     states: Offered host-runner tools that can connect to loopback ports.
+  - name: finding_summary_characters
+    type: int
+    states: Most characters in the summary of a finding shared with other workers.
+  - name: finding_body_bytes
+    type: int
+    states: Most bytes in the body of a finding shared with other workers.
   - name: runner_park_seconds
     type: int
     states: Seconds a command call holds a waiting program before parking it in the background.
@@ -233,9 +221,15 @@ facts:
   - name: session_mode
     type: string
     states: Active session mode (agent or ask).
+  - name: session_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise.
   - name: session_scratch_dir
     type: string
     states: Session-private scratch directory path when allocated.
+  - name: step_writes
+    type: string
+    states: Where the tools of this step may change files. project is every project path, named is the paths in write_globs only, empty is nowhere.
   - name: surface_card_label
     type: string
     states: Human-readable label for the active coordinator surface card.
@@ -248,18 +242,6 @@ facts:
   - name: surface_publishes_text
     type: bool
     states: The active coordinator surface publishes direct assistant text.
-  - name: tool_check_scan_drilldown_tools
-    type: "[]string"
-    states: Offered scan drill-down tools.
-  - name: tool_check_survey_tools
-    type: "[]string"
-    states: Offered repository survey tools.
-  - name: tool_check_verify_tools
-    type: "[]string"
-    states: Offered verification tools.
-  - name: tool_check_write_tools
-    type: "[]string"
-    states: Offered workspace write tools.
   - name: tool_profile
     type: string
     states: Active tool profile identifier.
@@ -284,9 +266,9 @@ facts:
   - name: web_search_enabled
     type: bool
     states: Web search and fetch are enabled for this session.
-  - name: worker_check_ins
-    type: "[]map[string]any"
-    states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
+  - name: worker_leg
+    type: bool
+    states: The session was started by a coordinator and reports to it.
   - name: write_globs
     type: "[]string"
     states: Writable path globs for this reader scope.
@@ -303,7 +285,7 @@ families:
   - pattern: mints.{kind}
     over: evidence_kinds
     type: bool
-    states: Reader can mint the named evidence kind.
+    states: Reader can hold a result of the named evidence kind, from its tools, from a table that it can read, or from an earlier request of a round whose last request offers fewer tools.
   - pattern: receipt_kind.{tool}
     over: receipt_tools
     type: string
@@ -316,12 +298,24 @@ families:
     over: command_programs
     type: bool
     states: Reader can run the named program under command on this turn.
+  - pattern: can_read.{table}
+    over: database_tables
+    type: bool
+    states: Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder.
+  - pattern: can_write.{operation}
+    over: record_operations
+    type: bool
+    states: Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert.
+  - pattern: delivery_form.{column}
+    over: delivery_columns
+    type: string
+    states: Form of the value that the named column of a delivery takes, as the host checks it. Empty for a reader that cannot deliver.
 
 reserved_prefixes:
   - profile_
   - mints
   - receipt_kind
-  - tool_check_
+  - delivery_form
   - runner_
   - agent_has_skill_
   - visual_show_
@@ -329,6 +323,8 @@ reserved_prefixes:
   - can_git_
   - can_spawn_
   - can_run
+  - can_read
+  - can_write
 
 # Template {% set %} names under these prefixes read as capability predicates,
 # so a template may not bind them even when no fact of that name is declared.

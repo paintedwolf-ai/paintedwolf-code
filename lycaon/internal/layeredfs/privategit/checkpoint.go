@@ -19,29 +19,28 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// CaptureCheckpointGitState captures a coherent CheckpointGitState (HEAD, detached HEAD,
-// refs, deleted refs, tags and stashes) and imports any new private objects
-// into the engine-retained object store under a checkpoint lease.
-func (m *Manager) CaptureCheckpointGitState(
-	ctx context.Context,
-	viewID, checkpointID string,
-) (*CheckpointGitState, error) {
-	return captureCheckpointGitState(ctx, m, viewID, checkpointID)
+// HeldGitState is what one view's repository named at one moment. Its objects are kept by Retain.
+type HeldGitState struct {
+	m            *Manager
+	view         *managedView
+	repo         *openedRepo
+	checkpointID string
+	state        checkpointedRepo
+	named        namedObjects
 }
 
-func captureCheckpointGitState(
-	ctx context.Context,
-	m *Manager,
-	viewID, checkpointID string,
-) (*CheckpointGitState, error) {
+// ReadCheckpointGitState reads HEAD, refs, deleted refs, tags and stashes of a view's repository at repoRel. A caller
+// that holds the view reads them as of the files it captures under the same hold. Keeping the objects
+// takes longer than a view may be held, and Git never changes an object, so Retain does that afterwards.
+func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, repoRel, checkpointID string) (*HeldGitState, error) {
 	if strings.TrimSpace(checkpointID) == "" {
 		return nil, fmt.Errorf("privategit: checkpointID is required")
 	}
+	repoRel = cleanSlashRel(repoRel)
 	view, err := getManagedView(m, viewID)
 	if err != nil {
 		return nil, err
 	}
-
 	if view.core != nil {
 		tok, bErr := view.core.BeginCheckpointBarrier(ctx)
 		if bErr == nil {
@@ -50,44 +49,26 @@ func captureCheckpointGitState(
 			return nil, bErr
 		}
 	}
-
-	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
-		return nil, err
-	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return nil, err
 	}
-
-	view.mu.Lock()
-	repo := view.repos["."]
-	workerID := view.workerID
-	view.mu.Unlock()
-	if repo == nil {
+	ready, err := view.readyRepositories()
+	if err != nil {
+		return nil, err
+	}
+	repo, found := ready[repoRel]
+	if !found {
 		return nil, layeredfs.ErrGitPending
 	}
-	if m.cfg.FailObjectRetentionHook != nil {
-		if err := m.cfg.FailObjectRetentionHook(viewID, "."); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
-		}
-	}
-
 	opened, err := openViewRepo(m, view, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
-	defer opened.close()
-	state, reachableOIDs, err := opened.checkpointState(ctx, m.store)
+	state, named, err := opened.checkpointState()
 	if err != nil {
+		opened.close()
 		return nil, err
 	}
-	var leaseID string
-	if len(reachableOIDs) > 0 {
-		leaseID, err = m.store.RetainForCheckpoint(checkpointID, reachableOIDs)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	for initRef := range repo.initialRefs {
 		if _, exists := state.refs[initRef]; !exists {
 			state.DeletedRefs = append(state.DeletedRefs, initRef)
@@ -95,9 +76,48 @@ func captureCheckpointGitState(
 	}
 	sort.Strings(state.DeletedRefs)
 	state.InitialRefs = maps.Clone(repo.initialRefs)
-	state.ViewID, state.WorkerID, state.CheckpointID = viewID, workerID, checkpointID
-	state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachableOIDs}
-	return &state.CheckpointGitState, nil
+	state.ViewID, state.RepoRel, state.WorkerID, state.CheckpointID = viewID, repoRel, view.workerID, checkpointID
+	// The project keeps the refs it gave, and restoring the checkpoint takes those from there.
+	state.Refs, state.Tags = refsBeyond(state.Refs, repo.initialRefs), refsBeyond(state.Tags, repo.initialRefs)
+	if state.HeadSymbolic != "" && state.HeadOID != "" {
+		state.Refs[state.HeadSymbolic] = state.HeadOID
+	}
+	return &HeldGitState{m: m, view: view, repo: opened, checkpointID: checkpointID, state: state, named: named}, nil
+}
+
+// Close gives up the repository. It may follow Retain.
+func (h *HeldGitState) Close() { h.repo.close() }
+
+// Retain imports the objects the state names into the engine's object store under the checkpoint's lease.
+func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) {
+	if h.m.cfg.FailObjectRetentionHook != nil {
+		if err := h.m.cfg.FailObjectRetentionHook(h.state.ViewID, h.state.RepoRel); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
+		}
+	}
+	leaseID, reachable, err := h.m.keepNamed(ctx, h.view, h.state.RepoRel, h.repo, h.named, h.checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	h.state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachable}
+	return &h.state.CheckpointGitState, nil
+}
+
+// CaptureCheckpointGitState reads the repository of a view's root and keeps the objects it names.
+func (m *Manager) CaptureCheckpointGitState(ctx context.Context, viewID, checkpointID string) (*CheckpointGitState, error) {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
+		return nil, err
+	}
+	held, err := m.ReadCheckpointGitState(ctx, viewID, ".", checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	defer held.Close()
+	return held.Retain(ctx)
 }
 
 // VerifyCheckpointHistory verifies that all objects referenced by a retained checkpoint
@@ -145,22 +165,19 @@ type checkpointedRepo struct {
 	refs map[string]string
 }
 
-// checkpointState reads the repository and retains what it names, returning the retained objects.
-func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectStore) (checkpointedRepo, []string, error) {
-	head, err := r.head()
+// checkpointState reads the repository without starting a process.
+func (r *openedRepo) checkpointState() (checkpointedRepo, namedObjects, error) {
+	named, err := r.namedObjects()
 	if err != nil {
-		return checkpointedRepo{}, nil, err
+		return checkpointedRepo{}, namedObjects{}, err
 	}
-	tips, refs, err := r.tips(ctx, store.ObjectsDir())
-	if err != nil {
-		return checkpointedRepo{}, nil, err
-	}
+	refs, head := named.refs, named.head
 	stashes, err := r.stashEntries(refs)
 	if err != nil {
-		return checkpointedRepo{}, nil, err
+		return checkpointedRepo{}, namedObjects{}, err
 	}
 	for _, stash := range stashes {
-		tips = append(tips, stash.OID)
+		named.stashes = append(named.stashes, stash.OID)
 	}
 	state := checkpointedRepo{refs: refs, CheckpointGitState: CheckpointGitState{
 		HeadSymbolic: head.symbolic, HeadOID: head.oid, DetachedHead: head.symbolic == "",
@@ -174,8 +191,7 @@ func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectS
 			state.Refs[ref] = oid
 		}
 	}
-	reachable, err := r.retain(ctx, store, tips)
-	return state, reachable, err
+	return state, named, nil
 }
 
 // repoHead is a repository's HEAD: the commit it reaches, and the branch it names unless detached.
@@ -271,14 +287,15 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	if err != nil {
 		return err
 	}
-	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
+	repoRel := cleanSlashRel(state.RepoRel)
+	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
 		return err
 	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return err
 	}
 	view.mu.Lock()
-	repo := view.repos["."]
+	repo := view.repos[repoRel]
 	view.mu.Unlock()
 	if repo == nil {
 		return layeredfs.ErrGitPending
@@ -306,9 +323,13 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 		return err
 	}
 	defer check.close()
-	for _, oid := range exportBoundary(ctx, view, check, state.InitialRefs) {
+	boundary := exportBoundary(ctx, filepath.Join(view.trunkDir, filepath.FromSlash(repoRel)), check, repo.proven)
+	for _, oid := range boundary {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
+	view.mu.Lock()
+	repo.proven = boundary
+	view.mu.Unlock()
 	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(check.dir, "objects", "pack", "pack")}
 	if err := check.run(ctx, args, gitexec.Opts{Input: []byte(revisions.String())}, io.Discard); err != nil {
 		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
@@ -321,36 +342,50 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 
 // exportBoundary is what the destination already holds: its current ref tips that the retained
 // objects include. History the destination has since deleted travels with the checkpoint. A
-// destination that cannot be read leaves the tips the view started from.
-func exportBoundary(ctx context.Context, view *managedView, check *checkRepo, initial map[string]string) []string {
-	fallback := make([]string, 0, len(initial))
-	for _, oid := range initial {
-		fallback = append(fallback, oid)
+// destination that cannot be read proves no history is already present. proven is the boundary of an earlier
+// export, which is not listed again while the destination still names it.
+func exportBoundary(ctx context.Context, repository string, check *checkRepo, proven []string) []string {
+	// Without a repository of its own, Git would answer for the one around it.
+	if _, err := os.Lstat(filepath.Join(repository, ".git")); err != nil {
+		return nil
 	}
-	out, code, err := gitexec.Run(ctx, view.trunkDir, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
-		return fallback
+	named := make(map[string]struct{})
+	_, code, err := gitexec.RunLines(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(line []byte) error {
+		if oid := strings.TrimSpace(string(line)); isHexString(oid) {
+			named[oid] = struct{}{}
+		}
+		return nil
+	})
+	if err != nil || code != 0 || len(named) == 0 {
+		return nil
 	}
+	present, err := check.present(ctx, slices.Sorted(maps.Keys(named)))
+	if err != nil || len(present) == 0 {
+		return nil
+	}
+	boundary := slices.Sorted(maps.Keys(present))
 	var query bytes.Buffer
-	seen := map[string]bool{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if oid := strings.TrimSpace(line); isHexString(oid) && !seen[oid] {
-			seen[oid] = true
+	listed := tipSet(proven)
+	for _, oid := range boundary {
+		if _, known := listed[oid]; !known {
 			query.WriteString(oid + "\n")
 		}
 	}
 	if query.Len() == 0 {
-		return nil
+		return boundary
 	}
-	var present bytes.Buffer
-	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
-		return fallback
-	}
-	var boundary []string
-	for line := range strings.SplitSeq(present.String(), "\n") {
-		if fields := strings.Fields(line); len(fields) == 1 && isHexString(fields[0]) {
-			boundary = append(boundary, fields[0])
+	for _, oid := range proven {
+		if present[oid] {
+			query.WriteString("^" + oid + "\n")
 		}
+	}
+	// A readable tip alone does not prove that the destination still
+	// holds the trees and commits the pack would omit with it.
+	_, code, err = gitexec.RunTo(ctx, repository,
+		[]string{"rev-list", "--objects", "--no-object-names", "--missing=error", "--stdin"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, io.Discard)
+	if err != nil || code != 0 {
+		return nil
 	}
 	return boundary
 }

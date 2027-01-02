@@ -360,7 +360,7 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	}
 	stopErrCh := make(chan error, 1)
 	go func() {
-		stopErrCh <- reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, nil, bgprocess.TerminationRootDetached)
+		stopErrCh <- reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, bgprocess.Folder{Dir: rootA}, nil, bgprocess.TerminationRootDetached)
 	}()
 	testutil.Receive(t, "StopUnderRoot requests the first stop", stopping)
 

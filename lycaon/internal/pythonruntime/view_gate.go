@@ -23,6 +23,9 @@ const (
 	// GuestActivatePath is the full guest path opened by the trusted bootstrap
 	// to activate the document view.
 	GuestActivatePath = GuestControlBridgeMount + "/" + GuestActivateFile
+	// guestLookedDir is the control folder below which the bootstrap looks up a
+	// path that the submitted code itself just looked for and did not find.
+	guestLookedDir = "looked"
 )
 
 // ViewGate coordinates the one-way transition from trusted interpreter startup
@@ -125,11 +128,13 @@ type controlBridgeFS struct {
 	gate       *ViewGate
 	httpBridge experimentalsys.FS
 	latch      *StopLatch
+	outside    *OutsidePathRecorder
 }
 
-func newControlBridgeFS(gate *ViewGate, httpBridge experimentalsys.FS, latch *StopLatch) *controlBridgeFS {
+func newControlBridgeFS(gate *ViewGate, outside *OutsidePathRecorder, httpBridge experimentalsys.FS, latch *StopLatch) *controlBridgeFS {
 	return &controlBridgeFS{
 		gate:       gate,
+		outside:    outside,
 		httpBridge: httpBridge,
 		latch:      latch,
 	}
@@ -206,6 +211,10 @@ func (c *controlBridgeFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		}
 		return sys.Stat_t{Dev: 4, Ino: 3, Mode: 0o400, Nlink: 1}, 0
 	default:
+		if looked, ok := strings.CutPrefix(rel, guestLookedDir); ok && (looked == "" || looked[0] == '/') {
+			c.outside.looked(looked)
+			return sys.Stat_t{}, experimentalsys.ENOENT
+		}
 		if c.httpBridge != nil {
 			return c.httpBridge.Stat(p)
 		}

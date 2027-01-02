@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -71,7 +71,7 @@ func TestProgramPartialEffectsSurviveSupervisorLossWithoutReplay(t *testing.T) {
 	surface, err := executor.Metadata.FreezeProgramSurface(t.Context(), platform.ToolFilter{ProfileID: "fixture"}, []toolcontract.OperationDefinition{writeDefinition, httpDefinition})
 	testutil.FailErr(t, "capture actual profile", err)
 	owner := progresstest.New(t, "s1")
-	progresstest.SeedRows(t, owner, "s1", progress.RowSpec{Label: "Create fixture"})
+	progresstest.SeedRows(t, owner, "s1", progresstest.Item{Label: "Create fixture"})
 	retention := partialEffectsCapture(t, recorder, database, programID, "s1", "p1")
 	observer := &invocation.ProgramAdmissionRecorder{Recorder: recorder, Inputs: retention}
 	memory := programDoorMemory(t)
@@ -281,7 +281,7 @@ func partialEffectsWriteEffect(boundary *sandbox.Boundary, database db.Handle, w
 			if err != nil {
 				return toolcontract.ProducerResult{}, err
 			}
-			if err := applyAgentFile(ctx, actual, resolvedMutationTarget(target), content, nil, ""); err != nil {
+			if err := applyAgentFile(ctx, actual, nothingUnread(target.Abs), resolvedMutationTarget(target), content, nil, ""); err != nil {
 				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, err
 			}
 			var journal string

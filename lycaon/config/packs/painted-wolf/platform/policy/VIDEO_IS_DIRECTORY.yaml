@@ -10,12 +10,13 @@ when: paintedwolf.rejection_code == "VIDEO_IS_DIRECTORY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: outside
 message: view_video path is a directory
 what: '{{ tool }} was given the directory {{ paintedwolf.path }}, not a video file.'
 cause: The path names a directory.
 why: One view draws frames from one recording.
 fix: List the directory and pass the recording's file path.
-instead: Branch on Code VIDEO_IS_DIRECTORY; pass a file path
+instead: Pass a file path
 x-paintedwolf-scenarios:
   - id: default
     vars:

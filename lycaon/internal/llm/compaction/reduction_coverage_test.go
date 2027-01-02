@@ -299,7 +299,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 		}
 		sources = append(sources, src)
 	}
-	capped := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, sources, ErrNoLiteProvider, prefixGapState{}, 4))
+	capped := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, sources, prefixGapState{}, 4))
 	if len(capped.Sources) != 4 || capped.UnsummarizedGapOrd != 1 || capped.SummaryThroughOrd != 0 || capped.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("capped baseline = len=%d gap=%d through=%d reason=%q", len(capped.Sources), capped.UnsummarizedGapOrd, capped.SummaryThroughOrd, capped.Reason)
 	}
@@ -339,7 +339,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 	for _, msg := range canonical {
 		plainSources = append(plainSources, messageview.ContinuationSource{MessageID: msg.ID, Ord: msg.Ord, Disposition: messageview.ContinuationSourceReference})
 	}
-	overCap := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, plainSources, ErrNoLiteProvider, prefixGapState{}, 4))
+	overCap := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, plainSources, prefixGapState{}, 4))
 	if len(overCap.Sources) != 4 || overCap.UnsummarizedGapOrd != 5 || overCap.SummaryThroughOrd != 0 {
 		t.Fatalf("over-cap baseline = len=%d gap=%d through=%d", len(overCap.Sources), overCap.UnsummarizedGapOrd, overCap.SummaryThroughOrd)
 	}
@@ -359,7 +359,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 		[]ContextMessage{{ID: "m7", Ord: 7, Role: "assistant", Content: "later"}},
 		priorSummary(afterFirst),
 		[]messageview.ContinuationSource{{MessageID: "m7", Ord: 7, Disposition: messageview.ContinuationSourceSummary}},
-		nil, prefixGapState{unreadGapOrd: afterFirst.UnsummarizedGapOrd}, 4)
+		prefixGapState{unreadGapOrd: afterFirst.UnsummarizedGapOrd}, 4)
 	if withLater.SummaryThroughOrd != 4 || withLater.UnsummarizedGapOrd != 5 || withLater.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("later row jumped across omitted m5..m6: through=%d gap=%d reason=%q", withLater.SummaryThroughOrd, withLater.UnsummarizedGapOrd, withLater.Reason)
 	}

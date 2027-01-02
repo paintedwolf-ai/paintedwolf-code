@@ -21,7 +21,7 @@ func TestRetainedEndpointDiagnosticUsesTraceBudget(t *testing.T) {
 	parent := fixtureInvocation()
 	loc := commandsurface.SyntaxLocation{ID: "producer", Span: parent.Span}
 	recordBytes := int64(traceRecordBytes + len("producer") + 36 + len(loc.ID) + len(parent.SourceUnitID))
-	local["trace_bytes"] = 2*settlementBytes + recordBytes
+	local["trace_bytes"] = local["child_reserve_bytes"] + local["parent_reserve_bytes"] + recordBytes
 	e := &evaluation{limits: local}
 	f := &frame{e: e, parent: parent, state: &frameState{latch: &OutcomeLatch{}}}
 	budget, err := NewByteBudget("stream_throughput_bytes", 1024)

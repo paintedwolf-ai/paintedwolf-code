@@ -67,9 +67,9 @@ func TestMergeEffectivePromptSurfacePrefersMachine(t *testing.T) {
 	called := false
 	engine := &AssemblyEngine{}
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{
-		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
+		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
 			called = true
-			return prompts.AgentPromptSurface{Fingerprint: "callback"}
+			return prompts.AgentPromptSurface{Fingerprint: "callback"}, nil
 		},
 	}))
 	vars := map[string]any{}
@@ -131,9 +131,10 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 		t.Fatalf("CompileToolPlan(%s): %v", promoteSurface, err)
 	}
 	promoteReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: promoteSurface,
@@ -147,8 +148,8 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 		"full_skill_catalog": true,
 		"agent_skills": []map[string]any{
 			{
-				"name":        "apply-a-structural-codemod",
-				"description": "Rewrite one repeated code shape across many files with a structural pattern and `code_rewrite`, previewed before it is applied.",
+				"name":        "make-a-secret",
+				"description": "Make a value with `secret_generate`.",
 			},
 			{
 				"name":        "custom-safe-skill",
@@ -163,7 +164,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderStandingPrompt: %v", err)
 	}
-	if strings.Contains(rendered, "apply-a-structural-codemod") || strings.Contains(rendered, "code_rewrite") {
+	if strings.Contains(rendered, "make-a-secret") || strings.Contains(rendered, "`secret_generate`.") {
 		t.Fatalf("standing prompt on %s leaked unoffered skill/tool:\n%s", promoteSurface, rendered)
 	}
 	if !strings.Contains(rendered, "custom-safe-skill") {
@@ -172,7 +173,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 
 	viewOcc := map[string]any{
 		"agent_skills": []prompts.AgentSkillView{
-			{Name: "apply-a-structural-codemod", Description: "Rewrite with `code_rewrite`."},
+			{Name: "make-a-secret", Description: "Make it with `secret_generate`."},
 			{Name: "", Description: "Blank."},
 		},
 	}
@@ -182,7 +183,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	}
 
 	mapOcc := map[string]any{
-		"agent_skills": []map[string]any{{"name": "apply-a-structural-codemod", "description": "Rewrite with `code_rewrite`."}},
+		"agent_skills": []map[string]any{{"name": "make-a-secret", "description": "Make it with `secret_generate`."}},
 	}
 	filterOccurrenceSkillsForReader(pe, promoteReader, mapOcc)
 	if _, stillPresent := mapOcc["agent_skills"]; stillPresent {

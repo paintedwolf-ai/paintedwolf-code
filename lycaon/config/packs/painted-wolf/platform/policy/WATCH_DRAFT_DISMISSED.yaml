@@ -3,22 +3,24 @@ id: WATCH_DRAFT_DISMISSED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - watch
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WATCH_DRAFT_DISMISSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
-message: Standing watch draft matches a dismissed proposal
-what: A standing watch draft with these conditions was already dismissed in this chat ({{ paintedwolf.handle }}).
-cause: The person declined this standing watch proposal earlier in the conversation.
-why: Re-proposing a dismissed standing watch with identical conditions repeats a declined suggestion.
-fix: Continue without proposing this standing watch again unless the person explicitly asks for a new schedule or trigger.
-instead: Drop the proposal; do not retry with reworded name or prompt fields
+x-paintedwolf-decided-by: outside
+message: The person already declined this watch
+what: A proposal with these conditions was declined in this chat (`standing_watches` row {{ paintedwolf.handle }}). Nothing in this transaction was saved.
+cause: The person declined it earlier in this chat.
+why: Proposing it again repeats a question that the person has answered.
+fix: Continue without this watch. Propose one with other conditions only if the person asks for it.
+instead: Do not propose the same conditions under another name or prompt
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      handle: watch-2
+      handle: 5f0c1d3e-7c55-4b7e-9f0d-2a5f6b8c9d10
       profile: coordinator
-      tool: watch
+      tool: command

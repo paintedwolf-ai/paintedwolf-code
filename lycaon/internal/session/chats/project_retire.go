@@ -55,24 +55,17 @@ func (m *Service) retireSessionForProjectDelete(
 	if err != nil {
 		return err
 	}
-	for _, id := range tree {
-		if m.workers != nil && strings.TrimSpace(id) == strings.TrimSpace(sess.ID) {
-			_ = m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "project deleted")
+	if m.workers != nil {
+		if err := m.workers.AbortAllWorkers(ctx, sess.ID, sess.ProjectID, "project deletion"); err != nil {
+			return fmt.Errorf("stop workers of chat %s: %w", sess.ID, err)
 		}
-		if err := m.DisposeRuntime(ctx, id); err != nil {
-			return fmt.Errorf("dispose session runtime: %w", err)
-		}
-		if m.queue != nil {
-			m.queue.Clear(id)
-		}
-		retired()
+	}
+	if err := m.disposeTree(ctx, tree, retired); err != nil {
+		return err
 	}
 	if err := m.deleteStoredTree(ctx, sess.ID, tree); err != nil && !errors.Is(err, store.ErrSessionNotFound) {
 		return err
 	}
-	m.removeScratch(ctx, scratchNames)
-	for _, id := range tree {
-		m.Gate.Forget(id)
-	}
+	m.forgetTree(ctx, tree, scratchNames)
 	return nil
 }

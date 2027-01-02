@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 const defaultCoordinatorPromptTemplate = "agents/coordinator-core.md"
@@ -41,7 +42,7 @@ type ActiveWorkflowManifest struct {
 
 // WorkflowManifestSource supplies active workflow manifest fields for assembly.
 type WorkflowManifestSource interface {
-	ActiveManifest(ctx context.Context, sessionID string) (ActiveWorkflowManifest, bool)
+	ActiveManifest(ctx context.Context, sessionID string) (ActiveWorkflowManifest, error)
 }
 
 // ScanGuidanceHook prepends ephemeral scan guidance before LLM completion.
@@ -65,7 +66,7 @@ type BoardOrientReadyRecorder interface {
 type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int)
 
 // ProjectOverlayRootPaths resolves ordered overlay root paths for prompt/rules warm.
-type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []string
+type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) ([]string, error)
 
 // SessionView resolves the catalog-derived registries for a session turn.
 // When wired its answer is authoritative; unwired means device (Active) loaders.
@@ -107,6 +108,8 @@ type SelectionSource interface {
 type SkillSource interface {
 	SkillPreload(sessionID string) *turnload.SkillPreload
 	SkillPointer(sessionID string) *turnload.SkillRank
+	// SkillTurn names the message that opened the turn the skill was given to.
+	SkillTurn(sessionID string) string
 }
 
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
@@ -127,8 +130,6 @@ type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[
 type Workers struct {
 	Leg    WorkerContextBuilder
 	Roster WorkerRosterSource
-	// Branch reports the isolated branch root for a worker child session.
-	Branch func(ctx context.Context, sess *api.Session) (string, bool)
 }
 
 // TurnReaderSource derives the Reader of the request a frame projects.
@@ -142,7 +143,7 @@ type AssemblyDeps struct {
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
 	AgentsMD                AgentsMD
-	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
@@ -173,13 +174,11 @@ type AssemblyDeps struct {
 	WebSearchEnabled      func() bool
 	SynthesisEvidence     SynthesisEvidenceSource
 	CommandJobs           func(sessionID string) []bgprocess.JobSnapshot
-	// HeldCalls lists the session's tool calls held past their foreground wait.
-	HeldCalls func(sessionID string) []heldcall.Running
 	// TurnSourceBriefs returns each turn's source-change brief, keyed by the
 	// message that opened the turn.
 	TurnSourceBriefs func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	// EffectivePromptSurface supplies one project-gated skill/environment view.
-	EffectivePromptSurface func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
+	EffectivePromptSurface func(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error)
 }
 
 // SynthesisEvidenceSource supplies evidence_digest blocks and closeout
@@ -261,6 +260,16 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
 	}
 
+	// A notice for this one request is not history, so no cached prefix covers it.
+	var notices []api.Message
+	messages = slices.DeleteFunc(slices.Clone(messages), func(msg api.Message) bool {
+		notice := msg.RequestAssembly.Role == requestframe.RequestNotice
+		if notice {
+			notices = append(notices, msg)
+		}
+		return notice
+	})
+
 	turn := e.cache.LoadTurn(sess.ID)
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
@@ -314,7 +323,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		return nil, err
 	}
 
-	out := []api.Message{{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}}
+	out := []api.Message{systemPrefixMessage(rendered, turn)}
 
 	// The standing prefix ends after the pre-history injects; its read point
 	// survives a rewritten history.
@@ -368,6 +377,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	// Dynamic host state follows cached history.
+	out = append(out, notices...)
 	out = append(out, tailInjects...)
 	out = append(out, liveSignals...)
 
@@ -438,28 +448,6 @@ func (e *AssemblyEngine) EndPromptTurn(sessionID string) {
 	e.cache.EndTurn(sessionID)
 }
 
-// ReleasePendingWatches releases any uncommitted watch batch reserved for sessionID.
-func (e *AssemblyEngine) ReleasePendingWatches(ctx context.Context, sessionID string) error {
-	if e == nil {
-		return nil
-	}
-	deps := e.deps()
-	turn := e.cache.LoadTurn(sessionID)
-	if turn.PendingWatches.DeliveryID == "" || deps.Deliveries.Watches == nil {
-		return nil
-	}
-	err := deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sessionID, turn.PendingWatches)
-	turn.PendingWatches = inject.WatchDelivery{}
-	return err
-}
-
-// PushModeTransitionCause records an explicit execution-mode entry for the active turn.
-func (e *AssemblyEngine) PushModeTransitionCause(sessionID string, cause surface.ModeTransitionCause) {
-	if e != nil {
-		e.cache.PushModeTransitionCause(sessionID, cause)
-	}
-}
-
 // SetTurnSurfaceID records the coordinator surface for the active prompt turn.
 func (e *AssemblyEngine) SetTurnSurfaceID(sessionID, surfaceID string) {
 	if e != nil {
@@ -484,8 +472,9 @@ func (e *AssemblyEngine) Cache() *SessionPromptCache {
 }
 
 // CommitTurnContext advances delivered findings and messages only after a
-// successful response. Each feed keeps its own cursor.
-func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string) error {
+// successful response to a request that carried delivered. Each feed keeps its
+// own cursor.
+func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string, delivered []api.Message) error {
 	deps := e.deps()
 	turn := e.cache.LoadTurn(sessionID)
 	if recorder := deps.Deliveries.SiblingNotes; recorder != nil && (len(turn.PendingSiblingNotes) > 0 || turn.LastSeenSiblingNoteID != 0) {
@@ -493,11 +482,13 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 	}
-	if recorder := deps.Deliveries.Messages; recorder != nil && len(turn.PendingMessages.Pages) > 0 {
-		if err := recorder.CommitMessages(ctx, sessionID, turn.PendingMessages); err != nil {
-			return err
+	if recorder := deps.Deliveries.Messages; recorder != nil {
+		if pending := slices.Concat(turn.PendingMessages, QueriedMessages(delivered)); len(pending) > 0 {
+			if err := recorder.CommitMessages(ctx, sessionID, responseID, pending); err != nil {
+				return err
+			}
 		}
-		turn.PendingMessages = MessageDelivery{}
+		turn.PendingMessages = nil
 	}
 	if recorder := deps.Deliveries.Watches; recorder != nil && turn.PendingWatches.DeliveryID != "" {
 		if err := recorder.CommitWatches(ctx, sessionID, turn.PendingWatches); err != nil {

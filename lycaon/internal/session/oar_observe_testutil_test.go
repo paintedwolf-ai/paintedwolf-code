@@ -11,17 +11,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,7 +86,7 @@ func evaluateHasCode(t *testing.T, gc *oar.GuardContext, code string, anchors ..
 func TestWorkspaceRootEmptyWithoutBranch(t *testing.T) {
 	task := &api.WorkerTask{
 		WorkspacePath: "/primary",
-		WorkerFolders: api.WorkerFolders{WorkspaceRoot: ""},
+		WorkspaceRoot: "",
 	}
 	if got := strings.TrimSpace(task.WorkspaceRoot); got != "" {
 		t.Fatalf("WorkspaceRoot=%q want empty (not primary)", got)
@@ -133,10 +132,11 @@ func renderWorkerLegBlock(t *testing.T, ctx inject.WorkerLegContext) string {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Declared:  true,
@@ -196,38 +196,6 @@ func TestBuildWorkerContextIncludesCompletionCriteria(t *testing.T) {
 	}
 }
 
-// The leg block lists what the agent's tool profile grants.
-func TestLegToolsMatchAgentToolProfile(t *testing.T) {
-	reg := orchestration.NewMemoryAgentRegistry()
-	if err := orchestration.LoadRequiredAgentRegistry(context.Background(), reg); err != nil {
-		testutil.FailErr(t, "LoadRequiredAgentRegistry", err)
-	}
-	agent, err := reg.Get(orchestration.ProfileImplementer)
-	testutil.FailErr(t, "reg.Get failed", err)
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles failed", err)
-	var granted []string
-	for _, p := range profiles {
-		if p.ID != agent.ToolProfile {
-			continue
-		}
-		for name, ok := range p.Tools {
-			if ok && !strings.HasSuffix(name, "*") {
-				granted = append(granted, name)
-			}
-		}
-	}
-	if len(granted) == 0 {
-		t.Fatalf("tool profile %q granted no tools", agent.ToolProfile)
-	}
-	block := renderWorkerLegBlock(t, inject.WorkerLegContext{LegTools: granted, Checklist: []string{"x"}})
-	for _, tool := range granted {
-		if !strings.Contains(block, "- "+tool) {
-			t.Fatalf("missing tool %q in %q", tool, block)
-		}
-	}
-}
-
 func TestFormatWorkerContextIsolationFlag(t *testing.T) {
 	block := renderWorkerLegBlock(t, inject.WorkerLegContext{
 		RequiresIsolation: true,
@@ -259,28 +227,6 @@ var repairOnlyStates = map[string]struct{}{
 	string(api.WorkerSummaryStatusFailed): {},
 }
 
-func envelopeMessageForState(state string) api.Message {
-	jobID := "j-" + state
-	childSessionID := "child-" + state
-	status := api.WorkerSummaryStatus(state)
-	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		JobID:          jobID,
-		ChildSessionID: childSessionID,
-		AgentType:      "implementer",
-		State:          state,
-	})
-	return api.Message{
-		Role: api.MessageRoleAssistant,
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID:       jobID,
-			ChildSessionID: childSessionID,
-			AgentType:      "implementer",
-			Status:         status,
-			Envelope:       envelope,
-		},
-	}
-}
-
 func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 	states := api.AllWorkerSummaryStatusValues()
 	if len(states) == 0 {
@@ -288,12 +234,17 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 	}
 	for _, status := range states {
 		state := string(status)
-		msg := envelopeMessageForState(state)
-		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
-		since := api.UserIntentBoundary(history)
-
-		blocks := workeroutcomes.OpenWorkerEnvelopeSince(history, since)
-		finishedLeg := surface.TerminalWorkerCompletionMessage(msg)
+		job := &api.WorkerTask{Status: api.WorkerStatusComplete, Result: &api.WorkerResult{Status: state}}
+		switch state {
+		case "needs_decision", "held":
+			job.Status = api.WorkerStatusHeld
+		case "failed", "canceled":
+			job.Status = api.WorkerStatus(state)
+		}
+		need := workeroutcomes.NeedOf(false, workerrecords.Round{JobID: "job", SettledAt: "2026-12-21T12:01:00Z"}, job, workerrecords.Disposition{})
+		// An open round holds wrap-up, and so do changes waiting to land.
+		blocks := need == (workeroutcomes.CoordinatorNeed{}) || state == "open"
+		finishedLeg := status.IsFinished()
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 

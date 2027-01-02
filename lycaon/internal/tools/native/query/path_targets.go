@@ -18,7 +18,7 @@ func queryPathTargets(argv commandprogram.BoundArgv, operands queryOperands) []c
 		switch item.Option.ValueRole {
 		case "path":
 			for _, value := range item.Option.Values {
-				add(value, argv.Command == "jq-edit" && item.Option.Key == "--path")
+				add(value, false)
 			}
 		case "name-path-pair":
 			if len(item.Option.Values) == 2 {
@@ -26,8 +26,9 @@ func queryPathTargets(argv commandprogram.BoundArgv, operands queryOperands) []c
 			}
 		}
 	}
-	for _, path := range operands.files {
-		add(path, argv.Command == "yq" && flag("-i"))
+	for i, path := range operands.files {
+		// yq writes its first file, and python yq each of them.
+		add(path, argv.Command == "yq" && flag("-i") && (i == 0 || pythonYqForm(argv)))
 	}
 	return targets
 }

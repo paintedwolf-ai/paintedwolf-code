@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -128,6 +129,27 @@ func TestCoordinatorTurnFrameNamesARunThatCannotContinue(t *testing.T) {
 				t.Fatalf("run context = %+v, want run %+v", got, run)
 			}
 		})
+	}
+}
+
+type unreadObligations struct{}
+
+func (unreadObligations) HostObligationHeldForRun(context.Context, *wire.WorkflowRun) (bool, error) {
+	return false, runstate.Unread("host obligations of phase", errors.New("store cannot be read"))
+}
+
+// No turn goes by a frame that does not know whether the host holds the phase.
+// The run was read, so the frame still names it.
+func TestCoordinatorTurnFrameNeedsTheHostHold(t *testing.T) {
+	loader, sess, manager, _ := setupCoordinatorTurnFrameLoader(t)
+	run, err := manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read active run", err)
+	loader.Obligations = unreadObligations{}
+	frame, err := loader.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+	var hold *runstate.HostHoldUnreadError
+	var unread *noticeerr.UnreadError
+	if !errors.As(err, &hold) || !errors.As(err, &unread) || frame.RunContext.RunID != run.ID || frame.RunContext.CurrentPhase != run.CurrentPhase {
+		t.Fatalf("frame = %+v, %v", frame.RunContext, err)
 	}
 }
 

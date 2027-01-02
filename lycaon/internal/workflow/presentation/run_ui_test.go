@@ -11,13 +11,14 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPendingWorkflowStartFromScaffold(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
 	ctx := context.Background()
-	if err := mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(ctx, sessionID, "plan", "1.0.1"); err != nil {
+	if err := runstatetest.Propose(ctx, mgr.Blueprints.Scaffold.Store, sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "NoteWorkflowStartProposal", err)
 	}
 	ui, err := mgr.Presentation.ComputeSessionUI(ctx, sessionID)
@@ -35,7 +36,7 @@ func TestPendingWorkflowStartFromScaffold(t *testing.T) {
 func TestPendingWorkflowStartClearsWhenRunStarts(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
 	ctx := context.Background()
-	if err := mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(ctx, sessionID, "plan", "1.0.1"); err != nil {
+	if err := runstatetest.Propose(ctx, mgr.Blueprints.Scaffold.Store, sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "NoteWorkflowStartProposal", err)
 	}
 	_, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
@@ -73,7 +74,7 @@ func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)
 	run.CurrentPhase = "approve"
-	if err := mgr.Store.State.CommitState(ctx, run, "", vars); err != nil {
+	if err := runstatetest.SaveVars(ctx, mgr.Store, run, "", vars); err != nil {
 		testutil.FailErr(t, "CommitState approve", err)
 	}
 	ui, err := mgr.Presentation.ComputeRunUI(ctx, run)

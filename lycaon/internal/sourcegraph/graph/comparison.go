@@ -20,7 +20,7 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		comparisonDiagnostic(out, "history_unavailable")
 		return true, nil
 	}
-	view, err := h.Base(ctx)
+	view, err := h.Base(ctx, ReadsPath)
 	if err != nil {
 		return classifyBaseError(ctx, out, err)
 	}
@@ -36,10 +36,9 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		comparisonDiagnostic(out, "history_unavailable")
 		return true, nil
 	}
-	mark := len(s.releases)
 	defer func() {
 		if s.base == nil {
-			s.rollback(mark)
+			rollbackSlice(&s.historyReleases, 0)
 		}
 	}()
 	base := NewSourceWithBudget(s.cache, view, s.parser, s.transient)
@@ -48,11 +47,11 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		_ = base.Close()
 		return false, err
 	}
-	s.releases = append(s.releases, func() { _ = base.Close() })
+	s.historyReleases = append(s.historyReleases, func() { _ = base.Close() })
 	out["base_calls"] = snapshot.Tables["calls"]
 	for _, a := range []*analysis{base.live, s.live} {
 		for _, d := range a.docs {
-			if err := s.charge(ctx, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
+			if err := s.chargeTo(ctx, &s.historyReleases, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
 				return false, err
 			}
 		}
@@ -63,7 +62,7 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 	complete = compareDeclarations(out, before, after, complete)
 	valuesComplete := seedChanges(out, base.live, s.live)
 	if !complete {
-		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil)
+		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil, int64(1))
 	}
 	out.add("comparison", id.SnapshotID, s.id.SnapshotID, s.id.Label, bit(complete))
 	for _, name := range historical {
@@ -74,7 +73,12 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		if name == "base_calls" {
 			certain = certain && !base.live.partial("calls")
 		}
-		out.add("coverage", "", name, bit(certain), int64(len(out[name])), nil)
+		// Nothing is known to be missing, or the amount missing is unknown.
+		var omitted any
+		if certain {
+			omitted = int64(0)
+		}
+		out.add("coverage", "", name, bit(certain), int64(len(out[name])), omitted)
 	}
 	if err := view.Validate(ctx); err != nil {
 		return false, err
@@ -113,7 +117,7 @@ func classifyBaseError(ctx context.Context, out rows, err error) (bool, error) {
 func comparisonDiagnostic(r rows, reason string) {
 	for _, name := range historical {
 		r.add("coverage", "", name, int64(0), int64(0), nil)
-		r.add("diagnostics", reason, "comparison", name, nil, nil, nil, nil, nil, nil)
+		r.add("diagnostics", reason, "comparison", name, nil, nil, nil, nil, nil, nil, int64(1))
 	}
 }
 
@@ -253,7 +257,7 @@ func signatures(groups map[string][]binding, kind string, paired map[string]bool
 		}
 		b := groups[k][0]
 		d := b.doc
-		enclosing := d.enclosing[b.index]
+		enclosing := d.owner[b.index]
 		if b.kind != "function" || enclosing != 0 && (kind != "renamed" || !paired[d.ids[enclosing]]) {
 			continue
 		}

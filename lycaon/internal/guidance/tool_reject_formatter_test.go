@@ -97,7 +97,7 @@ func (o denyOutcome) GetMaxPlaybook() string       { return o.max }
 func TestToolRejectFormatterRetainsFrozenRecovery(t *testing.T) {
 	setTestRenderer(t)
 	f := NewToolRejectFormatter(NewFeedbackDeduper())
-	out := denyOutcome{rejectCode: "SPEC_POSTURE_SCOPE_REQUIRED", phase: "0", phaseName: "Infer"}
+	out := denyOutcome{rejectCode: "SPEC_POSTURE_STUB_REQUIRED", phase: "0", phaseName: "Infer"}
 	block, err := f.FormatBlock(t.Context(), "s1", "task", out, PlanProgress{NextAction: "add scope"}, phaseFixtureCopy())
 	testutil.FailErr(t, "f.FormatBlock failed", err)
 	if !strings.Contains(block, "Fix: recover {{ literal.path }}") {
@@ -129,13 +129,13 @@ func TestToolRejectFormatter_ProgressCompactFromChecklist(t *testing.T) {
 				ProgressChecklist: checklist,
 				ChecklistHash:     "h2",
 			}
-			first, err := f.FormatBlock(t.Context(), "s1", "plan_from_blueprint", out, progress, phaseFixtureCopy())
+			first, err := f.FormatBlock(t.Context(), "s1", "command", out, progress, phaseFixtureCopy())
 			testutil.FailErr(t, "first FormatBlock failed", err)
 			if !strings.Contains(first, "Progress:") || !strings.Contains(first, tc.wantLine) {
 				t.Fatalf("first block missing %q:\n%s", tc.wantLine, first)
 			}
 			// Repeat call emits compact progress without details, isolating the selected checklist line.
-			repeat, err := f.FormatBlock(t.Context(), "s1", "plan_from_blueprint", out, progress, phaseFixtureCopy())
+			repeat, err := f.FormatBlock(t.Context(), "s1", "command", out, progress, phaseFixtureCopy())
 			testutil.FailErr(t, "repeat FormatBlock failed", err)
 			if !strings.Contains(repeat, "Progress:") || !strings.Contains(repeat, tc.wantLine) {
 				t.Fatalf("repeat compact block missing selected phase line %q:\n%s", tc.wantLine, repeat)

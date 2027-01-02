@@ -105,7 +105,7 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 	}
 }
 
-func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
+func TestConcurrentDocumentsKeepTheirTrees(t *testing.T) {
 	fixtures := []struct{ file, language, sourceFmt, wantFmt string }{
 		{"a.go", "go", "package p\nfunc AlphaRun%d() {}\n", "AlphaRun%d"},
 		{"b.py", "python", "def beta_run_%d():\n    return 1\n", "beta_run_%d"},
@@ -122,17 +122,18 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 				parsesOp := uuid.NewString()
 				ctx := workcount.Operation(t.Context(), parsesOp)
 				entry := grammars.DetectLanguageByName(fixture.language)
-				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(source), entry)
-				if tree == nil {
+				outcome, doc := DocumentTags(ctx, fixture.file, []byte(source), entry)
+				if doc == nil {
 					t.Errorf("expected retained tree for %s", fixture.language)
 					return
 				}
-				defer tree.Release()
+				defer doc.Release()
+				tree := doc.Tree
 				if tsparsetest.Total(parsesOp) != 1 || tsparsetest.Parses(parsesOp, entry.Language()) != 1 {
 					t.Errorf("%s parses = %d, want 1 of its grammar", fixture.language, tsparsetest.Total(parsesOp))
 				}
 				if outcome.Failure != nil || outcome.Language != fixture.language || len(outcome.Tags) == 0 {
-					t.Errorf("concurrent %s TagsFromBytesWithGrammar: %+v", fixture.language, outcome)
+					t.Errorf("concurrent %s tags: %+v", fixture.language, outcome)
 					return
 				}
 				if outcome.Tags[0].Name != wantName {

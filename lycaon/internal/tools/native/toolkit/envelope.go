@@ -4,17 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
-
-// OutlineBanner distinguishes an outline from literal content.
-func OutlineBanner(summary string) string {
-	if summary == "" {
-		return ""
-	}
-	return fmt.Sprintf("--- OUTLINE: %s ---\n", summary)
-}
 
 // MarshalResponse attaches truncation metadata to a survey response.
 func MarshalResponse(v any, banner string) (string, error) {
@@ -57,9 +48,4 @@ func patchResponseFields(raw []byte, fields map[string]any) (string, error) {
 		return "", err
 	}
 	return string(patched), nil
-}
-
-// AttachReceipt stamps a survey receipt onto a tool's encoded output.
-func AttachReceipt(tool, path string, pathsTouched, bytesReturned int, truncated bool, output string) string {
-	return surveyreceipt.Attach(output, surveyreceipt.New(tool, path, pathsTouched, bytesReturned, truncated))
 }

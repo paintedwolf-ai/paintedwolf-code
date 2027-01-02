@@ -2,24 +2,23 @@ spec_version: "1.0"
 id: ASK_USER_COMPARE_OPTIONS
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - ask_user
+selector: {}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_COMPARE_OPTIONS"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: compare shape rejects conflicting options
-what: ask_user with 2–4 artifacts synthesizes A… options; caller must not pass options or multi_choice.
+what: A comparison of 2–4 artifacts has the options A, B and so on by itself; it takes no options and no multi_choice.
 cause: artifacts length is 2–4 with caller options or non-single_choice response_type.
 why: The host defines compare choice labels; Other+text is always available. Compare is always single_choice.
 fix: Omit options; pass 2–4 artifact UUIDs. Omit response_type or use single_choice.
-instead: Branch on Code ASK_USER_COMPARE_OPTIONS; omit options and pass artifacts only
+instead: Omit options and pass artifacts only
 x-paintedwolf-scenarios:
   - id: default
     vars:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command

@@ -174,7 +174,6 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
     source_ref: "source",
     state: "failed",
     detail_ref: "detail",
-    progress_state: "unchanged",
     started_at: "2026-12-03T12:00:00Z",
     activities,
   };

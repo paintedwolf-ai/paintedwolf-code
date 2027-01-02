@@ -9,12 +9,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,7 +48,7 @@ func TestApprovalPostureResolvesForEachRecipient(t *testing.T) {
 			if resolved != posture {
 				t.Fatalf("session %s resolved approval %q under project approval %q", sess.ID, resolved, posture)
 			}
-			host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess)
+			host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess, "")
 			testutil.FailErr(t, "host facts", err)
 			if host.ReviewsConfinedWrites != resolved.ReviewsConfinedWrites() {
 				t.Errorf("session %s under %q: host facts review confined writes %t, resolved posture %t",
@@ -99,8 +101,8 @@ func TestMultiRootGitFactsReachEachRecipient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, secondary := t.TempDir(), t.TempDir()
 			for _, dir := range []string{primary, secondary} {
-				if root, ok := gitrepo.Discover(dir); ok {
-					t.Fatalf("fixture root %s is already inside repository %s", dir, root.Root)
+				if gitrepo.MayHold(dir) {
+					t.Fatalf("fixture root %s is already inside a repository", dir)
 				}
 			}
 			if tc.primaryGit {
@@ -117,7 +119,7 @@ func TestMultiRootGitFactsReachEachRecipient(t *testing.T) {
 			child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "survey"})
 			testutil.FailErr(t, "spawn worker session", err)
 			for _, sess := range []*api.Session{parent, child} {
-				host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess)
+				host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess, "")
 				testutil.FailErr(t, "host facts", err)
 				if host.RootCount != 2 || host.HasGit != tc.primaryGit || host.HasAnyGitRoot != (tc.primaryGit || tc.secondGit) {
 					t.Errorf("%s: roots=%d has_git=%t has_any_git_root=%t, want roots=2 has_git=%t has_any_git_root=%t",
@@ -138,8 +140,8 @@ type workerLoadRecorder struct {
 	candidate []string
 }
 
-func (m *workerLoadRecorder) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if !SchemaHasTool(req.Tools, "complete_leg") {
+func (m *workerLoadRecorder) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if workercontext.Job(ctx) == "" {
 		return &modelcall.Completion{Content: "Done."}, nil
 	}
 	m.mu.Lock()
@@ -187,7 +189,9 @@ func TestWorkerPartialLoadingOffersOnlyTheLoadedTool(t *testing.T) {
 		}
 		offered := offeredNames(req)
 		var out []string
-		for _, meta := range h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID) {
+		listed, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID)
+		testutil.FailErr(t, "list tools", err)
+		for _, meta := range listed {
 			if meta.Deferred && !slices.Contains(offered, meta.Name) {
 				out = append(out, meta.Name)
 			}

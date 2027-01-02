@@ -27,7 +27,6 @@ func TestMidTurnNoteNeighboursMatchStoredRowsProperty(t *testing.T) {
 		stored, publishedCarriers := generateMidTurnNoteWindow(rng, trial)
 		filtered := api.FilterPromptHistory(stored)
 		assembled, _ := promptassembly.Assemble(sess, stored, promptassembly.Config{
-			SurfaceID:        publishingSurface,
 			CompactionConfig: compaction.DefaultCompactionConfig(),
 		})
 
@@ -40,15 +39,15 @@ func TestMidTurnNoteNeighboursMatchStoredRowsProperty(t *testing.T) {
 		}
 
 		for _, cid := range publishedCarriers {
-			wantAudit := batch.auditCarrierWithBoundary(context.Background(), sess, sess.ID, stored, cid, publishingSurface).audit
+			wantAudit := batch.auditCarrier(context.Background(), sess, sess.ID, stored, cid, publishingSurface, false)
 			if wantAudit.Outcome != guidance.MidTurnSilent {
 				t.Fatalf("trial %d carrier %s: stored audit=%+v, want MidTurnSilent", trial, cid, wantAudit)
 			}
-			gotFiltered := batch.auditCarrierWithBoundary(context.Background(), sess, sess.ID, filtered, cid, publishingSurface).audit
+			gotFiltered := batch.auditCarrier(context.Background(), sess, sess.ID, filtered, cid, publishingSurface, false)
 			if gotFiltered.Outcome != guidance.MidTurnSilent {
 				t.Fatalf("trial %d carrier %s: filtered audit=%+v, want MidTurnSilent", trial, cid, gotFiltered)
 			}
-			gotAssembled := batch.auditCarrierWithBoundary(context.Background(), sess, sess.ID, assembled, cid, publishingSurface).audit
+			gotAssembled := batch.auditCarrier(context.Background(), sess, sess.ID, assembled, cid, publishingSurface, false)
 			if gotAssembled.Outcome != guidance.MidTurnSilent {
 				t.Fatalf("trial %d carrier %s: assembled audit=%+v, want MidTurnSilent", trial, cid, gotAssembled)
 			}
@@ -65,7 +64,7 @@ func generateMidTurnNoteWindow(rng *rand.Rand, trial int) ([]api.Message, []stri
 	for step := range steps {
 		cid := fmt.Sprintf("c-%d-%d", trial, step)
 		tcid := fmt.Sprintf("tc-%d-%d", trial, step)
-		tool := []string{"command", "task", "read", "wait"}[rng.IntN(4)]
+		tool := []string{"command", "python", "read"}[rng.IntN(3)]
 		content := fmt.Sprintf("Progress update for step %d.", step)
 		msgs = append(msgs, api.Message{
 			ID:        cid,

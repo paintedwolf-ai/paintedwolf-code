@@ -31,6 +31,7 @@ type claimResult struct {
 
 // startBuild claims root's record and starts the build it needs, if any.
 func (c *Catalog) startBuild(ctx context.Context, projectID string, root Root) (Snapshot, *rootBuild) {
+	c.Trees.learnPlaces(root)
 	key := rootKey(projectID, root)
 	claim := c.claim(ctx, key, projectID, []Root{root})
 	if claim.context != nil {
@@ -224,14 +225,48 @@ func (c *Catalog) recentlyValidated(projectID string, root Root, maxAge time.Dur
 const incompleteCoverageTTL = 2 * time.Second
 
 // CurrentSettled returns the last complete generation without waiting and
-// reports whether it is settled. It starts the build of a cold or stale root.
+// reports whether it is settled. It starts the build of a cold or stale root,
+// and marks a generation it finds overtaken for the next.
 func (c *Catalog) CurrentSettled(ctx context.Context, projectID string, roots []Root) (Snapshot, bool) {
 	cleaned, err := c.cleanedRoots(roots)
 	if err != nil {
 		return Snapshot{State: StateFailed, Error: err.Error()}, false
 	}
-	current, settled, _ := c.currentSettlement(ctx, projectID, cleaned)
-	return current, settled
+	parts := make([]Snapshot, len(cleaned))
+	settled := true
+	for i, root := range cleaned {
+		// Asked before the generation is read: a delivery that ends in between
+		// has marked it stale.
+		delivering := repochange.Delivering(root.watchRoot(), root.Path)
+		part, build := c.startBuild(ctx, projectID, root)
+		if build != nil {
+			settled = false
+			parts[i] = c.held(rootKey(projectID, root), root)
+			continue
+		}
+		parts[i] = part
+		watch := repochange.Coverage(root.watchRoot())
+		complete := watch.Complete
+		epoch, ok := part.Epochs[root.ID]
+		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
+			// With complete coverage the watcher has delivered, or is delivering,
+			// every change behind the advance; they decide what is reconciled.
+			settled = false
+			c.requestReconcile(projectID, root, !complete)
+			continue
+		}
+		if !complete && !c.recentlyValidated(projectID, root, incompleteCoverageTTL) {
+			settled = false
+			c.requestReconcile(projectID, root, true)
+		}
+		if complete && c.requestRecheck(projectID, root, watch) {
+			settled = false
+		}
+	}
+	if len(parts) == 1 {
+		return parts[0], settled
+	}
+	return combineSnapshots(cleaned, parts), settled
 }
 
 func (c *Catalog) cleanedRoots(roots []Root) ([]Root, error) {
@@ -258,56 +293,22 @@ func (c *Catalog) held(key string, root Root) Snapshot {
 	return out
 }
 
-// ObserveWithin returns the current generation, waiting at most grace for the
-// build that brings it up to date; the bool reports whether it is settled. The
-// build outlives the wait. An unsettled generation is the last complete one;
-// without one, the error wraps the expired wait or the failure of the build.
-func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []Root, grace time.Duration) (Snapshot, bool, error) {
-	cleaned, err := c.cleanedRoots(roots)
-	if err != nil {
-		return Snapshot{State: StateFailed, Error: err.Error()}, false, err
-	}
-	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned)
-	if settled {
-		return current, true, nil
-	}
-	joinCtx, cancel := context.WithTimeout(ctx, grace)
-	defer cancel()
-	joined, err := c.joinBuilds(joinCtx, projectID, cleaned, builds)
-	if joined.State != StateReady {
-		return joined, false, err
-	}
-	// The next build of a moving generation belongs to the next read.
-	if err == nil && !joined.Moving {
-		if current, settled, _ = c.currentSettlement(ctx, projectID, cleaned); settled {
-			return current, true, nil
-		}
-	}
-	return joined, false, nil
-}
-
 // Snapshot returns the generation for a caller that cannot go on without one: it
-// waits as long as ctx allows and returns the error of a build that failed.
+// waits as long as ctx allows. With the error of a build that failed it holds
+// what each root had before.
 func (c *Catalog) Snapshot(ctx context.Context, projectID string, roots []Root) (Snapshot, error) {
 	cleaned, err := c.cleanedRoots(roots)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return c.joinBuilds(ctx, projectID, cleaned, make([]*rootBuild, len(cleaned)))
-}
-
-// joinBuilds joins the build of each root, starting those a root needs and has
-// none of yet. With an error it holds what each root had before.
-func (c *Catalog) joinBuilds(ctx context.Context, projectID string, roots []Root, builds []*rootBuild) (Snapshot, error) {
-	parts := make([]Snapshot, len(roots))
-	errs := make([]error, len(roots))
+	parts := make([]Snapshot, len(cleaned))
+	errs := make([]error, len(cleaned))
 	var wg sync.WaitGroup
-	for i, root := range roots {
-		build := builds[i]
+	for i, root := range cleaned {
+		part, build := c.startBuild(ctx, projectID, root)
 		if build == nil {
-			if parts[i], build = c.startBuild(ctx, projectID, root); build == nil {
-				continue
-			}
+			parts[i] = part
+			continue
 		}
 		wg.Add(1)
 		go func() {
@@ -319,49 +320,7 @@ func (c *Catalog) joinBuilds(ctx context.Context, projectID string, roots []Root
 	if len(parts) == 1 {
 		return parts[0], errs[0]
 	}
-	return combineSnapshots(roots, parts), errors.Join(errs...)
-}
-
-// currentSettlement reads the published generations and reports whether all of
-// them are settled. It starts the build of each cold or stale root, returned in
-// the order of roots, and marks a generation it finds overtaken for the next.
-func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots []Root) (Snapshot, bool, []*rootBuild) {
-	parts := make([]Snapshot, len(roots))
-	builds := make([]*rootBuild, len(roots))
-	settled := true
-	for i, root := range roots {
-		// Asked before the generation is read: a delivery that ends in between
-		// has marked it stale.
-		delivering := repochange.Delivering(root.watchRoot(), root.Path)
-		part, build := c.startBuild(ctx, projectID, root)
-		if build != nil {
-			settled = false
-			parts[i], builds[i] = c.held(rootKey(projectID, root), root), build
-			continue
-		}
-		parts[i] = part
-		watch := repochange.Coverage(root.watchRoot())
-		complete := watch.Complete
-		epoch, ok := part.Epochs[root.ID]
-		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
-			// With complete coverage the watcher has delivered, or is delivering,
-			// every change behind the advance; they decide what is reconciled.
-			settled = false
-			c.requestReconcile(projectID, root, !complete)
-			continue
-		}
-		if !complete && !c.recentlyValidated(projectID, root, incompleteCoverageTTL) {
-			settled = false
-			c.requestReconcile(projectID, root, true)
-		}
-		if complete && c.requestRecheck(projectID, root, watch) {
-			settled = false
-		}
-	}
-	if len(parts) == 1 {
-		return parts[0], settled, builds
-	}
-	return combineSnapshots(roots, parts), settled, builds
+	return combineSnapshots(cleaned, parts), errors.Join(errs...)
 }
 
 // reconcile brings root's generation up to the changes delivered so far. It is

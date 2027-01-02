@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
@@ -242,7 +243,7 @@ func TestCancelActiveTreeAnnouncesCancellationBeforeItsBoundaries(t *testing.T) 
 	_, err := h.runs.Starts.ActivateStart(ctx, uuid.NewString(), "digest", nil, run, runstate.StartMutation{})
 	testutil.FailErr(t, "ActivateStart", err)
 
-	canceled, err := h.runs.Commands.CancelActiveTree(ctx, run, "user exited", "", nil)
+	canceled, err := h.runs.Commands.CancelActiveTree(ctx, run, runstate.TreeExit{Reason: "user exited"})
 	testutil.FailErr(t, "CancelActiveTree", err)
 	if len(canceled) != 1 {
 		t.Fatalf("canceled runs = %d, want 1", len(canceled))

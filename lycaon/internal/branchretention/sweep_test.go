@@ -93,12 +93,12 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		t.Fatalf("evicted = %v want idle-sealed then fresh-old", evicted)
 	}
 	for _, kept := range []string{"idle-unsealed", "fresh-new"} {
-		if !workspace.BranchTreePresent(paths[kept]) {
+		if present, readErr := workspace.BranchTreePresent(paths[kept]); readErr != nil || !present {
 			t.Fatalf("%s should have been kept", kept)
 		}
 	}
 	for _, gone := range []string{"idle-sealed", "fresh-old"} {
-		if workspace.BranchTreePresent(paths[gone]) {
+		if present, readErr := workspace.BranchTreePresent(paths[gone]); readErr != nil || present {
 			t.Fatalf("%s should have been reclaimed", gone)
 		}
 	}
@@ -125,7 +125,7 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 	}
 	report, err := Sweep(context.Background(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1, SweepInterval: time.Hour})
 	testutil.FailErr(t, "sweep", err)
-	if report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(paths["held"]) {
+	if present, readErr := workspace.BranchTreePresent(paths["held"]); readErr != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !present {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -175,12 +175,12 @@ func TestSweepRequiresKnownAge(t *testing.T) {
 	}
 	cfg := Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour}
 	report, err := Sweep(t.Context(), deps, cfg)
-	if err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(tree) {
+	if present, readErr := workspace.BranchTreePresent(tree); readErr != nil || err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !present {
 		t.Fatalf("unknown age: %+v err=%v", report, err)
 	}
 	testutil.FailErr(t, "restore absence", os.Remove(stamp))
 	report, err = Sweep(t.Context(), deps, cfg)
-	if err != nil || report.EvictedIdle != 1 || workspace.BranchTreePresent(tree) {
+	if present, readErr := workspace.BranchTreePresent(tree); readErr != nil || err != nil || report.EvictedIdle != 1 || present {
 		t.Fatalf("unstamped tree: %+v err=%v", report, err)
 	}
 }
@@ -222,10 +222,10 @@ func TestSweepKeepsUnmeasuredTreeWithoutClearingHealthyTrees(t *testing.T) {
 		if report.EvictedIdle != 0 || report.EvictedBudget != 0 || report.Skipped != 1 {
 			t.Fatalf("report = %+v, want EvictedIdle=0 EvictedBudget=0 Skipped=1", report)
 		}
-		if !workspace.BranchTreePresent(trees["healthy"]) {
+		if present, readErr := workspace.BranchTreePresent(trees["healthy"]); readErr != nil || !present {
 			t.Fatal("healthy recent tree under budget must stay")
 		}
-		if !workspace.BranchTreePresent(trees["closed"]) {
+		if present, readErr := workspace.BranchTreePresent(trees["closed"]); readErr != nil || !present {
 			t.Fatal("unmeasured tree must be kept")
 		}
 	})
@@ -266,13 +266,13 @@ func TestSweepKeepsUnmeasuredTreeWithoutClearingHealthyTrees(t *testing.T) {
 		if report.EvictedBudget != 1 || report.Skipped != 1 {
 			t.Fatalf("report = %+v, want EvictedBudget=1 Skipped=1", report)
 		}
-		if workspace.BranchTreePresent(trees["older-healthy"]) {
+		if present, readErr := workspace.BranchTreePresent(trees["older-healthy"]); readErr != nil || present {
 			t.Fatal("oldest healthy sealed tree should be evicted when measured bytes exceed budget")
 		}
-		if !workspace.BranchTreePresent(trees["newer-healthy"]) {
+		if present, readErr := workspace.BranchTreePresent(trees["newer-healthy"]); readErr != nil || !present {
 			t.Fatal("newer healthy tree within budget must stay")
 		}
-		if !workspace.BranchTreePresent(trees["closed"]) {
+		if present, readErr := workspace.BranchTreePresent(trees["closed"]); readErr != nil || !present {
 			t.Fatal("unmeasured tree must be kept")
 		}
 	})

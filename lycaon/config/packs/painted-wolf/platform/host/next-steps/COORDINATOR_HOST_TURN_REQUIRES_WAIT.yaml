@@ -1,0 +1,21 @@
+steps:
+  - when: "paintedwolf.closeout_worker_asking"
+    record: "decision_requests"
+    where: {state: "waiting"}
+    complete: true
+    say: "Answer the worker with the statement that came with its question. {% if load %}After {{ load }}, {% endif %}{{ call }} lists the questions that wait."
+    otherwise: "Answer the worker's question."
+  - when: "paintedwolf.closeout_result_unaccounted"
+    record: "result_acknowledgements"
+    set: {result_ref: "RESULT"}
+    say: "Acknowledge the result with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."
+  - when: "paintedwolf.closeout_plan_open"
+    record: "plan"
+    set: {state: "done"}
+    where: {id: "ID"}
+    say: "Record each finished item with {% if load %}{{ load }}, then {% endif %}{{ call }}, with its number in place of ID and `na` for work you will not do."
+  - when: "paintedwolf.closeout_workers_active || paintedwolf.closeout_delivery_pending"
+    program: ["wait", "{{ session_records }}", "SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'"]
+    operands: [1]
+    complete: true
+    say: "Wait for the next result with {% if load %}{{ load }}, then {% endif %}{{ call }}."

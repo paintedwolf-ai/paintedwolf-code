@@ -52,7 +52,7 @@ func (f *entryFixture) engine(t *testing.T) *LoopEngine {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: f.Session, Status: api.SessionStatusIdle}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
@@ -132,13 +132,13 @@ func TestCommandEntryKeepsAShortSleepInline(t *testing.T) {
 	}
 }
 
-// User input during a parked `sleep 600` interrupts it with a typed outcome
-// and the partial result, which opens the user's turn.
-func TestCommandEntryUserInputInterruptsAParkedSleep(t *testing.T) {
+// Stop during a parked `sleep 600` interrupts it with a typed outcome
+// and the partial result.
+func TestCommandEntryStopInterruptsAParkedSleep(t *testing.T) {
 	f := newEntryFixture(t, programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(600*time.Second)))
 	parked := f.parkCall(t, "sleep 600")
-	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
+	f.loop.Waits.StopSleep(t.Context(), f.Session)
+	ended := takeEndedWaits(t, f.loop, f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
@@ -158,6 +158,32 @@ func TestCommandEntryUserInputInterruptsAParkedSleep(t *testing.T) {
 	}
 }
 
+// User input during a parked `sleep 600` detaches the program so it keeps
+// running in the background and opens the user's turn with its handle and
+// output so far.
+func TestCommandEntryUserInputDetachesAParkedSleep(t *testing.T) {
+	program := programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(600*time.Second))
+	f := newEntryFixture(t, program)
+	parked := f.parkCall(t, "sleep 600")
+	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
+	ended := takeEndedWaits(t, f.loop, f.Session)
+	if len(ended) != 1 || ended[0].Outcome != "running" || ended[0].Handle == "" {
+		t.Fatalf("ended waits %+v, want running with handle", ended)
+	}
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "decode running program", json.Unmarshal([]byte(ended[0].Report), &running))
+	if running.ProgramID != parked.ProgramID || running.State != api.CommandProgramStateRunning || running.Handle != ended[0].Handle {
+		t.Fatalf("detached result %s", ended[0].Report)
+	}
+	if pending, err := f.store.PendingAgentResumes(t.Context()); err != nil || len(pending) != 0 {
+		t.Fatalf("a detached program also owes a resume: %+v %v", pending, err)
+	}
+	if programs := f.Programs(t); programs[0] == "interrupted" {
+		t.Fatalf("user input interrupted parked program instead of letting it run: %v", programs)
+	}
+	program.EndWait()
+}
+
 // A restart while parked resolves the lease with the program's receipts,
 // interrupted, and never replays the program.
 func TestCommandEntryRestartSettlesAParkedProgramFromItsReceipts(t *testing.T) {
@@ -167,7 +193,7 @@ func TestCommandEntryRestartSettlesAParkedProgramFromItsReceipts(t *testing.T) {
 	_, err := f.Recorder.InterruptRunning(t.Context())
 	testutil.FailErr(t, "interrupt receipts at boot", err)
 	restarted := f.engine(t)
-	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
+	restarted.Subscriptions.SetLostProgramResult(f.Runtime.LostResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
 	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != policycode.ToolOwnerInterrupted.String() {

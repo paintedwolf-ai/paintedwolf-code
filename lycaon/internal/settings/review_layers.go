@@ -8,12 +8,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/llm"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/llm"
 )
 
 // ErrReviewRevisionConflict reports that a full review-settings replacement
-// targeted a stale revision after a concurrent skip or sibling update.
+// targeted a stale revision after a concurrent sibling update.
 var ErrReviewRevisionConflict = errors.New("review settings changed after they were loaded")
 
 // ReviewSnapshot captures effective, scope-owned, and inherited review rules
@@ -21,7 +22,7 @@ var ErrReviewRevisionConflict = errors.New("review settings changed after they w
 type ReviewSnapshot struct {
 	Effective  ReviewConfig
 	Owned      ReviewConfig
-	Inherited  ReviewConfig
+	Inherited  []InheritedReviewRule
 	MergedFrom []string
 	Rejected   []ProjectRejection
 	Revision   string
@@ -37,8 +38,44 @@ func reviewLayerRevision(cfg ReviewConfig) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Snapshot returns effective, owned, and inherited review rules from one
-// atomic read under s.mu.RLock().
+// layersLocked reads each layer once for policy, presentation and revision checks.
+func (s *ReviewStore) layersLocked(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
+	snap := ReviewSnapshot{MergedFrom: []string{"bundled"}}
+	for _, rule := range s.bundled.ReviewPaths {
+		snap.Inherited = append(snap.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginBundled})
+	}
+	global, err := s.global.Read()
+	if err != nil {
+		return snap, err
+	}
+	if global != nil {
+		snap.MergedFrom = append(snap.MergedFrom, "global")
+		if scope == llm.SettingsScopeProject {
+			for _, rule := range global.ReviewPaths {
+				snap.Inherited = append(snap.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginGlobal, File: s.globalPath})
+			}
+		} else {
+			snap.Owned = *global
+		}
+	}
+	if scope == llm.SettingsScopeProject {
+		project, ok, rejected := s.readProject(projectDir)
+		if ok {
+			snap.MergedFrom = append(snap.MergedFrom, "project")
+			snap.Owned = project
+		}
+		snap.Rejected = rejections(rejected)
+	}
+	for _, entry := range snap.Inherited {
+		snap.Effective.ReviewPaths = append(snap.Effective.ReviewPaths, entry.Rule)
+	}
+	snap.Effective.ReviewPaths = append(snap.Effective.ReviewPaths, snap.Owned.ReviewPaths...)
+	for _, rejection := range snap.Rejected {
+		snap.Effective.ReviewPaths = append(snap.Effective.ReviewPaths, reviewEverythingRule(rejection))
+	}
+	return snap, nil
+}
+
 func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -46,42 +83,10 @@ func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (Revi
 }
 
 func (s *ReviewStore) snapshotLocked(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
-
-	snap := ReviewSnapshot{
-		MergedFrom: []string{"bundled"},
+	snap, err := s.layersLocked(scope, projectDir)
+	if err != nil {
+		return ReviewSnapshot{}, err
 	}
-	if scope != llm.SettingsScopeProject {
-		snap.Inherited = normalizeReviewConfig(s.bundled)
-		if s.global != nil {
-			snap.Owned = normalizeReviewConfig(*s.global)
-			snap.MergedFrom = append(snap.MergedFrom, "global")
-		}
-		snap.Effective = mergeReviewConfig(snap.Inherited, snap.Owned)
-	} else {
-		inherited := s.bundled
-		if s.global != nil {
-			inherited = mergeReviewConfig(inherited, *s.global)
-			snap.MergedFrom = append(snap.MergedFrom, "global")
-		}
-		snap.Inherited = normalizeReviewConfig(inherited)
-		if projectDir != "" {
-			proj, ok, rejected := s.readProject(projectDir)
-			switch {
-			case ok:
-				snap.Owned = normalizeReviewConfig(proj)
-				snap.MergedFrom = append(snap.MergedFrom, "project")
-				snap.Effective = mergeReviewConfig(snap.Inherited, snap.Owned)
-			case rejected != nil:
-				snap.Rejected = rejections(rejected)
-				snap.Effective = mergeReviewConfig(snap.Inherited, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
-			default:
-				snap.Effective = snap.Inherited
-			}
-		} else {
-			snap.Effective = snap.Inherited
-		}
-	}
-
 	rev, err := reviewLayerRevision(snap.Owned)
 	if err != nil {
 		return ReviewSnapshot{}, err
@@ -90,45 +95,58 @@ func (s *ReviewStore) snapshotLocked(scope llm.SettingsScope, projectDir string)
 	return snap, nil
 }
 
-// PutScoped writes cfg to the requested scope under s.mu.Lock() and returns
-// the resulting snapshot captured under the same lock. When expectedRevision is
-// non-empty, it verifies the live owned layer still matches expectedRevision
-// before writing, returning ErrReviewRevisionConflict if a concurrent skip-path
-// or sibling save modified the layer.
+// PutScoped writes cfg to the requested scope and returns the resulting snapshot,
+// both under s.mu.Lock(). When expectedRevision is non-empty, it verifies the live
+// owned layer still matches expectedRevision before writing, returning
+// ErrReviewRevisionConflict if a concurrent sibling save modified the layer.
 func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg ReviewConfig, expectedRevision string) (ReviewSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	own, _, err := s.loadLayerLocked(scope, projectDir)
+	if scope == llm.SettingsScopeProject && strings.TrimSpace(projectDir) == "" {
+		return ReviewSnapshot{}, fmt.Errorf("project directory is required")
+	}
+	next := normalizeReviewConfig(cfg)
+	if scope != llm.SettingsScopeProject {
+		if err := s.global.Update(func(current *ReviewConfig) (*ReviewConfig, error) {
+			var owned ReviewConfig
+			if current != nil {
+				owned = *current
+			}
+			return &next, checkReviewRevision(owned, expectedRevision)
+		}); err != nil {
+			return ReviewSnapshot{}, err
+		}
+		return s.snapshotLocked(scope, projectDir)
+	}
+	snap, err := s.layersLocked(scope, projectDir)
+	if len(snap.Rejected) > 0 {
+		return ReviewSnapshot{}, ErrProjectSettingsNeedRepair
+	}
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
-	if expected := strings.TrimSpace(expectedRevision); expected != "" {
-		currentRev, err := reviewLayerRevision(own)
-		if err != nil {
-			return ReviewSnapshot{}, err
-		}
-		if currentRev != expected {
-			return ReviewSnapshot{}, ErrReviewRevisionConflict
-		}
+	if err := checkReviewRevision(snap.Owned, expectedRevision); err != nil {
+		return ReviewSnapshot{}, err
 	}
-
-	next := normalizeReviewConfig(cfg)
 	data, err := yaml.Marshal(next)
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
-	switch scope {
-	case llm.SettingsScopeProject:
-		if err := writeSettingsFile(projectReviewPath(projectDir), data); err != nil {
-			return ReviewSnapshot{}, err
-		}
-	default:
-		if err := writeSettingsFile(s.globalPath, data); err != nil {
-			return ReviewSnapshot{}, err
-		}
-		copied := next
-		s.global = &copied
+	if err := writeSettingsFile(projectReviewPath(projectDir), data); err != nil {
+		return ReviewSnapshot{}, err
 	}
 	return s.snapshotLocked(scope, projectDir)
+}
+
+// checkReviewRevision refuses a replacement of rules other than those expected.
+func checkReviewRevision(owned ReviewConfig, expected string) error {
+	if expected = strings.TrimSpace(expected); expected == "" {
+		return nil
+	}
+	revision, err := reviewLayerRevision(owned)
+	if err == nil && revision != expected {
+		err = ErrReviewRevisionConflict
+	}
+	return err
 }

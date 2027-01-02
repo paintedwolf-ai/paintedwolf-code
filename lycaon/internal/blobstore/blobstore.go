@@ -182,7 +182,7 @@ func (s Store) Put(name string, r io.Reader, limit bytebound.Materialization) (B
 
 // PutContext stores content under its digest using the caller's lifetime.
 func (s Store) PutContext(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization) (Blob, error) {
-	return s.put(ctx, name, r, limit, nil)
+	return s.put(ctx, name, r, limit, nil, "", nil)
 }
 
 // PutStreamRetained stores a stream and records operationID's retention claim
@@ -192,18 +192,13 @@ func (s Store) PutStreamRetained(ctx context.Context, operationID, name string, 
 	if memory == nil {
 		return Blob{}, fmt.Errorf("blobstore: stream codec admission required")
 	}
-	retentionID, err := retentionClaimID(operationID)
-	if err != nil {
+	if _, err := retentionClaimID(operationID); err != nil {
 		return Blob{}, err
 	}
-	return s.putWithRetention(ctx, name, r, limit, memory, retentionID)
+	return s.put(ctx, name, r, limit, memory, operationID, nil)
 }
 
-func (s Store) put(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission) (Blob, error) {
-	return s.putWithRetention(ctx, name, r, limit, memory, "")
-}
-
-func (s Store) putWithRetention(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission, retentionID string) (Blob, error) {
+func (s Store) put(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission, claim string, stored func(int64)) (Blob, error) {
 	if ctx == nil {
 		return Blob{}, fmt.Errorf("blobstore: nil context")
 	}
@@ -213,12 +208,20 @@ func (s Store) putWithRetention(ctx context.Context, name string, r io.Reader, l
 	if !s.Available() {
 		return Blob{}, ErrNoStore
 	}
+	var retentionID string
+	if claim != "" {
+		var err error
+		retentionID, err = retentionClaimID(claim)
+		if err != nil {
+			return Blob{}, err
+		}
+	}
 	leaf := SafeName(name)
 	state, releaseState := s.acquireState()
 	defer releaseState()
 	state.uploadMu.Lock()
 	defer state.uploadMu.Unlock()
-	tmpPath, contentDigest, size, err := s.stage(ctx, state, r, limit, leaf, memory)
+	tmpPath, contentDigest, size, err := s.stage(ctx, state, r, limit, leaf, memory, stored)
 	if err != nil {
 		return Blob{}, err
 	}
@@ -268,7 +271,7 @@ func (s Store) PutAt(ctx context.Context, rel string, r io.Reader, limit bytebou
 	defer releaseState()
 	state.uploadMu.Lock()
 	defer state.uploadMu.Unlock()
-	tmpPath, digest, size, err := s.stage(ctx, state, r, limit, leaf, nil)
+	tmpPath, digest, size, err := s.stage(ctx, state, r, limit, leaf, nil, nil)
 	if err != nil {
 		return Blob{}, err
 	}
@@ -288,27 +291,21 @@ func (s Store) PutAt(ctx context.Context, rel string, r io.Reader, limit bytebou
 	return Blob{ID: digest, Rel: rel, Name: leaf, Size: size}, nil
 }
 
-// stage copies r into a temp file under Root, hashing as it goes. An oversized
-// body is rejected without ever being committed.
-func (s Store) stage(ctx context.Context, state *storeState, r io.Reader, limit bytebound.Materialization, leaf string, memory StreamMemoryAdmission) (tmpPath, digest string, size int64, err error) {
+// stage writes r compressed into a temp file under Root, hashing the plain
+// bytes as it goes. An oversized body is rejected without ever being committed.
+func (s Store) stage(ctx context.Context, state *storeState, r io.Reader, limit bytebound.Materialization, leaf string, memory StreamMemoryAdmission, stored func(int64)) (tmpPath, digest string, size int64, err error) {
 	if limit <= 0 {
 		return "", "", 0, fmt.Errorf("blobstore: materialization bound must be positive, got %d", limit.Int64())
 	}
-	var releaseCopy func()
 	if memory != nil {
-		var err error
-		releaseCopy, err = memory.Reserve(ctx, 64<<10)
+		release, err := memory.Reserve(ctx, zstdcodec.StreamMemoryReservation)
 		if err != nil {
 			return "", "", 0, err
 		}
-		if releaseCopy == nil {
-			return "", "", 0, fmt.Errorf("blobstore: copy admission returned no release")
+		if release == nil {
+			return "", "", 0, fmt.Errorf("blobstore: codec admission returned no release")
 		}
-		defer func() {
-			if releaseCopy != nil {
-				releaseCopy()
-			}
-		}()
+		defer release()
 	}
 	stageDir := filepath.Join(s.dataRoot(), stagingDir)
 	tmp, err := createStagingTemp(stageDir, ".blob-*")
@@ -327,33 +324,13 @@ func (s Store) stage(ctx context.Context, state *storeState, r io.Reader, limit 
 	if err := tmp.Chmod(0o600); err != nil {
 		return cleanup(fmt.Errorf("blobstore: chmod staging file: %w", err))
 	}
-	hasher := sha256.New()
 	// One byte past the bound distinguishes "exactly at the limit" from "over".
-	n, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(contextReader{ctx: ctx, source: r}, limit.Int64()+1))
+	digest, n, err := writeStage(ctx, tmp, io.LimitReader(r, limit.Int64()+1), stored)
 	if err != nil {
-		return cleanup(fmt.Errorf("blobstore: copy body: %w", err))
+		return cleanup(fmt.Errorf("blobstore: write staged blob: %w", err))
 	}
 	if n > limit.Int64() {
 		return cleanup(&TooLargeError{Name: leaf, Limit: limit})
-	}
-	// Content identity is fixed above, on the plaintext bytes; compression is
-	// a storage-layer transform applied to the staged file afterward.
-	if releaseCopy != nil {
-		releaseCopy()
-		releaseCopy = nil
-	}
-	if memory != nil {
-		release, err := memory.Reserve(ctx, zstdcodec.StreamMemoryReservation)
-		if err != nil {
-			return cleanup(err)
-		}
-		if release == nil {
-			return cleanup(fmt.Errorf("blobstore: codec admission returned no release"))
-		}
-		defer release()
-	}
-	if err := compressStagedFile(ctx, tmp); err != nil {
-		return cleanup(fmt.Errorf("blobstore: compress staged blob: %w", err))
 	}
 	if err := fssync.File(tmp); err != nil {
 		return cleanup(fmt.Errorf("blobstore: sync staging file: %w", err))
@@ -362,7 +339,7 @@ func (s Store) stage(ctx context.Context, state *storeState, r io.Reader, limit 
 		s.releaseStage(state, tmpPath)
 		return "", "", 0, fmt.Errorf("blobstore: close staging file: %w", err)
 	}
-	return tmpPath, hex.EncodeToString(hasher.Sum(nil)), n, nil
+	return tmpPath, digest, n, nil
 }
 
 func (s Store) releaseStage(state *storeState, path string) {
@@ -448,7 +425,7 @@ func (s Store) PutDerived(id, name string, r io.Reader, limit bytebound.Material
 	defer releaseState()
 	state.uploadMu.Lock()
 	defer state.uploadMu.Unlock()
-	tmpPath, _, _, err := s.stage(context.Background(), state, r, limit, path.Base(rel), nil)
+	tmpPath, _, _, err := s.stage(context.Background(), state, r, limit, path.Base(rel), nil, nil)
 	if err != nil {
 		return err
 	}
@@ -804,11 +781,21 @@ func (s Store) Open(b Blob) (io.ReadCloser, error) { return s.openReader(b, fals
 // both together.
 type decompressingBlob struct {
 	file *os.File
+	src  *ioErrReader
 	dec  *zstd.Decoder
 }
 
 func (d *decompressingBlob) Read(p []byte) (int, error) {
-	return d.dec.Read(p)
+	n, err := d.dec.Read(p)
+	if err != nil && err != io.EOF { //nolint:errorlint // A reader ends with io.EOF itself. A wrapped one is a failure.
+		if d.src != nil && d.src.err != nil {
+			return n, d.src.err
+		}
+		if d.src != nil && d.src.readAny {
+			return n, fmt.Errorf("%w: %w", ErrCorruptStream, err)
+		}
+	}
+	return n, err
 }
 
 func (d *decompressingBlob) Close() error {

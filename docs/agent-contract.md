@@ -22,7 +22,7 @@ A rejection is terminal for that call. The agent adapts its plan or asks the per
 
 The loop guard counts model responses, not calls. An identical call is a repeat only while it stays consecutive among effectful calls: a successful effectful call by another tool resets the count, so rebuilding after an edit is not a repeat, while read-only surveys do not reset it.
 
-Two rules count rejections by code, and they count different things. `DOOM_LOOP_REPEAT` with `data.code` needs consecutive rejections of a byte-identical call. `DOOM_LOOP_CODE_REPEAT` accumulates across every argument shape and survives a success in between, so rewording a rejected call does not reset it.
+Two rules count rejections by code, and they count different things. `DOOM_LOOP_REPEAT` with `data.code` needs consecutive rejections of a byte-identical call. A call in between that may have changed something ends the count, and so does a change from elsewhere: a person's message or approval, a finished job, a worker's result, or other contents in an attached folder. A command whose every step is recorded as without effect does not. `DOOM_LOOP_CODE_REPEAT` accumulates across every argument shape and survives a success in between, so rewording a rejected call does not reset it.
 
 ## Posture and surface
 
@@ -35,7 +35,7 @@ The callable set is compiled per turn from the surface, the resources it implies
 The person decides through one checkpoint bus; clients branch on its `kind`, never on titles. A checkpoint records consent for an invocation that has already passed its profile and policy gates.
 
 - `tool_approval` blocks at the stage its immutable plan names. The plan holds the exact subject, the reviewed presentation and host-authored options; an option may install several typed grants at once. Asks come only from structured request fields, never from child output. What a card asks for and how grants are scoped is in [Authorization](authorization.md).
-- `content_apply` blocks after the tool body is computed and before disk. It carries host-authored hunks; partial approval selects hunk ids, and the host composes the final bytes from the stored before-content. A client never submits alternate file content.
+- `content_apply` blocks after the tool body is computed and before disk. It carries host-authored hunks; partial approval selects hunk ids, and the host composes the final bytes from the stored before-content. A client never submits alternate file content. Approving may also leave the named file out of later reviews, for a day or without an end; that skip belongs to the file in its project, changes no review rule, and opens no other approval.
 
 A rejected `tool_approval` returns `approval_denied`; a rejected `content_apply` returns `CONTENT_APPLY_REJECTED`, with the person's redirect when they gave one. A checkpoint that ends without a decision (expired or canceled) is not a refusal and can be retried.
 
@@ -56,7 +56,7 @@ The host keeps the same rule. Coordinator and session behavior come from machine
 - wire fields, manifests and catalog YAML;
 - explicit human actions (approve APIs, workflow start, session flags).
 
-A user message that discusses policy ("we do not allow compatibility steps here") must not queue a kick, set a prompt gate or dispatch work; only an explicit tool call or human action does. A workflow starts only through an explicit host action; a coordinator's `state_start` records a proposal and cannot authorize one.
+A user message that discusses policy ("we do not allow compatibility steps here") must not queue a kick, set a prompt gate or dispatch work; only an explicit tool call or human action does. A workflow starts only through an explicit host action; a coordinator's row in `workflow_proposals` records a proposal and cannot authorize one.
 
 The guard is structural rather than a list of names. A contract test walks the coordinator and session packages and fails when user text reaches a behavior sink, when error prose is parsed instead of a typed error, or when a prompt gate is not registered. Because it matches shape, a new classifier fails under any name. Tool-output compaction likewise routes on tool identity and a class stamped at commit, never on a substring of tool output.
 

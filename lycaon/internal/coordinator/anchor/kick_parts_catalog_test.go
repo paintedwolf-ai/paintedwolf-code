@@ -24,7 +24,7 @@ func kickPartsEngine(t *testing.T) (prompts.PromptTemplateEngine, prompts.Reader
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "NewReader", err)
 	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}), reader
@@ -65,8 +65,8 @@ func TestCatalogKicksKeepInstructionAndWorkerDataApart(t *testing.T) {
 		}
 		t.Run(binding.Render, func(t *testing.T) {
 			raw, err := engine.RenderKick(t.Context(), reader, binding.Render, map[string]any{
-				"split_parts":   boundary,
-				"worker_result": completedResult(),
+				kick.SplitPartsVar: boundary,
+				"worker_result":    completedResult(),
 			})
 			testutil.FailErr(t, "render template", err)
 			declared := binding.Parts == kick.PartsInstructionThenWorkerData

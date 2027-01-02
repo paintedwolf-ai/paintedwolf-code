@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -133,7 +134,9 @@ func TestBoardOrientationRefreshesAtomicTurnFrameBeforeRender(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: advancingOrientRecorder{source: source},
@@ -190,7 +193,9 @@ func TestBoardOrientationRecordsInjectForRefreshedRun(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: recorder,
@@ -221,8 +226,10 @@ func TestWorkerPackBoardFollowsHistory(t *testing.T) {
 	eng.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
 		Injects: inj,
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		Board:   boardEng,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		Board: boardEng,
 	}))
 	sess := &api.Session{
 		ID: "worker-board-tail", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -300,109 +307,25 @@ func TestReportContractSurvivesRepeatedRequestsAndHistoryReplacement(t *testing.
 	}
 }
 
-func configureCoordinatorTestProfiles(base []sandbox.ToolProfile, waitConds []string, denyJobControl bool) []sandbox.ToolProfile {
-	profiles := make([]sandbox.ToolProfile, len(base))
-	copy(profiles, base)
-	for i := range profiles {
-		if profiles[i].ID != prompts.CoordinatorProfileID {
-			continue
-		}
-		profiles[i].WaitConditions = slices.Clone(waitConds)
-		if denyJobControl {
-			clonedTools := make(map[string]bool, len(profiles[i].Tools))
-			for k, v := range profiles[i].Tools {
-				clonedTools[k] = v
-			}
-			delete(clonedTools, "command_output")
-			delete(clonedTools, "command_stop")
-			profiles[i].Tools = clonedTools
-		}
-	}
-	return profiles
-}
-
-func assertCommandJobsInjectMatchesTarget(
-	t *testing.T,
-	msgs []api.Message,
-	targetOffered []string,
-	targetWaitSchema map[string]any,
-	wantPromoted bool,
-) {
-	t.Helper()
-	var liveBlock string
-	for _, m := range msgs {
-		if strings.Contains(m.Content, "## Live handles") {
-			liveBlock = m.Content
-			break
-		}
-	}
-	if liveBlock == "" {
-		t.Fatal("expected ## Live handles tail inject in assembled completion messages")
-	}
-	if strings.Contains(liveBlock, "command_output(handle=") != slices.Contains(targetOffered, "command_output") ||
-		strings.Contains(liveBlock, "command_output(handle=") != wantPromoted {
-		t.Fatalf("rendered command_output mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
-	}
-	if strings.Contains(liveBlock, "command_stop(handle=") != slices.Contains(targetOffered, "command_stop") {
-		t.Fatalf("rendered command_stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
-	}
-	wantWaitLine := slices.Contains(targetOffered, "wait") && inject.WaitSchemaAllowsProcessDone(targetWaitSchema)
-	if strings.Contains(liveBlock, `"kind":"process_done"`) != wantWaitLine {
-		t.Fatalf("rendered process_done wait mismatch (want %v):\n%s", wantWaitLine, liveBlock)
-	}
-}
-
-func buildProjectedTestPromptLister(
-	profiles []sandbox.ToolProfile,
-	schemas *toolschema.Config,
-	waitSchemaMode string,
-) toolLister {
-	if waitSchemaMode == "no_lister" {
-		return nil
-	}
+func projectedToolLister(profiles []sandbox.ToolProfile, schemas *toolschema.Config) toolLister {
 	return func(_ context.Context, _ *api.Session, profileID string) ([]tools.ToolMeta, error) {
-		var prof sandbox.ToolProfile
-		for _, p := range profiles {
-			if p.ID == profileID {
-				prof = p
-				break
-			}
-		}
-		if prof.ID == "" || schemas == nil {
+		at := slices.IndexFunc(profiles, func(p sandbox.ToolProfile) bool { return p.ID == profileID })
+		if at < 0 {
 			return nil, nil
 		}
-		names := make([]string, 0, len(schemas.Tools))
-		for name := range schemas.Tools {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		out := make([]tools.ToolMeta, 0, len(names))
-		for _, name := range names {
-			if !prof.ToolAllowed(name) {
-				continue
-			}
+		var out []tools.ToolMeta
+		for _, name := range slices.Sorted(maps.Keys(schemas.Tools)) {
 			declared, ok := schemas.ToolMeta(name)
-			if !ok {
+			if !ok || !profiles[at].ToolAllowed(name) {
 				continue
-			}
-			var argsSchema map[string]any
-			switch {
-			case name == "wait" && waitSchemaMode == "missing":
-				argsSchema = nil
-			case name == "wait" && waitSchemaMode == "narrowed_worker_only":
-				argsSchema = toolschema.PruneWaitConditionSchema(declared.ArgsSchema, []string{"next_worker_done"})
-			case name == "wait":
-				argsSchema = toolschema.PruneWaitConditionSchema(declared.ArgsSchema, prof.WaitConditions)
-			default:
-				argsSchema = toolschema.ProjectArgsSchema(declared.ArgsSchema)
 			}
 			out = append(out, tools.ToolMeta{
 				Name:               name,
 				Description:        declared.Description,
 				DescriptionEffects: declared.DescriptionEffects,
 				Tags:               declared.Tags,
-				ArgsSchema:         argsSchema,
-				Deferred:           prof.ToolDeferred(name),
+				ArgsSchema:         toolschema.ProjectArgsSchema(declared.ArgsSchema),
+				Deferred:           profiles[at].ToolDeferred(name),
 			})
 		}
 		return out, nil
@@ -417,15 +340,15 @@ func projectCommandJobsTarget(
 	implState func(context.Context, *api.Session) surface.ImplementSessionState,
 	webSearch bool,
 	rootCount int,
-) ([]string, map[string]any) {
+) []string {
 	t.Helper()
 	pDeps := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       fixtureToolLister{sess: sess, list: promptLister},
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		}),
 		ImplementSessionState: implState,
-		ProjectRootCount:      func(context.Context, *api.Session) int { return rootCount },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
@@ -437,33 +360,25 @@ func projectCommandJobsTarget(
 	testutil.FailErr(t, "ProjectTurnTools", err)
 
 	targetOffered := make([]string, 0, len(turn.Metas))
-	var targetWaitSchema map[string]any
 	for _, meta := range turn.Metas {
 		targetOffered = append(targetOffered, meta.Name)
-		if meta.Name == "wait" {
-			targetWaitSchema = meta.ArgsSchema
-		}
 	}
 	sort.Strings(targetOffered)
-	return targetOffered, targetWaitSchema
+	return targetOffered
 }
 
 type commandJobsAxisCase struct {
-	name           string
-	webSearch      bool
-	zeroRoots      bool
-	waitConds      []string
-	waitSchemaMode string
-	workersInFl    int
-	denyJobControl bool
-	wantPromoted   bool
-	wantProcessW   bool
+	name        string
+	webSearch   bool
+	zeroRoots   bool
+	workersInFl int
+	noLister    bool
 }
 
 func TestCommandJobsInjectMatchesProjectedTurnRequestAcrossAxes(t *testing.T) {
 	root := kickTestRoot(t)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
-	baseProfiles, err := sandbox.LoadToolProfiles()
+	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	eff, err := extpacks.CatalogForConsumers()
 	testutil.FailErr(t, "CatalogForConsumers", err)
@@ -479,63 +394,13 @@ func TestCommandJobsInjectMatchesProjectedTurnRequestAcrossAxes(t *testing.T) {
 	}}
 
 	for _, tc := range []commandJobsAxisCase{
-		{
-			name:         "non-git root with active job promotion and admitted process_done wait",
-			webSearch:    true,
-			waitConds:    []string{"process_done", "next_worker_done"},
-			wantPromoted: true,
-			wantProcessW: true,
-		},
-		{
-			name:         "zero project roots filters root-scoped tools while preserving wait",
-			webSearch:    true,
-			zeroRoots:    true,
-			waitConds:    []string{"process_done"},
-			wantPromoted: false,
-			wantProcessW: true,
-		},
-		{
-			name:           "wait offered with missing schema while profile admits process_done",
-			webSearch:      true,
-			waitConds:      []string{"process_done", "next_worker_done"},
-			waitSchemaMode: "missing",
-			wantPromoted:   true,
-			wantProcessW:   false,
-		},
-		{
-			name:           "wait offered with narrowed worker-only schema while profile admits process_done",
-			webSearch:      false,
-			waitConds:      []string{"process_done", "next_worker_done"},
-			waitSchemaMode: "narrowed_worker_only",
-			wantPromoted:   true,
-			wantProcessW:   false,
-		},
-		{
-			name:         "timer-only wait schema omits process_done",
-			webSearch:    true,
-			wantPromoted: true,
-			wantProcessW: false,
-		},
-		{
-			name:           "parked surface with denied job controls omits unoffered controls",
-			webSearch:      true,
-			waitConds:      []string{"next_worker_done"},
-			workersInFl:    1,
-			denyJobControl: true,
-			wantPromoted:   false,
-			wantProcessW:   false,
-		},
-		{
-			name:           "no-lister preserves absent projection even when profile admits process_done",
-			webSearch:      true,
-			waitConds:      []string{"process_done", "next_worker_done"},
-			waitSchemaMode: "no_lister",
-			wantPromoted:   false,
-			wantProcessW:   false,
-		},
+		{name: "one root", webSearch: true},
+		{name: "no root", webSearch: true, zeroRoots: true},
+		{name: "workers in flight", workersInFl: 1},
+		{name: "no tools listed", webSearch: true, noLister: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runCommandJobsAxisCase(t, pe, baseProfiles, schemas, nonGitDir, liveJobs, tc)
+			runCommandJobsAxisCase(t, pe, profiles, schemas, nonGitDir, liveJobs, tc)
 		})
 	}
 }
@@ -543,16 +408,15 @@ func TestCommandJobsInjectMatchesProjectedTurnRequestAcrossAxes(t *testing.T) {
 func runCommandJobsAxisCase(
 	t *testing.T,
 	pe *prompts.FileTemplateEngine,
-	baseProfiles []sandbox.ToolProfile,
+	profiles []sandbox.ToolProfile,
 	schemas *toolschema.Config,
 	nonGitDir string,
 	liveJobs []bgprocess.JobSnapshot,
 	tc commandJobsAxisCase,
 ) {
 	t.Helper()
-	profiles := configureCoordinatorTestProfiles(baseProfiles, tc.waitConds, tc.denyJobControl)
-	promptLister := buildProjectedTestPromptLister(profiles, schemas, tc.waitSchemaMode)
-	if promptLister == nil {
+	promptLister := projectedToolLister(profiles, schemas)
+	if tc.noLister {
 		// A host that lists no tools projects requests without them.
 		promptLister = func(context.Context, *api.Session, string) ([]tools.ToolMeta, error) { return nil, nil }
 	}
@@ -584,9 +448,11 @@ func runCommandJobsAxisCase(
 
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
-		Prompts:               pe,
-		Injects:               prompts.NewInjectRenderer(pe),
-		Limits:                func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		ImplementSessionState: implState,
 		WebSearchEnabled:      func() bool { return tc.webSearch },
 		CommandJobs:           func(string) []bgprocess.JobSnapshot { return liveJobs },
@@ -604,25 +470,33 @@ func runCommandJobsAxisCase(
 		WorkspacePath: wsPath,
 	}
 
-	targetOffered, targetWaitSchema := projectCommandJobsTarget(t, sess, history, promptLister, implState, tc.webSearch, rootCount)
-	gotReader, gotWaitSchema, err := testPromptSurface(eng).commandJobsReader(t.Context(), sess, true, inject.CoordinatorTurnFrame{}, history, nil)
-	testutil.FailErr(t, "commandJobsReader", err)
+	targetOffered := projectCommandJobsTarget(t, sess, history, promptLister, implState, tc.webSearch, rootCount)
+	gotReader, err := testPromptSurface(eng).recipientReader(t.Context(), sess, true, inject.CoordinatorTurnFrame{}, history, nil)
+	testutil.FailErr(t, "read the recipient", err)
 	if !slices.Equal(gotReader.Offered(), targetOffered) {
-		t.Fatalf("commandJobsReader offered = %v, want target request %v", gotReader.Offered(), targetOffered)
+		t.Fatalf("ledger reader offered = %v, want target request %v", gotReader.Offered(), targetOffered)
+	}
+	if gotReader.Facts()["token_session_owned_process_control"] != gotReader.CanReachProgram("kill") {
+		t.Fatalf("job control differs from the executable programs on %v", targetOffered)
 	}
 	if gotReader.Facts()["has_git"] != false || gotReader.WebSearch() != tc.webSearch {
 		t.Fatalf("reader host facts mismatch: has_git=%v web_search=%v", gotReader.Facts()["has_git"], gotReader.WebSearch())
 	}
-	if inject.WaitSchemaAllowsProcessDone(gotWaitSchema) != inject.WaitSchemaAllowsProcessDone(targetWaitSchema) ||
-		inject.WaitSchemaAllowsProcessDone(gotWaitSchema) != tc.wantProcessW {
-		t.Fatalf("WaitSchemaAllowsProcessDone = %v (target %v), want %v",
-			inject.WaitSchemaAllowsProcessDone(gotWaitSchema), inject.WaitSchemaAllowsProcessDone(targetWaitSchema), tc.wantProcessW)
-	}
-
 	eng.BeginPromptTurn(sess.ID, "")
 	msgs, err := eng.BuildCompletionMessages(t.Context(), sess, history, nil)
 	testutil.FailErr(t, "BuildCompletionMessages", err)
-	assertCommandJobsInjectMatchesTarget(t, msgs, targetOffered, targetWaitSchema, tc.wantPromoted)
+	var ledger string
+	for _, m := range msgs {
+		if strings.Contains(m.Content, "handle=job-live-1") {
+			ledger = m.Content
+		}
+	}
+	if ledger == "" {
+		t.Fatal("the request lost the live job")
+	}
+	if strings.Contains(ledger, "`kill ") != gotReader.CanReachProgram("kill") {
+		t.Fatalf("the ledger offers to stop a job and the reader can=%t:\n%s", gotReader.CanReachProgram("kill"), ledger)
+	}
 }
 
 type fixtureToolLister struct {

@@ -32,11 +32,11 @@ func (c *orphanCursor) close() {
 }
 
 func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
-	lifecycle := bloblifecycle.ForDevice(deps.DataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(deps.DataDir)
+	if !ok {
 		return nil
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	if err := deps.Guard.Verify(); err != nil {
 		return err
 	}
@@ -62,8 +62,25 @@ func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
 		if len(entries) == 0 || !entries[0].IsDir() {
 			return nil
 		}
+		var listed bool
+		if err := deps.Database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)`, entries[0].Name()).Scan(&listed); err != nil {
+			return err
+		}
+		if !listed {
+			return nil
+		}
 		c.project = entries[0].Name()
 		c.shard = 0
+	}
+	// A deletion can commit between any two passes, including within one shard.
+	var listed bool
+	if err := deps.Database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)`, c.project).Scan(&listed); err != nil {
+		return err
+	}
+	if !listed {
+		c.nextShard()
+		c.project = ""
+		return nil
 	}
 	if c.objects == nil {
 		var err error

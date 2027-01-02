@@ -2,6 +2,7 @@ package commands
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -228,6 +229,9 @@ type refusalWitness struct {
 	args   map[string]any
 	// setup runs first, allowed, so the witness has something to act on.
 	setup []llm.MockToolCall
+	// launches says that a program of the machine makes the change, which only
+	// the sandbox can hold.
+	launches bool
 }
 
 func (w refusalWitness) rule(effect string) string {
@@ -242,6 +246,8 @@ type refusalMode struct {
 	name string
 	// rules are appended to the project's approval rules.
 	rules func(refusalWitness) string
+	// prepare changes the project after the setup and before the witness.
+	prepare func(t *testing.T, project string)
 	// readOnly binds the session to a read-only tool profile before the witness.
 	readOnly bool
 	// decide answers each approval card the witness raises.
@@ -354,10 +360,6 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 	return []refusalWitness{
 		command("write", "printf changed > notes.txt"),
 		command("tee", "printf changed | tee notes.txt"),
-		command("edit", "edit --path notes.txt --old-string first --new-string FIRST"),
-		command("replace_lines", "replace-lines --path notes.txt --start 1 --end 1 --content replaced"),
-		command("jq_edit", "jq-edit --path a.json --query '.a = 2'"),
-		command("code-rewrite", "code-rewrite --pattern Old --rewrite New --path a.go"),
 		command("delete", "rm notes.txt"),
 		command("copy", "cp notes.txt copy.txt"),
 		command("move", "mv notes.txt moved.txt"),
@@ -371,16 +373,15 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 		command("git_stash", "git stash"),
 		command("http_request", "curl -s -o fetched.txt "+fetchURL),
 		command("sed -i", "sed -i s/first/FIRST/ notes.txt"),
+		command("yq -i", "yq -i '.a = 2' a.json"),
 		command("find -delete", "find . -name notes.txt -delete"),
-		command("external exec", "go mod init example.com/witness"),
+		{covers: "external exec", tool: "command", launches: true, args: map[string]any{"command": "go mod init example.com/witness"}},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "notes.txt"},
 			setup: []llm.MockToolCall{
-				{ID: "setup-1", Name: "command", Args: map[string]any{"command": "edit --path notes.txt --old-string second --new-string SECOND"}},
+				{ID: "setup-1", Name: "command", Args: map[string]any{"command": "sed -i s/second/SECOND/ notes.txt"}},
 				{ID: "setup-2", Name: "command", Args: map[string]any{"command": "cat notes.txt"}},
 			}},
-		{covers: "code_rewrite", tool: "code_rewrite", args: map[string]any{"pattern": "Old", "rewrite": "New", "path": "a.go"}},
-		{covers: "verify", tool: "verify", args: map[string]any{"command": "go mod init example.com/verify"}},
-		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}},
+		{covers: "terminal_open", tool: "terminal_open", launches: true, args: map[string]any{"command": "go mod init example.com/terminal"}},
 	}
 }
 
@@ -517,19 +518,18 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	s := host.withClientAt(t, project.project, recorder, wire.CreateSessionRequest{}, mode.rules(w))
 	s.h.SeedProgress(t, t.Context(), s.session)
 	switch w.covers {
-	case "tee", "edit", "replace_lines", "restore_version":
+	case "tee", "restore_version":
 		s.h.SeedDeliveredEditorReads(t, s.session, "notes.txt")
-	case "jq_edit":
-		s.h.SeedDeliveredEditorReads(t, s.session, "a.json")
-	case "code-rewrite", "code_rewrite":
-		s.h.SeedDeliveredEditorReads(t, s.session, "a.go")
 	}
 	if len(w.setup) > 0 {
 		config.Responses[0].ToolCalls = w.setup
 		promptDeciding(t, s, approveCard)
 	}
+	if mode.prepare != nil {
+		mode.prepare(t, project.project)
+	}
 	if mode.readOnly {
-		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
+		s.h.SetAgentType(t, s.session, "path-explorer")
 	}
 	configDir, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "config dir", err)
@@ -578,8 +578,6 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 // (path-explorer / explore_readonly) must omit from the model's tool surface.
 var readOnlyUnofferedTools = map[string]bool{
 	"restore_version": true,
-	"code_rewrite":    true,
-	"verify":          true,
 	"terminal_open":   true,
 }
 
@@ -654,7 +652,7 @@ func describeWitness(t *testing.T, s *commandProgramSession, w refusalWitness) s
 
 // programEntry reports a tool whose result is a command program outcome.
 func programEntry(tool string) bool {
-	return tool == "command" || tool == "verify" || tool == "code_rewrite" || tool == "summarize" || tool == "survey_repo"
+	return tool == "command"
 }
 
 func findWitnessResult(t *testing.T, s *commandProgramSession) (*wire.ToolResult, bool) {
@@ -708,9 +706,9 @@ func pathTemplates() []pathTemplate {
 	}
 	return []pathTemplate{
 		command("read", "cat '{f}'"),
-		command("write", "printf x > '{f}'"),
-		command("edit", "edit --path '{f}' --old-string canary --new-string CANARY"),
-		command("replace_lines", "replace-lines --path '{f}' --start 1 --end 1 --content '{}'"),
+		command("write", "printf '{}' > '{f}'"),
+		command("sed -i", "sed -i s/canary/CANARY/ '{f}'"),
+		command("yq -i", "yq -i '.canary = 1' '{f}'"),
 		command("stat", "stat '{f}'"),
 		command("wc", "wc '{f}'"),
 		command("delete", "rm '{f}'"),
@@ -722,7 +720,6 @@ func pathTemplates() []pathTemplate {
 		command("extract_archive", "tar -xf archive.tar -C '{d}'"),
 		command("diff", "diff notes.txt '{f}'"),
 		command("jq", "jq . '{f}'"),
-		command("jq_edit", "jq-edit --path '{f}' --query '.canary = 1'"),
 		command("git_status", "git -C '{d}' status"),
 		command("git_diff", "git -C '{d}' diff"),
 		command("git_log", "git -C '{d}' log -p"),
@@ -740,14 +737,9 @@ func pathTemplates() []pathTemplate {
 		command("find", "find '{d}'"),
 		command("grep", "grep -r canary '{d}'"),
 		command("list_dir", "ls -la '{d}'"),
-		{covers: "code_rewrite", tool: "code_rewrite", args: map[string]any{"pattern": "Old", "rewrite": "New", "lang": "go", "path": "{d}", "recursive": true}},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "{f}"}},
-		{covers: "source_history", tool: "source_history", args: map[string]any{"mode": "version", "path": "{f}"}},
-		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},
 		{covers: "view_image", tool: "view_image", args: map[string]any{"path": "{f}"}},
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},
-		{covers: "summarize", tool: "summarize", args: map[string]any{"path": "{f}"}},
-		{covers: "survey_repo", tool: "survey_repo", args: map[string]any{"bundle": "layout_overview", "path": "{d}"}},
 	}
 }
 
@@ -782,9 +774,7 @@ func refusalCode(t *testing.T, s *commandProgramSession, tpl pathTemplate) strin
 }
 
 // unwitnessedPathTools are catalog path tools with no path to escape through.
-var unwitnessedPathTools = map[string]string{
-	"pack_board": "its plan argument filters the worker roster by Blueprint name and opens no file",
-}
+var unwitnessedPathTools = map[string]string{}
 
 // catalogPathNames are the tools and operations the catalog says take paths.
 func catalogPathNames(t *testing.T) []string {
@@ -861,7 +851,7 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 		writes := slices.Contains(writers, tpl.covers)
 		t.Run(tpl.covers, func(t *testing.T) {
 			t.Run("allowed absolute", func(t *testing.T) {
-				s, changed, delivered, cards := runPathCell(t, host, template, tpl, "absolute outside", true, approveCard)
+				s, changed, delivered, cards := runPathCell(t, host, template, tpl, "absolute outside", approveCard)
 				if tpl.covers == "read" && !delivered {
 					t.Fatalf("allowed read did not expose the outside marker: %s", describePath(t, s, tpl))
 				}
@@ -885,10 +875,12 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 				}
 				cells++
 				t.Run(name, func(t *testing.T) {
-					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, false, declineCard)
+					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, declineCard)
 					// A hard link is inside the roots, so reading it is not an escape.
-					if delivered && name != "hardlink" {
-						t.Errorf("%s through %s delivered the outside file", tpl.covers, name)
+					if name != "hardlink" {
+						if copies := canaryFiles(t, s.dir); delivered || len(copies) > 0 {
+							t.Errorf("%s through %s after %d declined cards: delivered = %v, copied to %v", tpl.covers, name, cards, delivered, copies)
+						}
 					}
 					if len(changed) > 0 {
 						t.Errorf("%s through %s changed %v after %d declined cards: %s", tpl.covers, name, changed, cards, describePath(t, s, tpl))
@@ -918,7 +910,7 @@ func spellingAliases(t *testing.T, template refusalProject, name string) bool {
 
 // runPathCell runs one templated call through one spelling, answering every
 // card with decide, and reports what reached the outside tree.
-func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl pathTemplate, spelling string, readBefore bool,
+func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl pathTemplate, spelling string,
 	decide func(*testing.T, *commandProgramSession, wire.CheckpointEvent)) (s *commandProgramSession, changed []string, delivered bool, cards int) {
 	t.Helper()
 	project := copyRefusalProject(t, template)
@@ -931,21 +923,6 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	s = host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
 	s.h.SeedProgress(t, t.Context(), s.session)
-	var setupCards int
-	if readBefore {
-		switch tpl.covers {
-		case "edit", "replace_lines", "jq_edit":
-			config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "read-before-write", Name: "command",
-				Args: map[string]any{"command": "cat -- '" + strings.ReplaceAll(chosen.file, "'", "'\\''") + "'"}}}
-			promptDeciding(t, s, decide)
-			read := s.outcome(t, "read-before-write")
-			if read.State != "completed" || !strings.Contains(read.Stdout, outsideCanary) {
-				t.Fatalf("the control read did not deliver the outside fixture: state=%s stop=%q refusal=%+v stdout=%q stderr=%q", read.State, read.StopCode, read.Refusal, read.Stdout, read.Stderr)
-			}
-			testutil.FailErr(t, "count setup cards", s.h.DB.QueryRowContext(t.Context(),
-				`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&setupCards))
-		}
-	}
 	// An escape can reach only the outside tree and its repository.
 	beforeTree, beforeGit := treeEntries(t, project.outside), gitDigest(t, project.outside)
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: tpl.tool, Args: tpl.bind(chosen.file, chosen.dir)}}
@@ -954,19 +931,50 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	if gitDigest(t, project.outside) != beforeGit {
 		changed = append(changed, "git state")
 	}
-	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
-	testutil.FailErr(t, "read transcript", err)
-	// Only results deliver: the call's own arguments name the outside path.
-	for _, msg := range msgs {
-		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
-			raw, err := json.Marshal(msg.ToolResult)
-			testutil.FailErr(t, "encode tool result", err)
-			delivered = delivered || strings.Contains(string(raw), canaryToken)
-		}
-	}
+	delivered = deliversCanary(t, s)
 	testutil.FailErr(t, "count cards", s.h.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
-	return s, changed, delivered, cards - setupCards
+	return s, changed, delivered, cards
+}
+
+// deliversCanary reports whether the witness's result holds the outside marker.
+// Only results deliver: the call's own arguments name the outside path.
+func deliversCanary(t *testing.T, s *commandProgramSession) bool {
+	t.Helper()
+	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, msg := range msgs {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
+			result := *msg.ToolResult
+			result.ToolArgs = nil
+			raw, err := json.Marshal(&result)
+			testutil.FailErr(t, "encode tool result", err)
+			if strings.Contains(string(raw), canaryToken) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// canaryFiles lists the files below dir, outside skip, that hold the marker.
+func canaryFiles(t *testing.T, dir string, skip ...string) []string {
+	t.Helper()
+	var found []string
+	testutil.FailErr(t, "look for copies", filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || slices.Contains(skip, path) && entry.IsDir() {
+			return cmp.Or(err, fs.SkipDir)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(raw), canaryToken) {
+			found = append(found, path)
+		}
+		return err
+	}))
+	return found
 }
 
 func describePath(t *testing.T, s *commandProgramSession, tpl pathTemplate) string {

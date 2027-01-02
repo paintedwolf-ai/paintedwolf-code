@@ -36,13 +36,14 @@ func (c *sharedStructureCoordinator) beginOrJoin(ctx context.Context, s *indexSt
 	if !ok {
 		return nil, s.walkPolicy(), false
 	}
+	epoch, watched := s.currentEpoch(), s.root.sharesStructure()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.inflight == nil {
 		c.inflight = make(map[string]*sharedStructureFlight)
 	}
 	if existing := c.inflight[key]; existing != nil {
-		if existing.epoch == repochange.CurrentEpoch(s.root.Path) && (repochange.DirWatched(s.root.Path, ".") || !existing.rootRead.Load()) {
+		if existing.epoch == epoch && (watched || !existing.rootRead.Load()) {
 			existing.refs.Add(1)
 			return existing, existing.policy, false
 		}
@@ -51,7 +52,7 @@ func (c *sharedStructureCoordinator) beginOrJoin(ctx context.Context, s *indexSt
 	flight := &sharedStructureFlight{
 		coord:    c,
 		key:      key,
-		epoch:    repochange.CurrentEpoch(s.root.Path),
+		epoch:    epoch,
 		policy:   policy,
 		laneDone: make(chan struct{}),
 		done:     make(chan struct{}),

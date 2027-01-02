@@ -1,0 +1,14 @@
+spec_version: "1.0"
+id: WORKER_PROGRAMS_LEFT_RUNNING
+kind: hint
+# The host adds `what` to the remaining risk of a worker's report when a program
+# that the worker had started may have outlived its round. The reader is the coordinator.
+x-paintedwolf-audience:
+  - coordinator
+x-paintedwolf-category: recoverable
+x-paintedwolf-decided-by: outside
+message: 'Worker programs left running'
+what: 'A program this worker started may still be running. The worker''s folder is kept until that program has ended.'
+cause: 'When the worker''s round ended, at least one program it had started was still running or could not be checked.'
+why: 'That program can still write to the worker''s folder and use what it had opened.'
+fix: 'Review the worker''s result as usual, and tell the user that a program may still be running.'

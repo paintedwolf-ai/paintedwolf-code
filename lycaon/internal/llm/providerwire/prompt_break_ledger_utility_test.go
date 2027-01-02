@@ -41,3 +41,37 @@ func TestSecondCompactionPageIsNotAnUnattributedHistoryEdit(t *testing.T) {
 		})
 	}
 }
+
+// A settled answer joins behind rows with a higher ord. That adds to what was
+// sent; the same row in front of them changes it, and needs a receipt.
+func TestBreakLedgerJudgesAnAddedRowByItsPlace(t *testing.T) {
+	row := func(id string, ord int64) api.Message {
+		return api.Message{ID: id, Ord: ord, Role: api.MessageRoleAssistant, Content: id}
+	}
+	user, feedback, answer, result := row("user", 1), row("feedback", 3), row("answer", 2), row("result", 4)
+	for name, tc := range map[string]struct {
+		sent         []api.Message
+		unattributed int
+	}{
+		"behind": {sent: []api.Message{user, feedback, answer, result}},
+		"before": {sent: []api.Message{user, answer, feedback, result}, unattributed: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker := &promptCacheHitTracker{}
+			policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+			debug := modelcall.RequestDebug{SessionID: "s-answer", Purpose: "chat"}
+			scope := PromptCacheScope("mock", "mock", debug)
+			usage := modelcall.TokenUsage{Present: true, PromptTokens: 100}
+			send := func(at time.Time, messages []api.Message) int {
+				messages[len(messages)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+				req := modelcall.CompletionRequest{Model: "mock", Debug: debug, Messages: messages}
+				return tracker.note(scope, req, policy, usage, at, at.Add(time.Second), false).UnattributedEdits
+			}
+			start := time.Unix(9000, 0)
+			send(start, []api.Message{user, feedback})
+			if got := send(start.Add(2*time.Second), tc.sent); got != tc.unattributed {
+				t.Fatalf("unattributed edits = %d, want %d", got, tc.unattributed)
+			}
+		})
+	}
+}

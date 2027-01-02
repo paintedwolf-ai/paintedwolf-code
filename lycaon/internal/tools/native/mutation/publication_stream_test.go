@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
@@ -29,7 +30,7 @@ func TestRedirectExactStreamValidatesLengthAndPinnedBase(t *testing.T) {
 		for _, action := range []string{"replace", "append", "under", "over", "changed during review"} {
 			t.Run(size+"/"+action, func(t *testing.T) {
 				h := newHarness(t, map[string]string{"out": "original\n"})
-				target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"))
+				target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"), "out")
 				testutil.FailErr(t, "pin destination", err)
 				input := native.WriteInput{Path: target.abs, Exact: true, Source: strings.NewReader(payload), SourceBytes: int64(len(payload)),
 					Admission: native.WriteExecutionPinned, Destination: target.pin, Append: action == "append"}
@@ -142,7 +143,7 @@ func TestFileStagePublishPreservesLandedResultOnError(t *testing.T) {
 	h := newHarness(t, map[string]string{"out": "old\n"})
 	h.tc.Identity.ProjectID = "proj-1"
 	h.tc.Source.SourceMutations = failingStageSettlement{}
-	target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"))
+	target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"), "out")
 	testutil.FailErr(t, "pin destination", err)
 
 	spool, err := scratch.NewByteSpool()
@@ -155,6 +156,7 @@ func TestFileStagePublishPreservesLandedResultOnError(t *testing.T) {
 		spool:        spool,
 		ctx:          t.Context(),
 		maximum:      16 << 20,
+		room:         tooloutput.NewSpillRoom(t.Context(), h.owners.Admission),
 		releaseState: func() {},
 		admission: tools.CommandOutputWrite{
 			Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {

@@ -24,19 +24,11 @@ func Materialize(ledger Ledger, span Span) []string {
 		return materializeFromRecord(rec, span.LineRanges)
 	}
 	path := strings.TrimSpace(span.Path)
-	if path == "" || ledger.ByPath == nil {
+	if path == "" {
 		return nil
 	}
-	handles := ledger.ByPath[path]
-	if len(handles) == 0 {
-		return nil
-	}
-	for i := len(handles) - 1; i >= 0; i-- {
-		rec, ok := ledger.Handles[handles[i]]
-		if !ok {
-			continue
-		}
-		if lines := materializeFromRecord(rec, span.LineRanges); len(lines) > 0 {
+	for _, handle := range HandlesForPath(ledger, path) {
+		if lines := materializeFromRecord(ledger.Handles[handle], span.LineRanges); len(lines) > 0 {
 			return lines
 		}
 	}

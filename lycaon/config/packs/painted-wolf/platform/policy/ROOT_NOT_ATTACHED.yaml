@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ROOT_NOT_ATTACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:path
+x-paintedwolf-decided-by: outside
 message: folder no longer attached at this path or label
 what: '{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}.'
 cause: The project's folders changed after this address was written. The old path, variable, or label no longer carries the folder's access.
@@ -23,7 +24,7 @@ x-paintedwolf-scenarios:
       attached_folders: ['@api (session folder)']
       attached_folder_variables: ['$api (session folder)']
       address_in_command: false
-      tool: summarize
+      tool: read
   - id: command_address
     vars:
       path: '$web/src/main.go'

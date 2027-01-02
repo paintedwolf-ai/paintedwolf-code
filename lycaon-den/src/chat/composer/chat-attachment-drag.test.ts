@@ -81,6 +81,25 @@ describe("chat attachment drag", () => {
     detach();
   });
 
+  it("keeps distinct file and folder names through the renderer transfer", () => {
+    const target = document.createElement("section");
+    const drop = vi.fn();
+    const detach = registerChatAttachmentDrop(target, { onDragActive: () => {}, onDrop: drop });
+    const refs = [
+      { ...ref, path: " folder/a\\b ", name: "a\\b " },
+      { ...ref, path: "folder/a\\b", name: "a\\b" },
+      { ...ref, kind: "path-folder" as const, path: " folder ", name: " folder " },
+      { kind: "external-file" as const, projectId: ref.projectId, path: "/tmp/a ", name: "a " },
+    ];
+    for (const reference of refs) {
+      const data = new DragData();
+      startChatAttachmentDrag(dragEvent("dragstart", data), reference);
+      target.dispatchEvent(dragEvent("drop", data));
+    }
+    expect(drop.mock.calls).toEqual(refs.map((reference) => [reference]));
+    detach();
+  });
+
   it("rejects malformed renderer payloads", () => {
     const target = document.createElement("section");
     const drop = vi.fn();

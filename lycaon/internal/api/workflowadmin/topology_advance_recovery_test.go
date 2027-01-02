@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,15 +46,19 @@ func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, un
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	r.order = append(r.order, unit.WorkID)
-	r.mu.Unlock()
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
-	return r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
-		Status:  "complete",
-		Summary: "output:" + unit.WorkID,
+	settled, err := r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
+		Status:           "complete",
+		Summary:          "output:" + unit.WorkID,
+		CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 	})
+	if err == nil {
+		r.mu.Lock()
+		r.order = append(r.order, unit.WorkID)
+		r.mu.Unlock()
+	}
+	return settled, err
 }
 
 func (r *recordingTopologyWorkers) dispatched() []string {
@@ -109,8 +114,9 @@ func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, err
 
 type topologyAdvanceFixture struct {
 	*routesFixture
-	sess *wire.Session
-	rec  *recordingTopologyWorkers
+	sess  *wire.Session
+	rec   *recordingTopologyWorkers
+	queue worker.WorkerQueue
 }
 
 // waitPastTriage waits until the run has left hunt and triage. The host can
@@ -132,7 +138,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 	wfMgr.SetConditionRegistry(condReg)
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 
 	sqlDB := f.sessions.DB()
@@ -141,6 +147,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	rec := &recordingTopologyWorkers{
 		TopologyWorkers: topoRuntime,
@@ -174,7 +181,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		},
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
-	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec, queue: queue}
 }
 
 func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFixture, rec *recordingTopologyWorkers) (*workflow.RunManager, *workflowadmin.Topology) {
@@ -192,6 +199,7 @@ func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFi
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	rec.TopologyWorkers = topoRuntime
 	rec.dispatchAndSettle = func(dCtx context.Context, batchID, unitID string, result wire.WorkerResult) (*orchestration.TopologyUnit, error) {
@@ -237,7 +245,9 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -391,7 +401,9 @@ func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -487,7 +499,9 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -595,7 +609,9 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -694,7 +710,7 @@ type failOnceInvokeSettlement struct {
 	failed    bool
 }
 
-func (s *failOnceInvokeSettlement) ReconcileRun(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+func (s *failOnceInvokeSettlement) ReconcileRunWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
 	run, _ := s.runs.Get(ctx, runID)
 	s.mu.Lock()
 	shouldFail := !s.failed && run != nil && run.CurrentPhase == s.failPhase
@@ -703,9 +719,9 @@ func (s *failOnceInvokeSettlement) ReconcileRun(ctx context.Context, runID strin
 	}
 	s.mu.Unlock()
 	if shouldFail {
-		return nil, errors.New("transient invoke child failure")
+		return nil, 0, errors.New("transient invoke child failure")
 	}
-	return s.PhaseSettlement.ReconcileRun(ctx, runID)
+	return s.PhaseSettlement.ReconcileRunWithEntry(ctx, runID)
 }
 
 func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
@@ -770,7 +786,9 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -860,22 +878,24 @@ func TestCommittedAdvanceToNonPipelinePhaseWithFailingInvokeChildWakesAgentOnce(
 	runNonPipelineEntryFailureScenario(t, "invoke")
 }
 
-func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
+func TestAdvanceHeldRestartWithUnreadWakeContinuesRun(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "transient-advance-err")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
-	quiescent := make(chan struct{})
+	asked := make(chan struct{})
 	var (
-		mu            sync.Mutex
-		prompted      bool
-		quiescentOnce sync.Once
+		mu        sync.Mutex
+		prompted  bool
+		askedOnce sync.Once
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -887,16 +907,14 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		// Always fail ActiveRun lookup so every wake retry attempt is exhausted.
+		// The run can never be read, so the wake stays held.
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 			GetMessages: f.sessions.Transcript.GetMessages,
 			ActiveRun: func(context.Context, string) (*wire.WorkflowRun, error) {
+				askedOnce.Do(func() { close(asked) })
 				return nil, errors.New("persistent lookup failure")
 			},
 		}),
-		OnLoopQuiescent: func(context.Context, string) {
-			quiescentOnce.Do(func() { close(quiescent) })
-		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()
 			prompted = true
@@ -916,9 +934,9 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
 	select {
-	case <-quiescent:
+	case <-asked:
 	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for wake retry attempts to exhaust")
+		t.Fatal("the held advance did not ask for the active run")
 	}
 
 	mu.Lock()
@@ -928,9 +946,9 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		t.Fatal("expected coordinator prompt to be skipped while ActiveRun lookup always failed")
 	}
 	heldRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get run after retry exhaustion", err)
+	testutil.FailErr(t, "Get run while its wake is unread", err)
 	if heldRun.CurrentPhase != "hunt" || heldRun.Status != wire.WorkflowRunStatusRunning {
-		t.Fatalf("run after retry exhaustion = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
+		t.Fatalf("run with an unread wake = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
 	}
 
 	// Simulate a real restart: construct fresh workflow manager and topology handler over the same SQLite DB.
@@ -941,7 +959,7 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		}
 		return workflow.WakeOutcomeHeld, nil
 	}
-	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", restartedMgr.Children.RecoverOpenRuns(ctx))
+	testutil.FailErr(t, "RecoverOpenRuns with an unread wake", restartedMgr.Children.RecoverOpenRuns(ctx))
 	f.waitPastTriage(t, "restarted run advances through triage to expand", run.ID)
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
@@ -971,7 +989,9 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	})
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -983,12 +1003,12 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) wire.WakeReason {
+		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) (wire.WakeReason, error) {
 			closeReached.Do(func() { close(wakeReached) })
 			<-gate
-			reason := actionable(checkCtx, in)
+			reason, err := actionable(checkCtx, in)
 			closeDelivered.Do(func() { close(delivered) })
-			return reason
+			return reason, err
 		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()

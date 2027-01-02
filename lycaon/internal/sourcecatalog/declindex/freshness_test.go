@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -65,7 +66,8 @@ func TestRecheckFileBeforePublishRejectsSameMetadataContentEdit(t *testing.T) {
 	fixedStamp := func(info os.FileInfo) FileStamp {
 		return FileStamp{Modified: origInfo.ModTime().UnixNano(), Changed: origInfo.ModTime().UnixNano()}
 	}
-	u := scanOneFile(context.Background(), osRoot, opener, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, fixedStamp, 1, maxDeclarationFileBytes)
+	mgr := newTestManager(t)
+	u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: fixedStamp, floorOf: mgr.changeFloor}, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, 1)
 	if u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty {
 		t.Fatalf("scanOneFile state = %q err=%q", u.state, u.errorMsg)
 	}
@@ -336,8 +338,8 @@ func TestExactNamesWithBackslashAndTrailingSpace(t *testing.T) {
 		subQ.Drafts = DeclarationDraftOverlay{tc.rel: []byte(tc.draft)}
 		res, err := mgr.Enumerate(ctx, "k", subQ)
 		testutil.FailErr(t, "enumerate subtree+draft "+tc.rel, err)
-		if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Path != tc.rel || res.Rows[0].Name != tc.wantName || !res.Rows[0].FromDraft {
-			t.Fatalf("subtree+draft(%q) = incomplete:%v rows:%+v, want [%q:%s draft=true]", tc.rel, res.Incomplete, res.Rows, tc.rel, tc.wantName)
+		if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Path != tc.rel || res.Rows[0].Name != tc.wantName {
+			t.Fatalf("subtree+draft(%q) = incomplete:%v rows:%+v, want [%q:%s]", tc.rel, res.Incomplete, res.Rows, tc.rel, tc.wantName)
 		}
 	}
 }
@@ -470,6 +472,14 @@ func TestListingDecidesTombstones(t *testing.T) {
 func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 	ctx := t.Context()
 
+	t.Run("file_case_rename", func(t *testing.T) {
+		mgr, rootDir, q := seedWatchedSubdir(t, "sub")
+		testutil.FailErr(t, "rename keep.go", os.Rename(filepath.Join(rootDir, "keep.go"), filepath.Join(rootDir, "Keep.go")))
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go", "Keep.go"}, true })
+
+		assertTwoCompleteReads(t, mgr, q, map[string]string{"Keep.go": "KeepSym", "sub/a.go": "SubSym"})
+	})
+
 	t.Run("parent_case_rename_on_case_insensitive_volume", func(t *testing.T) {
 		probeDir := t.TempDir()
 		testutil.FailErr(t, "write probe", os.WriteFile(filepath.Join(probeDir, "caseprobe"), []byte("x"), 0o600))
@@ -499,13 +509,15 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 		assertTwoCompleteReads(t, mgr, q, map[string]string{"keep.go": "KeepSym", "Src/a.go": "SubSym"})
 	})
 
+	// A walk leaves out a refused folder without an error, so the files below it
+	// must count as refused too, whatever the rules say of the files themselves.
 	t.Run("narrow_rights_caller_does_not_tombstone_hidden_files", func(t *testing.T) {
-		mgr, _, broadQ := seedWatchedSubdir(t, "secret")
-		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
+		mgr, _, broadQ := seedWatchedSubdir(t, "secret/deep")
 
 		for _, tc := range []struct {
 			name   string
 			narrow func(Query) Query
+			want   []string
 		}{
 			{
 				name: "admits_dir",
@@ -513,21 +525,31 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 					q.AdmitsDir = func(rel string) bool { return rel != "secret" }
 					return q
 				},
+				want: []string{"keep.go"},
+			},
+			{
+				name: "admits_dir_of_the_start_folder",
+				narrow: func(q Query) Query {
+					q.SubtreePrefix = "secret/deep"
+					q.AdmitsDir = func(rel string) bool { return rel != "secret" }
+					return q
+				},
 			},
 			{
 				name: "admits_file",
 				narrow: func(q Query) Query {
-					q.Admits = func(rel string) bool { return rel != "secret/a.go" }
+					q.Admits = func(rel string) bool { return rel != "secret/deep/a.go" }
 					return q
 				},
+				want: []string{"keep.go"},
 			},
 			{
 				name: "boundary",
 				narrow: func(q Query) Query {
 					q.Boundary = Boundary{
 						Identity: "boundary-hide-secret",
-						Path: func(rel string, _ bool) string {
-							if rel == "secret" || rel == "secret/a.go" {
+						Path: func(rel string) string {
+							if rel == "secret" {
 								return "denied"
 							}
 							return ""
@@ -535,21 +557,25 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 					}
 					return q
 				},
+				want: []string{"keep.go"},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				// Without a change the read would use the last broad one and not walk.
+				mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
 				nq := tc.narrow(broadQ)
-				res1, err := mgr.Enumerate(ctx, "k", nq)
-				testutil.FailErr(t, "narrow read 1", err)
-				if res1.Incomplete || len(res1.Rows) != 1 || res1.Rows[0].Path != "keep.go" {
-					t.Fatalf("narrow read 1 = incomplete:%v rows:%+v, want [keep.go]", res1.Incomplete, res1.Rows)
+				for read := range 2 {
+					res, err := mgr.Enumerate(ctx, "k", nq)
+					testutil.FailErr(t, "narrow read", err)
+					var got []string
+					for _, row := range res.Rows {
+						got = append(got, row.Path)
+					}
+					if res.Incomplete || !slices.Equal(got, tc.want) || read == 0 && res.TreeWalks != 1 {
+						t.Fatalf("narrow read = incomplete:%v walks:%d rows:%v, want %v", res.Incomplete, res.TreeWalks, got, tc.want)
+					}
 				}
-				res2, err := mgr.Enumerate(ctx, "k", nq)
-				testutil.FailErr(t, "narrow read 2", err)
-				if res2.Incomplete || len(res2.Rows) != 1 || res2.Rows[0].Path != "keep.go" {
-					t.Fatalf("narrow read 2 = incomplete:%v rows:%+v, want [keep.go]", res2.Incomplete, res2.Rows)
-				}
-				// Broad caller must still see secret/a.go without having to re-parse it.
+				// Broad caller must still see secret/deep/a.go without having to re-parse it.
 				broadRes, err := mgr.Enumerate(ctx, "k", broadQ)
 				testutil.FailErr(t, "broad read after narrow", err)
 				if broadRes.Incomplete || len(broadRes.Rows) != 2 || broadRes.FilesScanned != 0 {
@@ -569,7 +595,7 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qA := baseQ
 	qA.Boundary = Boundary{
 		Identity: "boundary-a",
-		Path: func(rel string, _ bool) string {
+		Path: func(rel string) string {
 			if rel == "secret" || rel == "secret/a.go" {
 				return "denied"
 			}
@@ -584,17 +610,14 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qB := baseQ
 	qB.Boundary = Boundary{
 		Identity: "boundary-b",
-		Path: func(rel string, _ bool) string {
-			if rel == "keep.go" {
-				return "denied"
-			}
+		Path: func(dir string) string {
 			return ""
 		},
 	}
 	resB, err := mgr.Enumerate(ctx, "k", qB)
 	testutil.FailErr(t, "read with boundary-b", err)
-	if resB.Incomplete || resB.TreeWalks != 1 || len(resB.Rows) != 1 || resB.Rows[0].Path != "secret/a.go" {
-		t.Fatalf("boundary-b = incomplete:%v walks:%d rows:%+v, want complete walks:1 [secret/a.go]",
+	if resB.Incomplete || resB.TreeWalks != 1 || len(resB.Rows) != 2 {
+		t.Fatalf("boundary-b = incomplete:%v walks:%d rows:%+v, want complete walks:1 with 2 rows",
 			resB.Incomplete, resB.TreeWalks, resB.Rows)
 	}
 	// Broad read still sees both files without re-scanning either.
@@ -627,7 +650,7 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	if res.Incomplete || len(res.Rows) != 4 {
 		t.Fatalf("initial enumerate = incomplete:%v rows:%d, want 4", res.Incomplete, len(res.Rows))
 	}
-	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(ctx, Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "store", err)
 
 	// Dirty keep0.go once so a live file holds a verifiedPathSeq entry alongside
@@ -744,7 +767,7 @@ func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
 	if res.Incomplete || len(res.Rows) != 1 {
 		t.Fatalf("warm enumerate = incomplete:%v rows:%d", res.Incomplete, len(res.Rows))
 	}
-	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(ctx, Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "store", err)
 
 	// Populate both maps with 5,000 entries at seq <= verifiedSeq so coverage

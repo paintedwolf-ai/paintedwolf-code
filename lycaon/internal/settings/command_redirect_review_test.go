@@ -29,7 +29,7 @@ func TestCommandRedirectReviewAsksForProtectedTargets(t *testing.T) {
 
 	for _, tc := range []struct{ tool, line, target string }{
 		{"command", "echo x > .env", ".env"},
-		{"verify", "echo x >> .env.production", ".env.production"},
+		{"command", "echo x >> .env.production", ".env.production"},
 		{"command", "echo x 2> deploy/id_rsa", "deploy/id_rsa"},
 		{"command", "printf x | sort > .npmrc", ".npmrc"},
 	} {

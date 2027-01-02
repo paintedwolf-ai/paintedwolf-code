@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -204,12 +205,6 @@ func TestWorktreeQualificationNativeAgentAddCrossCheckoutEditAndNextCommandCwd(t
 		Label: "worktrees",
 	})
 	testutil.FailErr(t, "attach sibling parent folder", err)
-	run, err := s.h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), s.session)
-	testutil.FailErr(t, "active workflow run", err)
-	vars, err := s.h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "scaffold vars", err)
-	delete(vars, "content_review")
-	testutil.FailErr(t, "clear sibling content_review", s.h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, outsideParent, vars))
 
 	// Turn 1: Native agent adds and edits an authorized sibling checkout with zero extra model calls.
 	submitPromptWithApprovals(t, s, "turn one create sibling")
@@ -550,10 +545,8 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 		}
 
 		// Managed bind and return-and-remove while inspecting another checkout preserve unrelated stale registrations.
-		discovered, ok := gitrepo.Discover(primaryDir)
-		if !ok {
-			t.Fatal("discover primary repo")
-		}
+		discovered, err := gitrepo.Discover(primaryDir)
+		testutil.FailErr(t, "discover primary repo", err)
 		staleAdminGitdir := filepath.Join(discovered.CommonDir, "worktrees", "wt-stale-external", "gitdir")
 		if _, err := os.Stat(staleAdminGitdir); err != nil {
 			t.Fatalf("expected unrelated stale registration before bind/remove: %v", err)

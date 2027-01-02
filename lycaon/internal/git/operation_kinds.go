@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -28,6 +29,32 @@ const (
 	actionSkip     = "skip"
 )
 
+var sequenceActions = []string{actionContinue, actionAbort, actionSkip}
+
+// SequenceActions returns the step-control actions shared by multi-commit operations.
+func SequenceActions() []string { return slices.Clone(sequenceActions) }
+
+func gitAddArgs(paths ...string) []string {
+	return append([]string{"--literal-pathspecs", "add", "--"}, paths...)
+}
+
+var sequenceKindActions = append([]string{""}, sequenceActions...)
+
+// operationActions are the kinds of operation and what each can be asked to do;
+// the empty action starts it.
+var operationActions = map[string][]string{
+	"checkout":    {"", "detach", actionStay},
+	"merge":       {"", actionContinue, actionAbort},
+	"stash":       {"save", "apply", "pop", "drop"},
+	"add":         {""},
+	"stage":       {""},
+	"reset":       {""},
+	"clean":       {""},
+	"cherry-pick": sequenceKindActions,
+	"revert":      sequenceKindActions,
+	"rebase":      sequenceKindActions,
+}
+
 // continuing reports a request that resumes or abandons an interrupted
 // operation of its own kind; only a sequence can skip its current step.
 func (r OperationRequest) continuing() bool {
@@ -41,7 +68,7 @@ func (r OperationRequest) continuing() bool {
 // whole tree for the kinds that accept it.
 func validRepositoryPaths(paths []string, whole bool) error {
 	if len(paths) > DefaultGitCommitMaxPaths {
-		return operationRefusal("explicit_path_limit")
+		return operationRefusal(RefusedPathLimit)
 	}
 	for _, path := range paths {
 		clean := filepath.Clean(path)
@@ -49,7 +76,7 @@ func validRepositoryPaths(paths []string, whole bool) error {
 			continue
 		}
 		if path == "" || clean == "." || filepath.IsAbs(path) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return operationRefusal("explicit_repository_paths_required", path)
+			return operationRefusal(RefusedPathOutsideRepository, path)
 		}
 	}
 	return nil
@@ -60,7 +87,7 @@ func validRepositoryPaths(paths []string, whole bool) error {
 func (p *operationPlan) add() error {
 	r := p.request
 	if len(r.Paths) == 0 && r.Mode == "" {
-		return operationRefusal("explicit_paths_required")
+		return operationRefusal(RefusedPathsRequired)
 	}
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
@@ -73,7 +100,7 @@ func (p *operationPlan) add() error {
 	case "update":
 		p.args = append(p.args, "--update")
 	default:
-		return operationRefusal("invalid_add_mode")
+		return operationRefusal(RefusedOperationUnsupported)
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
 	return nil
@@ -93,7 +120,7 @@ func (p *operationPlan) reset(ctx context.Context, dir string) error {
 	}
 	if len(r.Paths) > 0 {
 		if r.Mode != "" && r.Mode != "mixed" {
-			return operationRefusal("invalid_reset_mode")
+			return operationRefusal(RefusedOperationUnsupported)
 		}
 		if err := validRepositoryPaths(r.Paths, true); err != nil {
 			return err
@@ -108,7 +135,7 @@ func (p *operationPlan) reset(ctx context.Context, dir string) error {
 	switch mode {
 	case "soft", "mixed", "hard", "keep", "merge":
 	default:
-		return operationRefusal("invalid_reset_mode")
+		return operationRefusal(RefusedOperationUnsupported)
 	}
 	p.args = []string{"reset", "--quiet", "--" + mode, oid, "--"}
 	return nil
@@ -127,29 +154,7 @@ func (p *operationPlan) clean() error {
 	case "dirs":
 		p.args = append(p.args, "-d")
 	default:
-		return operationRefusal("invalid_clean_mode")
-	}
-	p.args = append(append(p.args, "--"), r.Paths...)
-	return nil
-}
-
-// checkoutPaths writes paths from the index, or from a pinned commit into
-// both index and work tree (git checkout [REF] -- PATH).
-func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
-	r := p.request
-	if len(r.Paths) == 0 {
-		return operationRefusal("explicit_paths_required")
-	}
-	if err := validRepositoryPaths(r.Paths, true); err != nil {
-		return err
-	}
-	p.args = []string{"--literal-pathspecs", "checkout", "--no-recurse-submodules"}
-	if r.Ref != "" {
-		oid, err := p.pin(ctx, dir, r.Ref)
-		if err != nil {
-			return err
-		}
-		p.args = append(p.args, oid)
+		return operationRefusal(RefusedOperationUnsupported)
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
 	return nil
@@ -161,7 +166,7 @@ func (p *operationPlan) detach(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	p.args = []string{"checkout", "--no-recurse-submodules", "--detach", oid, "--"}
+	p.args = p.checkoutArgs("--detach", oid, "--")
 	return nil
 }
 
@@ -174,17 +179,20 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 		p.args = []string{kind, "--" + r.Action}
 		// Resuming commits with the recorded message; no editor runs.
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "core.editor=true", "sequence.editor=true")
+		if r.Action == actionContinue {
+			p.stage = r.Paths
+		}
+		if kind == "rebase" {
+			return p.pinRebasedBranches(ctx, dir)
+		}
 		return nil
-	}
-	if r.Action != "" && r.Action != "start" {
-		return operationRefusal("invalid_" + strings.ReplaceAll(kind, "-", "_") + "_action")
 	}
 	refs := r.Refs
 	if len(refs) == 0 && r.Ref != "" {
 		refs = []string{r.Ref}
 	}
 	if len(refs) == 0 {
-		return operationRefusal("ref_required")
+		return operationRefusal(RefusedRevisionRequired)
 	}
 	p.args = []string{kind}
 	switch kind {
@@ -199,7 +207,7 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 		}
 	case "rebase":
 		if len(refs) != 1 {
-			return operationRefusal("single_upstream_required")
+			return operationRefusal(RefusedSingleUpstreamRequired)
 		}
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "rebase.autoStash=false", "rebase.updateRefs=false", "core.editor=true", "sequence.editor=true")
 	}
@@ -210,6 +218,35 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 			return err
 		}
 		p.args = append(p.args, oid)
+	}
+	return nil
+}
+
+// pinRebasedBranches pins the branches an interrupted rebase moves when it
+// ends. HEAD is detached until then, so the state names none of them.
+func (p *operationPlan) pinRebasedBranches(ctx context.Context, dir string) error {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return err
+	}
+	// update-refs lists the other branches: a name, then its old and new commit.
+	for _, name := range []string{"rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"} {
+		content, err := gitrepo.File(filepath.Join(repo.GitDir, filepath.FromSlash(name))).Read(gitrepo.MaxRefBytes)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(content)) {
+			ref := strings.TrimSpace(line)
+			if !strings.HasPrefix(ref, "refs/heads/") {
+				continue
+			}
+			if p.refs[ref], err = ResolveOptionalObject(ctx, dir, ref); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

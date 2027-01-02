@@ -25,7 +25,7 @@ func TestBeginActivityPublishesMatchingLifecycleEdges(t *testing.T) {
 	testutil.FailErr(t, "subscribe", err)
 	defer unsubscribe()
 
-	finish := loop.Projection.beginActivity(ctx, &api.Session{ProjectID: projectID}, "session-1", api.ActivityKindRunningTool, "verify", "call-1")
+	finish := loop.Projection.beginActivity(ctx, &api.Session{ProjectID: projectID}, "session-1", api.ActivityKindRunningTool, "command", "call-1")
 	finish.finish()
 
 	first := activityEventFromStream(t, stream)
@@ -36,7 +36,7 @@ func TestBeginActivityPublishesMatchingLifecycleEdges(t *testing.T) {
 	if first.ActivityID == "" || second.ActivityID != first.ActivityID {
 		t.Fatalf("activity ids = %q, %q want one non-empty id", first.ActivityID, second.ActivityID)
 	}
-	if first.SessionID != "session-1" || first.ToolName != "verify" || first.ToolCallID != "call-1" {
+	if first.SessionID != "session-1" || first.ToolName != "command" || first.ToolCallID != "call-1" {
 		t.Fatalf("active event = %+v", first)
 	}
 }

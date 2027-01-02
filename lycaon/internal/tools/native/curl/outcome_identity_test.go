@@ -13,12 +13,12 @@ func TestRedirectLimitOutcomeUsesTypedFact(t *testing.T) {
 		want    int
 	}{
 		{"typed limit", &outboundhttp.RedirectError{LimitExceeded: true, Reason: "diagnostic changed"}, 47},
-		{"untrusted prose", &outboundhttp.RedirectError{Reason: "too many redirects"}, 7},
+		{"untrusted prose", &outboundhttp.RedirectError{Reason: "too many redirects"}, 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			code, _ := TransportOutcome(test.failure)
+			code := describe(test.failure).code
 			if code != test.want {
-				t.Fatalf("redirect status=%d; want%d", code, test.want)
+				t.Fatalf("redirect status=%d; want %d", code, test.want)
 			}
 		})
 	}

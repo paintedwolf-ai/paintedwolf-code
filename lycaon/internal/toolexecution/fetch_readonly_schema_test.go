@@ -18,7 +18,7 @@ func TestFetchSchemaOnlyAdmitsResearchReads(t *testing.T) {
 	}
 	for _, args := range []map[string]any{
 		{"url": "https://example.test/page"},
-		{"url": "https://example.test/page", "offset": 12, "limit": 25, "parallel": true},
+		{"url": "https://example.test/page", "offset": 12, "limit": 25},
 	} {
 		testutil.FailErr(t, "validate research read", tools.ValidateToolArgs(meta.ArgsSchema, args))
 	}

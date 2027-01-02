@@ -88,6 +88,7 @@ func TestEnqueueJobEventTxCarriesDistinctWorkerRecordIDWhenPresentAndEmptyWhenAb
 	testutil.FailErr(t, "insert worker round", q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
 		WorkerID:        recordID,
 		Ordinal:         2,
+		StartedBy:       string(api.WorkerRoundStartedByDispatch),
 		JobID:           jobWithRec,
 		ExecutionTarget: "local",
 		OperationID:     "op-round-2",

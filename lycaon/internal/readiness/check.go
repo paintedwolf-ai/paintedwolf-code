@@ -103,6 +103,9 @@ func HTTP(ctx context.Context, access Access, method, address string) Result {
 			return address.IsLoopback() && access.Loopback(port)
 		},
 		BeforeHop: func(ctx context.Context, hop *url.URL) error {
+			if egress.SyntacticLoopback(hop.Hostname()) {
+				return nil
+			}
 			return egressgate.AwaitHTTPRequest(ctx, hop, method)
 		},
 	})
@@ -127,7 +130,8 @@ func HTTP(ctx context.Context, access Access, method, address string) Result {
 func undecided(err error) bool {
 	var network net.Error
 	var name *net.DNSError
+	var lookup *egress.DestinationLookupError
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.As(err, &network) && network.Timeout() || errors.As(err, &name) ||
+		errors.As(err, &network) && network.Timeout() || errors.As(err, &name) || errors.As(err, &lookup) ||
 		errors.Is(err, descriptors.ErrCapacity) || descriptors.Classify(err) != descriptors.NoLimit
 }

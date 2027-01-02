@@ -3,18 +3,25 @@ package contract
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
@@ -24,16 +31,20 @@ type batch6StubApprovalGate struct {
 	result *hitl.ApprovalResult
 }
 
+func (batch6StubApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g batch6StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
 }
 
-func (g batch6StubApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (g batch6StubApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (g batch6StubApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (g batch6StubApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch6StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
@@ -76,7 +87,7 @@ func newBatch6Executor(t *testing.T, handler tools.ToolHandler) *toolexecution.E
 	if err := reg.Register("command", handler); err != nil {
 		t.Fatalf("register command: %v", err)
 	}
-	return toolexecution.NewExecutor(nil, reg, "implement")
+	return toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 }
 
 func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -203,7 +214,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.SandboxApprovalUnavailable.String(),
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewLaunch"), Target: rejectCarrier},
 	)
 
 	hostDecision := &gate.Decision{
@@ -264,7 +275,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier, Branch: "if =="})
 
 	execProcNoGate := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		return "", tc.Execution.ProcessReview(ctx, "list", nil)
+		return "", tc.Execution.ProcessReview(ctx)
 	})
 	_, err = execProcNoGate.Invoke(ctx, "command", map[string]any{"command": "ps"}, baseTC)
 	witnesses.record(t,
@@ -295,7 +306,63 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.ApprovalRuleDenied.String(),
 		"(github.com/lycaon/lycaon/internal/hitl.ApprovalGate).Evaluate",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviewer"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviews"), Target: rejectCarrier},
+	)
+
+	// Witness for toolrejection.AsToolReject(*hitl.CreationError) -> SYSTEM_PATH_UNAVAILABLE.
+	lockedParent := filepath.Join(t.TempDir(), "locked-create")
+	testutil.FailErr(t, "mkdir locked-create", os.Mkdir(lockedParent, 0o755))
+	t.Cleanup(func() { _ = os.Chmod(lockedParent, 0o755) })
+	testutil.FailErr(t, "chmod locked-create 0555", os.Chmod(lockedParent, 0o555))
+	uncreatableTarget := filepath.Join(lockedParent, "child.txt")
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	testutil.FailErr(t, "set balanced posture", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	writeReg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register write", writeReg.Register("write", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		return "", tc.Files.FileChangeReview(ctx, []tools.FileChange{{Path: uncreatableTarget}})
+	}))
+	execCreationRefused := toolexecution.NewExecutor(nil, writeReg, "implement")
+	execCreationRefused.Approvals.SetCheckpointManager(ctx, batch6StubCheckpointManager{}, ruleGate)
+	t.Cleanup(func() { _ = execCreationRefused.Approvals.ReleaseEgressResolver(context.Background()) })
+	writeContract, ok := toolcontract.Lookup("write")
+	if !ok {
+		t.Fatal("write tool contract missing")
+	}
+	createTC := baseTC
+	createTC.Invocation.Contract = writeContract
+	createTC.Identity.ProjectID = "batch6-proj"
+	_, err = execCreationRefused.Invoke(ctx, "write", map[string]any{"path": uncreatableTarget}, createTC)
+	witnesses.record(t,
+		"creation unavailable parent before approval",
+		err,
+		policycode.SystemPathUnavailable.String(),
+		"param github.com/lycaon/lycaon/internal/toolrejection.AsToolReject.err",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/toolrejection.AsToolReject", Target: rejectCarrier},
+	)
+
+	// Witness for projectpaths.globRefusal -> SYSTEM_PATH_UNAVAILABLE.
+	lockedDir := filepath.Join(projectRoot, "locked-glob")
+	testutil.FailErr(t, "mkdir locked-glob", os.Mkdir(lockedDir, 0o755))
+	testutil.FailErr(t, "write locked child", os.WriteFile(filepath.Join(lockedDir, "x.txt"), nil, 0o600))
+	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
+	testutil.FailErr(t, "chmod locked-glob 0311", os.Chmod(lockedDir, 0o311))
+	execGlobRefused := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		paths, pErr := projectpaths.NewProgramPaths(ctx, nil, tc, "")
+		if pErr != nil {
+			return "", pErr
+		}
+		_, mErr := commandsurface.MatchGlob(ctx, projectpaths.GlobFiles{Paths: paths}, "locked-glob/*.txt", &commandsurface.GlobBudget{Matches: 100, Visits: 100})
+		return "", mErr
+	})
+	_, err = execGlobRefused.Invoke(ctx, "command", map[string]any{"command": "ls locked-glob/*.txt"}, baseTC)
+	witnesses.record(t,
+		"glob listing refused by os permissions",
+		err,
+		policycode.SystemPathUnavailable.String(),
+		"github.com/lycaon/lycaon/internal/osrefusal.Classify",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/tools/projectpaths.globRefusal", Target: rejectCarrier},
 	)
 
 	return witnesses

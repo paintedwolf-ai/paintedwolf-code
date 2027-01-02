@@ -203,6 +203,8 @@ func repoRecordRemovedSourceGitWithPriorPrivateHistoryAndAbsentRecordPreservesEv
 	headBytes, err := core1.ReadFile(qp(".git/HEAD"))
 	testutil.FailErr(t, "establish private git", err)
 
+	waitForKeepers(t, mgr1, "view-prior-ev")
+
 	// Remove both source .git AND the durable record file, leaving only the established private .git on disk.
 	testutil.FailErr(t, "remove source .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
 	recPath := durableRepoStatePath(mgr1, "view-prior-ev", ".")
@@ -378,6 +380,7 @@ func repoRecordUnknownStaleLeasesAndMissingNonHeadDependenciesFailClosed(t *test
 		qp := layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"}
 		_, err := core.ReadFile(qp)
 		testutil.FailErr(t, "establish private git", err)
+		waitForKeepers(t, mgr, viewID)
 		return srcDir, backingRoot, mgr, core
 	}
 
@@ -433,19 +436,27 @@ func repoRecordUnknownStaleLeasesAndMissingNonHeadDependenciesFailClosed(t *test
 		}
 	}
 
-	// 3. Missing non-HEAD dependencies (tracked blob, root tree, non-HEAD branch commit) fail closed
+	// 3. Missing objects of the worker (tracked blob, root tree, non-HEAD branch commit) fail closed
 	// while HEAD commit remains intact.
 	for _, depSpec := range []struct {
 		name string
 		rev  string
 	}{
-		{name: "missing_tracked_blob", rev: "HEAD:p.txt"},
+		{name: "missing_tracked_blob", rev: "HEAD:work.txt"},
 		{name: "missing_root_tree", rev: "HEAD^{tree}"},
-		{name: "missing_non_head_branch_commit", rev: "refs/heads/side"},
+		{name: "missing_non_head_branch_commit", rev: "refs/heads/work"},
 	} {
 		srcDir, backingRoot, mgr1, _ := setupEstablishedRepo(t, "view-"+depSpec.name)
-		oid := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", depSpec.rev))
-		headOID := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD"))
+		git := func(args ...string) string {
+			t.Helper()
+			return strings.TrimSpace(runWorkerGit(t, mgr1, "view-"+depSpec.name, ".", args...))
+		}
+		testutil.FailErr(t, "write work.txt", os.WriteFile(workerFile(t, mgr1, "view-"+depSpec.name, "work.txt"), []byte("work\n"), 0o644))
+		git("add", "work.txt")
+		git("commit", "-m", "work")
+		git("branch", "work")
+		git("commit", "--allow-empty", "-m", "more")
+		oid, headOID := git("rev-parse", depSpec.rev), git("rev-parse", "HEAD")
 		if oid == "" || oid == headOID {
 			t.Fatalf("%s: expected non-empty non-HEAD oid, got oid=%q head=%q", depSpec.name, oid, headOID)
 		}
@@ -565,6 +576,8 @@ func repoRecordPersistedLeasesParticipateInGcBeforeViewReattachmentAndFailClosed
 	testutil.FailErr(t, "establish view-gc-a", err)
 	_, err = core1B.ReadFile(qp(".git/HEAD"))
 	testutil.FailErr(t, "establish view-gc-b", err)
+	waitForKeepers(t, mgr1, "view-gc-a")
+	waitForKeepers(t, mgr1, "view-gc-b")
 
 	// Remove source .git directories so recovery relies strictly on retained store + private git.
 	testutil.FailErr(t, "remove srcA .git", os.RemoveAll(filepath.Join(srcA, ".git")))
@@ -649,6 +662,7 @@ func repoRecordReleaseLeasePropagatesRemoveErrorAndPreservesRetentionAcrossResta
 	qp := layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"}
 	_, err := core1.ReadFile(qp)
 	testutil.FailErr(t, "establish view-rel-err", err)
+	waitForKeepers(t, mgr1, "view-rel-err")
 
 	view1, err := getManagedView(mgr1, "view-rel-err")
 	testutil.FailErr(t, "getManagedView", err)

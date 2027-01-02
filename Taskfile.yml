@@ -397,6 +397,11 @@ tasks:
     cmds:
       - python3 {{.SCRIPTS_DIR}}/verification_lifecycle/invariant_evidence.py collect-local {{.CLI_ARGS}}
 
+  test:third-party:
+    desc: Upstream tests of the changed third_party copies
+    cmds:
+      - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:third-party -- {{.CLI_ARGS}}
+
   test:nativegen:macos:
     desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests
     cmds:
@@ -1290,7 +1295,7 @@ tasks:
       - go run ./cmd/codegen-toolchain-catalog --root . --check
 
   codegen:guidance-registry:
-    desc: Regenerate schemas/guidance_registry.json, typed fact bindings, and docs/generated/host-facts.md from stock pack catalogs (never rewrites hint YAML)
+    desc: Regenerate schemas/guidance_registry.json, typed fact bindings, docs/generated/host-facts.md, and the fact lists in two skill references from stock pack catalogs (never rewrites hint YAML)
     dir: '{{.GO_DIR}}'
     generates:
       - ../schemas/guidance_registry.json
@@ -1300,6 +1305,8 @@ tasks:
       - internal/oar/fact_keys.generated.go
       - ../docs/generated/host-facts.md
       - internal/prompts/reader_free_templates.generated.go
+      - config/packs/painted-wolf/platform/skills/write-a-skill/references/FORMAT.md
+      - config/packs/painted-wolf/platform/skills/write-prompt-override/references/prompt-layering.md
       - internal/policycode/codes.generated.go
       - internal/policycode/stock.generated.go
     cmds:
@@ -1308,7 +1315,7 @@ tasks:
       - go run ./cmd/codegen-policy-codes --root .
 
   codegen:guidance-registry:check:
-    desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
+    desc: Fail if guidance_registry.json, generated fact bindings, docs/generated/host-facts.md, or a fact list in a skill reference is stale
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./cmd/codegen-reader-facts --root . --check
@@ -1400,6 +1407,25 @@ tasks:
         --retirements ../schemas/agent-public-retirements.json
         --out-denials-go ./internal/vocabulary/denied_terms.generated.go
         --check
+
+  codegen:workspace-schema:
+    desc: Regenerate the workspace SQLite schema reference
+    dir: '{{.GO_DIR}}'
+    sources:
+      - internal/howl/schema/schema.sql
+      - internal/howl/schema/schema.go
+      - ../docs/openapi/vocab/UnresolvedCallReason.yaml
+      - cmd/codegen-workspace-schema/**/*
+    generates:
+      - internal/howl/schema/README.md
+    cmds:
+      - go run ./cmd/codegen-workspace-schema --root ..
+
+  codegen:workspace-schema:check:
+    desc: Check the workspace SQLite schema reference
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-workspace-schema --root .. --check
 
   codegen:native-tool-contracts:
     desc: >-
@@ -1558,16 +1584,20 @@ tasks:
       - config/packs/painted-wolf/platform/host/client-notices/**
       - cmd/codegen-client-notices/**/*
       - internal/clientnotice/**/*
+      - internal/usernotice/**/*
+      - pkg/api/api_error_code_ids.generated.go
       - config/packs/painted-wolf/platform/host/user-notices/**
     generates:
       - ../lycaon-den/src/notices/client-notices.generated.ts
       - pkg/api/notice_codes.generated.go
+      - internal/api/refusal/refusals.generated.go
       - ../docs/openapi/components/schemas/notice-code.generated.yaml
     cmds:
       - >-
         go run ./cmd/codegen-client-notices
         --out-ts ../lycaon-den/src/notices/client-notices.generated.ts
         --out-go pkg/api/notice_codes.generated.go
+        --out-refusals internal/api/refusal/refusals.generated.go
         --out-openapi ../docs/openapi/components/schemas/notice-code.generated.yaml
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 
@@ -1579,6 +1609,7 @@ tasks:
         go run ./cmd/codegen-client-notices --check
         --out-ts ../lycaon-den/src/notices/client-notices.generated.ts
         --out-go pkg/api/notice_codes.generated.go
+        --out-refusals internal/api/refusal/refusals.generated.go
         --out-openapi ../docs/openapi/components/schemas/notice-code.generated.yaml
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 
@@ -2177,7 +2208,7 @@ tasks:
         bash {{.SCRIPTS_DIR}}/with-bundled-scanners.sh -- \
           bash {{.SCRIPTS_DIR}}/go-test-digest.sh --full --tags integration --name test:scanners -- \
           ./internal/scan/... ./test/security/... \
-          -run '^(TestAPIScanMaintainedSASTE2E|TestAPIScanBundledScannerFindingsE2E|TestAPIScanPackBundledFindingsE2E|TestAPIScanPackMatchesPerCategoryAPIRuns|TestAPIScanPackNativeQueryE2E|TestAPIScanServePathSASTE2E|TestAPIScanRetainsTargetFailureAlongsideUsableFindings|TestIngesterBundledSASTProducesGuidance|TestOpenGrepBundledAdapterFixture|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestInstalledScannerProductCases)$'
+          -run '^(TestAPIScanMaintainedSASTE2E|TestAPIScanBundledScannerFindingsE2E|TestAPIScanPackBundledFindingsE2E|TestAPIScanPackMatchesPerCategoryAPIRuns|TestAPIScanPackNativeQueryE2E|TestAPIScanServePathSASTE2E|TestAPIScanRetainsTargetFailureAlongsideUsableFindings|TestIngesterBundledSASTProducesGuidance|TestOpenGrepBundledAdapterFixture|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestScansOfACopyBehindALinkReportProjectPaths|TestInstalledScannerProductCases)$'
 
   check-fast:
     desc: Handoff gate on one stable source snapshot

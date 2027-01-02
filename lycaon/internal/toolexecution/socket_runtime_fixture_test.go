@@ -32,6 +32,8 @@ func (r *memorySocketRuntime) AppliedGrants(chatSessionID string) []confine.Sock
 	return append([]confine.SocketGrant(nil), r.sessionGrants(chatSessionID)...)
 }
 
+func (*memorySocketRuntime) ReplacedSockets(string, []confine.SocketGrant) []string { return nil }
+
 func (r *memorySocketRuntime) AuthorizedGrants(chatSessionID string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {

@@ -1,0 +1,6 @@
+steps:
+  - program: ["wait", "HANDLE"]
+    complete: true
+    pick:
+      "1": "paintedwolf.live_command_handles"
+    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} waits until the command has ended and shows how."

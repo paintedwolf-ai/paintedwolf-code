@@ -52,10 +52,6 @@ type SurveyOptions struct {
 	MaxDepth int
 	// A false Admit result skips the entry and any descendants.
 	Admit func(rel, abs string, isDir bool) bool
-	// PruneNestedVCS skips descendants containing a .git entry.
-	PruneNestedVCS bool
-	// OnNestedRepoPruned receives each pruned repository root once.
-	OnNestedRepoPruned func(abs string)
 	// Budgets bound what the walk reads. Zero fields are unbounded.
 	Budgets SurveyBudgets
 	// OnReadError precedes OnBoundary for failed directory reads.
@@ -63,6 +59,9 @@ type SurveyOptions struct {
 	OnReadError func(rel string, err error) error
 	// OnBoundary reports scope, budget, and unreadable-directory boundaries.
 	OnBoundary func(SurveyBoundary)
+	// OnDirDone follows the last look at a directory the walk opened: its listing
+	// was read and everything below it was visited, or the walk gave up.
+	OnDirDone func(rel, abs string)
 	// A nil Scope imposes no additional admission rules.
 	Scope SurveyScope
 }
@@ -187,6 +186,9 @@ func (w *surveyWalker) boundary(rel string, reason BoundaryReason, detail string
 // walkDir lists one directory and descends into the children that survive.
 // depth is the directory's own depth; the root is 0.
 func (w *surveyWalker) walkDir(rel, abs string, depth int) error {
+	if w.opts.OnDirDone != nil {
+		defer w.opts.OnDirDone(rel, abs)
+	}
 	if w.opts.Stream {
 		return w.walkStreamingDir(rel, abs, depth)
 	}
@@ -226,12 +228,6 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 		isSymlink := d.Type()&fs.ModeSymlink != 0
 		if isDir {
 			if surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs) {
-				continue
-			}
-			if w.opts.PruneNestedVCS && gitrepo.IsRoot(childAbs) {
-				if w.opts.OnNestedRepoPruned != nil {
-					w.opts.OnNestedRepoPruned(childAbs)
-				}
 				continue
 			}
 			if !w.opts.IncludeHidden && IsHiddenName(name) {

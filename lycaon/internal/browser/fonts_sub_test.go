@@ -62,7 +62,7 @@ func TestCaptureHermeticGoogleFonts(t *testing.T) {
 	page, err := pool.NewPage(context.Background(), 400, 300)
 	testutil.FailErr(t, "pool.NewPage failed", err)
 	defer func() { _ = page.Close() }()
-	mount, err := AttachCaptureFetch(t.Context(), page, root, newRouteTable(nil), nil)
+	mount, err := AttachCaptureFetch(t.Context(), page, root, newRouteTable(nil), nil, nil)
 	testutil.FailErr(t, "AttachCaptureFetch failed", err)
 	defer func() { _ = mount.Close(t.Context()) }()
 	if err := page.Navigate(StaticOrigin); err != nil {

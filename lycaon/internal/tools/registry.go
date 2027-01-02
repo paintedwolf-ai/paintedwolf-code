@@ -2,17 +2,19 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 
 	"sync"
 	"sync/atomic"
 
-	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -21,16 +23,19 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fileedit"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -84,6 +89,12 @@ type SourceRunCapture struct {
 	VerificationStart VerificationStartSnapshot
 }
 
+// Retrieval identifies the source and visible protocol fields of an external result.
+type Retrieval struct {
+	Source string
+	MCP    *evidence.MCPContent
+}
+
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -92,37 +103,49 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ShownFires lists the subscription fires the result shows. They cross to
+	// the call with the program's own result.
+	ShownFires []ShownFire
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
+	filesChanged bool
+	// changedDatabases and recordsWritten name the databases the call changed and
+	// the relations it wrote records in.
+	changedDatabases []string
+	recordsWritten   []string
+	// operations are the row operations the call carried out.
+	operations []string
+	// workerStarts are the workers that those rows gave a round.
+	workerStarts []api.WorkerDispatch
+	// notes are what those rows told the coordinator.
+	notes []api.CoordinatorNote
+	// TurnEffect is what an applied record did to the turn of the call.
+	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
 	OwnerRef string
 	// Facts carries the structured outcome.
 	Facts guidance.ToolResultFacts
-	// Dispatch is a producer-stated worker enqueue outcome.
-	Dispatch *api.WorkerDispatch
-	// Instruction is what an instruct_worker call did.
-	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
 	// FileEdits holds the call's text changes, one per file.
-	FileEdits []api.FileEditSnapshot
-	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted int
-	omittedFileEdits fileedit.Omitted
-	Visual           *VisualCapture
+	FileEdits    []api.FileEditSnapshot
+	OmittedEdits OmittedFileEdits
+	// written follows the call's text files for the syntax check.
+	written syntaxhealth.Written
+	// writtenSecrets are the values that those texts were written with.
+	writtenSecrets []*secretcap.Resolution
+	Visual         *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.
 	Skill *api.SkillActivation
 	// Process identifies a live process returned by the tool.
 	Process *api.ToolProcessHandle
-	// Verdict is Den UI metadata for a recorded review_loop verdict.
-	Verdict *api.VerdictOutcome
 	// CommandProgram is the settled command program receipt for a portable command call.
 	CommandProgram *api.CommandProgramReceipt
 	// PythonReceiptID is the durable Python receipt ID stored at settlement; empty if not stored.
@@ -130,34 +153,55 @@ type ToolInvocationOut struct {
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
 	planItemCompleted        atomic.Bool
-	// CommandStarted records whether any operation started in the program.
-	CommandStarted bool
-	// CommandDeliveryReject records a refused output delivery after evaluation.
-	CommandDeliveryReject *toolrejection.ToolReject
+	// storeEdits is set once the call of a program has returned.
+	storeEdits atomic.Pointer[func(context.Context)]
+	// Command is what the evaluated program did beside its receipt.
+	Command CommandOutcome
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
-	// RecordDeliveries is what the call's record reads earned as evidence.
+	// RecordDeliveries is what the call showed of the host's records.
 	RecordDeliveries RecordDeliveries
+	// ShownEnds names the finished work whose end the result shows.
+	ShownEnds []api.ShownEnd
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
 	CardFacts []api.ActionFact
 	// SourceRun is nil until a command or verify run exits.
 	SourceRun *SourceRunCapture
-	// RetrievedFrom is the final retrieval host after redirects.
-	RetrievedFrom string
+	Retrieval Retrieval
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// pendingLanding is true once this call has queued a landings row that will
+	// run after the command ends. readsAfterPendingLanding records relative
+	// project paths read by later stages of the same command.
+	pendingLanding           bool
+	readsAfterPendingLanding []string
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
-	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, relPath string) error
+	// CheckWorkerScope refuses a change of path when the round only reads.
+	CheckWorkerScope(ctx context.Context, tctx ToolContext, path string) error
+	// BeforeWorkerWrite reserves the targets of an approved change. EndWorkerCall
+	// releases each one that no AfterWorkerWrite or UnconfirmedWorkerWrite named.
+	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, targets ...WorkerWriteTarget) error
+	// UnconfirmedWorkerWrite keeps the reservation of a change that may have landed.
+	UnconfirmedWorkerWrite(jobID, rootID, relPath string)
+	// EndWorkerCall releases what the call reserved and did not change.
+	EndWorkerCall(ctx context.Context, tctx ToolContext)
 	AfterWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
 	BeginWorkerEffect(jobID string) func(untracked bool)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
 	// EnsureBranch prepares a write worker's private branch.
 	EnsureBranch(ctx context.Context, tctx ToolContext) (ToolContext, error)
+}
+
+// WorkerWriteTarget is the file a worker is about to change. RootID is empty for
+// one that workers do not share: a file outside the attached folders, or a new
+// folder, which several workers can make.
+type WorkerWriteTarget struct {
+	RootID, Path string
 }
 
 // WorkerFileObservationFacts carries structured file identity, layer, and digest
@@ -235,13 +279,24 @@ type SourceDeliveryTag struct {
 	Handle, Coverage string
 }
 
-// RecordDeliveries is what a call's record reads earned as evidence.
+// RecordDeliveries is what a call showed of the host's records: what its reads
+// earned as evidence, and the finished work it reported.
 type RecordDeliveries struct {
 	// Uncredited lists evidence relations read without earning credit.
 	Uncredited []UncreditedRecordRead
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends lists the finished work whose end sqlite3 wrote, before later
+	// pipeline stages or redirection.
+	Ends []EmittedEnd
+}
+
+// EmittedEnd is one end that a sqlite3 stage wrote, with where its stdout went.
+type EmittedEnd struct {
+	End  api.ShownEnd
+	Sink RecordSink
+	Pipe any
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
@@ -251,8 +306,9 @@ type UncreditedRecordRead struct {
 	EvidenceKind string
 	Reason       string
 	RecordID     string
-	DirectQuery  string
-	RootID       string
+	// Database is the quoted command word of the database that served it.
+	Database string
+	RootID   string
 }
 
 // RecordSink classifies the immediate stdout destination of a sqlite3 stage.
@@ -296,10 +352,11 @@ type EmittedRecordPin struct {
 	Relation     string
 	EvidenceKind string
 	RecordID     string
-	DirectQuery  string
-	RootID       string
-	Sink         RecordSink
-	Pipe         any
+	// Database is the quoted command word of the database that served it.
+	Database string
+	RootID   string
+	Sink     RecordSink
+	Pipe     any
 }
 
 // InvocationSource carries the source workspace and mutation services.
@@ -308,8 +365,6 @@ type InvocationSource struct {
 	AskMode             bool
 	ProjectSourceBranch sourcebranch.ID
 	ProjectRootBranches map[string]sourcebranch.ID
-	// ModelSourceContext is the source context of the request that proposed this call.
-	ModelSourceContext *api.SourceContext
 	// EditorReadBases freezes reads known before this response; accepted writes advance it.
 	EditorReadBases *AgentReadBases
 	Roots           []projectroot.RootRef
@@ -324,19 +379,20 @@ type InvocationSource struct {
 	// WorkerBranchName is what the worker's folder is called over all its rounds. WorkerBranchRoot can
 	// narrow to one repository of it.
 	WorkerBranchName string
+	WorkerBranchID   string
 	// ReadOnly forbids this invocation to change project files: path
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
-	RecordViewProcess func(pid int) error
+	RecordViewProcess func(osprocess.Incarnation) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.
 	WorkerViewBoundary func() confine.ViewBoundary
 	// WorkerBaselinePath is the manifest sealed when the branch was prepared.
 	WorkerBaselinePath string
 	// WorkerSourceRoots are primary roots captured into the private branch.
 	WorkerSourceRoots []string
-	// BranchWorkspace validates and prepares the branch.
+	// BranchWorkspace validates the branch.
 	BranchWorkspace BranchWorkspace
 	WorkerCoord     WorkerWriteCoordinator
 	// MutationRecorder accrues writes for the next rewind checkpoint.
@@ -379,6 +435,11 @@ type InvocationTurn struct {
 	TurnSurfaceID string
 	UserIntentID  string
 	WorkflowRunID string
+	// WorkflowPhase is the active workflow phase name, empty when no workflow runs.
+	WorkflowPhase string
+	// LaterPhaseSurfaces are the coordinator surfaces of non-terminal phases
+	// reachable after WorkflowPhase in the running workflow.
+	LaterPhaseSurfaces []string
 	// TurnOfferedToolNames binds execution to the schemas on this model request.
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
@@ -388,9 +449,13 @@ type InvocationTurn struct {
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// CitationRepair marks a turn that only corrects the citations of a kept answer.
+	CitationRepair bool
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster
+	// Closing marks the call of a worker's last request: it may read and deliver.
+	Closing bool
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid
@@ -404,6 +469,9 @@ type InvocationTurn struct {
 	WorkersInFlight   int
 	ResultsPending    int
 	DirectWorkReturns bool
+	// SpendWindDown marks the last round before the spend limit, in which no
+	// worker gets work.
+	SpendWindDown bool
 }
 
 // ExplicitWriteTarget records a validated write destination declared for one
@@ -420,8 +488,13 @@ type InvocationFiles struct {
 	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []pathgrant.Path
+	// ProgramReads is shared by the commands of one program.
+	ProgramReads *ProgramReads `json:"-"`
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
+	// OutputApproval is the answer a redirect's destination got before its
+	// command started.
+	OutputApproval *OutputApproval
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
 	// StandingWriteRoots holds write roots inherited from prior-call standing
@@ -433,11 +506,28 @@ type InvocationFiles struct {
 	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
+	// AnsweredPaths are the path grants among PathGrants that a person gave.
+	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
-	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
+	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PersonalPlaces are the person's own folders closed to programs of this call.
+	PersonalPlaces confine.PersonalPlaces
+	// ChangeRule is the project rule that forbids this call to change the
+	// project's files, or nil.
+	ChangeRule *ProjectChangeRule
+	// PathRules are the path rules that hold for a program of this call.
+	PathRules []pathrule.Rule
+	// ClosedPlaces are those rules for the files that the host itself opens,
+	// with what the person approved for this call.
+	ClosedPlaces        *pathrule.Closed
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
+	FileChangeAsks      FileChangeAsks
+	FolderQuestion      *FolderQuestion
+	FileReadReview      FileReadReviewer
+	changesAfterRead    []string
+	FileAsks            FileAsks
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
@@ -460,6 +550,12 @@ type InvocationHost struct {
 	// RootRecordReaders returns the readers of one root's database, by logical
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
+	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
+	// RecordRequestsInto is RecordRequests with out in place of the call's result.
+	RecordRequestsInto func(out *ToolInvocationOut) *shell.RecordRequestHost `json:"-"`
+	// BindRecordReadersForReach adds the relations whose rows depend on the
+	// reach of the connection that reads them, and on what that invocation can read.
+	BindRecordReadersForReach func(ToolContext, *recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -467,6 +563,9 @@ type InvocationHost struct {
 	ActionWorkspace   confine.ActionWorkspace `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
+	// OutputReleased reports whether a missing file of SessionOutputDir made room
+	// for newer output.
+	OutputReleased func(ctx context.Context, rel string) (bool, error) `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.
@@ -497,6 +596,8 @@ type InvocationHost struct {
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`
+	// CoordinationOpen reports outstanding work for this invocation's actor.
+	CoordinationOpen func(context.Context) (bool, error) `json:"-"`
 }
 
 // InvocationSocket carries socket permits.
@@ -541,12 +642,17 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
-	ProcessReview       ProcessReviewer
-	ProcessControl      bool
-	CredentialStore     bool
-	HostExecution       bool
-	executionPermit     *executionPermit
+	VerificationCheck bool
+	ProcessReview     ProcessReviewer
+	ProcessControl    bool
+	CredentialStore   bool
+	HostExecution     bool
+	executionPermit   *executionPermit
+	// observesHost carries a call's approved process control to its steps as
+	// sight of the host's processes, never as authority to signal.
+	observesHost bool
+	// HostListing is what a person allowed the call to list while it runs.
+	HostListing         *HostListing
 	currentActionReview *currentActionReview
 }
 
@@ -575,8 +681,11 @@ type InvocationLocal struct {
 type InvocationEffects struct {
 	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
 	ReportTerminalStop func(*toolrejection.ToolReject)
+	// RenderRefusal renders a structured refusal through the invocation's own
+	// policy plane and reject formatter, without inventing a second renderer.
+	RenderRefusal func(context.Context, *toolrejection.ToolReject) error
 	// CheckMutationProgress admits a reached project file creation or edit.
-	// Command programs install this at their native write boundary.
+	// Command programs install it; ReviewFileChanges calls it.
 	CheckMutationProgress func(context.Context, string, string) error
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)
@@ -588,8 +697,13 @@ type InvocationEffects struct {
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command
 	// globs into CanonicalArgs; nil when nothing expanded.
-	RequestedArgs map[string]any
-	Secrets       *secretcap.Resolution
+	RequestedArgs          map[string]any
+	Secrets                *secretcap.Resolution
+	ResolveFileSecretWrite FileSecretWriteResolver
+	// DerivedTexts are the texts that the running program made from secrets.
+	DerivedTexts secretmatch.DerivedTexts
+	// ResolveInputSecrets puts secrets into a started program's input.
+	ResolveInputSecrets InputSecretResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -605,6 +719,9 @@ type InvocationEffects struct {
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
 	DatabaseLimits *workspace.StatementLimits
+	// LeftOut receives what the walks of this call left out. A program's
+	// commands share the program's.
+	LeftOut *LeftOutRecord
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
@@ -630,12 +747,46 @@ func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScop
 	return hitl.ActionScope{
 		ProjectID:          tc.Identity.ProjectID,
 		ProjectDir:         tc.ActiveRootPath(),
+		Folders:            tc.RuleFolders(),
 		SessionID:          tc.Identity.SessionID,
 		RootSessionID:      tc.ChatSessionID(),
 		SessionScratchRoot: tc.Host.SessionScratchDir,
 		SessionOutputRoot:  tc.Host.SessionOutputDir,
 		GrantedWriteRoots:  append([]string(nil), grantedWriteRoots...),
 	}
+}
+
+// RuleFolders are the project folders of the call and where it has each: in
+// the project, or in the worker's own copy. The chat's own folders follow.
+func (tc ToolContext) RuleFolders() []pathrule.Folder {
+	here := make([]string, 0, len(tc.Source.Roots))
+	for _, root := range tc.Source.Roots {
+		here = append(here, root.Path)
+	}
+	if branch := strings.TrimSpace(tc.Source.WorkerBranchRoot); branch != "" {
+		// A call is not bound to a branch whose record lacks a folder's ID, so
+		// every folder has its copy.
+		if copies, err := projectroot.BranchRootPaths(branch, tc.Source.Roots); err == nil {
+			here = copies
+		}
+	}
+	folders := make([]pathrule.Folder, 0, len(here)+2)
+	for i, root := range tc.Source.Roots {
+		if isProjectFolder(root) {
+			folders = append(folders, pathrule.Folder{ID: root.ID, Label: root.Label, Primary: root.IsPrimary, Project: root.Path, Here: here[i]})
+		}
+	}
+	// The folders and their order are part of what an approval is given for.
+	for _, area := range []pathrule.Folder{
+		{Label: projectroot.VirtualScratchLabel, Project: tc.Host.SessionScratchDir},
+		{Label: projectroot.VirtualOutputLabel, Project: tc.Host.SessionOutputDir},
+	} {
+		if area.Project != "" {
+			area.Here, area.Area = area.Project, true
+			folders = append(folders, area)
+		}
+	}
+	return folders
 }
 
 // ProfileID is the calling agent's tool profile, defaulting an unspecified
@@ -669,10 +820,6 @@ type PresenceReporter interface {
 	Approved()
 	// Landed names the document revisions the call's mutations produced.
 	Landed(documents []agentpresence.Document)
-	// Reserved records paths a worker reserved before drafting them.
-	Reserved(targets []agentpresence.Target)
-	// Released drops a worker's reservations; no targets releases them all.
-	Released(targets []agentpresence.Target)
 }
 
 // ActiveRootPath returns the on-disk path for the session's active workspace root.
@@ -684,6 +831,13 @@ func (c ToolContext) ActiveRootPath() string {
 		return r.Path
 	}
 	return ""
+}
+
+// FolderID names the attached folder that holds dir, or is empty. A place in a
+// worker's own copy lies in none.
+func (c ToolContext) FolderID(dir string) string {
+	root, _, _ := projectroot.MatchRoot(c.Source.Roots, dir)
+	return root.ID
 }
 
 // ToolHandler executes a registered tool.
@@ -738,6 +892,11 @@ func (m ToolMeta) BindingIdentity() (string, bool) {
 	return ToolSourceMCP + ":" + id, true
 }
 
+// OffersConnectedTool reports that the request offers a tool of an MCP provider.
+func (turn InvocationTurn) OffersConnectedTool() bool {
+	return slices.ContainsFunc(turn.TurnOfferedToolNames, func(name string) bool { return turn.TurnOfferedToolBindings[name] != "" })
+}
+
 // BindingDenial keeps a replacement provider from inheriting an offered call.
 func (turn InvocationTurn) BindingDenial(meta ToolMeta) policycode.Code {
 	if turn.TurnOfferedToolNames == nil && turn.TurnOfferedToolBindings == nil {
@@ -769,16 +928,58 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
-	EntryTool       string // the program entry, such as verify, that reached this child
-	ID              string
-	ProjectID       string
-	SessionID       string
-	MessageID       string
-	ToolCallID      string
-	ToolName        string
-	ArgsDigest      string
-	ContractDigest  string
-	Contract        toolcontract.Contract
+	// Row is set where the invocation stands for a row change in the host's records.
+	Row *hitl.RowOperation
+	hitl.ActionEntry
+	ID                   string
+	ProjectID            string
+	SessionID            string
+	MessageID            string
+	ToolCallID           string
+	ToolName             string
+	ArgsDigest           string
+	ContractDigest       string
+	Contract             toolcontract.Contract
+	DeferredManagedWrite *FileSecretWriteRequest
+	// PlacesSecrets says that the owner works with stand-ins of its secrets.
+	PlacesSecrets bool
+	// TextPlace is where the text a file write carries begins and ends.
+	TextPlace secretcap.TextPlace
+	// SubmittedCommand is the whole command this operation is a step of.
+	SubmittedCommand string
+	// markStarted records on the receipt that the call reaches its handler.
+	markStarted func(context.Context) error
+}
+
+// StartMarker records that a begun receipt's call is being handed to its tool.
+type StartMarker interface {
+	MarkStarted(ctx context.Context, id string) error
+}
+
+// RecordedInvocation binds a begun receipt to its call. The registry marks the
+// receipt before the handler runs, so a receipt without the mark proves that
+// the tool did not run.
+func RecordedInvocation(
+	receipt *api.InvocationReceipt, marker StartMarker,
+	projectID, sessionID, messageID, toolCallID, toolName, argsDigest string,
+	contract toolcontract.Contract,
+) Invocation {
+	inv := Invocation{
+		ProjectID: projectID, SessionID: sessionID, MessageID: messageID,
+		ToolCallID: toolCallID, ToolName: toolName, ArgsDigest: argsDigest,
+		ContractDigest: contract.Digest(), Contract: contract,
+	}
+	if receipt == nil {
+		return inv
+	}
+	inv.ID = receipt.ID
+	inv.markStarted = func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return marker.MarkStarted(context.WithoutCancel(ctx), receipt.ID)
+	}
+	return inv
 }
 
 // Definition is one atomically published registry entry.
@@ -798,7 +999,8 @@ type ToolRegistry interface {
 	List() []ToolMeta
 }
 
-type ProcessReviewer func(context.Context, string, []hostprocess.Process) error
+// ProcessReviewer checks approval to list listeners outside the session.
+type ProcessReviewer func(context.Context) error
 
 // SetDisplaySubject retains the readable target for durable screening and presentation.
 func (c ToolContext) SetDisplaySubject(subject string) {

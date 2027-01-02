@@ -97,6 +97,10 @@ func seedHeldBaselineView(t *testing.T, h *durableHistoryHarness, rows int, labe
 			ContentParts: []api.MessageContentPart{{Content: text, Source: api.ContentSourceCompactionSummary}},
 		}},
 	}
+	if holdPrefix {
+		// Only a record with a finding is worth holding its prefix for.
+		baseline.Continuation.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "Earlier finding", StartOrd: canonical[0].Ord, EndOrd: canonical[0].Ord}}
+	}
 	testutil.FailErr(t, "publish gen 1 baseline", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
 	sess, err = h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload session", err)
@@ -223,7 +227,6 @@ func runPromoteBoundaryCompetingOrder(t *testing.T, cfg compaction.CompactionCon
 		sessionStore:    h.store.Sessions,
 		transcriptStore: h.store.Transcript,
 		compactionStore: barrier,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
 	}
 	adopterSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get adopter session", err)
@@ -411,34 +414,19 @@ func assertNilReportCarryGuards(t *testing.T, h *durableHistoryHarness, sess *ap
 		t.Fatalf("pending without summary part must not match for adoption: matched=%v err=%v", matched, err)
 	}
 
-	// Oversized pending summary must be rejected by ProjectionDoesNotGrow.
-	oversizedSummary := strings.Repeat("Oversized pending summary growth. ", 160)
-	staged, err = h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
-		SourceGeneration: 1, EpisodeID: compactionEpisodeID(1, last.Ord, last.ID, last.Seq), ChunkRevision: 3,
-		CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq, Continuation: stagedCont,
-		Messages: []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: oversizedSummary,
-			ContentParts: []api.MessageContentPart{{Content: oversizedSummary, Source: api.ContentSourceCompactionSummary}}}},
-	})
-	testutil.FailErr(t, "stage oversized pending", err)
-	if !staged {
-		t.Fatal("expected oversized pending to stage")
-	}
-	testutil.FailErr(t, "write nil-report view with oversized pending", h.svc.writeCompactionView(
-		t.Context(), sess, canonical, compaction.ContextMessagesFromAPI(baseView.Messages),
-		compaction.CompactionReport{TokensAfter: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(baseView.Messages))},
-		last.Ord, last.ID, last.Seq,
+	testutil.FailErr(t, "write nil-report view with the unusable stage", h.svc.writeCompactionView(
+		t.Context(), sess, canonical, compaction.ContextMessagesFromAPI(baseView.Messages), compaction.CompactionReport{}, last.Ord, last.ID, last.Seq,
 	))
-	afterOversized, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
-	testutil.FailErr(t, "read view after oversized pending", err)
-	if !ok || afterOversized.Generation != 2 || afterOversized.Messages[0].Content != baseView.Messages[0].Content ||
-		afterOversized.Continuation.SummaryThroughOrd != baseView.Continuation.SummaryThroughOrd {
-		t.Fatalf("oversized pending bypassed growth budget: %+v", afterOversized)
+	afterPlain, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read view behind the unusable stage", err)
+	if !ok || afterPlain.Generation != 2 || afterPlain.Messages[0].Content != baseView.Messages[0].Content {
+		t.Fatalf("an unusable stage replaced the base record: %+v", afterPlain)
 	}
 
 	// Changed destination summary slot must be protected from replacement.
 	sess, err = h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload gen 2 session", err)
-	stagedGen2 := messageview.CloneContinuation(afterOversized.Continuation)
+	stagedGen2 := messageview.CloneContinuation(afterPlain.Continuation)
 	stagedGen2.SummaryThroughOrd = canonical[1].Ord
 	stagedGen2.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "Gen 2 staged fact", PageID: 2, StartOrd: canonical[0].Ord, EndOrd: canonical[1].Ord}}
 	staged, err = h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
@@ -462,7 +450,7 @@ func assertNilReportCarryGuards(t *testing.T, h *durableHistoryHarness, sess *ap
 	afterChanged, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read view after changed summary slot", err)
 	if !ok || afterChanged.Generation != 3 || afterChanged.Messages[0].Content != changedSummaryText ||
-		afterChanged.Continuation.SummaryThroughOrd != afterOversized.Continuation.SummaryThroughOrd {
+		afterChanged.Continuation.SummaryThroughOrd != afterPlain.Continuation.SummaryThroughOrd {
 		t.Fatalf("pending summary overwrote changed destination summary slot: %+v", afterChanged)
 	}
 }

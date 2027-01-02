@@ -96,28 +96,6 @@ func lexModeFollowTokenName(name string) bool {
 // state-specific pattern/identifier-shaped lookaheads that were driving
 // lex-mode (and DFA state) proliferation without a matching recovery
 // benefit.
-//
-// KNOWN GAP: because the allowlist admits only closing/terminator
-// punctuation and keywords, missing-token recovery can no longer see
-// expression-start lookaheads (identifiers, literals, prefix operators) that
-// the raw BFS would otherwise have surfaced. An incomplete-expression tail
-// with NO trailing closing punctuation at all is therefore not flagged as an
-// error: `let x = ` (EOF right after the assignment), `1 + ` followed by
-// EOF, or a `[1: ]`-style container literal missing its value all parse
-// clean today, because inserting the missing identifier/literal requires an
-// identifier/literal lookahead that this allowlist drops. Incomplete
-// expressions that DO retain trailing closing punctuation are unaffected and
-// still flag correctly — e.g. `(1 + )` and `obj.` immediately followed by a
-// `)`/`}`/`;` recover via the missing-token insertion exactly as before,
-// since that punctuation lookahead is in the allowlist.
-//
-// Follow-up (not done here): widen the allowlist with a bounded
-// expression-start first-set (a small, capped set of identifier/literal-
-// shaped lookaheads, NOT the full raw BFS result) to close this gap without
-// reintroducing the per-state lex-mode proliferation this narrowing fixed.
-// Evaluate this as a dedicated experiment in the blob-consolidation round —
-// both swift and go consume this function, so any change here re-triggers a
-// full regen+reverify of both blobs.
 func buildLexModeMissingRecoveryTokensFunc(ctx context.Context, tables *LRTables, tokenCount int, terminalPatterns []TerminalPattern, skipExtras map[int]bool, ng *NormalizedGrammar, keywordSymbols map[int]bool) func(int) []int {
 	raw := buildMissingRecoveryTokensFuncWithContext(ctx, tables, tokenCount, terminalPatterns, skipExtras)
 	if raw == nil {

@@ -169,13 +169,19 @@ func TestSSHRecoveryMergeStampAndMediatedKnownHostsFiles(t *testing.T) {
 			Cause: SSHFailureAgentRequired,
 		}},
 	}
+	failed.RefusedFailed = refusedProgram("ssh", "ssh git@example.com", failed.Refusals)
+	// Every refusal stays listed; only what the failed program was refused counts as its cause.
+	merged := func(o Observation) bool {
+		caused := o.RefusedFailed.Refusals().Refusals
+		return len(o.Refusals.Refusals) == 2 && len(caused) == 1 && caused[0].Target == "/sock"
+	}
 
 	m1 := succeeded.Merge(failed)
-	if len(m1.Refusals.Refusals) != 1 || m1.Refusals.Refusals[0].Target != "/sock" || len(m1.SSHRecoveries) != 2 {
+	if !merged(m1) || len(m1.SSHRecoveries) != 2 {
 		t.Fatalf("succeeded.Merge(failed) = %+v", m1)
 	}
 	m2 := failed.Merge(succeeded)
-	if len(m2.Refusals.Refusals) != 1 || m2.Refusals.Refusals[0].Target != "/sock" || len(m2.SucceededStages) != 1 {
+	if !merged(m2) || len(m2.SucceededStages) != 1 {
 		t.Fatalf("failed.Merge(succeeded) = %+v", m2)
 	}
 
@@ -185,5 +191,29 @@ func TestSSHRecoveryMergeStampAndMediatedKnownHostsFiles(t *testing.T) {
 	})
 	if len(stamped.Observation.SucceededStages) != 1 || len(stamped.Observation.SSHRecoveries) != 1 {
 		t.Fatalf("stamped SSHRecoveries/SucceededStages = %+v", stamped.Observation)
+	}
+}
+
+func TestGitTransportKeepsAttemptsWithoutBlamingAnAmbiguousEndpoint(t *testing.T) {
+	dial := GitTransportAttempt{Destination: "example.com:22", Stage: "dial", Outcome: GitTransportCauseDialFailed}
+	connected := GitTransportAttempt{Destination: dial.Destination, Stage: "dial", Outcome: GitTransportCauseEstablished}
+	denied := GitTransportAttempt{Destination: "other.example:22", Stage: "policy", Outcome: GitTransportCauseEndpointDenied}
+	for _, tc := range []struct {
+		attempts []GitTransportAttempt
+		status   int
+		cause    GitTransportCause
+		dest     string
+	}{
+		{[]GitTransportAttempt{dial, connected}, 0, GitTransportCauseEstablished, connected.Destination},
+		{[]GitTransportAttempt{dial, connected}, 128, GitTransportCauseUnknown, ""},
+		{[]GitTransportAttempt{connected, dial}, 128, GitTransportCauseUnknown, ""},
+		{[]GitTransportAttempt{denied, dial}, 128, GitTransportCauseUnknown, ""},
+		{[]GitTransportAttempt{dial, dial}, 128, GitTransportCauseDialFailed, dial.Destination},
+		{[]GitTransportAttempt{connected, connected}, 128, GitTransportCauseEstablished, ""},
+	} {
+		got := SummarizeGitTransport("exec", "git fetch", tc.status, tc.status != 0, "", "", "", "", 0, tc.attempts)
+		if got.Cause != tc.cause || got.Destination != tc.dest || len(got.Attempts) != len(tc.attempts) {
+			t.Errorf("summary %+v, want %q for %q", got, tc.cause, tc.dest)
+		}
 	}
 }

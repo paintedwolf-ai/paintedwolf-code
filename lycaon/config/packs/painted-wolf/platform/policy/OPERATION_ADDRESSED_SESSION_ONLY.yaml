@@ -8,11 +8,12 @@ when: paintedwolf.rejection_code == "OPERATION_ADDRESSED_SESSION_ONLY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: This operation runs only in a session the user addresses directly.
 what: This operation runs only in a session the user addresses directly, not in a worker.
 cause: The operation is declared for sessions the user addresses directly.
 why: Its effect on the repository belongs to the session that started this worker, which decides when it happens.
 fix: Leave this step undone and say in your result which operation is needed and why, so the coordinator can run it.
-instead: Branch on Code OPERATION_ADDRESSED_SESSION_ONLY; report the needed operation, do not retry here
+instead: Report the needed operation, do not retry here
 x-paintedwolf-scenarios:
   - id: default

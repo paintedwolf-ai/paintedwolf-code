@@ -2,13 +2,10 @@ package workerops
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
-	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +17,9 @@ const (
 	// RoundCheckUnreadable (zero value) fails closed when the turn's worker
 	// roster was not observed or could not be read.
 	RoundCheckUnreadable RoundCheck = iota
-	// RoundCheckExact requires the worker's latest round ordinal to equal ExpectedRound (including 0 for roundless).
+	// RoundCheckExact requires ExpectedRound (0 for a roundless worker) to be
+	// the worker's live round, or to lead to it through rounds settlement
+	// admitted. A round another instruction started refuses.
 	RoundCheckExact
 	// RoundCheckAbsent rejects a worker that was not present when the turn was compiled.
 	RoundCheckAbsent
@@ -55,17 +54,14 @@ func (e *StaleRoundError) Error() string {
 	}
 }
 
-func validateObservedRound(snap Snapshot, in Instruction) error {
+func (s *Service) validateObservedRound(ctx context.Context, snap Snapshot, check RoundCheck, expected int64) error {
 	var actual int64
 	if latest, ok := snap.Latest(); ok {
 		actual = latest.Ordinal
 	}
-	switch in.RoundCheck {
+	switch check {
 	case RoundCheckExact:
-		if actual != in.ExpectedRound {
-			return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundChanged, ExpectedRound: in.ExpectedRound, ActualRound: actual}
-		}
-		return nil
+		return staleRound(snap.Worker.Name, s.Reader.Records.CheckObservedRound(ctx, snap.Worker.ID, expected))
 	case RoundCheckAbsent:
 		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnobserved, ActualRound: actual}
 	default:
@@ -74,67 +70,25 @@ func validateObservedRound(snap Snapshot, in Instruction) error {
 	}
 }
 
-// AffordanceScope binds derived worker controls to the active intent and
-// assignment so settled, directly resolved, or superseded workers never keep
-// adding derived controls into later turns.
-type AffordanceScope struct {
-	// ActiveIntentSince is the timestamp of the current visible user intent.
-	// Settled workers whose latest round settled before ActiveIntentSince
-	// belong to a prior intent unless referenced by ActiveIntentJobIDs or
-	// ResumedAssignment.
-	ActiveIntentSince time.Time
-	// ActiveIntentJobIDs names worker job IDs observed in the active intent.
-	ActiveIntentJobIDs []string
-	// HasPlan is true when the session has a progress plan with rows.
-	HasPlan bool
-	// HasPendingPlan is true when the progress plan still has pending rows.
-	// When HasPlan && !HasPendingPlan, all plan obligations are terminal
-	// (including direct resolution or descoping of earlier partials).
-	HasPendingPlan bool
-	// ResumedAssignment is true when continuing a resumed assignment with
-	// reusable workers across a turn boundary.
-	ResumedAssignment bool
+// staleRound names the worker on a refusal the records store raised.
+func staleRound(worker string, err error) error {
+	var moved *workerrecords.RoundMovedError
+	if errors.As(err, &moved) {
+		return &StaleRoundError{Worker: worker, Reason: StaleRoundChanged, ExpectedRound: moved.Observed, ActualRound: moved.Live}
+	}
+	return err
 }
 
-// SessionAffordances summarizes transient worker-control tools justified by a
-// coordinator session's current workers, plus the latest observed round ordinal
-// per non-closed worker for invocation-time round revalidation.
+// SessionAffordances holds what a coordinator session's turn observed of its
+// current workers.
 type SessionAffordances struct {
-	InstructWorker bool
-	WorkerHistory  bool
-	Wait           bool
-	AnswerDecision bool
-	WorkerCancel   bool
 	// ObservedRounds maps each non-closed worker name to its latest observed
 	// round ordinal when this snapshot was taken.
 	ObservedRounds map[string]int64
 }
 
-// ToolNames returns the sorted tool names justified by these affordances.
-func (a SessionAffordances) ToolNames() []string {
-	var names []string
-	if a.AnswerDecision {
-		names = append(names, "answer_decision")
-	}
-	if a.InstructWorker {
-		names = append(names, "instruct_worker")
-	}
-	if a.Wait {
-		names = append(names, "wait")
-	}
-	if a.WorkerCancel {
-		names = append(names, "worker_cancel")
-	}
-	if a.WorkerHistory {
-		names = append(names, "worker_history")
-	}
-	return names
-}
-
-// SessionAffordances derives transient worker-control affordances and observed
-// worker round ordinals for actor's coordinator session from scoped
-// workerstate operation sets.
-func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Actor, scope AffordanceScope) (SessionAffordances, error) {
+// SessionAffordances reads the latest round of each open worker for actor's coordinator session.
+func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Actor) (SessionAffordances, error) {
 	if r.Records == nil {
 		return SessionAffordances{}, nil
 	}
@@ -142,14 +96,13 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 	if err != nil {
 		return SessionAffordances{}, err
 	}
-	var aff SessionAffordances
-	aff.ObservedRounds = make(map[string]int64, len(workers))
+	aff := SessionAffordances{ObservedRounds: make(map[string]int64, len(workers))}
 	for _, w := range workers {
 		snap, err := r.ReadBounded(ctx, actor, w, 0)
 		if err != nil {
 			return SessionAffordances{}, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if snap.View.State == api.WorkerStateClosed {
 			continue
 		}
 		var ordinal int64
@@ -157,95 +110,6 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 			ordinal = latest.Ordinal
 		}
 		aff.ObservedRounds[w.Name] = ordinal
-		if snap.View.Admits(workerstate.OpAnswer) {
-			aff.AnswerDecision = true
-			if snap.View.Admits(workerstate.OpHistory) {
-				aff.WorkerHistory = true
-			}
-		}
-		if snap.View.Admits(workerstate.OpCancel) || snap.View.Admits(workerstate.OpWithdraw) {
-			aff.WorkerCancel = true
-			if snap.View.Admits(workerstate.OpHistory) {
-				aff.WorkerHistory = true
-			}
-		}
-		if snap.View.State == workerstate.Working || snap.View.State == workerstate.Asking {
-			aff.Wait = true
-		}
-		if r.workerHasOpenWork(snap, scope) {
-			if snap.View.Admits(workerstate.OpInstruct) {
-				aff.InstructWorker = true
-			}
-			if snap.View.Admits(workerstate.OpHistory) {
-				aff.WorkerHistory = true
-			}
-		}
 	}
 	return aff, nil
-}
-
-func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
-	switch snap.View.State {
-	case workerstate.Working, workerstate.Delivered:
-		return true
-	case workerstate.Planned, workerstate.Waiting, workerstate.Asking, workerstate.Recovering, workerstate.Closed:
-		return false
-	case workerstate.Failed, workerstate.Idle:
-		// A terminal plan with zero pending rows settles earlier partials/failures
-		// (resolved directly or descoped) so stale workers do not linger.
-		if scope.HasPlan && !scope.HasPendingPlan {
-			return false
-		}
-		if !r.workerInActiveScope(snap, scope) {
-			return false
-		}
-		if scope.HasPlan {
-			return scope.HasPendingPlan
-		}
-		// Plan-free continuation: preserve acknowledged partial/blocked, failed
-		// round without report, or an explicitly resumed assignment.
-		if snap.View.State == workerstate.Failed || scope.ResumedAssignment {
-			return true
-		}
-		if snap.Facts.OpenChanges {
-			return true
-		}
-		if res, ok := snap.LatestResult(); ok {
-			job, _ := r.job(res.JobID)
-			switch api.WorkerTaskLegStatus(job) {
-			case "partial", "blocked":
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// workerInActiveScope reports whether a settled worker belongs to the active
-// user intent based on explicit active-intent job provenance or creation/settle
-// timestamp. An empty scope never confers authority on settled workers, and
-// ResumedAssignment never bypasses per-worker scoping.
-func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
-	latest, ok := snap.Latest()
-	if !ok {
-		return false
-	}
-	if len(scope.ActiveIntentJobIDs) > 0 {
-		if slices.Contains(scope.ActiveIntentJobIDs, strings.TrimSpace(latest.JobID)) {
-			return true
-		}
-		if res, hasRes := snap.LatestResult(); hasRes && slices.Contains(scope.ActiveIntentJobIDs, strings.TrimSpace(res.JobID)) {
-			return true
-		}
-		return false
-	}
-	if !scope.ActiveIntentSince.IsZero() {
-		if job, found := r.job(latest.JobID); found && !job.CreatedAt.IsZero() {
-			return !job.CreatedAt.Before(scope.ActiveIntentSince)
-		}
-		if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil {
-			return !settledAt.Before(scope.ActiveIntentSince)
-		}
-	}
-	return false
 }

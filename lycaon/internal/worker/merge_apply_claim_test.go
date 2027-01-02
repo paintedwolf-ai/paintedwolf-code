@@ -11,13 +11,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -44,7 +47,9 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on an unbound job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+	testutil.FailErr(t, "mark complete", err)
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 
 	token, ok, err := qServices.Promotions.BeginMergeApply(ctx, id)
 	testutil.FailErr(t, "BeginMergeApply first", err)
@@ -451,7 +456,9 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, baselinePath)
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "mark complete", err)
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Tear down the active worker view directory completely after checkpoint publication.
 	testutil.FailErr(t, "RemoveAll overlay view", os.RemoveAll(overlay))
@@ -461,11 +468,102 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 func TestPromotionMutationsRequirePersistence(t *testing.T) {
 	for _, store := range []*PromotionStore{nil, {}} {
-		if err := store.SetMergeStatus(t.Context(), "job", api.WorkerMergeStatusRejected); err == nil {
+		if err := store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: "job", Status: api.WorkerMergeStatusRejected}}); err == nil {
 			t.Fatal("promotion state mutation accepted absent persistence")
 		}
 		if err := store.ReleaseDisposedBranch(t.Context(), "job", nil); err == nil {
 			t.Fatal("workspace metadata mutation accepted absent persistence")
 		}
+	}
+}
+
+func TestPromoteOverlayReturnsCodedRejectionOnStalePreview(t *testing.T) {
+	ctx := t.Context()
+	fixture := newPublishedCheckpointWorker(t)
+	q, primary, jobID := fixture.queue, fixture.primary, fixture.jobID
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
+
+	_, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil)
+	testutil.FailErr(t, "PreviewForSession", err)
+
+	trunkStale := "package app\n\nfunc A() int { return 99 }\n\nfunc B() int { return 2 }\n"
+	testutil.FailErr(t, "write stale trunk", os.WriteFile(filepath.Join(primary, "app.go"), []byte(trunkStale), 0o644))
+
+	_, err = svc.PromoteOverlay(ctx, "parent-cp", jobID, api.PromoteOverlayInput{})
+	if err == nil {
+		t.Fatal("PromoteOverlay succeeded after project target changed")
+	}
+	if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+		t.Fatalf("PromoteOverlay err = %v, want ErrStalePreviewTargetChanged", err)
+	}
+	tr := toolrejection.AsToolReject(err)
+	if tr == nil {
+		t.Fatalf("PromoteOverlay returned bare text without a ToolReject code: %v", err)
+	}
+	if tr.Code != policycode.OverlayPromotePreviewStale {
+		t.Fatalf("ToolReject.Code = %q, want %q", tr.Code, policycode.OverlayPromotePreviewStale)
+	}
+	ref, ok := guidance.RefusalFromError(err)
+	if !ok || ref.Code() != policycode.OverlayPromotePreviewStale {
+		t.Fatalf("RefusalFromError = (%+v, %v), want %q", ref, ok, policycode.OverlayPromotePreviewStale)
+	}
+}
+
+func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) {
+	for _, stop := range []string{"panic", "rollback blocked"} {
+		t.Run(stop, func(t *testing.T) {
+			ctx := t.Context()
+			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+			id := "interrupted"
+			branch, _ := f.seedPendingWorker(t, id, []string{"a", "b"}, map[string][]byte{"a": []byte("new")}, nil)
+			primary := filepath.Join(f.primary, "a")
+			check := func(want string) {
+				t.Helper()
+				b, err := os.ReadFile(primary)
+				testutil.FailErr(t, "read project", err)
+				if string(b) != want {
+					t.Fatalf("project %q, want %q", b, want)
+				}
+			}
+			var claim context.Context
+			f.merge.beforeSettle = func(c context.Context) {
+				claim = c
+				check("new")
+				if stop == "panic" {
+					panic(errPromoteCrash)
+				}
+				testutil.FailErr(t, "make rollback unsafe", os.WriteFile(primary, []byte("outside"), 0644))
+				testutil.FailErr(t, "leave new work", os.WriteFile(filepath.Join(branch, "b"), []byte("later"), 0644))
+			}
+			land := func() {
+				if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
+					t.Fatal("interrupted promotion succeeded")
+				}
+			}
+			if stop == "panic" {
+				crashDuring(t, land)
+			} else {
+				land()
+			}
+			if claim == nil || claim.Err() == nil {
+				t.Fatal("claim renewal did not end with the writer")
+			}
+			if stop != "panic" {
+				check("outside")
+				testutil.FailErr(t, "restore the claimed postimage", os.WriteFile(primary, []byte("new"), 0644))
+			}
+			f.reopen(t)
+			task, ok := f.svcs.Tasks.Get(id)
+			if !ok || task.MergeStatus != api.WorkerMergeStatusApplying {
+				t.Fatalf("no recovery owner after restart: %+v", task)
+			}
+			_, err := f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
+			testutil.FailErr(t, "expire abandoned claim", err)
+			testutil.FailErr(t, "recover", f.merge.recoverInterruptedPromote(ctx, task, id))
+			check("old")
+			if task, ok := f.svcs.Tasks.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+				t.Fatalf("after recovery: %+v", task)
+			}
+		})
 	}
 }

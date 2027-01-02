@@ -15,7 +15,7 @@ import vocab_catalog
 METHOD = 'weighted-hoeffding-fixed-bank'
 COUNTED_RESPONSES = frozenset({'approval_rejected', 'task_restated', 'unregistered_ask_answered'})
 SUMMARY_KEYS = ('assistant_turns', 'tool_calls', 'rejected_calls', 'approval_cards', 'interventions', 'worker_jobs',
-                'promote_attempts', 'wait_calls', 'ask_calls')
+                'landing_requests', 'waits', 'questions')
 
 
 def family(code):
@@ -29,7 +29,9 @@ def observe(capture, case):
     results = ledger.tool_results(db, [case['session_id']])
     cards = ledger.checkpoints(db, scope)
     jobs = ledger.jobs(db, case['session_id'])
-    turns = sum(m['role']=='assistant' and m['origin']=='model' for m in ledger.member(db,case['session_id'])['messages'])
+    session = ledger.member(db, case['session_id'])
+    written = Counter(row['relation'] for row in session['records'])
+    turns = sum(m['role']=='assistant' and m['origin']=='model' for m in session['messages'])
     names = Counter(c['name'] for m in calls for c in m['calls'])
     rejected = Counter(family(code) for r in results if r['outcome'] == 'rejected' for code in r['codes'][:1])
     responses = Counter(r.get('kind', '') for r in case.get('automatic_responses') or [])
@@ -45,9 +47,9 @@ def observe(capture, case):
         'interventions': sum(count for kind, count in responses.items() if kind in COUNTED_RESPONSES) + denials,
         'worker_jobs': len(jobs),
         'worker_jobs_by_status': dict(sorted(Counter(j['status'] for j in jobs).items())),
-        'promote_attempts': names.get('promote_overlay', 0),
-        'wait_calls': names.get('wait', 0),
-        'ask_calls': names.get('ask_user', 0),
+        'landing_requests': written['landings'],
+        'waits': len(session['waits']),
+        'questions': written['user_questions'],
     }
 
 

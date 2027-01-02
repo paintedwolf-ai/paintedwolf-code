@@ -90,6 +90,31 @@ postures:
 	}
 }
 
+func TestPostureOverlayRejectsUnknownPosture(t *testing.T) {
+	reg, err := profiles.LoadPostureRegistry()
+	testutil.FailErr(t, "profiles.LoadPostureRegistry failed", err)
+	dir := t.TempDir()
+	overlayDir := filepath.Join(dir, settingsoverlay.DirName())
+	if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+		testutil.FailErr(t, "create directory", err)
+	}
+	if err := os.WriteFile(filepath.Join(overlayDir, "postures.yaml"), []byte(`
+postures:
+  plan:
+    label: Plan
+`), 0o644); err != nil {
+		testutil.FailErr(t, "write file", err)
+	}
+	persistence := storetest.New(t)
+	mgr := NewHost(persistence, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	mgr.Profiles.SetPostureRegistry(reg)
+	projectID := RegisterProjectContextForTest(t, mgr, persistence.DB(), dir)
+	sess := &api.Session{ID: "overlay", ProjectID: projectID, Posture: api.SessionPostureVet, WorkspacePath: dir}
+	if _, err := mgr.Profiles.EffectivePostures(t.Context(), sess); err == nil {
+		t.Fatal("expected unknown overlay posture error")
+	}
+}
+
 type feedbackReadFailureStore struct {
 	sessionstore.TranscriptRepository
 	failRead bool

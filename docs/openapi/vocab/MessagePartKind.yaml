@@ -1,0 +1,12 @@
+# MessagePartKind: part kind of rows in the message_parts record relation.
+name: MessagePartKind
+go_package: lycaon/internal/recall
+go_untyped: true
+go_const_prefix: PartKind
+description: Kind of part projected in the message_parts record relation.
+values:
+  - id: text
+  - id: tool_result
+  - id: handle
+  - id: content
+  - id: tool_call

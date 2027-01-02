@@ -1,4 +1,0 @@
-steps:
-  - when: "paintedwolf.parse_syntax_error"
-    tool: "promote_overlay"
-    say: "If the result does not need a file, leave it out with {% if load %}{{ load }}, then {% endif %}{{ call }} and `drop` naming the file or its folder."

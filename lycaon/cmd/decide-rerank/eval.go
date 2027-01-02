@@ -95,7 +95,6 @@ type dumpRow struct {
 type dumpCandidate struct {
 	Text    string   `json:"text"`
 	File    string   `json:"file"`
-	Symbol  string   `json:"symbol,omitempty"`
 	Line    int      `json:"line,omitempty"`
 	Lexical float64  `json:"lexical"`
 	Unit    *float64 `json:"unit,omitempty"`
@@ -124,6 +123,9 @@ func runEval(ctx context.Context, args []string) error {
 	cfg.site = decide.Site(*site)
 	if !decide.KnownSite(*site) || cfg.repo == "" || cfg.name == "" || cfg.units == "" || cfg.pairs == "" {
 		return errors.New("eval needs --site, --repo, --name, --units, and --pairs")
+	}
+	if cfg.site != decide.SiteProjectSearch {
+		return fmt.Errorf("site %s has no offline corpus and is measured live", cfg.site)
 	}
 	rep, rows, err := evaluate(ctx, cfg)
 	if err != nil {
@@ -161,7 +163,7 @@ func evaluate(ctx context.Context, cfg evalConfig) (*report, []dumpRow, error) {
 		return nil, nil, err
 	}
 	defer closeEngine()
-	driver, err := newSiteDriver(ctx, cfg.site, corpus)
+	driver, err := newSearchDriver(ctx, corpus)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -181,7 +183,7 @@ func evaluate(ctx context.Context, cfg evalConfig) (*report, []dumpRow, error) {
 				seen = append(seen, o)
 			}
 		}
-		err := driver.run(ctx, rr, corpus, p)
+		err := driver.run(ctx, rr, p)
 		var skip errSkip
 		switch {
 		case errors.As(err, &skip):
@@ -195,7 +197,7 @@ func evaluate(ctx context.Context, cfg evalConfig) (*report, []dumpRow, error) {
 			continue
 		}
 		obs := seen[0]
-		target := targetIndex(cfg.site, obs.Texts, p)
+		target := targetIndex(obs.Texts, p)
 		rows = append(rows, dumpFor(cfg.site, p, obs, target))
 		if target < 0 {
 			rep.Missing++
@@ -294,7 +296,7 @@ func dumpFor(site decide.Site, p pair, obs decide.Observation, target int) dumpR
 	row := dumpRow{Site: site, Repo: p.Repo, Task: p.Task, Query: p.Query, File: p.File, Symbol: p.Symbol, Line: p.Line, Lang: p.Lang}
 	for i, text := range obs.Texts {
 		ref := parseCandidate(text)
-		c := dumpCandidate{Text: text, File: ref.File, Symbol: ref.Symbol, Line: ref.Line, Lexical: obs.Lexical[i], Target: i == target}
+		c := dumpCandidate{Text: text, File: ref.File, Line: ref.Line, Lexical: obs.Lexical[i], Target: i == target}
 		if unit, ok := obs.Unit[i]; ok {
 			c.Unit = &unit
 		}

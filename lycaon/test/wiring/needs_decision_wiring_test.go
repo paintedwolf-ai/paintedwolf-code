@@ -15,7 +15,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestNeedsDecisionRoundTrip(t *testing.T) {
+// A round that ends on an open question reports the question, not a result.
+func TestAnOpenQuestionIsReportedToTheCoordinator(t *testing.T) {
 	h := BuildForTest(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -52,12 +53,11 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim worker", err)
 
-	if _, err := h.ToolRegistry.Run(ctx, "request_decision", map[string]any{
-		"question": "Use the existing parser or write a new one?",
-		"options":  []any{"reuse internal/parse", "write a new parser"},
-	}, WiringToolContext(child.ID, dir, jobID)); err != nil {
-		testutil.FailErr(t, "request_decision", err)
-	}
+	_, err = h.Sessions.Manager.Decisions.Put(ctx, wire.WorkerDecisionRequest{
+		ChildSessionID: child.ID, WorkerID: jobID, BlockerClass: wire.WorkerBlockerDecision,
+		Question: "Use the existing parser or write a new one?", Options: []string{"reuse internal/parse", "write a new parser"},
+	})
+	testutil.FailErr(t, "ask", err)
 
 	status, err := h.Sessions.Manager.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		JobID:          jobID,
@@ -74,9 +74,6 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "complete worker", err)
 	if !completed {
 		t.Fatal("worker completion claim lost")
-	}
-	if !wire.WorkerResultStatusReactable(status) {
-		t.Fatal("needs_decision must wake the coordinator (reactable)")
 	}
 	parentMsgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "parent messages", err)
@@ -101,35 +98,4 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 		t.Fatalf("blocker_class = %q", env.DecisionRequest.BlockerClass)
 	}
 
-	// The coordinator's next request shows the question on its roster.
-	_, _, err = h.Sessions.Manager.Coordinator.Assembly.WorkerRoster(ctx, sess.ID)
-	testutil.FailErr(t, "render the roster", err)
-	out, err := h.ToolRegistry.Run(ctx, "answer_decision", map[string]any{
-		"worker": "parser", "answer": "2",
-	}, WiringToolContext(sess.ID, dir))
-	testutil.FailErr(t, "answer_decision", err)
-	if !strings.Contains(out, "resumed") {
-		t.Fatalf("answer_decision out = %q", out)
-	}
-
-	childMsgs, err := h.Store.Transcript.GetMessages(ctx, child.ID)
-	testutil.FailErr(t, "child messages", err)
-	if !AnyMessageContains(childMsgs, "write a new parser") {
-		t.Fatalf("child did not receive the decision")
-	}
-	if _, ok, err := h.Sessions.Manager.Decisions.Get(ctx, child.ID); err != nil || ok {
-		t.Fatal("decision stash not cleared after answer")
-	}
-
-	pending, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
-	testutil.FailErr(t, "list pending", err)
-	resume := false
-	for _, p := range pending {
-		if p.ChildSessionID == child.ID && p.ID == jobID {
-			resume = true
-		}
-	}
-	if !resume {
-		t.Fatalf("worker %s not requeued on child %s: %+v", jobID, child.ID, pending)
-	}
 }

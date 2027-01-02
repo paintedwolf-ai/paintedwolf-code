@@ -11,6 +11,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/lycaon/lycaon/internal/fsname"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // NamedFloor protects every entry named Name below the directory Below, at any
@@ -38,6 +39,8 @@ type creationFloors struct {
 	pinned []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
+	// rules are the path rules, which count names exactly as they are spelled.
+	rules []pathrule.Compiled
 	// grants are approved writes beneath a protected location, folded.
 	grants []string
 }
@@ -48,7 +51,8 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		writeFiles: fs.WriteFiles,
 		hidden:     fs.Hidden,
 		restored:   fs.Restored,
-		pinned:     fs.PinnedAncestors,
+		pinned:     slices.Concat(fs.PinnedAncestors, fs.HeldEntries),
+		rules:      compilePathRules(fs.PathRules),
 		protected:  map[string]bool{},
 		above:      map[string]bool{},
 	}
@@ -116,6 +120,9 @@ func (f creationFloors) pinnedAncestorForMove(path string, destination bool) str
 
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {
+	if f.ruleHolds(path, pathrule.Write) {
+		return true
+	}
 	path = foldPath(strings.TrimSuffix(path, " (deleted)"))
 	if !filepath.IsAbs(path) {
 		return false
@@ -160,6 +167,12 @@ func (f creationFloors) exactGrant(path string) bool {
 // a more specific restoration or write root beneath that location.
 func (fs Filesystem) hidesReadPath(path string) bool {
 	return hidesReadPath(path, fs.Hidden, fs.Restored, fs.WriteRoots)
+}
+
+// closesFolder reports whether a placeholder at path stands for a folder that
+// refuses to be listed.
+func (fs Filesystem) closesFolder(path string) bool {
+	return slices.ContainsFunc(fs.Closed, func(folder string) bool { return atOrUnderFold(path, folder) })
 }
 
 func (f creationFloors) hidesReadPath(path string) bool {

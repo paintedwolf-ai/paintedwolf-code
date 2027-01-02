@@ -27,7 +27,7 @@ func TestReportSectionShowsTheFenceTheHostReads(t *testing.T) {
 	if len(fences) != 1 {
 		t.Fatalf("report section shows %d json fences:\n%s", len(fences), out)
 	}
-	read := guidance.ReadCloseoutReport("The answer.\n\n"+fences[0], guidance.RetainedCloseout{}, true, citationmd.Options{})
+	read := guidance.ReadCloseoutReport("The answer.\n\n"+fences[0], guidance.RetainedCloseout{}, true, citationmd.Options{}, nil)
 	if read.Draft.Document == nil || read.Draft.Synthesis != "The answer." {
 		t.Fatalf("the host does not read this fence as a report:\n%s", fences[0])
 	}
@@ -42,7 +42,7 @@ func TestCompletionReplyTeachesNoFence(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	for name, vars := range map[string]map[string]any{
 		"one root":    {"root_count": 1},
-		"every field": {"root_count": 2, "web_search_enabled": true, "profile_has_summarize": true, "profile_has_capture_page": true},
+		"every field": {"root_count": 2, "web_search_enabled": true, "profile_has_capture_page": true},
 	} {
 		out, err := engine.Render(context.Background(), "partials/coordinator-final-report.md", vars)
 		contractcheck.FailErr(t, "render "+name, err)

@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 
 	"github.com/google/uuid"
 
@@ -48,29 +49,26 @@ func (s *Trees) HandleApplySourceViewIntent(w http.ResponseWriter, r *http.Reque
 	}
 	changed := false
 	view.intentMu.Lock()
-	_, _, err = view.commands.Apply(r.Context(), id, expected, canonical, func(_ string) (string, error) {
+	_, _, err = view.commands.Apply(r.Context(), id, expected, canonical, func() (string, bool, error) {
 		if view.ctx.Err() != nil {
-			return "", pagedview.ErrExpired
+			return "", false, pagedview.ErrExpired
 		}
 		if view.navigation.tree != nil && !view.navigation.treeInitialized {
-			return "", &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source tree is being prepared."}
+			return "", false, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source tree is being prepared."}
 		}
+		before := view.intentState()
 		var err error
 		if request.Tree != nil {
 			err = s.applySourceTreeUpdate(r, view, *request.Tree)
 		} else {
 			err = view.applyComparisonIntent(r, request.Comparison.Intent)
 		}
-		changed = err == nil
-		return view.id, err
+		changed = err == nil && view.intentState() != before
+		return view.id, changed, err
 	})
 	view.intentMu.Unlock()
 	if changed {
-		if view.navigation.tree != nil {
-			s.retainSourceWork(view, view.navigation.tree.Prepare())
-			s.refreshTreeReview(view)
-		}
-		view.notifier.Notify(true)
+		s.sourceViewMoved(view)
 	}
 	if err != nil {
 		s.Views.writeSourceViewError(w, r, err)
@@ -84,6 +82,28 @@ func (s *Trees) HandleApplySourceViewIntent(w http.ResponseWriter, r *http.Reque
 	httpio.WriteJSON(w, http.StatusOK, state)
 }
 
+// sourceIntentState is what a command can change. Commands that leave it equal had no effect.
+type sourceIntentState struct{ disclosures, projection, chat string }
+
+func (view *sourceView) intentState() sourceIntentState {
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	state := sourceIntentState{projection: view.projectionRevision, chat: view.navigation.treeIntent.ChatID}
+	if view.navigation.tree != nil {
+		state.disclosures = view.navigation.tree.IntentRevision()
+	}
+	return state
+}
+
+// sourceViewMoved prepares and announces a view whose content changed.
+func (s *Trees) sourceViewMoved(view *sourceView) {
+	if view.navigation.tree != nil {
+		s.retainSourceWork(view, view.navigation.tree.Prepare())
+		s.refreshTreeReview(view)
+	}
+	view.notifier.Notify(true)
+}
+
 func (view *sourceView) applyComparisonIntent(r *http.Request, intent wire.SourceComparisonIntent) error {
 	if err := validateSourceComparisonIntent(intent); err != nil {
 		return err
@@ -92,6 +112,9 @@ func (view *sourceView) applyComparisonIntent(r *http.Request, intent wire.Sourc
 	defer view.mu.Unlock()
 	if view.state != wire.SourceViewStateReady {
 		return &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
+	}
+	if reflect.DeepEqual(view.comparisonData.comparisonIntent, intent) {
+		return nil
 	}
 	if view.comparisonData.comparison != nil {
 		projection, err := view.comparisonProjection(r.Context(), view.comparisonData.comparison, intent, view.comparisonData.comparisonBefore.SecretScreen, view.comparisonData.comparisonAfter.SecretScreen)
@@ -122,13 +145,18 @@ func (s *Trees) applySourceTreeCommand(r *http.Request, view *sourceView, basis 
 	case command.Reveal != nil:
 		return view.navigation.tree.Reveal(r.Context(), treeAddress(command.Reveal.Address))
 	case command.SelectChat != nil:
-		return s.selectTreeChat(r.Context(), view, command.SelectChat.ChatID)
+		if err := validateDisclosuresSyntax(command.SelectChat.Disclosures); err != nil {
+			return err
+		}
+		return s.selectTreeChat(r.Context(), view, command.SelectChat.ChatID, command.SelectChat.Disclosures)
 	case command.Review != nil:
 		if err := validateTreeReview(command.Review.Scope); err != nil {
 			return err
 		}
 		view.mu.Lock()
-		view.changeTreeReview(command.Review.Scope)
+		if view.failure != nil || !reflect.DeepEqual(view.navigation.treeIntent.Review, command.Review.Scope) {
+			view.changeTreeReview(command.Review.Scope)
+		}
 		view.mu.Unlock()
 		return nil
 	default:

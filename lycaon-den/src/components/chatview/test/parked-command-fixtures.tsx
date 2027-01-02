@@ -113,7 +113,6 @@ export function backgroundCommandMessages(handle = INCIDENT_HANDLE): Message[] {
           source_digest: "source",
           source_ref: "source",
           detail_ref: "detail",
-          progress_state: "unchanged",
           started_at: "2026-11-23T17:00:38Z",
           activities: [
             {
@@ -206,7 +205,6 @@ export function waitAssistantMessage(
           source_digest: "source",
           source_ref: "source",
           detail_ref: "detail",
-          progress_state: "unchanged",
           started_at: "2026-11-23T17:01:24Z",
           activities: [
             {

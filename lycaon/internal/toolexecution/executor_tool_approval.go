@@ -65,17 +65,17 @@ func (in toolApprovalRaise) secretScreen() *hitl.SecretScreen {
 	return hitl.PayloadAs[*hitl.SecretScreen](in.Payload)
 }
 
-func (e *Approvals) grantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (e *Approvals) grantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	if e == nil || e.approvalGate == nil {
-		return nil
+		return nil, nil
 	}
 	return e.approvalGate.GrantOffers(action, result)
 }
 
 // absorbedGrantOffers omits duration choices supplied by the enclosing capability card.
-func (e *Approvals) absorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (e *Approvals) absorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	if e == nil || e.approvalGate == nil {
-		return nil
+		return nil, nil
 	}
 	return e.approvalGate.AbsorbedGrantOffers(action, result)
 }
@@ -97,6 +97,13 @@ func (e *Approvals) consequenceForToolApproval(in toolApprovalRaise) (api.Conseq
 func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprovalRaise) (*hitl.CheckpointResponse, error) {
 	if e == nil || e.checkpointMgr == nil {
 		return nil, fmt.Errorf("checkpoints not configured")
+	}
+	if len(in.GrantOffers) == 0 && !in.SkipGrantOfferAutofill {
+		offers, err := e.grantOffers(in.Action, &hitl.ApprovalResult{Decision: in.Decision})
+		if err != nil {
+			return nil, err
+		}
+		in.GrantOffers = offers
 	}
 	if final, ok := hitl.PreparedApprovalAnswer(ctx, &in.Action, in.Plan); ok {
 		return final, nil
@@ -157,10 +164,6 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	}
 
 	band, code := e.consequenceForToolApproval(in)
-	if len(in.GrantOffers) == 0 && !in.SkipGrantOfferAutofill && e.approvalGate != nil {
-		result := &hitl.ApprovalResult{Decision: in.Decision}
-		in.GrantOffers = e.approvalGate.GrantOffers(in.Action, result)
-	}
 	joinedIDs := []string{}
 	if toolCallID != "" {
 		joinedIDs = []string{toolCallID}
@@ -242,10 +245,6 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*hitl.ApprovalPlan, bool) {
 	chat := in.Action.ChatSession()
 	band, code := e.consequenceForToolApproval(in)
-	offers := in.GrantOffers
-	if len(offers) == 0 && !in.SkipGrantOfferAutofill && e.approvalGate != nil {
-		offers = e.approvalGate.GrantOffers(in.Action, &hitl.ApprovalResult{Decision: in.Decision})
-	}
 	checkpoint := hitl.CheckpointRequest{
 		SessionID:          in.Action.Scope.SessionID,
 		Kind:               api.CheckpointKindToolApproval,
@@ -256,7 +255,7 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		ProposedAction:     &in.Action,
 		ApprovalMatches:    in.ApprovalMatches,
 		Explanation:        in.Explanation,
-		GrantOffers:        offers,
+		GrantOffers:        in.GrantOffers,
 		GrantDelta:         in.GrantDelta,
 		Decision:           in.Decision,
 		Detection:          in.Detection,
@@ -304,28 +303,12 @@ func (e *Approvals) recordToolDenied(
 	if e == nil || e.authzRecorder == nil {
 		return
 	}
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool:          eval.ToolName,
-			Args:          eval.ToolArgs,
-			Files:         filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation),
-			ResolvedFiles: eval.ResolvedFiles,
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          eval.ProjectID,
-			ProjectDir:         eval.ProjectDir,
-			SessionID:          eval.SessionID,
-			RootSessionID:      eval.ChatSessionID(),
-			SessionScratchRoot: eval.ConfineRequest.SessionScratchRoot,
-			SessionOutputRoot:  eval.ConfineRequest.SessionOutputRoot,
-		},
-	}
 	record := authzledger.ToolDeniedRecord{
 		SessionID:       eval.SessionID,
 		ParentSessionID: eval.ParentSessionID,
 		Tool:            eval.ToolName,
 		Args:            eval.ToolArgs,
-		Files:           action.Invocation.Files,
+		Files:           filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation),
 		ProjectDir:      eval.ProjectDir,
 	}
 	if decision != nil {
@@ -361,9 +344,10 @@ func (e *Approvals) SetApprovalExplainer(explainer ApprovalExplainer) {
 	}
 }
 
-func (e *Approvals) SetBackgroundCommandResolver(resolver BackgroundCommandResolver) {
+// SetStoppedJobsResolver wires the jobs a stop names before it runs.
+func (e *Approvals) SetStoppedJobsResolver(resolver StoppedJobsResolver) {
 	if e != nil {
-		e.backgroundCommand = resolver
+		e.stoppedJobs = resolver
 	}
 }
 

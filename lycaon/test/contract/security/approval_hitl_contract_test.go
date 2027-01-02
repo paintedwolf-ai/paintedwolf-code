@@ -205,7 +205,10 @@ func TestStrictAsksOnMCPUntilLeased(t *testing.T) {
 		t.Fatalf("MCP tool must ask at Strict: %+v", res)
 	}
 
-	offers := gate.GrantOffers(action, res)
+	offers, offerErr := gate.GrantOffers(action, res)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	var chatOffer *hitl.ApprovalGrantOffer
 	for i := range offers {
 		if offers[i].Scope == hitl.ApprovalGrantScopeChat {
@@ -222,41 +225,6 @@ func TestStrictAsksOnMCPUntilLeased(t *testing.T) {
 	contractcheck.FailErr(t, "gate Evaluate after lease", err)
 	if !res.AutoApproved() {
 		t.Fatalf("leased MCP tool must run silently at Strict: %+v", res)
-	}
-}
-
-func TestClassifyTierNativeScanDrillDownReversible(t *testing.T) {
-	t.Parallel()
-	for _, tool := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
-		tier := settings.ClassifyTier(hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: tool,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: "/proj",
-			},
-		})
-		if tier != settings.TierReversible {
-			t.Fatalf("%s: got tier %v want reversible", tool, tier)
-		}
-	}
-}
-
-func TestBundledStandardRunsNativeScanDrillDownSilently(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	for _, tool := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
-		res := evalBundled(t, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: tool,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: dir,
-			},
-		})
-		if !res.AutoApproved() || res.Required() {
-			t.Fatalf("native scan drill-down %q must auto-approve under Standard: %+v", tool, res)
-		}
 	}
 }
 
@@ -330,6 +298,10 @@ func (m *denyingHITL) ResolveCheckpoint(context.Context, string, string, api.Che
 func (m *denyingHITL) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
+func (m *denyingHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *denyingHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

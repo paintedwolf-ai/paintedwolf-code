@@ -10,7 +10,7 @@ import (
 )
 
 // RunPTY runs a bounded command through a pseudo-terminal.
-func RunPTY(ctx context.Context, name string, args []string, opts PTYOpts) ([]byte, int, error) {
+func RunPTY(ctx context.Context, name string, args []string, opts PTYOpts) (output []byte, exitCode int, err error) {
 	if err := validatePTYCommand(name); err != nil {
 		return nil, -1, err
 	}
@@ -40,7 +40,7 @@ func RunPTY(ctx context.Context, name string, args []string, opts PTYOpts) ([]by
 		}
 		return nil, -1, err
 	}
-	defer func() { _ = session.Close() }()
+	defer func() { err = errors.Join(err, session.Close()) }()
 
 	var buf bytes.Buffer
 	capture := &limitedWriter{w: &buf, limit: maxOut}
@@ -69,7 +69,7 @@ func RunPTY(ctx context.Context, name string, args []string, opts PTYOpts) ([]by
 		<-copyDone
 	}
 
-	exitCode := exitCodeFromWait(waitErr)
+	exitCode = exitCodeFromWait(waitErr)
 	if timedOut {
 		return buf.Bytes(), -1, fmt.Errorf("%w after %v", ErrTimeout, timeout)
 	}

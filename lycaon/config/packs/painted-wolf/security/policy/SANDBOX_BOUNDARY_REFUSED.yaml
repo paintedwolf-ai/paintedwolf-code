@@ -5,14 +5,14 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
     - {native: terminal}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.git_transport_outside_sandbox, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.tool_is_program]
+requires_facts: [paintedwolf.check_unverifiable, paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.destination, paintedwolf.git_transport_outside_sandbox, paintedwolf.refused_capability_families, paintedwolf.sandbox_advice_applies, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.tool_is_program]
 when: >-
-  paintedwolf.confine_applied && "boundary_refused" in paintedwolf.confine_signals && !("remote_package_destination_denied" in paintedwolf.confine_signals) && !paintedwolf.git_transport_outside_sandbox && !paintedwolf.ssh_failure_outside_sandbox && tool != "verify" && !((size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)
+  paintedwolf.confine_applied && "boundary_refused" in paintedwolf.confine_signals && !("remote_package_destination_denied" in paintedwolf.confine_signals) && !paintedwolf.git_transport_outside_sandbox && !paintedwolf.ssh_failure_outside_sandbox && !paintedwolf.check_unverifiable && !(paintedwolf.sandbox_advice_applies && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [sandbox_post_invoke, isolation]
 message: egress broker refused an observed destination
 what: The egress broker refused a connection from `{{ tool }}`{% if paintedwolf.destination %} to `{{ paintedwolf.destination }}`{% endif %}.
@@ -27,5 +27,5 @@ x-paintedwolf-scenarios:
       destination: service.example:8443
   - id: background_broker_denial
     vars:
-      tool: command_output
+      tool: command
       destination: service.example

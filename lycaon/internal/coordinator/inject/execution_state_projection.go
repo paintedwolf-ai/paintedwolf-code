@@ -1,9 +1,13 @@
 package inject
 
 import (
+	"context"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
@@ -25,23 +29,31 @@ const (
 
 // executionStateRow is one receipt as the projection reads it. Path, Command,
 // Cwd, Resolvable and the source fields hold rendered values; the raw fields
-// carry identity for linkage.
+// carry identity for linkage. SourceVerdict is set only for a stated check,
+// ExitStatus only for a command program that ended.
 type executionStateRow struct {
 	Tool, CallID, Status, ArgsDigest, Code, SourceVerdict string
-	Invoked                                               bool
+	Invoked                                               *bool
+	ExitStatus                                            *int
 	Path, Command, Cwd, Resolvable                        string
 	SourceRevision, SourceRootDigest                      string
-	ChecklistAfter, ToolRequestAfter                      bool
+	RecordAfter, ToolRequestAfter                         bool
 
 	rawPath, rawCommand, rawCwd, rawRoot string
-	startedAt, settledAt                 time.Time
-	// lastFileChangeSettledAt is the latest settled_at of any earlier
-	// successful file-changing receipt in the window.
+	// editedPaths are the files the call changed, as a later call would name them.
+	editedPaths          []string
+	startedAt, settledAt time.Time
+	// lastFileChangeSettledAt is the latest settled_at of any earlier call in
+	// the window that changed files.
 	lastFileChangeSettledAt  time.Time
 	missingFileChangeTime    bool
 	completed, failed, check bool
 	Age                      int
 	State                    reminderState
+}
+
+func (r executionStateRow) wasInvoked() bool {
+	return r.Invoked != nil && *r.Invoked
 }
 
 // executionStateProjection is what one prompt may say about recent receipts.
@@ -55,7 +67,7 @@ type executionStateProjection struct {
 
 // projectExecutionState is a pure read of a canonical window, so ages depend
 // only on durable rows and never on what the prompt history retained.
-func projectExecutionState(window []api.Message, declared string) executionStateProjection {
+func projectExecutionState(ctx context.Context, window []api.Message, scope ExecutionStateScope) executionStateProjection {
 	messages := window[api.UserIntentBoundary(window):]
 	ages := executionBatchAges(messages)
 	var operations, executions []executionStateRow
@@ -67,25 +79,26 @@ func projectExecutionState(window []api.Message, declared string) executionState
 		if message.Role != api.MessageRoleTool || !pairedExecutionReceipt(result) {
 			continue
 		}
-		row := newExecutionStateRow(result, ages[executionBatchID(result)], declared)
+		row := newExecutionStateRow(ctx, result, ages[executionBatchID(result)], scope)
 		row.lastFileChangeSettledAt = latestFileChangeSettledAt
 		row.missingFileChangeTime = missingFileChangeTime
-		if row.completed && row.Invoked {
-			notePrerequisite(operations, result.Tool)
-			if toolcontract.ChangesFiles(row.Tool) {
-				if row.settledAt.IsZero() {
-					missingFileChangeTime = true
-				} else if row.settledAt.After(latestFileChangeSettledAt) {
-					latestFileChangeSettledAt = row.settledAt
-				}
+		if row.completed && row.wasInvoked() {
+			notePrerequisite(operations, result)
+		}
+		// A change that landed counts, also when a later stage of its call failed.
+		// One that nobody knows of counts too: a check before it proves nothing.
+		if result.MayHaveChangedFiles() {
+			if row.settledAt.IsZero() {
+				missingFileChangeTime = true
+			} else if row.settledAt.After(latestFileChangeSettledAt) {
+				latestFileChangeSettledAt = row.settledAt
 			}
 		}
+		var resolved []executionStateRow
+		operations, resolved = withoutRetiredOperations(operations, row)
+		retired = append(retired, resolved...)
 		if rejectedChange(result) {
 			operations = append(refreshedOperations(operations, row), row)
-		} else if row.completed && row.Invoked {
-			var resolved []executionStateRow
-			operations, resolved = withoutRetiredOperations(operations, row)
-			retired = append(retired, resolved...)
 		}
 		if isExecutionTool(result.Tool) {
 			executions = append(refreshedExecutions(executions, row), row)
@@ -121,11 +134,11 @@ func projectExecutionState(window []api.Message, declared string) executionState
 	return projection
 }
 
-func newExecutionStateRow(result *api.ToolResult, age int, declared string) executionStateRow {
+func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, scope ExecutionStateScope) executionStateRow {
 	receipt := result.Invocation
 	row := executionStateRow{
 		Tool: receipt.Tool, CallID: receipt.ToolCallID, Status: string(receipt.Status),
-		Invoked: receipt.Invoked, ArgsDigest: receipt.ArgsDigest, SourceVerdict: receipt.SourceVerdict,
+		Invoked: receipt.Invoked, ArgsDigest: receipt.ArgsDigest,
 		SourceRevision: quotedExecutionValue(receipt.SourceRevision), SourceRootDigest: quotedExecutionValue(receipt.SourceRootDigest),
 		rawRoot: receipt.SourceRootDigest, startedAt: receipt.StartedAt, Age: age,
 		completed: receipt.Status == api.InvocationStatusCompleted,
@@ -136,26 +149,34 @@ func newExecutionStateRow(result *api.ToolResult, age int, declared string) exec
 	if receipt.Failure != nil {
 		row.Code = receipt.Failure.Code
 	}
+	if program := result.CommandProgram; program != nil && program.ParentReceiptID == receipt.ID {
+		row.ExitStatus = program.StatusCode
+	}
 	if program, ok := rejectedCommandProgram(result); ok && receipt.Status == api.InvocationStatusCompleted {
 		row.Status = string(api.InvocationStatusRejected)
 		row.completed = false
-		row.Invoked = commandProgramHadEffects(program)
+		row.Invoked = new(commandProgramHadEffects(program))
 		if row.Code == "" {
 			row.Code = program.StopCode
 		}
 	}
 	row.rawPath, _ = result.ToolArgs["path"].(string)
+	if row.completed && row.wasInvoked() && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" {
+		row.editedPaths = append(row.editedPaths, path.Clean(row.rawPath))
+	}
+	for _, edit := range result.FileEdits {
+		if edit.RootID == scope.RootID {
+			row.editedPaths = append(row.editedPaths, path.Clean(edit.Path))
+		}
+	}
 	row.rawCommand, _ = result.ToolArgs["command"].(string)
 	row.rawCwd, _ = result.ToolArgs["cwd"].(string)
 	row.Path, row.Command, row.Cwd = quotedExecutionValue(row.rawPath), quotedExecutionValue(row.rawCommand), quotedExecutionValue(row.rawCwd)
 	if row.Command == "" && result.CommandProgram != nil {
 		row.Command = quotedExecutionValue(commandProgramSubject(result.CommandProgram))
 	}
-	requested, _ := result.ToolArgs["verification"].(bool)
-	row.check = receipt.Tool == toolcontract.ToolVerify || requested
-	if receipt.Tool == toolcontract.ToolVerify && row.rawCommand == "" && result.ToolArgs["pipeline"] == nil {
-		// An empty verify command runs the declared project check.
-		row.rawCommand = declared
+	if text, stated := commandprogram.RecordedCheck(ctx, receipt.Tool, result.ToolArgs, scope.Check); stated {
+		row.rawCommand, row.check, row.SourceVerdict = text, true, receipt.SourceVerdict
 	}
 	for _, feedback := range result.Feedback {
 		if feedback.Code == policycode.CommandNotFound.String() {
@@ -184,19 +205,17 @@ func failedExecution(result *api.ToolResult) bool {
 	if isPollTool(result.Tool) && receipt.SourceVerdict == "" {
 		return false
 	}
-	return !receipt.Invoked || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
+	return !receipt.WasInvoked() || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
 }
 
-// notePrerequisite marks rows whose code names tool as the call that clears it.
-func notePrerequisite(operations []executionStateRow, tool string) {
+// notePrerequisite marks rows whose code names what the completed call did as
+// the act that clears it.
+func notePrerequisite(operations []executionStateRow, result *api.ToolResult) {
 	for i := range operations {
-		if prerequisiteTool(operations[i].Code) != tool {
-			continue
+		if record := prerequisiteRecord(operations[i].Code); record != "" && slices.Contains(result.RecordsChanged, record) {
+			operations[i].RecordAfter = true
 		}
-		switch tool {
-		case toolcontract.ToolUpdateProgress:
-			operations[i].ChecklistAfter = true
-		case toolcontract.ToolRequestTools:
+		if result.Tool == toolcontract.ToolRequestTools && prerequisiteTool(operations[i].Code) == result.Tool {
 			operations[i].ToolRequestAfter = true
 		}
 	}
@@ -216,15 +235,16 @@ func refreshedOperations(operations []executionStateRow, repeated executionState
 	return kept
 }
 
-// withoutRetiredOperations resolves rows linked to a completed call: the same
-// operation by tool and argument digest, or a change to the same path.
-func withoutRetiredOperations(operations []executionStateRow, completed executionStateRow) (kept, resolved []executionStateRow) {
+// withoutRetiredOperations resolves rows that a later call answers: the same
+// operation completed, by tool and argument digest, or the same file changed.
+func withoutRetiredOperations(operations []executionStateRow, later executionStateRow) (kept, resolved []executionStateRow) {
+	completed := later.completed && later.wasInvoked()
 	kept = operations[:0]
 	for _, row := range operations {
-		samePath := toolcontract.ChangesFiles(completed.Tool) && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
-		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
-		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
-			(row.rawCommand != "" && row.rawCommand == completed.rawCommand || resolvesExecution(row, completed))
+		samePath := toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && slices.Contains(later.editedPaths, path.Clean(row.rawPath))
+		sameOperation := completed && later.ArgsDigest != "" && row.Tool == later.Tool && row.ArgsDigest == later.ArgsDigest
+		sameCommand := completed && row.Tool == toolcontract.ToolCommand && later.Tool == toolcontract.ToolCommand && row.rawCwd == later.rawCwd &&
+			(row.rawCommand != "" && row.rawCommand == later.rawCommand || resolvesExecution(row, later))
 		if samePath || sameOperation || sameCommand {
 			row.State = reminderResolved
 			resolved = append(resolved, row)
@@ -238,8 +258,7 @@ func withoutRetiredOperations(operations []executionStateRow, completed executio
 // resolveExecutions marks failed rows answered by an identical successful retry
 // or by a passing verification of the same check, folder, and root that started
 // after the failed run settled and after the last successful file change before
-// it in the window settled. Any terminal command carries a verdict, so a verdict
-// alone proves nothing. The decision reads only stamped values, so a later
+// it in the window settled. The decision reads only stamped values, so a later
 // change or restart cannot bring the reminder back.
 func resolveExecutions(executions []executionStateRow) (resolved []executionStateRow) {
 	for i := range executions {
@@ -275,7 +294,7 @@ func refreshedExecutions(executions []executionStateRow, repeated executionState
 }
 
 func resolvesExecution(failed, later executionStateRow) bool {
-	if later.failed || !later.completed || !later.Invoked {
+	if later.failed || !later.completed || !later.wasInvoked() {
 		return false
 	}
 	if failed.check {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WW04 sidecar qualification suite: Agent watches and command handoff (C07, C08, C10, C12).
+"""WW04 sidecar qualification suite: command handoff (C12).
 
 CLI entrypoint:
     python3 scripts/coordinator-benchmark/wait_watch/suite_ww04.py --engine <lycaon-dev> --out <dir>
@@ -10,7 +10,6 @@ Writes per-slot evidence bundles under <out>/<slot_id>/evidence-bundle.json and 
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import json
 import pathlib
 import socket
@@ -27,18 +26,16 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from portable_command.handle_await import parse_content_json  # noqa: E402
+from command_results import parse_content_json  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
-from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
+from wait_watch.barriers import BarrierTimeoutError  # noqa: E402
 from wait_watch.checker import SuiteSummary, SCHEMA_VERSION  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
-    _confirm_parked_lease,
-    _extract_handle,
     _git_head,
     _host_identity,
     _make_wait_watch_app_factory,
@@ -53,17 +50,9 @@ from wait_watch.observers import (  # noqa: E402
     Correlation,
     correlate_observers,
 )
-from wait_watch.ww04_evidence import (  # noqa: E402
-    _has_two_distinct_bg_jobs,
-    _is_accepted_wait_result,
-    _is_helpful_watch_condition_rejection,
-    _settled_watch_message,
-)
+from wait_watch.ww04_evidence import _has_two_distinct_bg_jobs  # noqa: E402
 
 WW04_SLOTS = (
-    "C07-rootless-restricted-closed",
-    "C08-selected-vs-unselected",
-    "C10-expiry-sidecar-restart",
     "C12-bash-command-handoff",
 )
 
@@ -164,376 +153,6 @@ def _finalize_slot_bundle(
     return bundle
 
 
-def run_slot_c07(
-    out_root: pathlib.Path,
-    *,
-    engine_bin: pathlib.Path | str | None,
-    seed: int,
-    timeout_s: float,
-) -> dict[str, Any]:
-    """C07-rootless-restricted-closed: verbatim watch_match round-trip & actionable recovery on invalid arg."""
-    slot_id = "C07-rootless-restricted-closed"
-    slot_dir, app_dir, project_dir, raw_dir = _new_slot_dirs(out_root, slot_id)
-    started_ms = time.monotonic() * 1000.0
-
-    source_obs = SourceObserver(clock_domain="system")
-    admission_obs = AdmissionObserver(clock_domain="system")
-    rendered_obs = RenderedInputObserver(clock_domain="system")
-    den_obs = DenObserver(status="not_run", os_name=_host_identity()["os"])
-
-    app_factory = _make_wait_watch_app_factory(engine_bin, WaitWatchApplication)
-    application = app_factory(app_dir)
-    sse_path = raw_dir / "events.jsonl"
-    sse = None
-    session_id = ""
-    project_id = ""
-    barrier_error: dict[str, Any] | None = None
-    checks: dict[str, bool] = {
-        "watch_returned_wait_condition": False,
-        "actionable_recovery_on_invalid_arg": False,
-        "verbatim_watch_match_accepted": False,
-        "watch_settled_cleanly": False,
-    }
-    details: dict[str, Any] = {}
-
-    barrier = ProcessBarrier(
-        project_dir / ".ww04-c07-barrier",
-        exit_code=0,
-        marker=f"ww04-c07-s{seed}",
-        payload=f"ww04-c07-s{seed}:ok\n",
-    )
-
-    try:
-        application.ready()
-        sse = SSECollector(application.url, application.token, sse_path)
-        sse.start()
-        session_id, project_id, _, _ = create_isolated_session(
-            application, project_dir, {"profile": "implement", "turns": [1, 2, 3]}
-        )
-        sub_id = str(uuid.uuid4())
-        application.request(
-            f"/v1/sessions/{session_id}/prompts",
-            {"operation_id": sub_id, "text": "Run WW04 C07 verbatim watch_match and invalid-arg recovery check."},
-        )
-        driver = WaitWatchDriver(
-            application,
-            session_id,
-            rendered_observer=rendered_obs,
-            source_observer=source_obs,
-            timeout_s=timeout_s,
-            sse_path=sse_path,
-        )
-
-        # 1. Launch background barrier command.
-        cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_label="Run WW04 C07 barrier")
-        source_obs.record_event("command_launched", handle=cmd_handle, outcome=(cmd_res or {}).get("outcome"))
-        barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
-
-        # 2. Register watch on process_done; extract wait_condition verbatim.
-        w_call_id, w_res, w_parsed = driver.call_watch(
-            {"conditions": [{"kind": "process_done", "handles": [cmd_handle]}]}
-        )
-        wait_condition = w_parsed.get("wait_condition")
-        watch_handle = str(w_parsed.get("handle") or "")
-        details["watch_handle"] = watch_handle
-        details["cmd_handle"] = cmd_handle
-        details["primary_handle"] = watch_handle
-        details["primary_invocation_id"] = w_call_id
-        details["wait_condition"] = wait_condition
-        if (
-            isinstance(wait_condition, dict)
-            and wait_condition.get("kind") == "watch_match"
-            and watch_handle in (wait_condition.get("handles") or [])
-        ):
-            checks["watch_returned_wait_condition"] = True
-
-        # 3. Actionable recovery on invalid argument: recursive watch_match passed to watch tool.
-        _, bad_res, bad_parsed = driver.call_watch(
-            {"conditions": [{"kind": "watch_match", "handles": [watch_handle or "watch-1"]}]}
-        )
-        bad_outcome = str((bad_res or {}).get("outcome") or "")
-        bad_text = json.dumps(bad_res, default=str)
-        details["invalid_arg_outcome"] = bad_outcome
-        details["invalid_arg_parsed"] = bad_parsed
-        if _is_helpful_watch_condition_rejection(bad_outcome, bad_text):
-            checks["actionable_recovery_on_invalid_arg"] = True
-
-        details["scope_note"] = (
-            "Sidecar slot covers live verbatim watch_match round-trip and actionable invalid-arg recovery; "
-            "coordinator/worker/restricted/closed surface placement and pruning are verified in "
-            "TestWW04_C07_SurfacesCoordinatorAndWorker (lycaon/internal/watch/ww04_agent_watches_test.go)."
-        )
-        # 4. Submit verbatim wait_condition unchanged to wait tool, then release barrier.
-        if isinstance(wait_condition, dict):
-            wait_call_id, wait_res, wait_parsed = driver.call_wait(
-                [wait_condition],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="WW04 C07 verbatim watch_match",
-            )
-            wait_outcome = str((wait_res or {}).get("outcome") or "")
-            details["wait_outcome"] = wait_outcome
-            details["wait_parsed"] = wait_parsed
-            if _is_accepted_wait_result(wait_outcome, wait_parsed):
-                checks["verbatim_watch_match_accepted"] = True
-
-            if wait_parsed.get("status") == "parked":
-                _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
-            pre_wait_req = getattr(driver, "_last_pending", None)
-            pre_wait_msgs = pre_wait_req.get("messages") if isinstance(pre_wait_req, dict) else None
-            # Messages present before barrier.release(): everything seen at wait dispatch plus the wait call & answer.
-            pre_release_count = (len(pre_wait_msgs) + 2) if isinstance(pre_wait_msgs, list) else 0
-            barrier.release()
-            resumed_req = driver.await_pending("c07:resumed_pending")
-            rendered_obs.record_pending(resumed_req, presentation_kind="new_model_presentation", handle=watch_handle)
-            settled_msg = _settled_watch_message(
-                list(resumed_req.get("messages") or []),
-                wait_call_id=wait_call_id,
-                pre_release_count=pre_release_count,
-                watch_handle=watch_handle,
-                cmd_handle=cmd_handle,
-            )
-            if settled_msg:
-                checks["watch_settled_cleanly"] = True
-                details["settled_watch_message"] = settled_msg
-            driver.finish_turn(resumed_req, "C07 verbatim watch_match verified.")
-
-        admission_obs.capture_http(application, session_id=session_id, project_id=project_id, submission_ids=[sub_id])
-        application.request(f"/v1/sessions/{session_id}/abort", {})
-    except BarrierTimeoutError as exc:
-        barrier_error = exc.to_dict()
-    finally:
-        if sse is not None:
-            sse.close()
-        application.close(cleanup=False)
-
-    proc = getattr(application, "process", None)
-    if proc is not None:
-        checkpoint_closed_store(ledger_path(app_dir), proc)
-
-    return _finalize_slot_bundle(
-        slot_id=slot_id,
-        slot_dir=slot_dir,
-        app_dir=app_dir,
-        sse_path=sse_path,
-        session_id=session_id,
-        project_id=project_id,
-        started_ms=started_ms,
-        seed=seed,
-        checks=checks,
-        details=details,
-        source_obs=source_obs,
-        admission_obs=admission_obs,
-        rendered_obs=rendered_obs,
-        den_obs=den_obs,
-        barrier_error=barrier_error,
-    )
-
-
-def _delivered_to_watch(delivery: dict[str, Any], watch_id: str) -> bool:
-    return watch_id in json.loads(delivery["watch_ids_json"])
-
-
-def run_slot_c08(
-    out_root: pathlib.Path,
-    *,
-    engine_bin: pathlib.Path | str | None,
-    seed: int,
-    timeout_s: float,
-) -> dict[str, Any]:
-    """C08-selected-vs-unselected: selected watch settles wait, unselected stays pending, single durable admission."""
-    slot_id = "C08-selected-vs-unselected"
-    slot_dir, app_dir, project_dir, raw_dir = _new_slot_dirs(out_root, slot_id)
-    started_ms = time.monotonic() * 1000.0
-
-    source_obs = SourceObserver(clock_domain="system")
-    admission_obs = AdmissionObserver(clock_domain="system")
-    rendered_obs = RenderedInputObserver(clock_domain="system")
-    den_obs = DenObserver(status="not_run", os_name=_host_identity()["os"])
-
-    app_factory = _make_wait_watch_app_factory(engine_bin, WaitWatchApplication)
-    application = app_factory(app_dir)
-    sse_path = raw_dir / "events.jsonl"
-    sse = None
-    session_id = ""
-    project_id = ""
-    barrier_error: dict[str, Any] | None = None
-    checks: dict[str, bool] = {
-        "selected_settles": False,
-        "unselected_stays_pending": False,
-        "single_durable_admission": False,
-    }
-    details: dict[str, Any] = {}
-
-    b_sel = ProcessBarrier(project_dir / ".ww04-c08-sel", exit_code=0, marker=f"c08-sel-{seed}", payload="sel-ok\n")
-    b_unsel = ProcessBarrier(project_dir / ".ww04-c08-unsel", exit_code=0, marker=f"c08-unsel-{seed}", payload="unsel-ok\n")
-
-    try:
-        application.ready()
-        sse = SSECollector(application.url, application.token, sse_path)
-        sse.start()
-        session_id, project_id, _, _ = create_isolated_session(
-            application, project_dir, {"profile": "implement", "turns": [1, 2, 3]}
-        )
-        sub_id = str(uuid.uuid4())
-        application.request(
-            f"/v1/sessions/{session_id}/prompts",
-            {"operation_id": sub_id, "text": "Run WW04 C08 selected vs unselected watch test."},
-        )
-        driver = WaitWatchDriver(
-            application,
-            session_id,
-            rendered_observer=rendered_obs,
-            source_observer=source_obs,
-            timeout_s=timeout_s,
-            sse_path=sse_path,
-        )
-
-        # Launch two independent barrier jobs (progress_update only on initial command call).
-        _, sel_cmd_res, h_sel = driver.call_command(
-            b_sel.command_string(relative_to=project_dir, background=True),
-            progress_label="C08 selected vs unselected jobs",
-        )
-        details["cmd_selected"] = {"handle": h_sel, "outcome": (sel_cmd_res or {}).get("outcome")}
-        _, unsel_cmd_res, h_unsel = driver.call_command(
-            b_unsel.command_string(relative_to=project_dir, background=True),
-        )
-        details["cmd_unselected"] = {"handle": h_unsel, "outcome": (unsel_cmd_res or {}).get("outcome")}
-        b_sel.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
-        b_unsel.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
-
-        # Register explicit watches on both.
-        _, _, w_sel = driver.call_watch({"conditions": [{"kind": "process_done", "handles": [h_sel]}]})
-        _, _, w_unsel = driver.call_watch({"conditions": [{"kind": "process_done", "handles": [h_unsel]}]})
-        sel_watch_handle = str(w_sel.get("handle") or "")
-        unsel_watch_handle = str(w_unsel.get("handle") or "")
-        details["selected_watch"] = sel_watch_handle
-        details["unselected_watch"] = unsel_watch_handle
-        details["primary_handle"] = sel_watch_handle
-
-        # Park wait ONLY on w_sel.
-        _, _, wait_parsed = driver.call_wait(
-            [w_sel["wait_condition"]],
-            until_complete=True,
-            timeout_ms=int(timeout_s * 1000),
-            reason="WW04 C08 wait only on selected watch",
-        )
-        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
-
-        # Release unselected job first; verify wait lease stays armed and unselected watch stays pending (not
-        # delivered to lease).
-        b_unsel.release()
-        b_unsel.wait_child_exited(timeout_s=min(8.0, timeout_s))
-        source_obs.record_event("unselected_released", handle=h_unsel)
-
-        unsel_watch_id = w_unsel["watch_id"]
-        mid_guard = TimerGuard(min(8.0, timeout_s), phase="c08.observe_unselected_pending", verdict="incomplete", dump_state=driver._dump_state)
-
-        def _check_unselected_state() -> dict[str, Any] | None:
-            snap_mid = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-            tables = snap_mid.get("tables") or {}
-            leases = tables.get("wait_leases") or []
-            armed = [l for l in leases if l.get("status") == "armed"]
-            matches = tables.get("watch_matches") or []
-            unsel_matches = [
-                m for m in matches
-                if m.get("watch_id") == unsel_watch_id
-                or h_unsel in str(m.get("evidence_json") or "")
-            ]
-            if unsel_matches:
-                return {"armed_leases": len(armed), "unsel_matches": unsel_matches, "deliveries": tables.get("watch_deliveries") or []}
-            return None
-
-        mid_state: dict[str, Any] = {}
-        try:
-            mid_state = mid_guard.poll(_check_unselected_state, detail="unselected match not observed while parked")
-        except BarrierTimeoutError:
-            snap_mid = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-            tables = snap_mid.get("tables") or {}
-            armed = [l for l in (tables.get("wait_leases") or []) if l.get("status") == "armed"]
-            mid_state = {"armed_leases": len(armed), "unsel_matches": [], "deliveries": tables.get("watch_deliveries") or []}
-
-        unsel_lease_deliveries = [
-            d for d in (mid_state.get("deliveries") or [])
-            if d.get("destination_kind") == "lease" and _delivered_to_watch(d, unsel_watch_id)
-        ]
-        unsel_pending_matches = [
-            m for m in (mid_state.get("unsel_matches") or [])
-            if m.get("reservation_state") == "pending"
-        ]
-        details["mid_park_unselected"] = {
-            "armed_leases": mid_state.get("armed_leases", 0),
-            "unselected_pending_matches": len(unsel_pending_matches),
-            "unselected_lease_deliveries": len(unsel_lease_deliveries),
-        }
-        if (
-            mid_state.get("armed_leases", 0) >= 1
-            and len(unsel_pending_matches) >= 1
-            and len(unsel_lease_deliveries) == 0
-        ):
-            checks["unselected_stays_pending"] = True
-
-        # Release selected job so wait settles; verify selected watch/handle appears in resumed rendered input.
-        b_sel.release()
-        resumed_req = driver.await_pending("c08:resumed_after_selected")
-        rendered_obs.record_pending(resumed_req, presentation_kind="new_model_presentation", handle=sel_watch_handle)
-        resumed_blob = json.dumps(resumed_req.get("messages") or [], default=str)
-        sel_in_rendered = bool(
-            (sel_watch_handle and sel_watch_handle in resumed_blob)
-            or (h_sel and h_sel in resumed_blob)
-        )
-        details["selected_observed_in_rendered_input"] = sel_in_rendered
-        if sel_in_rendered:
-            checks["selected_settles"] = True
-
-        # Finish turn cleanly.
-        driver.finish_turn(resumed_req, "C08 selected vs unselected verified.")
-
-        # Check durable storage for exact single admission (== 1) of selected watch.
-        sel_watch_id = w_sel["watch_id"]
-        snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        deliveries = snap.get("tables", {}).get("watch_deliveries") or []
-        sel_deliveries = [
-            d for d in deliveries
-            if d.get("destination_kind") != "final_receipt"
-            and _delivered_to_watch(d, sel_watch_id)
-        ]
-        details["selected_delivery_count"] = len(sel_deliveries)
-        checks["single_durable_admission"] = len(sel_deliveries) == 1
-
-        admission_obs.capture_http(application, session_id=session_id, project_id=project_id, submission_ids=[sub_id])
-        application.request(f"/v1/sessions/{session_id}/abort", {})
-    except BarrierTimeoutError as exc:
-        barrier_error = exc.to_dict()
-    finally:
-        if sse is not None:
-            sse.close()
-        application.close(cleanup=False)
-
-    proc = getattr(application, "process", None)
-    if proc is not None:
-        checkpoint_closed_store(ledger_path(app_dir), proc)
-
-    return _finalize_slot_bundle(
-        slot_id=slot_id,
-        slot_dir=slot_dir,
-        app_dir=app_dir,
-        sse_path=sse_path,
-        session_id=session_id,
-        project_id=project_id,
-        started_ms=started_ms,
-        seed=seed,
-        checks=checks,
-        details=details,
-        source_obs=source_obs,
-        admission_obs=admission_obs,
-        rendered_obs=rendered_obs,
-        den_obs=den_obs,
-        barrier_error=barrier_error,
-    )
-
-
 class RestartableWaitWatchApplication(WaitWatchApplication):
     """WaitWatchApplication that supports in-place cold restart on the same store.db and config dir."""
 
@@ -566,202 +185,6 @@ class RestartableWaitWatchApplication(WaitWatchApplication):
         )
         save(self.directory / "ownership.json", {"pid": self.process.pid, "port": self.port})
         self.ready()
-
-
-def run_slot_c10_restart(
-    out_root: pathlib.Path,
-    *,
-    engine_bin: pathlib.Path | str | None,
-    seed: int,
-    timeout_s: float,
-) -> dict[str, Any]:
-    """C10-expiry-sidecar-restart (D4): expiring watch survives real sidecar restart; cancel after restart frees slot."""
-    slot_id = "C10-expiry-sidecar-restart"
-    slot_dir, app_dir, project_dir, raw_dir = _new_slot_dirs(out_root, slot_id)
-    started_ms = time.monotonic() * 1000.0
-
-    source_obs = SourceObserver(clock_domain="system")
-    admission_obs = AdmissionObserver(clock_domain="system")
-    rendered_obs = RenderedInputObserver(clock_domain="system")
-    den_obs = DenObserver(status="not_run", os_name=_host_identity()["os"])
-
-    app_factory = _make_wait_watch_app_factory(engine_bin, RestartableWaitWatchApplication)
-    sse_path = raw_dir / "events.jsonl"
-    sse2_path = raw_dir / "events-after-restart.jsonl"
-    session_id = ""
-    project_id = ""
-    watch_handle = ""
-    barrier_error: dict[str, Any] | None = None
-    checks: dict[str, bool] = {
-        "expiring_watch_registered": False,
-        "expiring_watch_survives_restart": False,
-        "cancel_after_restart_frees_slot": False,
-    }
-    details: dict[str, Any] = {}
-
-    app: RestartableWaitWatchApplication = app_factory(app_dir)
-    sse1 = None
-    sse2 = None
-    try:
-        # Phase 1: start sidecar, register expiring watch, finish turn.
-        app.ready()
-        sse1 = SSECollector(app.url, app.token, sse_path)
-        sse1.start()
-        session_id, project_id, _, _ = create_isolated_session(
-            app, project_dir, {"profile": "implement", "turns": [1, 2, 3]}
-        )
-        sub1 = str(uuid.uuid4())
-        app.request(
-            f"/v1/sessions/{session_id}/prompts",
-            {"operation_id": sub1, "text": "Register expiring watch before sidecar restart."},
-        )
-        driver1 = WaitWatchDriver(
-            app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path
-        )
-        expires_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=10)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        _, _, w_parsed = driver1.call_watch(
-            {
-                "conditions": [{"kind": "timer", "delay_ms": 120000}],
-                "expires_at": expires_at,
-                "delivery": "collect",
-            }
-        )
-        watch_handle = str(w_parsed.get("handle") or "")
-        details["watch_handle"] = watch_handle
-        details["primary_handle"] = watch_handle
-        details["expires_at"] = expires_at
-        if watch_handle:
-            checks["expiring_watch_registered"] = True
-        next_req = driver1.await_pending("c10:pre_restart_finish")
-        driver1.finish_turn(next_req, f"Registered {watch_handle} before restart.")
-        # Wait for the pre-restart submission to settle cleanly before terminating the sidecar
-        # so SQLite does not mark sub1 as 'interrupted' across restart.
-        app.wait_for(
-            lambda: app.submission_settled(session_id, sub1),
-            "c10:pre_restart_settled",
-            session_id,
-            timeout=timeout_s,
-        )
-        source_obs.record_event("sidecar_stopping_for_restart", handle=watch_handle)
-
-        # Phase 2: cold restart the sidecar in place on the same app_dir/config/store.db, inspect & cancel watch.
-        if sse1 is not None:
-            sse1.close()
-            sse1 = None
-        app.cold_restart(engine_bin)
-        sse2 = SSECollector(app.url, app.token, sse2_path)
-        sse2.start()
-        source_obs.record_event("sidecar_restarted", handle=watch_handle)
-
-        if watch_handle:
-            sub2 = str(uuid.uuid4())
-            app.request(
-                f"/v1/sessions/{session_id}/prompts",
-                {"operation_id": sub2, "text": f"Inspect and cancel {watch_handle} after sidecar restart."},
-            )
-            driver2 = WaitWatchDriver(
-                app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse2_path
-            )
-            _, _, insp = driver2.call_watch_control({"handle": watch_handle, "operation": "inspect"})
-            details["post_restart_inspect"] = insp
-            if insp.get("handle") == watch_handle and insp.get("state") == "live":
-                checks["expiring_watch_survives_restart"] = True
-
-            # Fill remaining explicit watch capacity (1 restarted + 7 new = 8 live watches),
-            # verify 9th watch is rejected with WATCH_CAPACITY_REACHED, then cancel the restarted
-            # watch and register a replacement to prove capacity reuse after restart.
-            fill_handles: list[str] = []
-            for delay_ms in range(121_000, 128_000, 1_000):
-                _, f_res, f_parsed = driver2.call_watch(
-                    {
-                        "conditions": [{"kind": "timer", "delay_ms": delay_ms}],
-                        "expires_at": expires_at,
-                        "delivery": "collect",
-                    }
-                )
-                if (f_res or {}).get("outcome") != "rejected" and f_parsed.get("handle"):
-                    fill_handles.append(str(f_parsed["handle"]))
-            _, over_res, over_parsed = driver2.call_watch(
-                {
-                    "conditions": [{"kind": "timer", "delay_ms": 128_000}],
-                    "expires_at": expires_at,
-                    "delivery": "collect",
-                }
-            )
-            over_result = over_res or {}
-            over_codes = over_result.get("codes") or []
-            cap_rejected = over_result.get("outcome") == "rejected" and "WATCH_CAPACITY_REACHED" in over_codes
-            details["capacity_fill_count"] = len(fill_handles)
-            details["ninth_watch_rejected"] = cap_rejected
-            details["ninth_watch_codes"] = over_codes
-            details["ninth_watch_parsed"] = over_parsed
-
-            _, _, canc = driver2.call_watch_control({"handle": watch_handle, "operation": "cancel"})
-            details["post_restart_cancel"] = canc
-
-            _, reuse_res, reuse_parsed = driver2.call_watch(
-                {
-                    "conditions": [{"kind": "timer", "delay_ms": 129_000}],
-                    "expires_at": expires_at,
-                    "delivery": "collect",
-                }
-            )
-            reused_handle = str(reuse_parsed.get("handle") or "")
-            slot_reused = (reuse_res or {}).get("outcome") != "rejected" and bool(reused_handle)
-            details["replacement_after_cancel"] = {"handle": reused_handle, "outcome": (reuse_res or {}).get("outcome")}
-            if (
-                canc.get("handle") == watch_handle
-                and canc.get("outcome") == "canceled"
-                and len(set(fill_handles) - {watch_handle}) == 7
-                and cap_rejected
-                and slot_reused
-                and reused_handle not in {watch_handle, *fill_handles}
-            ):
-                checks["cancel_after_restart_frees_slot"] = True
-
-            end_req = driver2.await_pending("c10:post_restart_finish")
-            driver2.finish_turn(end_req, f"Canceled {watch_handle} and reused freed slot after restart.")
-            admission_obs.capture_http(app, session_id=session_id, project_id=project_id, submission_ids=[sub2])
-            app.request(f"/v1/sessions/{session_id}/abort", {})
-    except BarrierTimeoutError as exc:
-        barrier_error = exc.to_dict()
-    finally:
-        if sse1 is not None:
-            sse1.close()
-        if sse2 is not None:
-            sse2.close()
-        app.close(cleanup=False)
-
-    proc = getattr(app, "process", None)
-    if proc is not None:
-        checkpoint_closed_store(ledger_path(app_dir), proc)
-
-    # Independently verify slot_released=1 in SQLite after restart cancel.
-    if watch_handle:
-        snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        regs = snap.get("tables", {}).get("watch_registrations") or []
-        matched_rows = [r for r in regs if r.get("handle") == watch_handle]
-        final_row = matched_rows[-1] if matched_rows else {}
-        details["final_storage_row"] = final_row
-        checks["cancel_after_restart_frees_slot"] &= final_row.get("slot_released") == 1
-
-    return _finalize_slot_bundle(
-        slot_id=slot_id,
-        slot_dir=slot_dir,
-        app_dir=app_dir,
-        sse_path=sse_path,
-        session_id=session_id,
-        project_id=project_id,
-        started_ms=started_ms,
-        seed=seed,
-        checks=checks,
-        details=details,
-        source_obs=source_obs,
-        admission_obs=admission_obs,
-        rendered_obs=rendered_obs,
-        den_obs=den_obs,
-        barrier_error=barrier_error,
-    )
 
 
 def run_slot_c12(
@@ -857,12 +280,7 @@ def run_slot_c12(
         if not wait_handles and two_handle:
             wait_handles = [two_handle]
         if wait_handles:
-            _, _, wait_parsed = driver.call_wait(
-                [{"kind": "process_done", "handles": wait_handles}],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="WW04 C12 wait for bg group",
-            )
+            _, _, wait_parsed = driver.call_wait("wait " + " ".join(wait_handles), timeout_ms=int(timeout_s * 1000))
             details["wait_parsed"] = wait_parsed
         end_req = driver.await_pending("c12:final_pending")
         rendered_obs.record_pending(end_req, presentation_kind="new_model_presentation", handle=two_handle)
@@ -930,9 +348,6 @@ def run_slot_c12(
 
 
 SLOT_RUNNERS = {
-    "C07-rootless-restricted-closed": run_slot_c07,
-    "C08-selected-vs-unselected": run_slot_c08,
-    "C10-expiry-sidecar-restart": run_slot_c10_restart,
     "C12-bash-command-handoff": run_slot_c12,
 }
 
@@ -940,7 +355,7 @@ SLOT_RUNNERS = {
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="suite_ww04.py",
-        description="Run WW04 live sidecar slots (C07, C08, C10 restart, C12) against lycaon-dev.",
+        description="Run WW04 live sidecar slot C12 against lycaon-dev.",
     )
     parser.add_argument("--engine", type=pathlib.Path, required=True, help="Path to lycaon-dev binary.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for slot evidence and ww04-summary.json.")

@@ -478,6 +478,8 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		EngineTag:    r.identity.EngineTag,
 		OutsidePaths: outsideRecorder.Summary(),
 		GuestStderr:  stderrCapture.String(),
+		StdoutCut:    sealedStdout.DroppedBytes() > 0,
+		StderrCut:    sealedStderr.DroppedBytes() > 0,
 		Usage: ResourceUsage{
 			GuestWork:       meter.GuestWork(),
 			HostWork:        meter.HostWork(),
@@ -504,7 +506,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
+	settlePythonWorkspace(ctx, inv.Workspace, res, latch)
 
 	return res, nil
 }
@@ -661,7 +663,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 	if gate != nil || httpBridgeFS != nil {
 		out = append(out, nativePreopen{
 			guestPath: GuestControlBridgeMount,
-			fs:        newControlBridgeFS(gate, httpBridgeFS, latch),
+			fs:        newControlBridgeFS(gate, outsideRecorder, httpBridgeFS, latch),
 		})
 	}
 	if len(inv.ExtraSysMounts) > 0 {
@@ -678,15 +680,6 @@ func (r *NativeEngineRuntime) buildPreopens(
 				out = append(out, nativePreopen{guestPath: guestMount, fs: fsMount})
 			}
 		}
-	}
-	if refusingRoot != nil {
-		activeMounts := make([]string, 0, len(out))
-		for _, preopen := range out {
-			if preopen.guestPath != "/" {
-				activeMounts = append(activeMounts, preopen.guestPath)
-			}
-		}
-		refusingRoot.setActiveMounts(activeMounts)
 	}
 	return out, nil
 }

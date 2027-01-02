@@ -97,6 +97,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(engine)
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(reg)
 
 	done := time.Now().UTC().Add(-2 * time.Minute)
@@ -120,7 +121,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 		{
 			name: "leg-finished",
 			id:   anchor.LegFinished,
-			env:  anchor.Envelope{CompletedAt: &done, WorkerDigest: "Host worker digest — agent=implementer status=complete"},
+			env:  anchor.Envelope{CompletedAt: &done},
 		},
 		{
 			name: "scan-finished",
@@ -162,9 +163,10 @@ func TestKickTemplateReceivesStructuredContext(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
@@ -189,6 +191,7 @@ var (
 	pongoForRe      = regexp.MustCompile(`\{%\s*for\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s+in\s+([a-zA-Z_][a-zA-Z0-9_]*)`)
 	pongoSetRe      = regexp.MustCompile(`\{%\s*with\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=`)
 	pongoQuotedRe   = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	pongoFilterRe   = regexp.MustCompile(`\|\s*[a-zA-Z_]+`)
 	pongoIdentRe    = regexp.MustCompile(`(^|[^a-zA-Z0-9_.])([a-zA-Z_][a-zA-Z0-9_]*)`)
 	pongoIfKeywords = map[string]bool{
 		"and": true, "or": true, "not": true, "in": true,
@@ -210,7 +213,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 	}
 	testutil.FailErr(t, "unmarshal catalog", yaml.Unmarshal(rawCatalog, &catalog))
 
-	allowed := make(map[string]bool)
+	allowed := map[string]bool{kick.SplitPartsVar: true}
 	for _, a := range catalog.Anchors {
 		for k := range a.Envelope.Vars {
 			allowed[k] = true
@@ -222,6 +225,9 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 	for k := range readerVars {
 		allowed[k] = true
 	}
+
+	// The kick engine sets this one itself when it renders.
+	allowed["split_parts"] = true
 
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 
@@ -267,7 +273,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 			checkVar(m[1], "{{ }}")
 		}
 		for _, m := range pongoIfRe.FindAllStringSubmatch(src, -1) {
-			expr := pongoQuotedRe.ReplaceAllString(m[1], " ")
+			expr := pongoFilterRe.ReplaceAllString(pongoQuotedRe.ReplaceAllString(m[1], " "), " ")
 			for _, id := range pongoIdentRe.FindAllStringSubmatch(expr, -1) {
 				checkVar(id[2], "{% if %}")
 			}

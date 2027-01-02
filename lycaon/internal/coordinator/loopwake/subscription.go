@@ -1,7 +1,6 @@
 package loopwake
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
-// WaitTrigger names a host wake source an agent subscribed to in wait().
+// WaitTrigger names what a wait can end on.
 type WaitTrigger string
 
 const (
@@ -25,9 +24,8 @@ const (
 	WaitTriggerWatchMatch     WaitTrigger = "watch_match"
 	WaitTriggerHTTPReady      WaitTrigger = "http_ready"
 	WaitTriggerPortReady      WaitTrigger = "port_ready"
-	// WaitTriggerProgramDone ends a parked command call's wait. Only the host
-	// arms it; a wait call cannot subscribe to it.
-	WaitTriggerProgramDone WaitTrigger = "program_done"
+	// WaitTriggerProgramDone ends the wait of a parked command.
+	WaitTriggerProgramDone WaitTrigger = awaitstore.ConditionProgramDone
 )
 
 // DefaultCoordinatorWaitTriggers selects implicit coordinator subscriptions.
@@ -68,18 +66,6 @@ func HostObligationWaitTriggers(overlayPromoteDue bool) []WaitTrigger {
 	return []WaitTrigger{}
 }
 
-var validWaitTriggers = map[WaitTrigger]struct{}{
-	WaitTriggerTimer:          {},
-	WaitTriggerNextWorkerDone: {},
-	WaitTriggerAllWorkersIdle: {},
-	WaitTriggerOverlayPromote: {},
-	WaitTriggerScanDone:       {},
-	WaitTriggerProcessDone:    {},
-	WaitTriggerWatchMatch:     {},
-	WaitTriggerHTTPReady:      {},
-	WaitTriggerPortReady:      {},
-}
-
 func removeWaitTrigger(triggers []WaitTrigger, remove WaitTrigger) []WaitTrigger {
 	out := make([]WaitTrigger, 0, len(triggers))
 	for _, trigger := range triggers {
@@ -88,30 +74,6 @@ func removeWaitTrigger(triggers []WaitTrigger, remove WaitTrigger) []WaitTrigger
 		}
 	}
 	return out
-}
-
-// ResolveProcessHandlesArgs normalizes the optional exact command selection for
-// wait(process_done). Omitted or empty means any command job in the session.
-func ResolveProcessHandlesArgs(raw any) ([]string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	var handles []string
-	switch values := raw.(type) {
-	case []string:
-		handles = values
-	case []any:
-		for _, value := range values {
-			handle, ok := value.(string)
-			if !ok {
-				return nil, fmt.Errorf("handles entries must be strings")
-			}
-			handles = append(handles, handle)
-		}
-	default:
-		return nil, fmt.Errorf("handles must be an array of command handles")
-	}
-	return normalizeProcessHandles(handles), nil
 }
 
 func dedupeWaitTriggers(in []WaitTrigger) []WaitTrigger {
@@ -137,11 +99,6 @@ func waitSubscribesAllWorkersIdle(triggers []WaitTrigger) bool {
 
 func waitSubscribesNextWorkerDone(triggers []WaitTrigger) bool {
 	_, ok := waitTriggerSet(triggers)[WaitTriggerNextWorkerDone]
-	return ok
-}
-
-func waitSubscribesScanDone(triggers []WaitTrigger) bool {
-	_, ok := waitTriggerSet(triggers)[WaitTriggerScanDone]
 	return ok
 }
 
@@ -181,9 +138,10 @@ func waitTriggerSet(triggers []WaitTrigger) map[WaitTrigger]struct{} {
 }
 
 type waitMatchInput struct {
+	waitReports     workeroutcomes.WaitReports
 	Wake            anchor.ID
 	CompletingJobID string
-	// Subject is the wake's handle: a process handle, or the running job a worker wake is about.
+	// Subject is the wake's handle: a process handle, or the unsettled job a worker wake is about.
 	Subject string
 	// Worker names the worker whose job the wake is about; waits on workers
 	// match it, so a wait follows a worker into its later rounds.
@@ -193,7 +151,7 @@ type waitMatchInput struct {
 	// RefusalHandles are commands watched through a watch, whose refusal
 	// alone ends the wait.
 	RefusalHandles []string
-	// WorkerHandles narrows next_worker_done to the named task ids.
+	// WorkerHandles narrows next_worker_done to selected worker names and standalone job IDs.
 	WorkerHandles []string
 	// WholeSet is the authoritative parent-scoped whole-set projection.
 	WholeSet          workeroutcomes.WholeSetProjection
@@ -201,94 +159,44 @@ type waitMatchInput struct {
 	OverlayPromoteDue bool
 	// NeedsDecision unblocks the coordinator before sibling work settles.
 	NeedsDecision bool
-	// CompletionNotOwed marks a completing job whose completion is already
-	// settled at wake admission time so it cannot satisfy a parked wait.
-	CompletionNotOwed bool
+	// hasGeneration says that WholeSet's generation can guard an ending.
+	hasGeneration bool
+	// unread is why a fact about the workers could not be read.
+	unread     error
+	nameUnread bool
+}
+
+// undecided reports whether a wait must be asked about this wake again. A failed
+// name lookup cannot establish a match, even if the roster also needs repair.
+func (in waitMatchInput) undecided(triggers []WaitTrigger, matched bool) bool {
+	return in.unread != nil && waitsOnWorkers(triggers) && (in.nameUnread || !matched || !NeedsRepair(in.unread))
+}
+
+func waitsOnWorkers(triggers []WaitTrigger) bool {
+	return slices.ContainsFunc(triggers, func(trigger WaitTrigger) bool {
+		return trigger == WaitTriggerNextWorkerDone || trigger == WaitTriggerAllWorkersIdle || trigger == WaitTriggerOverlayPromote
+	})
 }
 
 func (in waitMatchInput) wholeSetUnknown() bool {
 	return in.WholeSet.Unknown != nil || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptUnknown
 }
 
-func (in waitMatchInput) wholeSetSatisfied() bool {
-	if in.wholeSetUnknown() {
-		return false
-	}
-	if in.WholeSet.Known {
-		return in.WholeSet.Satisfied
-	}
-	return in.CycleIdle
-}
-
-func (in waitMatchInput) decisionHandles() []string {
-	if handles := workerRoundHandles(in.WholeSet.AskingWorkers); len(handles) > 0 {
-		return handles
-	}
-	if handle := in.workerHandle(in.CompletingJobID); handle != "" {
-		return []string{handle}
-	}
-	return nil
-}
-
 func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
-	set := waitTriggerSet(triggers)
-	switch in.Wake {
-	case anchor.WaitTimerFired:
-		_, ok := set[WaitTriggerTimer]
-		return ok
-	case anchor.ScanFinished:
-		_, ok := set[WaitTriggerScanDone]
-		return ok
-	case anchor.ProcessFinished:
-		return in.matchesProcess(set, in.Subject)
-	case anchor.ProcessRefused:
-		return refusalEndsWait(set, in)
-	case anchor.WorkerRoundNotice, anchor.WorkerMessageReceived, anchor.WorkerPrerequisiteBlocked:
-		_, ok := runningWorkerCondition(set, in, in.workerHandle(in.Subject))
-		return ok
-	case anchor.WorkerTaskFinished, anchor.LegFinished:
-		if in.CompletionNotOwed {
-			return false
-		}
-		if in.OverlayPromoteDue {
-			if _, ok := set[WaitTriggerOverlayPromote]; ok {
-				return true
-			}
-		}
-		// Worker decisions bypass batch-idle parking.
-		if in.NeedsDecision || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptDecision {
-			if in.NeedsDecision {
-				return true
-			}
-			if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-				return true
-			}
-			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
-				return true
-			}
-		}
-		if strings.TrimSpace(in.CompletingJobID) != "" && in.matchesNextWorker(set, in.workerHandle(in.CompletingJobID)) {
-			return true
-		}
-		if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-			if in.wholeSetUnknown() {
-				return false
-			}
-			if in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
-				return true
-			}
-			if in.wholeSetSatisfied() {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
+	// The timer wakes the host. It has no worker or process condition.
+	if in.Wake == anchor.WaitTimerFired {
+		return slices.Contains(triggers, WaitTriggerTimer)
 	}
+	// A new decision wakes the coordinator even outside a worker subscription.
+	if (in.Wake == anchor.WorkerTaskFinished || in.Wake == anchor.LegFinished) && in.NeedsDecision {
+		return true
+	}
+	_, matched := waitConditionForWake(triggers, in)
+	return matched
 }
 
-// refusalEndsWait reports a refusal by a process the wait names directly or
-// watches. The watch itself stays armed for the process's exit.
+// refusalEndsWait reports a job whose refused program failed, and that the wait
+// names directly or watches. The watch itself stays armed for the process's exit.
 func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 	if in.matchesProcess(set, in.Subject) {
 		return true
@@ -296,19 +204,14 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 	return slices.Contains(in.RefusalHandles, strings.TrimSpace(in.Subject))
 }
 
-// runningWorkerCondition finds the worker subscription a wake about running
-// job jobID resumes: a wait on that worker, or on all workers.
-func runningWorkerCondition(set map[WaitTrigger]struct{}, in waitMatchInput, jobID string) (WaitTrigger, bool) {
-	if in.matchesNextWorker(set, jobID) {
-		return WaitTriggerNextWorkerDone, true
-	}
-	if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-		return WaitTriggerAllWorkersIdle, true
-	}
-	return "", false
-}
-
 func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore.Condition, bool) {
+	workerHandles := in.WorkerHandles
+	if len(workerHandles) == 0 && len(in.Conditions) > 0 {
+		workerHandles = conditionTargets(in.Conditions, WaitTriggerNextWorkerDone).filter()
+	}
+	if anchor.AboutRunningWorker(in.Wake) {
+		return workerSubscription(triggers, workerHandles).notice(in)
+	}
 	set := waitTriggerSet(triggers)
 	switch in.Wake {
 	case anchor.ScanFinished:
@@ -318,61 +221,23 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		ok := in.matchesProcess(set, in.Subject)
 		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeSatisfied}, ok
 	case anchor.ProcessRefused:
-		// A refusal wakes the waiter while the job continues running.
-		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeRefused}, refusalEndsWait(set, in)
-	case anchor.WorkerRoundNotice, anchor.WorkerMessageReceived, anchor.WorkerPrerequisiteBlocked:
-		// The worker has not finished, so the wait ends with what arrived, not as satisfied.
-		outcome := awaitstore.OutcomeNotice
-		if in.Wake == anchor.WorkerMessageReceived {
-			outcome = awaitstore.OutcomeMessage
-		}
-		handle := in.workerHandle(in.Subject)
-		trigger, ok := runningWorkerCondition(set, in, handle)
-		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
+		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeRunning}, refusalEndsWait(set, in)
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
-		if in.CompletionNotOwed {
-			return awaitstore.Condition{}, false
-		}
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
 				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote), Outcome: awaitstore.OutcomeSatisfied}, true
 			}
 		}
-		if in.NeedsDecision || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptDecision {
-			_, subAll := set[WaitTriggerAllWorkersIdle]
-			_, subNext := set[WaitTriggerNextWorkerDone]
-			if subAll || subNext {
-				return awaitstore.Condition{
-					Kind:    workerDecisionNeededKind,
-					Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptDecision),
-					Handles: in.decisionHandles(),
-					Report:  workerDecisionPendingReport,
-				}, true
+		proj := in.WholeSet
+		if in.NeedsDecision || proj.InterruptReason == workeroutcomes.WaitInterruptDecision {
+			proj.InterruptReason = workeroutcomes.WaitInterruptDecision
+			if len(proj.AskingWorkers) == 0 {
+				proj.AskingWorkers = []workeroutcomes.WorkerRoundKey{{WorkerName: in.workerHandle(in.CompletingJobID)}}
 			}
+		} else if !proj.Known && !in.wholeSetUnknown() {
+			proj.Satisfied = in.CycleIdle
 		}
-		if strings.TrimSpace(in.CompletingJobID) != "" && in.matchesNextWorker(set, in.workerHandle(in.CompletingJobID)) {
-			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}, Outcome: awaitstore.OutcomeSatisfied}, true
-		}
-		if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-			if in.wholeSetUnknown() {
-				return awaitstore.Condition{}, false
-			}
-			if in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
-				return awaitstore.Condition{
-					Kind:    string(workeroutcomes.WaitInterruptPrerequisiteAction),
-					Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction),
-					Handles: workerRoundHandles(in.WholeSet.ActionableDependents),
-					Report:  prerequisiteActionRequiredReport,
-				}, true
-			}
-			if in.wholeSetSatisfied() {
-				return awaitstore.Condition{
-					Kind:    string(WaitTriggerAllWorkersIdle),
-					Outcome: awaitstore.OutcomeSatisfied,
-					Report:  allWorkersIdleSatisfiedReport,
-				}, true
-			}
-		}
+		return workerSubscription(triggers, workerHandles).condition(proj, in.waitReports, &in)
 	default:
 	}
 	return awaitstore.Condition{}, false
@@ -395,7 +260,6 @@ func normalizeProcessHandles(handles []string) []string {
 	return out
 }
 
-// handleMatches reports whether completed is selected; no handles select all.
 // workerHandle is how a wait names the worker running job: its name, or the
 // job itself for a job that runs no worker round.
 func (in waitMatchInput) workerHandle(job string) string {
@@ -407,29 +271,22 @@ func (in waitMatchInput) workerHandle(job string) string {
 
 func (in waitMatchInput) matchesProcess(set map[WaitTrigger]struct{}, subject string) bool {
 	if len(in.Conditions) > 0 {
-		return conditionsMatchHandle(in.Conditions, WaitTriggerProcessDone, subject)
+		return processConditionsMatch(in.Conditions, subject)
 	}
 	_, ok := set[WaitTriggerProcessDone]
 	return ok && handleMatches(in.ProcessHandles, subject)
 }
 
-func (in waitMatchInput) matchesNextWorker(set map[WaitTrigger]struct{}, handle string) bool {
-	if len(in.Conditions) > 0 {
-		return conditionsMatchHandle(in.Conditions, WaitTriggerNextWorkerDone, handle)
-	}
-	_, ok := set[WaitTriggerNextWorkerDone]
-	return ok && handleMatches(in.WorkerHandles, handle)
-}
-
-func conditionsMatchHandle(conditions []awaitstore.Condition, trigger WaitTrigger, completed string) bool {
+func processConditionsMatch(conditions []awaitstore.Condition, completed string) bool {
 	for _, c := range conditions {
-		if WaitTrigger(c.Kind) == trigger && handleMatches(c.Handles, completed) {
+		if WaitTrigger(c.Kind) == WaitTriggerProcessDone && handleMatches(c.Handles, completed) {
 			return true
 		}
 	}
 	return false
 }
 
+// handleMatches reports whether completed is selected; no handles select all.
 func handleMatches(wanted []string, completed string) bool {
 	if len(wanted) == 0 {
 		return true
@@ -477,4 +334,8 @@ type HostWakeActionableInput struct {
 	Env             anchor.Envelope
 	// PostTurnDrain marks wakes released after a host prompt.
 	PostTurnDrain bool
+	// ReceiptID names the stored receipt of a turn that did not begin.
+	ReceiptID string
+	// Owed marks a wake for a result the session has not been shown.
+	Owed bool
 }

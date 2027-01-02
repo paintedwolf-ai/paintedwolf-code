@@ -49,6 +49,9 @@ func (s *workspaceStore) derivedLayout(alias string) map[string]string {
 				layout[o.Name] = o.PhysicalSQL()
 			}
 		} else if !o.Records && (o.Kind == schema.Graph || o.Kind == schema.Record || o.Kind == schema.View) {
+			if s.policy.IsSavedOverride(alias, o.Name) {
+				continue
+			}
 			layout[o.Name] = o.PhysicalSQL()
 		}
 	}
@@ -134,6 +137,13 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 	if err := s.checkVersion(ctx, alias); err != nil {
 		return err
 	}
+	// Clear prior saved-override entries for this alias before re-scanning.
+	foldedAlias := admit.Fold(alias)
+	for obj := range s.policy.SavedOverrides {
+		if obj.DB == foldedAlias {
+			delete(s.policy.SavedOverrides, obj)
+		}
+	}
 	required := storedLayout()
 	// #nosec G202 -- Only the quoted schema alias varies.
 	rows, err := s.c.QueryContext(ctx, "SELECT type,name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL")
@@ -161,7 +171,12 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 			// Either the host's or one with a record of its evidence.
 			views[name] = true
 		}
-		if (kind != "table" && kind != "view" && kind != "index") || kind != "view" && s.policy.Reserved(admit.Fold(name)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
+		folded := admit.Fold(name)
+		// A stored database created before a host relation was added (such as
+		// lines) may already hold a saved user table or view with that name in
+		// howl_objects. Preserve it without data loss; internal prefixes stay forbidden.
+		forbiddenName := s.policy.SystemName(folded) || (kind != "table" && kind != "view" && s.policy.Reserved(folded))
+		if (kind != "table" && kind != "view" && kind != "index" && kind != "trigger") || forbiddenName || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
 			return fail(Recovery, "invalid workspace declaration")
 		}
 		users[name] = kind
@@ -188,6 +203,13 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 		}
 		if kind == "" || users[name] != kind {
 			return fail(Recovery, "unmatched investigation metadata")
+		}
+		folded := admit.Fold(name)
+		if s.policy.Objects[folded].Kind != 0 {
+			if s.policy.SavedOverrides == nil {
+				s.policy.SavedOverrides = map[admit.Object]bool{}
+			}
+			s.policy.SavedOverrides[admit.Object{DB: foldedAlias, Name: folded}] = true
 		}
 		delete(users, name)
 	}

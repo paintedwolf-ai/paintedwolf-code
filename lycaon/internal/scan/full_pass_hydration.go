@@ -121,7 +121,10 @@ func readFullPassWithHydration(ctx context.Context, q *db.Queries, seriesStore *
 	newest := make(map[FullPassTarget]*api.CodeScan, len(scanRows))
 	scans := make([]api.CodeScan, 0, len(scanRows))
 	for _, scanRow := range scanRows {
-		scan := codeScanFromRow(scanRow)
+		scan, err := codeScanFromRow(scanRow)
+		if err != nil {
+			return FullPass{}, err
+		}
 		key := FullPassTarget{CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID}
 		if _, seen := newest[key]; seen {
 			continue
@@ -130,7 +133,7 @@ func readFullPassWithHydration(ctx context.Context, q *db.Queries, seriesStore *
 			if _, err := hydrateStoredScan(ctx, q, scan, true); err != nil {
 				return FullPass{}, err
 			}
-		} else if err := hydrateScanFacts(ctx, q, scan); err != nil {
+		} else if _, err := hydrateScanFacts(ctx, q, scan); err != nil {
 			return FullPass{}, err
 		}
 		// A reused execution is projected in the pass that requested this read.
@@ -142,9 +145,17 @@ func readFullPassWithHydration(ctx context.Context, q *db.Queries, seriesStore *
 	if err != nil {
 		return FullPass{}, err
 	}
+	requestedAt, err := db.ParseTime(row.RequestedAt)
+	if err != nil {
+		return FullPass{}, fmt.Errorf("full pass %s request time: %w", row.ID, err)
+	}
+	startedAt, err := db.ParseTime(row.StartedAt)
+	if err != nil {
+		return FullPass{}, fmt.Errorf("full pass %s start time: %w", row.ID, err)
+	}
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
-		RequestedAt: parseCadenceTime(row.RequestedAt), StartedAt: parseCadenceTime(row.StartedAt),
+		RequestedAt: requestedAt, StartedAt: startedAt,
 		StartOrder:    row.StartOrder,
 		Members:       make([]FullPassMember, 0, len(targets)),
 		RequiredRoots: requiredRoots,

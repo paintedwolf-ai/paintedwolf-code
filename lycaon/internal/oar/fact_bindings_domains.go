@@ -139,8 +139,12 @@ func invocationDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestWebPage }),
 		bindScalar(KeyHTTPRequestLoopbackOtherSession, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestLoopbackOtherSession }),
+		bindScalar(KeyGitChangeUnrecorded, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.GitChangeUnrecorded }),
 		bindScalar(KeyPythonOutsideAttempts, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideAttempts }),
+		bindScalar(KeyPythonOutsideLooks, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideLooks }),
 		bindScalar(KeyPythonOutsideReadRoute, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string {
 				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
@@ -155,15 +159,6 @@ func invocationDomainBindings() []domainFactBinding {
 				}
 				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteCommand, true
 			}),
-		bindOptionalScalar(KeyPythonOutsideRouteRead, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
-			func(gc *GuardContext) (bool, bool) {
-				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
-					return false, false
-				}
-				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteRead, true
-			}),
-		bindScalar(KeyReceivingToolSummarize, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.Tool == toolcontract.ToolSummarize }),
 		bindScalar(KeyNativeOperation, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Invocation.NativeOperation }),
 		bindScalar(KeyOperation, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -172,11 +167,6 @@ func invocationDomainBindings() []domainFactBinding {
 					return gc.Invocation.NativeOperation
 				}
 				return gc.Invocation.Tool
-			}),
-		bindOptionalScalar(KeyCommandForm, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
-			func(gc *GuardContext) (string, bool) {
-				form := oarcopy.CommandFormOf(gc.Invocation.NativeOperation)
-				return form, form != ""
 			}),
 	}
 }
@@ -269,16 +259,28 @@ func sessionDomainBindings() []domainFactBinding {
 	return []domainFactBinding{
 		bindScalar(KeyUnpublishedToolTextPending, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.UnpublishedToolTextPending }),
+		bindScalar(KeyParksOnHostCondition, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.ParksOnHostCondition }),
+		bindScalar(KeyWaitReached, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.WaitReached }),
 		bindScalar(KeyMidTurnCitationsRequired, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.MidTurnCitationsRequired }),
 		bindScalar(KeyMidTurnCitationAttempted, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.MidTurnCitationAttempted }),
+		bindScalar(KeyMidTurnUncitedTold, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnUncitedTold }),
+		bindScalar(KeyMidTurnDispatchObserved, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnDispatchObserved }),
+		bindScalar(KeyMidTurnRepairMoot, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnRepairMoot }),
 		bindScalar(KeyMidTurnEvidenceUnreadable, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.MidTurnEvidenceUnreadable }),
 		bindScalar(KeyLastAssistant, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.LastAssistant }),
 		bindScalar(KeySessionMode, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.SessionMode }),
+		bindScalar(KeySessionRecords, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Reach.RecordsOperand() }),
 		bindScalar(KeySurface, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.Surface }),
 		bindScalar(KeySurfaceExecutionMode, FactSource{Symbol: SessionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -313,8 +315,6 @@ func progressDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Progress.ProgressOpenItems == 1 }),
 		bindScalar(KeyProgressHasOpenSteps, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Progress.ProgressHasOpenSteps }),
-		bindScalar(KeyProgressReconcileNeeded, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Progress.ProgressReconcileNeeded }),
 		bindScalar(KeyProgressClosureArmed, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Progress.ProgressClosureArmed }),
 		bindScalar(KeyProgressGatedTool, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -331,10 +331,6 @@ func progressDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Progress.VerifyRequired }),
 		bindScalar(KeyVerifierPass, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Progress.VerifierPass }),
-		bindScalar(KeyVerifyHasCommand, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Progress.VerifyHasCommand }),
-		bindScalar(KeyVerifyDeclared, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Progress.VerifyDeclared }),
 	}
 }
 
@@ -389,6 +385,8 @@ func workersDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Workers.ScopeMode }),
 		bindScalar(KeyProfileMutationCapable, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Workers.ProfileMutationCapable }),
+		bindScalar(KeyRosterHasFileReader, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.RosterHasFileReader }),
 		bindScalar(KeyBaseOverlayID, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Workers.BaseOverlayID }),
 		bindScalar(KeyBaseOverlayResolves, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -409,8 +407,6 @@ func workersDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) int64 { return gc.Workers.MaxWriteWorkers }),
 		bindScalar(KeyAgentIsScout, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Workers.AgentIsScout }),
-		bindScalar(KeyAgentIsImplementer, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Workers.AgentIsImplementer }),
 	}
 }
 
@@ -431,10 +427,6 @@ func groundingDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Grounding.HasMatchingLedgerJob }),
 		bindScalar(KeyWorkerSummaryPresent, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Grounding.WorkerSummaryPresent }),
-		bindScalar(KeyWorkerArtifactPresent, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Grounding.WorkerArtifactPresent }),
-		bindScalar(KeyWorkerArtifactMeasured, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Grounding.WorkerArtifactMeasured }),
 		bindScalar(KeyCitationUnverifiable, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Grounding.CitationUnverifiable }),
 		bindScalar(KeyScoutSurveyEvidencePresent, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -456,9 +448,12 @@ func groundingDomainBindings() []domainFactBinding {
 
 func executionDomainBindings() []domainFactBinding {
 	src := FactSource{Symbol: ExecutionSourceSymbol, Kind: SourceTypedEvent}
+	srcDeriv := FactSource{Symbol: ExecutionSourceSymbol, Kind: SourcePureDerivation}
 	return []domainFactBinding{
 		bindScalar(KeyConfineApplied, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.ConfineApplied }),
+		bindScalar(KeyCheckUnverifiable, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.CheckUnverifiable }),
 		bindScalar(KeyNetworkMode, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.NetworkMode }),
 		bindScalar(KeyDenialSubject, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -469,8 +464,32 @@ func executionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Execution.FailedStages) }),
 		bindScalar(KeyProcessRunning, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.ProcessRunning }),
+		bindScalar(KeyRefusedFailedCommands, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedFailedCommands) }),
+		bindScalar(KeyRefusedFailedOperations, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedFailedOperations) }),
+		bindScalar(KeyRefusedStoppedCommands, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedStoppedCommands) }),
+		bindScalar(KeyRefusedStoppedOperations, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedStoppedOperations) }),
+		bindScalar(KeySandboxAdviceApplies, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SandboxAdviceApplies() }),
 		bindScalar(KeySettledProcesses, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Execution.SettledProcesses }),
+		bindScalar(KeySettledPrograms, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.SettledPrograms) }),
+		bindScalar(KeySettledSandboxed, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SettledSandboxed }),
+		bindScalar(KeySettledUnsandboxed, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SettledUnsandboxed }),
+		bindScalar(KeySettledAtEnd, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SettledAtEnd }),
+		bindScalar(KeySettledAtStop, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SettledAtStop }),
+		bindScalar(KeySettledAtTimeLimit, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SettledAtTimeLimit }),
+		bindScalar(KeyOutputLeftOpen, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.OutputLeftOpen }),
 		bindScalar(KeyGitTransportCause, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.GitTransportCause }),
 		bindScalar(KeyGitTransportOutsideSandbox, FactSource{Symbol: ExecutionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

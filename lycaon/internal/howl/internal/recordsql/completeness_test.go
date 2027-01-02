@@ -7,11 +7,12 @@ import (
 	"reflect"
 	"testing"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
 )
 
 func TestCompletenessRulesAndCoverageTable(t *testing.T) {
@@ -26,6 +27,7 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.LedgerWindow:      recordrelations.ReasonSettling,
 		recordrelations.GitHistory:        recordrelations.ReasonShallowHistory,
 		recordrelations.InventoryRevision: recordrelations.ReasonInventoryRevisionMoved,
+		recordrelations.HostSnapshot:      recordrelations.ReasonUnobserved,
 	}
 	disallowedReason := map[recordrelations.Completeness]recordrelations.IncompleteReason{
 		recordrelations.DeliveryOnly:      recordrelations.ReasonShallowHistory,
@@ -33,6 +35,7 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.LedgerWindow:      recordrelations.ReasonInventoryRevisionMoved,
 		recordrelations.GitHistory:        recordrelations.ReasonSettling,
 		recordrelations.InventoryRevision: recordrelations.ReasonShallowHistory,
+		recordrelations.HostSnapshot:      recordrelations.ReasonShallowHistory,
 	}
 	seenRules := map[recordrelations.Completeness]bool{}
 	testedRelations := 0
@@ -55,13 +58,18 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			v := reflect.ValueOf(readers).Elem()
 			field := v.FieldByName(goName(string(rel.Name)))
 			rowType := field.Type().Out(0).Elem()
+			fieldStr := fakeFieldString(t)
 			currentInc := []recordrelations.Incomplete{{Reason: reason, Subject: "sub-1", Count: 2}}
-			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+			hasFileText := len(rel.FileText) > 0
+			field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
+				if hasFileText {
+					args[1].Interface().(recordrelations.Request).ShowsFileText(recordrelations.FileText{RootID: "r1", Path: "a.go", Text: "x"})
+				}
 				row := reflect.New(rowType).Elem()
 				for i := range row.NumField() {
 					f := row.Field(i)
 					if f.Kind() == reflect.String {
-						f.SetString("x")
+						f.SetString(fieldStr(rel.Name, rowType.Field(i).Name))
 					} else if f.Kind() == reflect.Int64 {
 						f.SetInt(1)
 					}

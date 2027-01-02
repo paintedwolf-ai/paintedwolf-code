@@ -40,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
@@ -173,11 +174,9 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 			if err != nil || st.Excluded {
 				t.Fatalf("ResolveCoordinatorSeed(%s): st=%+v err=%v", tc.name, st, err)
 			}
-			// Live watch delivery promotes watch_control onto the turn (mirroring
-			// production prepareWatchDelivery -> ResourcePresence{Watches: true}).
-			auth, err := hoststate.FreezeTurnAuthorityWithResources(t.Context(), st, toolcontract.ResourcePresence{Watches: true})
+			auth, err := hoststate.FreezeTurnAuthority(t.Context(), st)
 			if err != nil {
-				t.Fatalf("FreezeTurnAuthorityWithResources(%s): %v", tc.name, err)
+				t.Fatalf("FreezeTurnAuthority(%s): %v", tc.name, err)
 			}
 
 			ae := &assembly.AssemblyEngine{}
@@ -187,8 +186,8 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 					return auth.Reader, nil
 				},
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.DefaultSessionLimits()
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
 				},
 				SessionView: func(context.Context, *api.Session) *catalogview.View {
 					return &catalogview.View{Catalog: s.Catalog, ToolProfiles: st.Overlay.Profiles, ToolSchemas: s.Schemas}
@@ -196,8 +195,8 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 					return st.ImplementState
 				},
-				EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
-					return prompts.AgentPromptSurface{Posture: st.ApprovalPosture}
+				EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+					return prompts.AgentPromptSurface{Posture: st.ApprovalPosture}, nil
 				},
 				CoordinatorFrame: dynamicCoordFrame{fn: func(sess *api.Session) api.CoordinatorRunContext {
 					return hoststate.NormalizeCoordinatorRunContext(st, sess, []api.Message{{Role: api.MessageRoleUser, Content: "Check watch status."}})
@@ -378,21 +377,6 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			},
 		},
 		{
-			code: policycode.ProgressOpenBeforeCloseout.String(),
-			prepare: func(gc *oar.GuardContext) {
-				gc.Workers.WorkersIdle = true
-				gc.Progress.ProgressOpenItems = 2
-			},
-		},
-		{
-			code: policycode.CoordinatorHostTurnRequiresWait.String(),
-			prepare: func(gc *oar.GuardContext) {
-				gc.Session.IsHostCycleTurn = true
-				gc.Session.LastAssistant = "done"
-				gc.Workers.WorkersIdle = false
-			},
-		},
-		{
 			code: policycode.CoordinatorCriteriaUnmet.String(),
 			prepare: func(gc *oar.GuardContext) {
 				gc.Workers.WorkersIdle = true
@@ -408,7 +392,19 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			},
 		},
 	}
-	for _, tc := range closeoutCases {
+	holds, err := oarproducers.CloseoutHolds()
+	if err != nil {
+		t.Fatalf("CloseoutHolds: %v", err)
+	}
+	for _, hold := range holds {
+		closeoutCases = append(closeoutCases, struct {
+			code    string
+			prepare func(*oar.GuardContext)
+		}{hold.Code.String(), hold.Observe})
+	}
+	// Each state has a text of its own.
+	explained := map[string]int{}
+	for i, tc := range closeoutCases {
 		gc := oar.NewGuardContext()
 		gc.Reach = auth.Reach
 		tc.prepare(gc)
@@ -423,6 +419,10 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 		if refusal.Code().String() != tc.code {
 			t.Fatalf("RenderResult(%s) matched unexpected code %q", tc.code, refusal.Code().String())
 		}
+		if same, found := explained[refusal.Body]; found {
+			t.Errorf("closeout cases %d and %d (%s) are refused with one text: %s", same, i, tc.code, refusal.Body)
+		}
+		explained[refusal.Body] = i
 		notice := strings.TrimSpace(refusal.Copy["message"])
 		if notice == "" {
 			t.Fatalf("RenderResult(%s) produced empty refusal.Copy[\"message\"]", tc.code)
@@ -716,7 +716,7 @@ func TestReviewSurfaceGateNegativeControl(t *testing.T) {
 	if err := validateReviewSurfaceText(s, "neg/empty-surface", "   ", auth, st.SessionMode, st.Posture, false, nil, nil); err == nil {
 		t.Fatal("negative control failed: empty surface passed gate")
 	}
-	if err := validateReviewSurfaceText(s, "neg/unauthorized-tool", "Run `pack_board` to inspect the board.", auth, st.SessionMode, st.Posture, false, nil, nil); err == nil {
-		t.Fatal("negative control failed: unauthorized tool claim `pack_board` passed gate on 0-root Ask/Spec coordinator")
+	if err := validateReviewSurfaceText(s, "neg/unauthorized-tool", "Call `restore_version` to undo the change.", auth, st.SessionMode, st.Posture, false, nil, nil); err == nil {
+		t.Fatal("negative control failed: unauthorized tool claim `restore_version` passed gate on 0-root Ask/Spec coordinator")
 	}
 }

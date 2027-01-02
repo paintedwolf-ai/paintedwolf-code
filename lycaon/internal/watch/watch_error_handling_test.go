@@ -2,12 +2,11 @@ package watch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watchkind"
@@ -59,7 +58,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -67,7 +66,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-cancel-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rec.Handle)},
 			Reason:     "wait for cmd-cancel-wake",
 		},
 	})
@@ -109,7 +108,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -117,7 +116,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 			SessionID: stoppedOwner.SessionID, ProjectID: stoppedOwner.ProjectID,
 			ToolCallID: "wait-cancel-stopped", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{stoppedRec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(stoppedRec.Handle)},
 			Reason:     "wait for cmd-cancel-stopped",
 		},
 	})
@@ -155,7 +154,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -163,7 +162,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-retire-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rec.Handle)},
 			Reason:     "wait for cmd-retire-wake",
 		},
 	})
@@ -199,7 +198,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -207,7 +206,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 			SessionID: stoppedOwner.SessionID, ProjectID: stoppedOwner.ProjectID,
 			ToolCallID: "wait-retire-stopped", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{stoppedRec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(stoppedRec.Handle)},
 			Reason:     "wait for cmd-retire-stopped",
 		},
 	})
@@ -411,11 +410,10 @@ func TestReconcileStoppedSessionsReturnsSettleErrorAndFinishesOtherSession(t *te
 		t.Fatalf("stopped-b watch state = %q, want %q", viewB.State, StateTerminal)
 	}
 
-	// Once the settle fault clears, advancing due deadlines settles run-a.
+	// Once the settle fault clears, the next pass settles run-a.
 	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_settle_run_a`)
 	testutil.FailErr(t, "drop trigger fail_settle_run_a", err)
-	clock.Advance(2 * time.Second)
-	testutil.FailErr(t, "AdvanceDue settle retry", store.AdvanceDue(ctx))
+	store.AskAgain(ctx)
 	var runAStatus string
 	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-a'`).Scan(&runAStatus)
 	testutil.FailErr(t, "query run-a status after retry", err)
@@ -486,7 +484,7 @@ func TestRecordWorkerEventDeliversToSecondWatchWhenFirstFails(t *testing.T) {
 	}
 }
 
-func TestStopLateSettleRetryLeavesNewRunAlone(t *testing.T) {
+func TestLateSettleOfAStopLeavesANewRunAlone(t *testing.T) {
 	t.Parallel()
 	store, clock, database, activeOwner := openTestWatchStore(t)
 	ctx := t.Context()
@@ -534,186 +532,13 @@ func TestStopLateSettleRetryLeavesNewRunAlone(t *testing.T) {
 
 	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_settle_run_1`)
 	testutil.FailErr(t, "drop trigger fail_settle_run_1", err)
-	clock.Advance(2 * time.Second)
-	testutil.FailErr(t, "AdvanceDue settle retry", store.AdvanceDue(ctx))
+	store.AskAgain(ctx)
 
 	var run2Status string
 	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-2'`).Scan(&run2Status)
 	testutil.FailErr(t, "query run-2 status", err)
 	if run2Status != string(RunRunning) {
-		t.Fatalf("run-2 status = %q, want %q (late settle retry must not cancel a new run)", run2Status, RunRunning)
-	}
-}
-
-func TestDeliverOrRetryPreservesNewerEntryAndRetriesOnDispatchDeferred(t *testing.T) {
-	t.Parallel()
-	store, clock, _, _ := openTestWatchStore(t)
-	ctx := t.Context()
-
-	// 1. A *dispatchDeferred returned from a KindEventRetry step must reschedule the step.
-	attempts := 0
-	store.Deliveries().RunOrRetry(ctx, "deferred-step", func(context.Context) error {
-		attempts++
-		if attempts <= 2 {
-			return &dispatchDeferred{error: context.DeadlineExceeded}
-		}
-		return nil
-	})
-	if attempts != 1 {
-		t.Fatalf("initial attempts = %d, want 1", attempts)
-	}
-	clock.Advance(2 * time.Second)
-	_ = store.AdvanceDue(ctx)
-	if attempts != 2 {
-		t.Fatalf("after first retry attempts = %d, want 2", attempts)
-	}
-	clock.Advance(5 * time.Second)
-	testutil.FailErr(t, "second retry should succeed", store.AdvanceDue(ctx))
-	if attempts != 3 {
-		t.Fatalf("after second retry attempts = %d, want 3 (dispatchDeferred must not end retry)", attempts)
-	}
-
-	// 2. A newer failed entry installed while an older retry is running must not be wiped on older success.
-	newerRan := false
-	olderRunning := false
-	store.Deliveries().RunOrRetry(ctx, "same-key", func(retryCtx context.Context) error {
-		if !olderRunning {
-			olderRunning = true
-			return context.DeadlineExceeded
-		}
-		// While older retry is running, a newer failed delivery arrives under the same key.
-		store.Deliveries().RunOrRetry(retryCtx, "same-key", func(context.Context) error {
-			if !newerRan {
-				newerRan = true
-				return context.DeadlineExceeded
-			}
-			return nil
-		})
-		return nil
-	})
-	clock.Advance(2 * time.Second)
-	testutil.FailErr(t, "older retry succeeds while newer fails", store.AdvanceDue(ctx))
-	if !newerRan {
-		t.Fatal("newer delivery did not run")
-	}
-	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "same-key"}] == nil {
-		t.Fatal("newer failed entry was wiped from deadline heap when older retry succeeded")
-	}
-}
-
-func TestRecordWorkerNoticeRetriesUntilRecordedOrExpired(t *testing.T) {
-	t.Parallel()
-	store, clock, database, owner := openTestWatchStore(t)
-	ctx := t.Context()
-
-	rec, err := store.Register(ctx, RegisterRequest{
-		Owner:      owner,
-		Delivery:   DeliveryCollect,
-		Repeat:     true,
-		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"worker-notice"}}},
-	})
-	testutil.FailErr(t, "Register notice watch", err)
-
-	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_notice_match
-		BEFORE INSERT ON watch_matches
-		WHEN NEW.watch_id = '`+rec.WatchID+`'
-		BEGIN
-			SELECT RAISE(ABORT, 'injected notice match failure');
-		END`)
-	testutil.FailErr(t, "create fail_notice_match trigger", err)
-
-	claimed := store.Deliveries().WorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
-		Kind:         watchkind.WorkerEventNotice,
-		WorkerHandle: "worker-notice",
-		JobID:        "job-notice",
-		Outcome:      string(awaitstore.OutcomeSatisfied),
-		OccurrenceID: "notice-1",
-		Summary:      "halfway",
-	})
-	if !claimed {
-		t.Fatal("WorkerEvent returned claimed = false for matching notice watch")
-	}
-
-	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_notice_match`)
-	testutil.FailErr(t, "drop fail_notice_match trigger", err)
-	clock.Advance(2 * time.Second)
-	testutil.FailErr(t, "AdvanceDue notice retry", store.AdvanceDue(ctx))
-	view, err := store.Inspect(ctx, owner, rec.Handle)
-	testutil.FailErr(t, "Inspect notice watch after retry", err)
-	if view.LatestMatch == nil || view.LatestMatch.OccurrenceID != "notice-1" {
-		t.Fatalf("notice watch LatestMatch = %+v, want occurrence notice-1", view.LatestMatch)
-	}
-
-	// Re-arm trigger and verify an unrecoverable message retry expires after 1 hour.
-	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_msg_expire
-		BEFORE INSERT ON watch_matches
-		WHEN NEW.watch_id = '`+rec.WatchID+`'
-		BEGIN
-			SELECT RAISE(ABORT, 'persistent message match failure');
-		END`)
-	testutil.FailErr(t, "create fail_msg_expire trigger", err)
-	store.Deliveries().WorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
-		Kind:         watchkind.WorkerEventMessage,
-		WorkerHandle: "worker-notice",
-		JobID:        "job-notice",
-		Outcome:      string(awaitstore.OutcomeSatisfied),
-		OccurrenceID: "msg-expire",
-		Summary:      "need answer",
-	})
-	key := "worker_notice:" + rec.WatchID + ":msg-expire"
-	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: key}] == nil {
-		t.Fatalf("expected retry entry %q on deadline heap", key)
-	}
-	clock.Advance(61 * time.Minute)
-	testutil.FailErr(t, "AdvanceDue expired message retry", store.AdvanceDue(ctx))
-	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: key}] != nil {
-		t.Fatalf("expired message retry %q still on deadline heap after 1 hour", key)
-	}
-}
-
-func TestIsNonRetryableErrorRequiresAllJoinedPartsAndAllowsTransientValidation(t *testing.T) {
-	t.Parallel()
-	if isNonRetryableError(errors.Join(ErrNonRetryable, context.DeadlineExceeded)) {
-		t.Fatal("joined permanent + transient error reported as non-retryable")
-	}
-	if isNonRetryableError(fmt.Errorf("wrapped mixed: %w", errors.Join(ErrNonRetryable, context.DeadlineExceeded))) {
-		t.Fatal("wrapped mixed join reported as non-retryable")
-	}
-	if isNonRetryableError(&ValidationError{Field: "root"}) {
-		t.Fatal("ValidationError without ErrNonRetryable reported as non-retryable")
-	}
-	if !isNonRetryableError(errors.Join(ErrNonRetryable, fmt.Errorf("wrapped: %w", ErrNonRetryable))) {
-		t.Fatal("joined all-permanent errors reported as retryable")
-	}
-	if !isNonRetryableError(fmt.Errorf("wrapped all permanent: %w", errors.Join(ErrNonRetryable, fmt.Errorf("inner: %w", ErrNonRetryable)))) {
-		t.Fatal("wrapped all-permanent join reported as retryable")
-	}
-}
-
-func TestDeliverOrRetryExpiresAfterOneHour(t *testing.T) {
-	t.Parallel()
-	store, clock, _, _ := openTestWatchStore(t)
-	ctx := t.Context()
-
-	attempts := 0
-	store.Deliveries().RunOrRetry(ctx, "expiring-step", func(context.Context) error {
-		attempts++
-		return context.DeadlineExceeded
-	})
-	if attempts != 1 {
-		t.Fatalf("initial attempts = %d, want 1", attempts)
-	}
-	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "expiring-step"}] == nil {
-		t.Fatal("expected expiring-step on deadline heap")
-	}
-
-	clock.Advance(61 * time.Minute)
-	testutil.FailErr(t, "AdvanceDue expired step", store.AdvanceDue(ctx))
-	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "expiring-step"}] != nil {
-		t.Fatal("expired RunOrRetry entry still on deadline heap after 1 hour")
-	}
-	if attempts != 1 {
-		t.Fatalf("attempts after 1-hour expiry = %d, want 1 (expired step must not run again)", attempts)
+		t.Fatalf("run-2 status = %q, want %q (a late settle must not cancel a new run)", run2Status, RunRunning)
 	}
 }
 
@@ -755,7 +580,7 @@ func TestStopLateSettleLeavesRunBegunAfterStopWithinSameSecondAlone(t *testing.T
 	}
 }
 
-func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *testing.T) {
+func TestRecoverArmsNothingOfAStoppedChatItCannotSettle(t *testing.T) {
 	t.Parallel()
 	store, _, database, activeOwner := openTestWatchStore(t)
 	ctx := t.Context()
@@ -788,8 +613,13 @@ func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *test
 
 	testutil.FailErr(t, "FenceSessions", store.FenceSessions(ctx, []string{"stopped-a", "stopped-b"}))
 
-	// Inject a failure inside the reconcile transaction before commit so both
-	// stopped sessions roll back.
+	_, err = database.ExecContext(ctx, `INSERT INTO wait_leases
+		(id, session_id, project_id, tool_call_id, profile_id, status, until_complete, conditions_json, deadline_at, created_at, updated_at)
+		VALUES ('lease-stopped-a', 'stopped-a', ?, 'call-wait', 'coordinator', 'armed', 0, '[]', '2099-01-01T00:00:00Z', '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		activeOwner.ProjectID)
+	testutil.FailErr(t, "insert wait of stopped-a", err)
+
+	// The stop of one chat cannot be settled.
 	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_cancel_stopped_a
 		BEFORE UPDATE ON watch_registrations
 		WHEN OLD.session_id = 'stopped-a' AND NEW.state = 'terminal'
@@ -798,17 +628,21 @@ func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *test
 		END`)
 	testutil.FailErr(t, "create trigger fail_cancel_stopped_a", err)
 
-	if err := store.Recover(ctx); err == nil {
-		t.Fatal("Recover returned nil error when stopped-session reconcile failed before commit; want error")
+	items, fault := bootrecovery.SplitItems(store.Recover(ctx))
+	if fault != nil || len(items) != 1 || items[0].ID != "stopped-a" {
+		t.Fatalf("unsettled = %v, fault = %v, want stopped-a alone", items, fault)
 	}
-
-	// Because the transaction rolled back and Recover aborted, stopped watches
-	// must not have been armed into the live deadline heap.
+	if store.heap.byKey[DeadlineKey{KindWaitDeadline, "lease-stopped-a"}] != nil {
+		t.Fatal("the wait of the stopped chat was armed")
+	}
+	if store.heap.byKey[DeadlineKey{KindWatchExpiry, activeRec.WatchID}] == nil {
+		t.Fatal("the watch of the active chat was not armed beside the damaged one")
+	}
 	if store.heap.byKey[DeadlineKey{KindWatchExpiry, stoppedRecA.WatchID}] != nil {
-		t.Fatalf("stopped watch %s armed in deadline heap after pre-commit reconcile failure", stoppedRecA.WatchID)
+		t.Fatalf("stopped watch %s armed although its chat is stopped", stoppedRecA.WatchID)
 	}
 	if store.heap.byKey[DeadlineKey{KindWatchExpiry, stoppedRecB.WatchID}] != nil {
-		t.Fatalf("stopped watch %s armed in deadline heap after pre-commit reconcile failure", stoppedRecB.WatchID)
+		t.Fatalf("stopped watch %s armed although its chat is stopped", stoppedRecB.WatchID)
 	}
 
 	// Once the transient failure clears, Recover commits the cancellations and arms active watches.

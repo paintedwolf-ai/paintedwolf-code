@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,8 @@ const (
 	StateReady             State = "ready"
 	StateCleared           State = "cleared"
 	StateGone              State = "gone"
+	// StateNone is a worker that has no copy of the project.
+	StateNone State = "none"
 )
 
 // Root describes one captured root in a worker workspace descriptor.
@@ -59,6 +62,7 @@ type Descriptor struct {
 	WorkspaceKey   string
 	WorkerRecordID string
 	BindingJobID   string
+	Preparation    int64
 	WorkerName     string
 	AgentType      string
 	Brief          string
@@ -74,6 +78,14 @@ type Descriptor struct {
 // type, else a short form of its key.
 func (d Descriptor) Label() string {
 	return workeridentity.DisplayLabel(d.WorkerName, d.AgentType, d.WorkspaceKey)
+}
+
+// WithoutCopy describes the same worker with no copy of the project.
+func (d Descriptor) WithoutCopy() Descriptor {
+	return Descriptor{
+		WorkspaceKey: d.WorkspaceKey, WorkerRecordID: d.WorkerRecordID, WorkerName: d.WorkerName, AgentType: d.AgentType,
+		Brief: d.Brief, State: StateNone, ChildSessionID: d.ChildSessionID,
+	}
 }
 
 // SessionReader loads session metadata for membership validation.
@@ -102,6 +114,13 @@ type BackgroundRunner interface {
 	Go(parent context.Context, fn func(ctx context.Context))
 }
 
+// Branches leases either a job binding or a preparation that has no job.
+type Branches interface {
+	worker.WorkerBranches
+	LeasePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, error)
+	RestorePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, bool, error)
+}
+
 // Dependencies supplies the stores and services used by Service.
 type Dependencies struct {
 	DataDir        string
@@ -109,7 +128,7 @@ type Dependencies struct {
 	FamilyStore    FamilyStore
 	Sessions       SessionReader
 	Tasks          worker.WorkerTasks
-	Branches       worker.WorkerBranches
+	Branches       Branches
 	Projects       project.Registry
 	Incarnations   *branchgen.Registry
 	ChangeProducer ChangeProducer
@@ -122,11 +141,12 @@ type Service struct {
 	queries        FamilyStore
 	sessions       SessionReader
 	tasks          worker.WorkerTasks
-	branches       worker.WorkerBranches
+	branches       Branches
 	projects       project.Registry
 	incarnations   *branchgen.Registry
 	changeProducer ChangeProducer
 	background     BackgroundRunner
+	damaged        db.DamagedRows
 
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -137,8 +157,15 @@ type Service struct {
 
 	restoreMu       sync.Mutex
 	closed          bool
-	restores        map[string]*restoreFlight
+	restores        map[restoreKey]*restoreFlight
 	restoreJoinHook func()
+}
+
+// A workspace key survives a new preparation, even one with no job.
+type restoreKey struct {
+	workspace   string
+	job         string
+	preparation int64
 }
 
 type restoreFlight struct {
@@ -187,7 +214,7 @@ func New(deps Dependencies) *Service {
 		background:     deps.Background,
 		lifeCtx:        lifeCtx,
 		lifeCancel:     lifeCancel,
-		restores:       make(map[string]*restoreFlight),
+		restores:       make(map[restoreKey]*restoreFlight),
 	}
 }
 
@@ -220,11 +247,11 @@ func (s *Service) Stats() Stats {
 type laneBinding struct {
 	descriptor  Descriptor
 	bindingTask *wire.WorkerTask
+	members     []wire.WorkerTask
 }
 
 // Descriptors returns the session family's worker workspaces grouped by
-// worker record. It uses database facts and at most one volume stat per
-// distinct volume, taking no lease and performing no rebuild.
+// worker record, inspecting the folders without leasing or rebuilding them.
 func (s *Service) Descriptors(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
@@ -237,11 +264,69 @@ func (s *Service) Descriptors(ctx context.Context, person people.Person, project
 	return out, nil
 }
 
+// Workers returns every worker of the session family, including those that work
+// without a copy of the project, which have StateNone.
+func (s *Service) Workers(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
+	groups, err := s.familyWorkers(ctx, person, projectID, sessionID)
+	if err != nil {
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
+	out := make([]Descriptor, 0, len(groups))
+	for _, g := range groups {
+		if len(g.lanes) == 0 {
+			out = append(out, g.withoutCopy(strings.TrimSpace(projectID)))
+			continue
+		}
+		b, err := s.buildLaneBinding(ctx, strings.TrimSpace(projectID), g.workerRecordID, g.lanes)
+		if err != nil {
+			return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+		}
+		out = append(out, b.descriptor)
+	}
+	return out, nil
+}
+
+// familyWorker is one worker's jobs. Its lanes are the jobs that wrote in the
+// worker's own copy of the project.
+type familyWorker struct {
+	workerRecordID string
+	tasks, lanes   []wire.WorkerTask
+}
+
+func (w *familyWorker) withoutCopy(projectID string) Descriptor {
+	sortRounds(w.tasks)
+	latest := w.tasks[len(w.tasks)-1]
+	return Descriptor{
+		WorkspaceKey: workeridentity.WorkspaceKey(projectID, w.workerRecordID, latest.ID), WorkerRecordID: w.workerRecordID,
+		WorkerName: strings.TrimSpace(latest.WorkerName), AgentType: strings.TrimSpace(latest.AgentType), Brief: strings.TrimSpace(latest.Brief),
+		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
+	}.WithoutCopy()
+}
+
 func isNotFoundErr(err error) bool {
 	return errors.Is(err, store.ErrSessionNotFound) || errors.Is(err, sql.ErrNoRows)
 }
 
 func (s *Service) familyBindings(ctx context.Context, person people.Person, projectID, sessionID string) ([]laneBinding, error) {
+	groups, err := s.familyWorkers(ctx, person, projectID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	bindings := make([]laneBinding, 0, len(groups))
+	for _, g := range groups {
+		if len(g.lanes) == 0 {
+			continue
+		}
+		b, err := s.buildLaneBinding(ctx, strings.TrimSpace(projectID), g.workerRecordID, g.lanes)
+		if err != nil {
+			return nil, err
+		}
+		bindings = append(bindings, b)
+	}
+	return bindings, nil
+}
+
+func (s *Service) familyWorkers(ctx context.Context, person people.Person, projectID, sessionID string) ([]*familyWorker, error) {
 	projectID = strings.TrimSpace(projectID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.sessions == nil || s.tasks == nil || projectID == "" || sessionID == "" {
@@ -307,10 +392,15 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
-			task, ok, readErr := s.tasks.ReadTask(ctx, jobID)
-			if readErr != nil {
-				return nil, readErr
+			task, ok, err := s.tasks.ReadTask(ctx, jobID)
+			if db.IsDamaged(err) {
+				s.damaged.LeaveOut(ctx, jobID, "a worker job cannot be read and its workspace is left out until it is repaired", "job_id", jobID, "error", err)
+				continue
 			}
+			if err != nil {
+				return nil, err
+			}
+			s.damaged.Read(jobID)
 			if ok && task != nil {
 				tasks = append(tasks, *task)
 			}
@@ -325,12 +415,7 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 	s.familyLookups.Add(1)
 	s.familyJobsRead.Add(int64(len(tasks)))
 
-	type laneGroup struct {
-		groupKey       string
-		workerRecordID string
-		tasks          []wire.WorkerTask
-	}
-	groupsByKey := make(map[string]*laneGroup)
+	groupsByKey := make(map[string]*familyWorker)
 	var groupOrder []string
 
 	for _, task := range tasks {
@@ -340,9 +425,6 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		if !familyIDs[strings.TrimSpace(task.ParentSessionID)] {
 			continue
 		}
-		if !isPrivateWorkingLane(&task) {
-			continue
-		}
 		recID := strings.TrimSpace(task.WorkerRecordID)
 		gk := recID
 		if gk == "" {
@@ -350,24 +432,22 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		g, exists := groupsByKey[gk]
 		if !exists {
-			g = &laneGroup{groupKey: gk, workerRecordID: recID}
+			g = &familyWorker{workerRecordID: recID}
 			groupsByKey[gk] = g
 			groupOrder = append(groupOrder, gk)
 		}
 		g.tasks = append(g.tasks, task)
+		if isPrivateWorkingLane(&task) {
+			g.lanes = append(g.lanes, task)
+		}
 	}
 
 	sort.Strings(groupOrder)
-	bindings := make([]laneBinding, 0, len(groupOrder))
+	groups := make([]*familyWorker, 0, len(groupOrder))
 	for _, gk := range groupOrder {
-		g := groupsByKey[gk]
-		b, bErr := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks)
-		if bErr != nil {
-			return nil, bErr
-		}
-		bindings = append(bindings, b)
+		groups = append(groups, groupsByKey[gk])
 	}
-	return bindings, nil
+	return groups, nil
 }
 
 func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) (string, error) {
@@ -392,9 +472,9 @@ func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) 
 	return sess.ID, nil
 }
 
-// isPrivateWorkingLane reports whether task belongs to a write-scoped private
-// working lane listed in Files. Reviewers, project-reading jobs, and isolated
-// read-only jobs are excluded.
+// isPrivateWorkingLane reports whether task wrote in its worker's own copy of
+// the project. Reviewers, project-reading jobs, and isolated read-only jobs are
+// excluded.
 func isPrivateWorkingLane(task *wire.WorkerTask) bool {
 	if workerrecords.WorkspaceKindOf(task) != wire.WorkerWorkspaceKindOwnFolder {
 		return false
@@ -402,12 +482,8 @@ func isPrivateWorkingLane(task *wire.WorkerTask) bool {
 	return task.EffectiveScope().IsWrite()
 }
 
-func (s *Service) buildLaneBinding(
-	ctx context.Context,
-	projectID, workerRecordID string,
-	tasks []wire.WorkerTask,
-) (laneBinding, error) {
-	// Order tasks oldest to newest by round / CreatedAt / ID so tasks[len-1] is latest.
+// sortRounds orders a worker's jobs oldest first.
+func sortRounds(tasks []wire.WorkerTask) {
 	sort.Slice(tasks, func(i, j int) bool {
 		if tasks[i].Round != tasks[j].Round {
 			return tasks[i].Round < tasks[j].Round
@@ -417,10 +493,18 @@ func (s *Service) buildLaneBinding(
 		}
 		return tasks[i].ID < tasks[j].ID
 	})
+}
+
+func (s *Service) buildLaneBinding(
+	ctx context.Context,
+	projectID, workerRecordID string,
+	tasks []wire.WorkerTask,
+) (laneBinding, error) {
+	sortRounds(tasks)
 	latest := tasks[len(tasks)-1]
-	bindingTask := latest
+	bindingTask := &latest
 	branchRoot := strings.TrimSpace(latest.WorkspaceRoot)
-	var laneGen int64
+	var laneGen, preparation int64
 
 	if workerRecordID != "" && s.queries != nil {
 		prep, err := s.queries.GetLatestWorkerWorkspacePreparation(ctx, workerRecordID)
@@ -432,29 +516,34 @@ func (s *Service) buildLaneBinding(
 			prepRoot := strings.TrimSpace(prep.PreparationRef)
 			branchRoot = prepRoot
 			laneGen = prep.BindingGeneration
-			cleanPrep := filepath.Clean(prepRoot)
-			matched := false
-			for i := len(tasks) - 1; i >= 0; i-- {
-				if strings.TrimSpace(tasks[i].WorkspaceRoot) != "" && filepath.Clean(tasks[i].WorkspaceRoot) == cleanPrep {
-					bindingTask = tasks[i]
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				bindingTask = latest
-				bindingTask.WorkspaceStateRoot = s.dataDir
-				bindingTask.WorkspaceRoot = prepRoot
-			}
+			preparation = prep.Generation
+			bindingTask = nil
 		}
 	}
 
-	taskCopy := bindingTask
+	// A worker key survives a refresh. Only rounds bound to the selected
+	// branch belong to this preparation, including its earlier rounds.
+	root := filepath.Clean(branchRoot)
+	members := slices.DeleteFunc(tasks, func(task wire.WorkerTask) bool {
+		path := strings.TrimSpace(task.WorkspaceRoot)
+		return path == "" || filepath.Clean(path) != root
+	})
+	if len(members) != 0 {
+		bindingTask = &members[len(members)-1]
+	}
+
 	state, incarnation := StateVolumeUnavailable, ""
 	var roots []Root
 	if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err == nil {
-		state, incarnation = s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen)
-		roots = s.descriptorRoots(ctx, &taskCopy, branchRoot)
+		if bindingTask == nil && branchRoot != "" {
+			state, incarnation = s.preparedState(branchRoot, laneGen)
+		} else {
+			state, incarnation, err = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
+			if err != nil {
+				return laneBinding{}, err
+			}
+		}
+		roots = s.descriptorRoots(ctx, bindingTask, branchRoot)
 	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 		return laneBinding{}, err
 	}
@@ -462,7 +551,6 @@ func (s *Service) buildLaneBinding(
 	desc := Descriptor{
 		WorkspaceKey:   workeridentity.WorkspaceKey(projectID, workerRecordID, latest.ID),
 		WorkerRecordID: workerRecordID,
-		BindingJobID:   taskCopy.ID,
 		WorkerName:     strings.TrimSpace(latest.WorkerName),
 		AgentType:      strings.TrimSpace(latest.AgentType),
 		Brief:          strings.TrimSpace(latest.Brief),
@@ -472,31 +560,63 @@ func (s *Service) buildLaneBinding(
 		BranchRoot:     branchRoot,
 		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
 		LaneGeneration: laneGen,
+		Preparation:    preparation,
 	}
-	return laneBinding{descriptor: desc, bindingTask: &taskCopy}, nil
+	if bindingTask != nil {
+		desc.BindingJobID = bindingTask.ID
+	}
+	return laneBinding{descriptor: desc, bindingTask: bindingTask, members: members}, nil
+}
+
+func (s *Service) preparedState(root string, generation int64) (State, string) {
+	origin, err := workspace.ReadBranchOrigin(root)
+	if err != nil {
+		return StateRecovering, ""
+	}
+	snap, ok := workspace.BranchWorkspaceState(root)
+	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
+		return StateRecovering, ""
+	}
+	switch origin {
+	case workspace.BranchPresent:
+		return StateReady, s.incarnations.TokenForLane(root, generation)
+	case workspace.BranchRecoverable:
+		return StateCleared, ""
+	case workspace.BranchLost:
+		return StateGone, ""
+	case workspace.BranchUnknown:
+		return StateRecovering, ""
+	}
+	return StateRecovering, ""
 }
 
 func (s *Service) classifyLaneState(
 	latest, bindingTask *wire.WorkerTask,
 	branchRoot string,
 	laneGen int64,
-) (State, string) {
+) (State, string, error) {
 	if branchRoot != "" {
 		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
-			return StateRecovering, ""
+			return StateRecovering, "", nil
 		}
 	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
-		return StatePreparing, ""
+		return StatePreparing, "", nil
 	}
-	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
-		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+	if branchRoot != "" {
+		present, err := workspace.BranchTreePresent(branchRoot)
+		if err != nil {
+			return "", "", err
+		}
+		if present {
+			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen), nil
+		}
 	}
 	if worker.BranchRecoverable(bindingTask) {
-		return StateCleared, ""
+		return StateCleared, "", nil
 	}
-	return StateGone, ""
+	return StateGone, "", nil
 }
 
 func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, branchRoot string) []Root {

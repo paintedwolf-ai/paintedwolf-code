@@ -2,9 +2,9 @@ package commandprogram
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // controlFlow evaluates compound branching and loop statements on behalf of a frame.
@@ -16,7 +16,7 @@ type controlFlow struct {
 func (cf controlFlow) condition(ctx context.Context, list []commandsurface.Statement) (bool, signal, error) {
 	f := cf.frame
 	test := *f
-	test.errexitIgnored = true
+	test.errexitIgnored, test.failureHandled = true, true
 	sig, err := test.statements(ctx, list)
 	if err != nil || sig.kind != signalNext || f.state.control.Exited() {
 		return false, sig, err
@@ -71,6 +71,13 @@ func (cf controlFlow) loopBody(ctx context.Context, body []commandsurface.Statem
 	return signal{}, false, nil
 }
 
+// round is the flow of one more evaluation of the loop's condition.
+func (cf controlFlow) round(loop *commandsurface.WhileLoop) controlFlow {
+	f := *cf.frame
+	f.round = &checkRound{loop: loop, parent: cf.frame.round}
+	return controlFlow{frame: &f}
+}
+
 // Loop status is the last body status, or 0 when the body never ran. Each test
 // evaluation and each item is one loop_iterations unit charged before it runs.
 // while runs the body after a zero condition status, until after a nonzero one.
@@ -84,7 +91,7 @@ func (cf controlFlow) whileLoop(ctx context.Context, s commandsurface.Statement,
 		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
 			return signal{}, err
 		}
-		ok, sig, err := cf.condition(ctx, c.Condition)
+		ok, sig, err := cf.round(&c).condition(ctx, c.Condition)
 		if err != nil || sig.kind != signalNext || f.state.control.Exited() {
 			return sig, err
 		}
@@ -105,7 +112,7 @@ func (cf controlFlow) whileLoop(ctx context.Context, s commandsurface.Statement,
 
 func (cf controlFlow) forLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.ForLoop) (signal, error) {
 	f := cf.frame
-	items := f.positional
+	items := f.scope().Positional()
 	if !c.Positional {
 		var fields Fields
 		prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
@@ -162,10 +169,14 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 	if prevented || err != nil {
 		return signal{}, err
 	}
-	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
-		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
+	if HoldsSecretMark(subject) {
+		for _, item := range c.Items {
+			if slices.ContainsFunc(item.Patterns, statesPattern) {
+				return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "pattern"))
+			}
+		}
 	}
-	patterns := f.predicates().Patterns
+	predicates := f.predicates()
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
@@ -177,7 +188,10 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 			if prevented || err != nil {
 				return signal{}, err
 			}
-			matched, err := patterns.MatchPredicate(ctx, "glob", subject, value)
+			matched, err := predicates.equalText(ctx, subject, value, true)
+			if stop, stopped := f.unanswered(ctx, item.SyntaxLocation, err); stopped {
+				return signal{}, stop
+			}
 			if err != nil {
 				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)
 			}

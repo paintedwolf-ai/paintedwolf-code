@@ -2,6 +2,7 @@ package hoststate
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,9 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -60,6 +63,7 @@ func (a TurnAuthority) ActorAuthority() toolvocabtest.ActorAuthority {
 }
 
 type executorCacheKey struct {
+	hasFolder      bool
 	revision       string
 	posture        api.SessionPosture
 	askClamped     bool
@@ -72,6 +76,17 @@ type programTableKey struct {
 	profileID string
 	surfaceID string
 	rootCount int
+	writeMode recordrelations.WriteMode
+	worker    bool
+	reviewer  bool
+}
+
+// tableKey names every part of filter that decides a program table here.
+func tableKey(filter platform.ToolFilter) programTableKey {
+	return programTableKey{
+		profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode,
+		worker: filter.RecordTopology.IsWorker, reviewer: len(filter.RecordTopology.ReviewAssignments) > 0,
+	}
 }
 
 type executorBundle struct {
@@ -112,8 +127,8 @@ type authorityMemoStore struct {
 	schemas    sync.Map // schemaKey to frozen argument schema
 
 	frozenMu      sync.RWMutex
-	frozenTurns   map[string]TurnAuthority
 	frozenWorkers map[string]TurnAuthority
+	distinct      map[[sha256.Size]byte]TurnAuthority
 }
 
 func newAuthorityMemoStore() *authorityMemoStore {
@@ -121,9 +136,37 @@ func newAuthorityMemoStore() *authorityMemoStore {
 		executors:     map[executorCacheKey]executorBundle{},
 		registries:    map[registryCacheKey]*tools.DefaultRegistry{},
 		projTurns:     map[string]projectedTurnToolsEntry{},
-		frozenTurns:   map[string]TurnAuthority{},
 		frozenWorkers: map[string]TurnAuthority{},
+		distinct:      map[[sha256.Size]byte]TurnAuthority{},
 	}
+}
+
+// shared returns the held authority with the same content as auth, or holds
+// auth. Thousands of states freeze to the same turn, and each reader carries
+// its own fact maps. The key covers all that the reader shows, every host fact
+// from which it derives other readers, and the tool entries. Their argument
+// schemas are in the digest.
+func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, posture api.SessionPosture) TurnAuthority {
+	if auth.Digest == "" {
+		return auth
+	}
+	revision := ""
+	if host.Catalog != nil {
+		revision = host.Catalog.Revision
+	}
+	host.Catalog, host.Profiles, host.Schemas = nil, nil, nil
+	metas := slices.Clone(auth.Metas)
+	for i := range metas {
+		metas[i].ArgsSchema = nil
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v|%#v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan, metas))
+	s.frozenMu.Lock()
+	defer s.frozenMu.Unlock()
+	if held, ok := s.distinct[key]; ok {
+		return held
+	}
+	s.distinct[key] = auth
+	return auth
 }
 
 var (
@@ -196,11 +239,11 @@ func NarrowProfilesForPosture(
 	if err != nil {
 		return nil, err
 	}
-	var allowed toolcontract.CommandEffects
+	var postureEffects toolcontract.CommandEffects
 	found := false
 	for _, p := range postures {
 		if p.ID == posture {
-			allowed = p.CommandEffects
+			postureEffects = p.CommandEffects
 			found = true
 			break
 		}
@@ -208,6 +251,7 @@ func NarrowProfilesForPosture(
 	if !found {
 		return nil, fmt.Errorf("unknown session posture %q", posture)
 	}
+	allowed := postureEffects
 	if clampReadOnly {
 		ro, roErr := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 		if roErr != nil {
@@ -217,7 +261,13 @@ func NarrowProfilesForPosture(
 	}
 	out := slices.Clone(profiles)
 	for i := range out {
-		out[i].CommandEffects &= allowed
+		granted := out[i].CommandEffects
+		afterPosture := granted.RestrictClasses(postureEffects)
+		out[i].HeldByPosture = granted &^ afterPosture
+		out[i].CommandEffects = granted.RestrictClasses(allowed)
+		if clampReadOnly {
+			out[i].HeldByAskMode = afterPosture &^ out[i].CommandEffects
+		}
 	}
 	return out, nil
 }
@@ -261,21 +311,23 @@ func executorBundleForOverlay(
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
-	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState)
+	return executorBundleForOverlayWithStore(store, overlay, posture, true, clampReadOnly, webSearch, externalHidden, mcpState)
 }
 
 func executorBundleForOverlayWithStore(
 	store *authorityMemoStore,
 	overlay PackOverlay,
 	posture api.SessionPosture,
-	clampReadOnly, webSearch, externalHidden bool,
+	hasFolder, clampReadOnly, webSearch, externalHidden bool,
 	mcpState MCPState,
 ) (executorBundle, []sandbox.ToolProfile, error) {
 	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, posture, clampReadOnly)
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
+	narrowed = sandbox.ProfilesFor(narrowed, hasFolder)
 	key := executorCacheKey{
+		hasFolder:      hasFolder,
 		revision:       overlay.Catalog.Revision,
 		posture:        posture,
 		askClamped:     clampReadOnly,
@@ -308,6 +360,8 @@ func executorBundleForOverlayWithStore(
 	exec := toolexecution.NewExecutor(policy, reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(overlay.Schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
+	services := boundRecordServices()
+	exec.Metadata.SetRecordServices(func(service string) bool { return slices.Contains(services, service) })
 
 	bundle := executorBundle{
 		exec:     exec,
@@ -323,7 +377,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := tableKey(filter)
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -341,7 +395,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := tableKey(filter)
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -444,7 +498,7 @@ func FreezeTurnAuthority(ctx context.Context, state CoordinatorState) (TurnAutho
 
 // FreezeTurnAuthorityWithResources computes the production tool list, schema
 // projections, native program reach, and Reader for state under explicit live
-// resource presence (active background jobs or held calls).
+// resource presence (for example active background jobs).
 func FreezeTurnAuthorityWithResources(
 	ctx context.Context,
 	state CoordinatorState,
@@ -463,118 +517,55 @@ func FreezeTurnAuthorityWithResources(
 		overlay = overlays[0]
 	}
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
+		store, overlay, state.Posture, state.RootCount > 0, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
 	}
 
-	var proj projectedTurnToolsEntry
-	cacheKey := ""
-	fullKey := ""
-	if len(state.History) == 0 {
-		if state.TurnProfile.SurfaceID != "" {
-			// ProjectTurnTools depends only on resolved SurfaceID, active-run presence
-			// (and PhaseCoordinatorSurface under Ask), root count, posture/mode/overlay,
-			// spawn allowlist, loaded tools, project identity, and live resource presence.
-			hasRun := state.RunContext.RunID != "" || state.TurnProfile.WorkflowActive
-			askPhaseSurf := ""
-			if state.SessionMode == api.SessionModeAsk && hasRun {
-				askPhaseSurf = state.RunContext.PhaseCoordinatorSurface
-				if askPhaseSurf == "" {
-					askPhaseSurf = state.TurnProfile.PhaseCoordinatorSurface
-				}
-				if askPhaseSurf == "" {
-					askPhaseSurf = state.TurnProfile.SurfaceID
-				}
-			}
-			cacheKey = fmt.Sprintf(
-				"cs|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s",
-				overlay.Catalog.Revision, state.SessionMode, state.Posture,
-				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
-				state.TurnProfile.SurfaceID, hasRun, askPhaseSurf,
-				strings.Join(state.SpawnAllowlist, ","), sortedBoolKeys(state.Loaded),
-			)
-		} else {
-			cacheKey = fmt.Sprintf(
-				"c|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|%s|%s|%t|%t|%s|%+v|%s",
-				overlay.Catalog.Revision, state.SessionMode, state.Posture,
-				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
-				state.TurnProfile.SurfaceID, state.TurnProfile.WorkflowActive,
-				state.TurnProfile.AdvanceWhenGateMet, state.TurnProfile.PhaseCoordinatorSurface,
-				state.RunContext.RunID, state.RunContext.WorkflowID, state.RunContext.PhaseCoordinatorSurface,
-				state.RunContext.PhaseHostHeld, state.RunContext.HasComposeDraft,
-				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
-			)
-		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
-		fullKey = fmt.Sprintf(
-			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
-			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
-			state.SessionScratchDir, state.Vision,
-			strings.Join(state.RunContext.AllowedAgents, ","), state.Roots,
-		)
-		store.frozenMu.RLock()
-		if cachedAuth, ok := store.frozenTurns[fullKey]; ok {
-			store.frozenMu.RUnlock()
-			return cachedAuth, nil
-		}
-		store.frozenMu.RUnlock()
-		store.projTurnMu.Lock()
-		cached, hit := store.projTurns[cacheKey]
-		store.projTurnMu.Unlock()
-		if hit {
-			proj = cached
-		}
+	deps, sess, history, frame := buildCoordinatorTurnInputs(state, bundle, resources)
+	turn, pErr := promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
+	if pErr != nil {
+		return TurnAuthority{}, fmt.Errorf("ProjectTurnTools: %w", pErr)
 	}
-	if proj.offered == nil {
-		deps, sess, history, frame := buildCoordinatorTurnInputs(state, bundle, resources)
-		turn, pErr := promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
-		if pErr != nil {
-			return TurnAuthority{}, fmt.Errorf("ProjectTurnTools: %w", pErr)
-		}
-		metas, plan, resolvedSurfaceID := turn.Metas, turn.Plan, turn.SurfaceID
-		if state.TurnProfile.SurfaceID != "" && resolvedSurfaceID != state.TurnProfile.SurfaceID {
-			return TurnAuthority{}, fmt.Errorf(
-				"resolved surface %q disagrees with state.TurnProfile.SurfaceID %q",
-				resolvedSurfaceID, state.TurnProfile.SurfaceID,
-			)
-		}
-		filter := platform.ToolFilter{
-			ProfileID:        prompts.CoordinatorProfileID,
-			SurfaceID:        resolvedSurfaceID,
-			ProjectRootCount: state.RootCount,
-		}
-		progReach, rErr := bundle.programReach(ctx, filter)
-		if rErr != nil {
-			return TurnAuthority{}, fmt.Errorf("Metadata.ProgramReach: %w", rErr)
-		}
-		progTable, tErr := bundle.programTable(ctx, filter)
-		if tErr != nil {
-			return TurnAuthority{}, fmt.Errorf("Metadata.ProgramTable: %w", tErr)
-		}
-		postLoadSchemas := turn.DeferredSchemas
-		offered := toolMetaNames(metas)
-		projectedSchemas := store.freezeSchemas(metas, postLoadSchemas)
-		schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
-		proj = projectedTurnToolsEntry{
-			metas:            metas,
-			plan:             plan,
-			resolvedSurface:  resolvedSurfaceID,
-			progReach:        progReach,
-			progTable:        progTable,
-			postLoadSchemas:  postLoadSchemas,
-			offered:          offered,
-			projectedSchemas: projectedSchemas,
-			schemasDigest:    schemasDigest,
-			schemasOK:        encErr == nil,
-			programs:         computeProgramsList(progReach),
-		}
-		if cacheKey != "" {
-			store.projTurnMu.Lock()
-			store.projTurns[cacheKey] = proj
-			store.projTurnMu.Unlock()
-		}
+	metas, plan, resolvedSurfaceID := turn.Metas, turn.Plan, turn.SurfaceID
+	if state.TurnProfile.SurfaceID != "" && resolvedSurfaceID != state.TurnProfile.SurfaceID {
+		return TurnAuthority{}, fmt.Errorf(
+			"resolved surface %q disagrees with state.TurnProfile.SurfaceID %q",
+			resolvedSurfaceID, state.TurnProfile.SurfaceID,
+		)
+	}
+	filter := platform.ToolFilter{
+		ProfileID:        prompts.CoordinatorProfileID,
+		SurfaceID:        resolvedSurfaceID,
+		ProjectRootCount: state.RootCount,
+		RecordsDatabase:  recordsOperand,
+		RecordWriteMode:  recordrelations.WriteModeFor(state.SessionMode == api.SessionModeAsk),
+	}
+	progReach, rErr := bundle.programReach(ctx, filter)
+	if rErr != nil {
+		return TurnAuthority{}, fmt.Errorf("Metadata.ProgramReach: %w", rErr)
+	}
+	progTable, tErr := bundle.programTable(ctx, filter)
+	if tErr != nil {
+		return TurnAuthority{}, fmt.Errorf("Metadata.ProgramTable: %w", tErr)
+	}
+	postLoadSchemas := turn.DeferredSchemas
+	offered := toolMetaNames(metas)
+	projectedSchemas := store.freezeSchemas(metas, postLoadSchemas)
+	schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
+	proj := projectedTurnToolsEntry{
+		metas:            metas,
+		plan:             plan,
+		resolvedSurface:  resolvedSurfaceID,
+		progReach:        progReach,
+		progTable:        progTable,
+		postLoadSchemas:  postLoadSchemas,
+		offered:          offered,
+		projectedSchemas: projectedSchemas,
+		schemasDigest:    schemasDigest,
+		schemasOK:        encErr == nil,
+		programs:         computeProgramsList(progReach),
 	}
 
 	host, err := CoordinatorHostFacts(state, narrowed, overlay.Schemas)
@@ -595,14 +586,7 @@ func FreezeTurnAuthorityWithResources(
 
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
 	assembled.PythonRuntime = host.PythonServices.Runtime
-	if fullKey != "" {
-		store.frozenMu.Lock()
-		if len(store.frozenTurns) < 2048 {
-			store.frozenTurns[fullKey] = assembled
-		}
-		store.frozenMu.Unlock()
-	}
-	return assembled, nil
+	return store.shared(assembled, host, state.Posture), nil
 }
 
 func buildCoordinatorTurnInputs(
@@ -630,8 +614,7 @@ func buildCoordinatorTurnInputs(
 
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       bundle.exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
-		ProjectChat:      func(context.Context, *api.Session) bool { return state.ProjectChat },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
 	})
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,
@@ -641,7 +624,7 @@ func buildCoordinatorTurnInputs(
 		},
 		LoadedTools:      func(string) map[string]bool { return maps.Clone(state.Loaded) },
 		LiveResources:    func(context.Context, string) toolcontract.ResourcePresence { return resources },
-		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return state.WebSearch },
 		},
@@ -707,6 +690,10 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 	return out
 }
 
+// recordsOperand is how a turn without a renamed namespace addresses the
+// session records.
+var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -717,6 +704,9 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	}
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
+		RecordsDatabase:       recordsOperand,
+		RecordServices:        boundRecordServices(),
+		FolderDatabase:        state.RootCount > 0,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
@@ -725,9 +715,11 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
-		SessionScratchDir:     state.SessionScratchDir,
-		AllowedAgents:         state.RunContext.AllowedAgents,
-		IsRepo:                rootRepoProbe(roots),
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
+
+		SessionScratchDir: state.SessionScratchDir,
+		AllowedAgents:     state.RunContext.AllowedAgents,
+		IsRepo:            rootRepoProbe(roots),
 	})
 	if err != nil {
 		return prompts.HostFacts{}, err
@@ -737,6 +729,15 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 			state.ID, host.RootCount, host.HasGit, host.HasAnyGitRoot, state.RootCount, state.HasGit, state.HasAnyGitRoot)
 	}
 	return host, nil
+}
+
+// closedPersonalPlaces are the closed folders of a computer that has two of
+// them, under the postures that ask before they are read.
+func closedPersonalPlaces(posture gate.Posture) []string {
+	if !posture.Enables(api.GateSensitiveLocation) {
+		return nil
+	}
+	return []string{"~/Desktop", "~/Documents"}
 }
 
 // synthesizedRoots describes a state that names only its root count and Git

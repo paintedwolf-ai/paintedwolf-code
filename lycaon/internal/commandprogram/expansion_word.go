@@ -6,10 +6,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mvdan.cc/sh/v3/expand"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"mvdan.cc/sh/v3/expand"
 )
 
 // expansionPiece is expanded text with its quotation. Quoted text is never
@@ -51,9 +52,9 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 		var err error
 		switch part := part.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literalPart(ctx, part.Value, i == 0, splitLiterals)
+			err = r.literalPart(ctx, r.stated(part.Value), i == 0, splitLiterals)
 		case commandsurface.SingleQuotedPart:
-			err = r.assembly.add(part.Value, true)
+			err = r.assembly.add(r.stated(part.Value), true)
 		case commandsurface.DoubleQuotedPart:
 			err = r.double(ctx, part)
 		case commandsurface.ParameterPart:
@@ -70,6 +71,13 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 		}
 	}
 	return nil
+}
+
+func (r *expansionRun) stated(text string) string {
+	if scope, ok := r.scope.(interface{ StatedText(string) string }); ok {
+		return scope.StatedText(text)
+	}
+	return text
 }
 
 func (r *expansionRun) literalPart(ctx context.Context, text string, first, splitLiterals bool) error {
@@ -101,7 +109,7 @@ func (r *expansionRun) literal(ctx context.Context, text string, quote expand.Qu
 		quoted := escaped || quote != expand.UnquotedText
 		if !splitLiterals && !quoted {
 			// IFS splits expansion output. Literal text still participates in globbing.
-			err = r.assembly.add(piece, toolcontract.SecretReferenceTokenPattern.MatchString(piece))
+			err = r.assembly.add(piece, HoldsSecretMark(piece))
 			return
 		}
 		err = r.emit(ctx, piece, quoted)
@@ -140,7 +148,7 @@ func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuo
 		var err error
 		switch inner := inner.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText, false)
+			err = r.literal(ctx, r.stated(inner.Value), expand.DoubleQuotedText, false)
 		case commandsurface.ParameterPart:
 			err = r.parameter(ctx, inner, true)
 		case commandsurface.ArithmeticPart:
@@ -198,7 +206,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return r.operated(ctx, part, quoted)
 	}
 	if (part.Name == "@" || part.Name == "*") && !part.Length {
-		return r.emitElements(r.scope.Positional(), nil, part.Name, quoted, part.Slice, true, part.Span)
+		return r.emitElements(r.scope.Positional(), nil, nil, part.Name, quoted, part.Slice, true, part.Span)
 	}
 	if part.Subscript == "@" || part.Subscript == "*" {
 		if !part.Length {
@@ -206,7 +214,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 				return err
 			}
 			elems, _ := scopeArrayElements(r.scope, part.Name)
-			return r.emitElements(elems, r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
+			return r.emitElements(elems, r.scope.VariableElementKeys(part.Name), r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
 		}
 		elems, _ := scopeArrayElements(r.scope, part.Name)
 		return r.emit(ctx, strconv.Itoa(len(elems)), quoted)
@@ -237,7 +245,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return err
 	}
 	if part.Slice != nil {
-		if toolcontract.SecretReferenceTokenPattern.MatchString(value) {
+		if HoldsSecretMark(value) {
 			return opaqueSecretError(part.Span, part.Name, "slice")
 		}
 		value, err = r.sliceString(value, part.Slice, part.Span)
@@ -246,7 +254,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		}
 	}
 	if part.Length && part.Name != "@" && part.Name != "*" {
-		if toolcontract.SecretReferenceTokenPattern.MatchString(value) {
+		if HoldsSecretMark(value) {
 			return opaqueSecretError(part.Span, part.Name, "length")
 		}
 		value = strconv.Itoa(utf8.RuneCountInString(value))
@@ -339,11 +347,14 @@ func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) erro
 	if r.document != nil {
 		r.document.lineStart = false
 	}
-	if toolcontract.SecretReferenceTokenPattern.MatchString(value) {
-		return r.assembly.add(value, true)
-	}
+	marked := HoldsSecretMark(value)
 	if quoted || r.mode != modeFields {
-		return r.assembly.add(value, quoted)
+		// In a pattern the characters of an unquoted value count, a secret's too.
+		return r.assembly.add(value, quoted || marked && r.mode != modePattern)
+	}
+	if marked && strings.Trim(r.assembly.ifs, defaultIFS) != "" {
+		// The value may hold the separator.
+		return opaqueSecretError(r.span, "", "split")
 	}
 	return r.assembly.split(value)
 }

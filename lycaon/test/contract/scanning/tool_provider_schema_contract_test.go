@@ -62,16 +62,10 @@ func TestCoordinatorTrimmedCatalogRootsAreProviderSafe(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	contractcheck.FailErr(t, "LoadSchemaDir", err)
 
-	catalogRoots := map[string][]string{}
 	for name := range cfg.Tools {
 		yamlMeta, ok := cfg.ToolMeta(name)
 		if !ok {
 			t.Fatalf("ToolMeta(%q) missing after LoadSchemaDir", name)
-		}
-		for _, key := range []string{"oneOf", "anyOf", "allOf", "enum", "const", "not"} {
-			if _, has := yamlMeta.ArgsSchema[key]; has {
-				catalogRoots[name] = append(catalogRoots[name], key)
-			}
 		}
 		trimmed := tools.ProjectProviderToolMeta(tools.ToolMeta{
 			Name:        name,
@@ -84,11 +78,6 @@ func TestCoordinatorTrimmedCatalogRootsAreProviderSafe(t *testing.T) {
 		if err := tools.ValidateFunctionParametersRoot(trimmed.ArgsSchema); err != nil {
 			contractcheck.FailErr(t, "trimmed "+name+" function root", err)
 		}
-	}
-
-	// code_rewrite retains its catalog-level root union.
-	if !contractcheck.ContainsString(catalogRoots["code_rewrite"], "anyOf") {
-		t.Fatalf("catalog code_rewrite must keep root anyOf (path|paths XOR); got %v", catalogRoots["code_rewrite"])
 	}
 
 	command, ok := cfg.ToolMeta("command")
@@ -189,7 +178,7 @@ func TestCapabilityRequestNarrowingsHold(t *testing.T) {
 		out, _ := properties["capability_request"].(map[string]any)
 		return out
 	}
-	for _, tool := range []string{"wait", "capture_page", "measure_page", "page_open"} {
+	for _, tool := range []string{"capture_page", "measure_page", "page_open"} {
 		if err := tools.ValidateToolArgs(request(tool), map[string]any{}); err == nil {
 			t.Errorf("%s accepted a capability_request without loopback_connect", tool)
 		}
@@ -197,7 +186,7 @@ func TestCapabilityRequestNarrowingsHold(t *testing.T) {
 			t.Errorf("%s accepted a repeated loopback port", tool)
 		}
 	}
-	for _, tool := range []string{"command", "verify", "terminal_open"} {
+	for _, tool := range []string{"command", "terminal_open"} {
 		if err := tools.ValidateToolArgs(request(tool), map[string]any{}); err == nil {
 			t.Errorf("%s accepted an empty capability_request", tool)
 		}

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,9 +21,9 @@ func (e *promptSurface) effectivePromptSurface(
 	sess *api.Session,
 	frame inject.CoordinatorTurnFrame,
 	turn *TurnAssemblyScratch,
-) (prompts.AgentPromptSurface, bool) {
+) (prompts.AgentPromptSurface, bool, error) {
 	if e == nil || sess == nil {
-		return prompts.AgentPromptSurface{}, false
+		return prompts.AgentPromptSurface{}, false, nil
 	}
 	var surface prompts.AgentPromptSurface
 	switch {
@@ -31,19 +32,23 @@ func (e *promptSurface) effectivePromptSurface(
 	case turn != nil && turn.PromptSurfaceLoaded:
 		surface = turn.PromptSurface
 	case e.deps.EffectivePromptSurface != nil:
-		surface = e.deps.EffectivePromptSurface(ctx, sess)
+		var err error
+		surface, err = e.deps.EffectivePromptSurface(ctx, sess)
+		if err != nil {
+			return prompts.AgentPromptSurface{}, false, err
+		}
 		if turn != nil {
 			turn.PromptSurface = surface
 			turn.PromptSurfaceLoaded = true
 		}
 	default:
-		return prompts.AgentPromptSurface{}, false
+		return prompts.AgentPromptSurface{}, false, nil
 	}
 	if e.deps.Selection != nil {
 		surface.FullCatalog = e.deps.Selection.FullCatalog(sess.ID)
 		surface.Fingerprint = surface.CacheFingerprint()
 	}
-	return surface, true
+	return surface, true, nil
 }
 
 func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
@@ -52,13 +57,13 @@ func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
 	frame inject.CoordinatorTurnFrame,
 	turn *TurnAssemblyScratch,
 	vars map[string]any,
-) {
+) error {
 	if vars == nil {
-		return
+		return nil
 	}
-	surface, ok := e.effectivePromptSurface(ctx, sess, frame, turn)
-	if !ok {
-		return
+	surface, ok, err := e.effectivePromptSurface(ctx, sess, frame, turn)
+	if err != nil || !ok {
+		return err
 	}
 	for key, value := range prompts.AgentPromptSurfaceTemplateVars(surface) {
 		switch value := value.(type) {
@@ -81,6 +86,7 @@ func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
 			vars[key] = value
 		}
 	}
+	return nil
 }
 
 func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool) {
@@ -144,27 +150,15 @@ func (e *promptSurface) resolveTurnRoster(
 	if len(declared) == 0 {
 		declared = spawn.AmbientAllowedAgents()
 	}
-	if sess.Mode == api.SessionModeAsk {
-		declared = prompts.ReadOnlyAgents(declared)
-	}
 	roster := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, repoKnownEmpty, webSearchEnabled)
+	if sess.Mode == api.SessionModeAsk {
+		roster.ExcludeWriters()
+	}
 	return &roster
 }
 
-// toolAddressable answers from the compile the turn's plan starts from: the
-// plan freezes after assembly, and nothing later adds a catalog tool the surface
-// leaves out.
-func (e *promptSurface) toolAddressable(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, tool string) bool {
-	if e == nil {
-		return false
-	}
-	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
-	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
-	plan, err := surface.CompileToolPlan(profile, rootCount)
-	return err == nil && plan.Addressable(tool)
-}
-
-func (e *promptSurface) taskOffered(sess *api.Session, surfaceID string, rootCount int) bool {
+// startsWorkers reports whether the turn offers the command that starts workers.
+func (e *promptSurface) startsWorkers(sess *api.Session, surfaceID string, rootCount int) bool {
 	var mode api.SessionMode
 	if sess != nil {
 		mode = sess.Mode
@@ -173,10 +167,10 @@ func (e *promptSurface) taskOffered(sess *api.Session, surfaceID string, rootCou
 	if err != nil {
 		return false
 	}
-	if plan.Immediate("task") {
+	if plan.Immediate(toolcontract.ToolCommand) {
 		return true
 	}
-	return plan.Deferred("task") && e.loadedTools(sess)["task"]
+	return plan.Deferred(toolcontract.ToolCommand) && e.loadedTools(sess)[toolcontract.ToolCommand]
 }
 
 // turnReader is the Reader of the coordinator request this assembly precedes,

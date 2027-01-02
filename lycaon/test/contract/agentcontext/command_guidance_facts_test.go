@@ -94,7 +94,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			}
 			prompts.MergeWorkspaceRootsVars(vars, tc.roots, activeRootID)
 			host := prompts.HostFacts{
-				Profiles:              profiles,
+				Profiles:              sandbox.ProfilesFor(profiles, len(tc.roots) > 0),
 				RootCount:             len(tc.roots),
 				HasGit:                len(tc.roots) > 0,
 				HasAnyGitRoot:         len(tc.roots) > 0,
@@ -102,6 +102,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 				ReviewsConfinedWrites: tc.posture.ReviewsConfinedWrites(),
 				CommandExternalHidden: tc.externalHidden,
 				SessionScratchDir:     "/scratch/sess-1",
+				SessionMode:           "agent",
 			}
 			turn := prompts.TurnProjection{ProfileID: tc.scopeID, Declared: true}
 			if tc.isCoordinator {
@@ -138,6 +139,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			facts, err := prompts.ExtractCommandGuidanceFacts(vars)
 			contractcheck.FailErr(t, "extract facts", err)
 			for key, want := range map[string]bool{
+				"can_command_file_search":  len(tc.roots) > 0,
 				"profile_command_mutation": !tc.readOnly,
 				"command_external_hidden":  tc.externalHidden,
 				"command_external_shown":   !tc.externalHidden,
@@ -163,7 +165,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		}
 		profiles, err := sandbox.LoadToolProfiles()
 		contractcheck.FailErr(t, "load tool profiles", err)
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, WebSearch: true}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "implement_investigate",
 			Plan:      noFolderPlan,
@@ -179,6 +181,9 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		}
 		if facts["profile_has_command"] != false {
 			t.Fatalf("no-folder profile_has_command = %#v, want false", facts["profile_has_command"])
+		}
+		if facts["can_command_file_search"] != false {
+			t.Fatalf("no-folder can_command_file_search = %#v, want false", facts["can_command_file_search"])
 		}
 	})
 }
@@ -224,8 +229,9 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 					Tools:          tools,
 					CommandEffects: toolcontract.AllCommandEffects(),
 				}},
-				RootCount: 1,
-				WebSearch: true,
+				RootCount:   1,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: "worker",
 				Plan:      toolsurface.Compile(tc.tools, nil),

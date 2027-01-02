@@ -1,0 +1,24 @@
+steps:
+  - when: 'paintedwolf.rejection_reason == "transaction_unfinished"'
+    record: "user_questions"
+    set: {question: "YOUR QUESTION"}
+    say: "Let the earlier landing recover. If recovery fails, ask for help with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Let the earlier landing recover. Report any recovery failure to the user."
+  - when: 'paintedwolf.rejection_reason == "unknown_spelling"'
+    record: "user_questions"
+    set: {question: "YOUR QUESTION"}
+    say: "Two destination names may refer to one file. If you cannot distinguish them, ask with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Resolve the ambiguous destination names or report them to the user."
+  - when: 'paintedwolf.rejection_reason == "git_boundary"'
+    record: "user_questions"
+    set: {question: "YOUR QUESTION"}
+    say: "Ask the user to check the destination Git history for missing objects with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Report that the destination Git history could not be connected to the worker commits."
+  - record: "result_changes"
+    where: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "After recovery or resolving what stands in the way, check the current state with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - record: "landings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Then land the kept result with {% if load %}{{ load }}, then {% endif %}{{ call }}."

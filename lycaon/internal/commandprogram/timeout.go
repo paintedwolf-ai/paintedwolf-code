@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -62,10 +63,11 @@ var errTimedOut = errors.New("timeout expired")
 
 type timeoutBoundKey struct{}
 
-// timeoutBound is when the innermost timeout's command is due to be signalled.
+// timeoutBound is the run time a timeout leaves its command, inside any
+// enclosing timeout.
 type timeoutBound struct {
-	clock Clock
-	at    time.Time
+	budget *personwait.Budget
+	outer  *timeoutBound
 }
 
 // RemainingBound reports how long ctx's command has before a deadline or an
@@ -76,8 +78,8 @@ func RemainingBound(ctx context.Context) (time.Duration, bool) {
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining, bounded = time.Until(deadline), true
 	}
-	if bound, ok := ctx.Value(timeoutBoundKey{}).(timeoutBound); ok {
-		left := bound.at.Sub(bound.clock.Now())
+	for bound := innermostTimeout(ctx); bound != nil; bound = bound.outer {
+		left := bound.budget.Remaining()
 		if !bounded || left < remaining {
 			remaining, bounded = left, true
 		}
@@ -85,27 +87,28 @@ func RemainingBound(ctx context.Context) (time.Duration, bool) {
 	return max(remaining, 0), bounded
 }
 
-// withTimeoutBound keeps the earlier of d from now and any enclosing timeout.
-func withTimeoutBound(ctx context.Context, clock Clock, d time.Duration) context.Context {
-	at := clock.Now().Add(d)
-	if outer, ok := ctx.Value(timeoutBoundKey{}).(timeoutBound); ok && outer.at.Before(at) {
-		return ctx
-	}
-	return context.WithValue(ctx, timeoutBoundKey{}, timeoutBound{clock: clock, at: at})
+func innermostTimeout(ctx context.Context) *timeoutBound {
+	bound, _ := ctx.Value(timeoutBoundKey{}).(*timeoutBound)
+	return bound
 }
+
+func withTimeoutBound(ctx context.Context, budget *personwait.Budget) context.Context {
+	return context.WithValue(ctx, timeoutBoundKey{}, &timeoutBound{budget: budget, outer: innermostTimeout(ctx)})
+}
+
+// TimeoutEnd is when the timeout that runs ctx's command expires. It moves
+// while a person is waited on. ctx must come from RunTimeout with a Duration.
+func TimeoutEnd(ctx context.Context) time.Time { return innermostTimeout(ctx).budget.End() }
 
 // RunTimeout supervises one inner command. On expiry the plan's signal goes
 // to the process the inner command attached to the relay; an inner command
 // with no process (a native operation) is ended through its context. With
 // KillAfter, KILL follows the same way. After the command returns, sent
 // reports each signal in order. The caller's cancellation returns the inner
-// outcome unchanged.
+// outcome unchanged. Time the command waits on a person does not count.
 func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Signal), run func(context.Context, *SignalRelay) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	inner, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	if plan.Duration > 0 {
-		inner = withTimeoutBound(inner, clock, plan.Duration)
-	}
 	relay := &SignalRelay{}
 	var (
 		mu       sync.Mutex
@@ -138,10 +141,14 @@ func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Si
 			cancel(errTimedOut)
 		}
 	}
-	schedule(plan.Duration, func() {
-		send(plan.Signal)
-		schedule(plan.KillAfter, func() { send(Kill) })
-	})
+	if plan.Duration > 0 {
+		limited, budget := personwait.Limit(inner, clock, plan.Duration, func() {
+			send(plan.Signal)
+			schedule(plan.KillAfter, func() { send(Kill) })
+		})
+		defer budget.Close()
+		inner = withTimeoutBound(limited, budget)
+	}
 	result, err := run(inner, relay)
 	mu.Lock()
 	finished = true

@@ -1,7 +1,6 @@
 package tooloutput
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // ScreenedStream admits a reader whose bytes have crossed durable screening.
@@ -24,11 +24,10 @@ type ScreenedStream struct{ reader io.ReadCloser }
 
 func ScreenedReader(reader io.ReadCloser) ScreenedStream { return ScreenedStream{reader: reader} }
 
-// SpillAdmission reserves staging and retained output against invocation/session
-// quotas before storage starts. The caller retains the lease while this output
-// is reachable; WorkingMemory supplies the codec reservation independently.
+// SpillAdmission reserves the working files of a running program.
 type SpillAdmission interface {
-	ReserveSpill(context.Context, int64) (release func(), err error)
+	// NewSpillHold opens a multi-part reservation whose parts release together.
+	NewSpillHold() SpillHold
 }
 
 type StreamMemoryAdmission interface {
@@ -42,11 +41,14 @@ type StreamStateAdmission interface {
 }
 
 type StreamSpillOptions struct {
-	Store         blobstore.Store
-	ClaimID       string
-	MaximumBytes  int64
-	PreviewBytes  int
-	Admission     SpillAdmission
+	Store        blobstore.Store
+	ClaimID      string
+	MaximumBytes int64
+	PreviewBytes int
+	// Published says that a copy of the text is also written for reading. Such a
+	// text is cut where the room ends; any other must be whole.
+	Published     bool
+	Admission     KeptAdmission
 	WorkingMemory StreamMemoryAdmission
 	RetainedState StreamStateAdmission
 }
@@ -68,7 +70,7 @@ type StreamSpill struct {
 	Complete       bool
 	Failure        error
 	mu             sync.Mutex
-	body           *RetainedStreamBody
+	body           *retainedBody
 	reference      RetainedStreamReference
 	releasePreview func()
 	opening        int
@@ -80,12 +82,9 @@ type StreamDisplay struct {
 	Preview []byte
 	// Tail holds the stream's last bytes whenever a preview was requested.
 	Tail []byte
-	// Lines counts newline-terminated lines plus an unterminated final line.
+	// Lines counts the lines of the whole stream.
 	Lines int64
 }
-
-// RetainedFrameBytes covers a retained blob's framing and filesystem slack.
-const RetainedFrameBytes = 4096
 
 // StreamTailBytes bounds the tail kept beside a preview.
 const StreamTailBytes = 1024
@@ -98,11 +97,16 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	staging, err := newStreamSpillStaging(ctx, options.Admission, options.MaximumBytes)
+	room, err := newKeptRoom(ctx, options.Admission, options.Published)
 	if err != nil {
 		return nil, err
 	}
-	defer staging.Close()
+	retained := false
+	defer func() {
+		if !retained {
+			room.Close()
+		}
+	}()
 	releaseState, err := options.RetainedState.ReserveProgramState(ctx, int64(len(options.ClaimID))*2+512)
 	if err != nil {
 		return nil, err
@@ -122,7 +126,6 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 		}
 		return nil, err
 	}
-	retained := false
 	defer func() {
 		if !retained {
 			releaseState()
@@ -144,16 +147,10 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 	store.Dir = ToolOutputSpillDir
 	store.StagedTTL = 7 * 24 * time.Hour
 	claim := options.ClaimID + ":stream-reference:" + uuid.NewString()
-	reader := &spillInput{ctx: ctx, source: input.reader, maximum: options.MaximumBytes, display: newDisplayCapture(options.PreviewBytes, tailBytes), digest: sha256.New(), staging: staging}
-	blob, err := store.PutStreamRetained(ctx, claim, "command-stream.bin", reader, bytebound.Materialization(options.MaximumBytes), options.WorkingMemory)
-	staging.Close()
+	reader := &spillInput{ctx: ctx, source: input.reader, maximum: options.MaximumBytes, display: newDisplayCapture(options.PreviewBytes, tailBytes), digest: sha256.New(), room: room, published: options.Published}
+	blob, err := store.PutStream(ctx, retainedStreamName, reader, bytebound.Materialization(options.MaximumBytes), options.WorkingMemory, claim, func(bytes int64) { reader.stored = bytes })
 	if err != nil {
 		return nil, err
-	}
-	discardClaimed := func() error {
-		releaseErr := store.Release(claim, []string{blob.ID})
-		_, discardErr := store.DiscardStagedBefore(blob.ID, time.Time{})
-		return errors.Join(releaseErr, discardErr)
 	}
 	// The maximum preview is scratch while reading. Once the stream settles,
 	// retain only bytes that were actually captured.
@@ -166,23 +163,18 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 		if err == nil {
 			err = fmt.Errorf("preview state admission returned no release")
 		}
-		return nil, errors.Join(err, discardClaimed())
+		return nil, errors.Join(err, RemoveRetainedStream(store, claim, blob.ID))
 	}
 	releasePreview = settledPreview
-	// Retention holds the stored bytes, not the encoder's worst case.
-	release, err := options.Admission.ReserveSpill(ctx, blob.Size+RetainedFrameBytes)
-	if err != nil || release == nil {
-		if err == nil {
-			err = fmt.Errorf("spill admission returned no release")
-		}
-		return nil, errors.Join(err, discardClaimed())
-	}
 	if ctx.Err() != nil {
 		reader.failure = ctx.Err()
 		reader.eof = false
 	}
-	reference := RetainedStreamReference{Blob: blob, RetentionClaimID: claim, InitiatingClaimID: strings.Clone(options.ClaimID)}
-	body := &RetainedStreamBody{reference: reference, store: store, release: release, memory: options.WorkingMemory, releaseState: releaseState}
+	reference := RetainedStreamReference{Blob: blob, RetentionClaimID: claim, InitiatingClaimID: strings.Clone(options.ClaimID), DiskBytes: reader.stored + keptFrameBytes(options.Published)}
+	if options.Published {
+		reference.DiskBytes += blob.Size
+	}
+	body := &retainedBody{reference: reference, store: store, room: room, memory: options.WorkingMemory, releaseState: releaseState}
 	out := &StreamSpill{Blob: blob, Display: display, EmittedSHA256: hex.EncodeToString(reader.digest.Sum(nil)), Complete: reader.failure == nil && reader.eof, Failure: reader.failure, body: body, reference: reference, releasePreview: releasePreview}
 	retained = true
 	return out, nil
@@ -196,7 +188,35 @@ type spillInput struct {
 	digest            hash.Hash
 	failure           error
 	eof               bool
-	staging           *streamSpillStaging
+	room              *Room
+	stored            int64
+	published         bool
+}
+
+// streamDiskBytes bounds what a stream's stored and published files hold on disk.
+func streamDiskBytes(stored, plain int64, published bool) int64 {
+	bytes := stored + min(plain, codecBlockBytes)
+	if published {
+		bytes += plain
+	}
+	return bytes
+}
+
+// PublishedResultDiskBytes bounds what one largest published result can reserve
+// on disk, including entry framing and incompressible stored bytes.
+func PublishedResultDiskBytes(maximum int64) int64 {
+	if maximum <= 0 {
+		return keptFrameBytes(true)
+	}
+	// With a 64 KiB zstd window, incompressible data adds at most one 3-byte
+	// block header per 64 KiB block plus frame framing.
+	stored := maximum + (maximum/(64<<10)+1)*3 + 64
+	return keptFrameBytes(true) + streamDiskBytes(stored, maximum, true)
+}
+
+// diskBytes bounds what lies on disk once the next bytes are stored too.
+func (r *spillInput) diskBytes(next int64) int64 {
+	return streamDiskBytes(r.stored, min(r.maximum, r.received+next), r.published)
 }
 
 func (r *spillInput) Read(b []byte) (int, error) {
@@ -208,10 +228,6 @@ func (r *spillInput) Read(b []byte) (int, error) {
 		return 0, io.EOF
 	}
 	b = b[:min(int64(len(b)), 64<<10, r.maximum-r.received+1)]
-	if err := r.staging.Grow(min(r.maximum, r.received+int64(len(b)))); err != nil {
-		r.failure = err
-		return 0, io.EOF
-	}
 	n, err := r.source.Read(b)
 	if canceled := r.ctx.Err(); canceled != nil {
 		r.failure = canceled
@@ -221,9 +237,15 @@ func (r *spillInput) Read(b []byte) (int, error) {
 		r.failure = &StreamSpillLimitError{Maximum: r.maximum, Observed: r.received + int64(n)}
 		return 0, io.EOF
 	}
-	r.received += int64(n)
-	_, _ = r.digest.Write(b[:n])
-	r.display.observe(b[:n])
+	if n > 0 {
+		if growErr := r.room.Grow(r.diskBytes(int64(n))); growErr != nil {
+			r.failure = growErr
+			return 0, io.EOF
+		}
+		r.received += int64(n)
+		_, _ = r.digest.Write(b[:n])
+		r.display.observe(b[:n])
+	}
 	if errors.Is(err, io.EOF) {
 		r.eof = true
 	} else if err != nil {
@@ -239,9 +261,7 @@ type displayCapture struct {
 	previewMaximum int
 	preview        []byte
 	tail           tailRing
-	newlines       int64
-	last           byte
-	seen           bool
+	lines          textfile.LineCounter
 }
 
 func newDisplayCapture(preview, tail int) displayCapture {
@@ -256,21 +276,16 @@ func (d *displayCapture) observe(b []byte) {
 		d.preview = append(d.preview, b[:min(len(b), remaining)]...)
 	}
 	d.tail.write(b)
-	d.newlines += int64(bytes.Count(b, []byte{'\n'}))
-	d.last, d.seen = b[len(b)-1], true
+	d.lines.Add(b)
 }
 
 func (d *displayCapture) settle() StreamDisplay {
-	lines := d.newlines
-	if d.seen && d.last != '\n' {
-		lines++
-	}
 	var preview []byte
 	if len(d.preview) > 0 {
 		preview = make([]byte, len(d.preview))
 		copy(preview, d.preview)
 	}
-	return StreamDisplay{Preview: preview, Tail: d.tail.bytes(), Lines: lines}
+	return StreamDisplay{Preview: preview, Tail: d.tail.bytes(), Lines: d.lines.Lines()}
 }
 
 // tailRing keeps the last len(buf) bytes written.

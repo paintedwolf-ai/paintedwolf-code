@@ -3,7 +3,9 @@ package gitrelations
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -58,7 +60,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 			return []recordrelations.GitRefsRow{{
 				RootId: r.cfg.RootID,
 				Name:   "HEAD",
-				Kind:   "head",
+				Kind:   RefKindHead,
 				Sha:    view.tipSHA,
 				IsHead: 1,
 			}}, gaps, nil
@@ -66,9 +68,15 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		return nil, gaps, nil
 	}
 
+	// A pattern also matches the refs below it. Git keeps none below a ref that
+	// exists, so the first match is the named ref or there is none.
+	count := r.cfg.MaxRefs + 1
+	if hasNameFilter {
+		count = 1
+	}
 	args := []string{
 		"for-each-ref",
-		fmt.Sprintf("--count=%d", r.cfg.MaxRefs+1),
+		fmt.Sprintf("--count=%d", count),
 		"--format=%(refname)%00%(objectname)%00%(HEAD)%00",
 	}
 	if hasNameFilter {
@@ -84,6 +92,9 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 
 	out, code, err := r.runBounded(ctx, repo.Root, args)
 	if err != nil {
+		if errors.Is(err, ErrWorkBudget) {
+			return nil, nil, workLimit("git_refs", req, "name")
+		}
 		if isFatalError(ctx, err) {
 			return nil, nil, err
 		}
@@ -104,8 +115,11 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	}
 
 	rows, malformed, headMoved := parseForEachRefZ(r.cfg.RootID, out, view)
+	if hasNameFilter {
+		rows = slices.DeleteFunc(rows, func(row recordrelations.GitRefsRow) bool { return row.Name != nameFilter })
+	}
 	if len(rows) > r.cfg.MaxRefs {
-		return nil, nil, ErrWorkBudget
+		return nil, nil, workLimit("git_refs", req, "name")
 	}
 	if malformed || headMoved {
 		gaps = append(gaps, recordrelations.Incomplete{
@@ -117,12 +131,12 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 
 	if !hasNameFilter && view.detached && view.tipSHA != "" {
 		if len(rows) >= r.cfg.MaxRefs {
-			return nil, nil, ErrWorkBudget
+			return nil, nil, workLimit("git_refs", req, "name")
 		}
 		rows = append(rows, recordrelations.GitRefsRow{
 			RootId: r.cfg.RootID,
 			Name:   "HEAD",
-			Kind:   "head",
+			Kind:   RefKindHead,
 			Sha:    view.tipSHA,
 			IsHead: 1,
 		})
@@ -187,9 +201,9 @@ var refNamespaces = []struct {
 	prefix string
 	kind   string
 }{
-	{prefix: "refs/heads/", kind: "branch"},
-	{prefix: "refs/remotes/", kind: "remote"},
-	{prefix: "refs/tags/", kind: "tag"},
+	{prefix: "refs/heads/", kind: RefKindBranch},
+	{prefix: "refs/remotes/", kind: RefKindRemote},
+	{prefix: "refs/tags/", kind: RefKindTag},
 }
 
 func refKind(name string) (string, bool) {

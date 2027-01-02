@@ -462,14 +462,8 @@ func TestWakeHistoryStableAcrossFirstExposureRetryRestartAndExpiration(t *testin
 		hist1[3].ContentParts[0].Source != ContentSourceWorkerResultData {
 		t.Fatalf("legacy worker kick history = %+v, want none-authority worker_result_data", hist1[3])
 	}
-	if len(tail1) != 1 || len(tailRetry) != 1 ||
-		tail1[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
-		tail1[0].Authority != ContentAuthoritySystem ||
-		tail1[0].Content != wake.Content ||
-		tailRetry[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
-		tailRetry[0].Authority != ContentAuthoritySystem ||
-		tailRetry[0].Content != wake.Content {
-		t.Fatalf("live tail = %+v / retry = %+v, want only wake-live with preserved identity, authority, and content", tail1, tailRetry)
+	if len(tail1) != 0 || len(tailRetry) != 0 {
+		t.Fatalf("live tail = %+v / retry = %+v, want empty so wake-live is delivered once in history without duplication", tail1, tailRetry)
 	}
 
 	// After assistant replies, wake history row is byte-for-byte identical while live tail expires.
@@ -531,7 +525,7 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 			Envelope:       `<task agent_type="researcher" state="complete"><summary>Inspected worker_a.go</summary></task>`,
 		},
 	}
-	// Single model-visible delivery owned by guidancedelivery / AppendWorkerNotice.
+	// Single model-visible delivery owned by guidancedelivery.
 	workerKick := Message{
 		ID:           "kick-worker-1",
 		Role:         MessageRoleUser,
@@ -869,5 +863,45 @@ func TestHistoricalSignalProjectionCoversAllMessageKinds(t *testing.T) {
 				t.Fatalf("non-live message kind %q was unexpectedly modified: %+v", kind, projected)
 			}
 		}
+	}
+}
+
+func TestAnEndIsToldOncePerRequestWhateverEnded(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{name: "run", content: "Wait ended: program_done (completed)\n\n{\"program_id\":\"p-1\",\"state\":\"completed\",\"status\":0}"},
+		{name: "worker", content: "Wait ended: all_workers_idle (satisfied)\n\n{\"workers\":[\"w-1\"]}"},
+		{name: "watch", content: "Wait ended: watch_fired (satisfied)\n\n{\"watch_id\":\"watch-1\",\"table\":\"tasks\"}"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			history := []Message{
+				{ID: "u-1", Role: MessageRoleUser, Content: "Build and check"},
+				{ID: "a-1", Role: MessageRoleAssistant, Content: "Running."},
+				{
+					ID:           "wake-" + tc.name,
+					Role:         MessageRoleUser,
+					Origin:       MessageOriginHost,
+					Authority:    ContentAuthoritySystem,
+					TrustTier:    ContentTrustTierTrusted,
+					Kind:         MessageKindHostLoopWake,
+					HostSignalID: "loop.wake",
+					Visibility:   MessageVisibilityInternal,
+					Content:      tc.content,
+				},
+			}
+			combined := append(FilterProviderPromptHistory(history), LiveHostSignalTailMessages(history)...)
+			matches := 0
+			for _, msg := range combined {
+				if msg.Content == tc.content {
+					matches++
+				}
+			}
+			if matches != 1 {
+				t.Fatalf("%s wake appeared %d times in request (want 1): %+v", tc.name, matches, combined)
+			}
+		})
 	}
 }

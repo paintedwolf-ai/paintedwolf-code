@@ -2,39 +2,40 @@ spec_version: "1.0"
 id: SANDBOX_TRY_HOST_EXECUTION
 kind: policy
 on: tool.post_invoke
-# command_output cannot carry a capability request; the retry is a fresh
-# command or verify call.
+# A running job cannot carry a capability request; the retry is a fresh
+# command call.
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_host_execution, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.unsandboxed_refusals]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.missing_capability_host_execution, paintedwolf.refused_nested_sandbox_processes, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.sandbox_advice_applies, paintedwolf.unsandboxed_refusals]
 when: >-
-  paintedwolf.confine_applied && size(paintedwolf.unsandboxed_refusals) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
+  paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.refused_nested_sandbox_processes) > 0) && paintedwolf.sandbox_advice_applies
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused an operation no sandbox capability admits
-what: In `{{ tool }}`, the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% if paintedwolf.process_running %}, and the job is still running{% endif %}.
-cause: '{% if paintedwolf.missing_capability_host_execution %}This invocation did not request host execution.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'
+what: In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}.
+cause: '{% if paintedwolf.refused_nested_sandbox_processes %}macOS does not permit a process inside a sandbox to start another sandbox; no folder, port, or other sandbox permission opens it. {% endif %}{% if paintedwolf.missing_capability_host_execution %}This invocation did not request host execution.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'
 why: ''
-fix: '{% if paintedwolf.process_running %}{{ paintedwolf.next_steps }} Do not start replacement work while this job is running. {% endif %}{% if paintedwolf.missing_capability_host_execution %}{% if paintedwolf.unsandboxed_refusals %}If the operation is still needed, submit only the remaining work. Request `capability_request.host_execution` for the refused operation; it requires review outside confinement. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.refused_nested_sandbox_processes %}Start the program without its own sandbox if it supports that, or{% if paintedwolf.missing_capability_host_execution %} request `capability_request.host_execution` so the person can decide on running it outside confinement{% else %} ask the person to run it outside confinement{% endif %}. {% endif %}{% if paintedwolf.missing_capability_host_execution %}{% if paintedwolf.unsandboxed_refusals %}If the operation is still needed, submit only the remaining work. Request `capability_request.host_execution` for the refused operation; it requires review outside confinement. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
-  - id: vm_network_socket
-    vars:
-      tool: command
-      process_running: true
-      can_command_stop: true
-      can_command_output: true
-      unsandboxed_refusals:
-        - network-bind /Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock (limactl)
-      tool_args: {}
   - id: finished_failure
     vars:
-      tool: verify
+      tool: command
       failed_stages:
         - make install
       unsandboxed_refusals:
         - iokit-open AppleUSBHostDevice (make)
+      tool_args: {}
+  - id: nested_sandbox_reinit
+    vars:
+      tool: command
+      failed_stages:
+        - build-tool build
+      refused_nested_sandbox_processes:
+        - sandbox-exec
+      missing_capability_host_execution: true
       tool_args: {}

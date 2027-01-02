@@ -62,17 +62,18 @@ type PublicationRecord struct {
 	CommittedRevision *DocumentRevision               `json:"committed_revision,omitempty"`
 	BytesWritten      int64                           `json:"bytes_written,omitempty"`
 	Conflict          *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
-	PartialFailure    bool                            `json:"partial_failure,omitempty"`
-	WriteOriginFrame  *pythonruntime.DeclaredFrame    `json:"write_origin_frame,omitempty"`
-	FlushCloseFrame   *pythonruntime.DeclaredFrame    `json:"flush_close_frame,omitempty"`
-	RecordedAt        time.Time                       `json:"recorded_at"`
+	// PartialFailure marks a change of which only a part was made.
+	PartialFailure   bool                         `json:"partial_failure,omitempty"`
+	WriteOriginFrame *pythonruntime.DeclaredFrame `json:"write_origin_frame,omitempty"`
+	FlushCloseFrame  *pythonruntime.DeclaredFrame `json:"flush_close_frame,omitempty"`
+	RecordedAt       time.Time                    `json:"recorded_at"`
 }
 
 // EvidenceSink receives structured document read, overlay, and publication
 // records emitted by OverlayAdapter (consumed by PY05).
 type EvidenceSink interface {
 	RecordDocumentRead(rec DocumentReadRecord)
-	RecordDocumentReadBytes(operationID string, rng ByteRange)
+	RecordDocumentReadBytes(operationID string, rng ByteRange, data []byte)
 	RecordOverlayEvent(rec OverlayEventRecord)
 	RecordPublication(rec PublicationRecord)
 }
@@ -82,6 +83,7 @@ type EvidenceSink interface {
 type EvidenceLog struct {
 	mu           sync.Mutex
 	reads        []DocumentReadRecord
+	readFilters  []ReadLineFilter
 	readIndex    map[string]int
 	overlay      []OverlayEventRecord
 	publications []PublicationRecord
@@ -98,10 +100,11 @@ func (l *EvidenceLog) RecordDocumentRead(rec DocumentReadRecord) {
 	l.mu.Lock()
 	l.readIndex[rec.OperationID] = len(l.reads)
 	l.reads = append(l.reads, rec)
+	l.readFilters = append(l.readFilters, ReadLineFilter{})
 	l.mu.Unlock()
 }
 
-func (l *EvidenceLog) RecordDocumentReadBytes(operationID string, rng ByteRange) {
+func (l *EvidenceLog) RecordDocumentReadBytes(operationID string, rng ByteRange, data []byte) {
 	if rng.End <= rng.Start {
 		return
 	}
@@ -118,6 +121,20 @@ func (l *EvidenceLog) RecordDocumentReadBytes(operationID string, rng ByteRange)
 	} else {
 		rec.DeliveredRanges = append(rec.DeliveredRanges, rng)
 	}
+	if len(data) > 0 {
+		l.readFilters[idx].Feed(rng.Start, data)
+	}
+}
+
+// ReadFilter returns the finalized ReadLineFilter for operationID, if recorded.
+func (l *EvidenceLog) ReadFilter(operationID string) (ReadLineFilter, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	idx, ok := l.readIndex[operationID]
+	if !ok {
+		return ReadLineFilter{}, false
+	}
+	return l.readFilters[idx].Snapshot(), true
 }
 
 func (l *EvidenceLog) RecordOverlayEvent(rec OverlayEventRecord) {

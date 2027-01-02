@@ -5,34 +5,23 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {argument: pass_id}
-    - {argument: completion}
-requires_facts: [paintedwolf.database_discovery, paintedwolf.database_query, paintedwolf.next_steps, paintedwolf.rejection_code]
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_discovery, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_PASS_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_drilldown
+x-paintedwolf-decided-by: outside
 message: Full pass id not found
-what: '{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a readable full pass snapshot in the host store.{% endif %}'
-cause: '{% if paintedwolf.database_query %}The supplied id is missing, truncated, or was not recorded in scan_passes for this root.{% else %}The pass id is missing, truncated, or its snapshot was not readable in the host store before a receipt was available.{% endif %}'
-why: '{% if paintedwolf.database_query %}scan_totals_for_pass() reads a full pass by the exact pass_id from scan_passes.{% else %}Reading a full pass requires a persisted pass snapshot recorded by the host.{% endif %}'
-fix: '{% if paintedwolf.database_query %}Query scan_passes or scan_current_assessment() for the exact pass_id, or query scan_totals() with a scan_id from scan_runs. {{ paintedwolf.next_steps }}{% else %}Use an exact pass_id from an existing receipt if you have one, or inspect recorded scans before retrying. {{ paintedwolf.next_steps }}{% endif %}'
-instead: 'Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}verify recorded scans or reuse a valid receipt pass_id unchanged.{% endif %}'
+what: 'pass_id does not match a scan pass recorded in this root database.'
+cause: 'The supplied id is missing, truncated, or was not recorded in scan_passes for this root.'
+why: 'scan_totals_for_pass() reads a full pass by the exact pass_id from scan_passes.'
+fix: 'Query scan_passes or scan_current_assessment() for the exact pass_id, or query scan_totals() with a scan_id from scan_runs. {{ paintedwolf.next_steps }}'
+instead: 'reuse the recorded pass_id unchanged.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       database_discovery: '"$db/app.db"'
-      database_query: true
       pass_id: deadbeef
       profile: coordinator
       tool: command
-  - id: scan_tool
-    vars:
-      pass_id: deadbeef
-      profile: coordinator
-      tool: scan_summary
-  - id: scan_pack_before_receipt
-    vars:
-      pass_id: deadbeef
-      profile: coordinator
-      tool: scan_pack

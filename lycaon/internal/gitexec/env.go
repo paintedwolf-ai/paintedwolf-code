@@ -50,9 +50,45 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 		}
 		extras = append(extras, "GIT_INDEX_FILE="+opts.IndexFile)
 	}
+	for _, pair := range []struct {
+		env, val, label string
+	}{
+		{"GIT_DIR", opts.GitDir, "git dir"},
+		{"GIT_COMMON_DIR", opts.CommonDir, "common dir"},
+		{"GIT_WORK_TREE", opts.WorkTree, "work tree"},
+		{"GIT_OBJECT_DIRECTORY", opts.ObjectDir, "object dir"},
+	} {
+		if pair.val == "" {
+			continue
+		}
+		if !filepath.IsAbs(pair.val) || strings.ContainsRune(pair.val, 0) {
+			return nil, fmt.Errorf("gitexec: %s must be an absolute path", pair.label)
+		}
+		extras = append(extras, pair.env+"="+pair.val)
+	}
+	if len(opts.AlternateObjectDirs) > 0 {
+		for _, dir := range opts.AlternateObjectDirs {
+			if !filepath.IsAbs(dir) || strings.ContainsRune(dir, 0) || strings.ContainsRune(dir, os.PathListSeparator) {
+				return nil, fmt.Errorf("gitexec: alternate object dir must be a valid absolute path")
+			}
+		}
+		extras = append(extras, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strings.Join(opts.AlternateObjectDirs, string(os.PathListSeparator)))
+	}
+	if opts.DisableGrafts {
+		extras = append(extras, "GIT_GRAFT_FILE="+os.DevNull)
+	}
+	if opts.NoReplaceObjects {
+		extras = append(extras, "GIT_NO_REPLACE_OBJECTS=1")
+	}
+	if opts.ReflogAction != "" {
+		extras = append(extras, "GIT_REFLOG_ACTION="+opts.ReflogAction)
+	}
 	if opts.Offline {
 		// Git reads a set but empty allow list as "no protocol", ahead of any protocol.*.allow.
 		extras = append(extras, "GIT_ALLOW_PROTOCOL=")
+	}
+	if opts.EnglishMessages {
+		extras = append(extras, "LC_ALL=C")
 	}
 	extras = append(extras, toolchainEnvFor(bin, layout, exec.EffectivePathValue())...)
 	trust, err := hostTrustEnv(layout, opts.Profile)

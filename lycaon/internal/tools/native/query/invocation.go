@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -14,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -34,13 +33,14 @@ type invocation struct {
 	out      *output
 	status   int
 	// published reports that a write reached the destination owner.
-	published bool
-	releases  []func()
+	published    bool
+	managedWrite *managedwrite.Request
+	releases     []func()
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
 	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv, operands: p.operands,
-		input: streams.Input, stderr: streams.Error}
+		input: streams.Input, stderr: streams.Error, managedWrite: p.ManagedWrite}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}
@@ -90,26 +90,6 @@ func (inv *invocation) usage(word, reason string) error {
 func (inv *invocation) fail(format string, args ...any) {
 	_, _ = fmt.Fprintf(inv.stderr, "%s: error: "+format+"\n", append([]any{inv.name()}, args...)...)
 	inv.status = 2
-}
-
-// ordinary classifies an input failure the utility reports and survives.
-func ordinary(err error) (string, bool) {
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		switch reject.Code {
-		case policycode.ReadPathNotFound:
-			return projectpaths.UtilityMessage(syscall.ENOENT), true
-		case policycode.ReadIsDirectory:
-			return projectpaths.UtilityMessage(syscall.EISDIR), true
-		}
-		return "", false
-	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return projectpaths.UtilityMessage(syscall.ENOENT), true
-	case errors.Is(err, fs.ErrPermission):
-		return projectpaths.UtilityMessage(syscall.EACCES), true
-	}
-	return "", false
 }
 
 // source is one captured file operand's text and its pin.
@@ -165,7 +145,7 @@ func (inv *invocation) captureSource(operand commandprogram.Field) (*source, err
 	}
 	if err != nil {
 		err = projectpaths.PathOperationError(operand.Value, err)
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand.Value, err); ok {
 			return nil, &unreadable{operand: operand.Value, reason: reason}
 		}
 		return nil, err

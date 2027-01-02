@@ -193,12 +193,12 @@ func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
 		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Described.", wantArtifacts: []string{retryArtifact}},
 		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, wantArtifacts: []string{origArtifact}},
 		{name: "nothing to read keeps the refused body", reply: "[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Original [command#1]", wantArtifacts: []string{retryArtifact}},
-		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, wantArtifacts: []string{origArtifact}},
+		{name: "other words that cite nothing are refused on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNothingObserved, wantArtifacts: []string{origArtifact}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retained := RetainedCloseout{Active: true, BodyRepair: tc.bodyRepair}
 			retained.Retain(first)
-			read := ReadCloseoutReport(tc.reply, retained, false, opts)
+			read := ReadCloseoutReport(tc.reply, retained, false, opts, nil)
 			if !strings.Contains(read.Draft.Synthesis, tc.want) {
 				t.Fatalf("draft = %q, want %q", read.Draft.Synthesis, tc.want)
 			}
@@ -360,13 +360,13 @@ func TestCitationRepairOffersBareHandleForHandleOnlyObservations(t *testing.T) {
 		name     string
 		markdown string
 		wantTok  string
-		wantUse  string
+		wantUse  any
 	}{
 		{
 			name:     "path_coordinate_with_only_command_handles",
 			markdown: "Verified unit tests [tests/test_game.py:1].",
 			wantTok:  "tests/test_game.py:1",
-			wantUse:  "command#2",
+			wantUse:  nil,
 		},
 		{
 			name:     "handle_coordinate_on_command_record",
@@ -383,9 +383,9 @@ func TestCitationRepairOffersBareHandleForHandleOnlyObservations(t *testing.T) {
 				t.Fatalf("targets = %+v, want 1 target", targets)
 			}
 			if got := targets[0]["use"]; got != tc.wantUse {
-				t.Fatalf("target use = %v, want %q (target=%+v)", got, tc.wantUse, targets[0])
+				t.Fatalf("target use = %v, want %v (target=%+v)", got, tc.wantUse, targets[0])
 			}
-			if got := targets[0]["worker_output"]; got != false {
+			if got := targets[0]["worker_output"]; tc.wantUse != nil && got != false {
 				t.Fatalf("target worker_output = %v, want false", got)
 			}
 		})

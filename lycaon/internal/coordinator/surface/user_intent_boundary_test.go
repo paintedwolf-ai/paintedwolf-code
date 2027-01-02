@@ -1,11 +1,11 @@
-package surface
+package surface_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +18,7 @@ func TestSelectSurfaceIdleLoopWakeStaysSynthesisAfterInternalScheduledKick(t *te
 		hostNudgeTurnMessage("scheduled wake"),
 		hostLoopTurnMessage(),
 	}
-	profile := ResolveTurnProfile(
+	profile := surface.ResolveTurnProfile(
 		api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,

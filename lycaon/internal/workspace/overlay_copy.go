@@ -40,9 +40,9 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return nil
 	}
 	root := binding.Root
-	project, err := openBranchProject(m.stateRoot, root, false)
+	project, err := openBranchProject(m.placement.stateRoot, root, false)
 	if errors.Is(err, os.ErrNotExist) && binding.ReleaseReference == nil {
-		return forgetPlacedBranch(ctx, m.stateRoot, root)
+		return forgetPlacedBranch(ctx, m.placement.stateRoot, root)
 	}
 	if err != nil {
 		return err
@@ -60,29 +60,33 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := locks.removeHeldLocks(); err != nil {
 		return err
 	}
-	return forgetPlacedBranch(ctx, m.stateRoot, root)
+	return forgetPlacedBranch(ctx, m.placement.stateRoot, root)
 }
 
 func (m *Manager) releaseWorkerFiles(ctx context.Context, project *os.Root, binding *Binding, losses *releaseLosses) (metadataResult, error) {
-	result, err := releaseFolder(ctx, m.stateRoot, project, m.PrepareFolderRelease, binding, losses)
+	result, err := releaseFolder(ctx, m.placement.stateRoot, project, m.PrepareFolderRelease, binding, losses)
 	if err == nil && result == metadataGone {
-		releaseBranchClaimState(binding.Root)
 		m.advanceIncarnation(binding.Root)
 	}
 	return result, err
 }
 
 func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, root, jobID string, losses *releaseLosses) error {
+	leave, err := holdFolder(ctx, root, soleUse)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	mounted, err := m.settleMountedBranch(ctx, root, jobID, binding.View, losses)
 	if err != nil {
 		return err
 	}
 	if mounted {
-		m.forgetBranchViews(root)
+		m.views.forget(root)
 		forgetSettledBranchClaim(root)
 		return nil
 	}
-	settled, err := m.releaseBranchViews(ctx, root, losses)
+	settled, err := m.views.release(ctx, root, m.services, losses)
 	if err != nil {
 		return err
 	}
@@ -98,7 +102,7 @@ func (m *Manager) releaseBranchRetention(ctx context.Context, proof *recovery.Wo
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(m.branchRoot) == "" {
+	if strings.TrimSpace(m.placement.branchRoot) == "" {
 		return nil
 	}
 	services, err := m.layered() //nolint:contextcheck // Private Git opens once for the engine.
@@ -173,5 +177,5 @@ func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSn
 }
 
 func (m *Manager) jobRoot(primaryDir, jobID string) string {
-	return enginepaths.JobBranchDir(m.branchRoot, primaryDir, jobID)
+	return enginepaths.JobBranchDir(m.placement.branchRoot, primaryDir, jobID)
 }

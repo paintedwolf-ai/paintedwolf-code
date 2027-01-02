@@ -25,11 +25,8 @@ import (
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,11 +42,8 @@ func (s stubParentState) ForSession(context.Context, *api.Session) surface.Imple
 }
 
 func (s stubParentState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
-	sr := workeroutcomes.SessionReading{
-		State:     s.state,
-		Parent:    s.reading,
-		ParentErr: s.err,
-	}
+	s.state.WorkersUnread = s.err
+	sr := workeroutcomes.SessionReading{State: s.state, Parent: s.reading}
 	if s.progress != nil && sess != nil {
 		sr.Progress, sr.ProgressErr = s.progress.Snapshot(ctx, sess.ID)
 	}
@@ -78,7 +72,7 @@ func newEligibilityTestService(t *testing.T, state State, snap progress.Snapshot
 		ps.progress = prog
 		state = ps
 	}
-	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(prog)
 	return svc, sess, closeoutSvc
 }
@@ -137,7 +131,7 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 		reading: workeroutcomes.ParentReading{
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Delivered, OutcomeStatus: "partial", Unaccounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: api.WorkerStateDelivered, OutcomeStatus: "partial", Unaccounted: true},
 			},
 		},
 	}
@@ -181,19 +175,19 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 		{
 			name: "refused mutating tool stays side reply",
 			extra: []api.Message{
-				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c2", Name: "replace_lines"}}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "replace_lines", ToolCallID: "c2", Outcome: api.ToolResultOutcomeRejected}},
+				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c2", Name: "write"}}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "write", ToolCallID: "c2", Outcome: api.ToolResultOutcomeRejected}},
 			},
-			turnTools:     []string{"replace_lines"},
+			turnTools:     []string{"write"},
 			wantSideReply: true,
 		},
 		{
 			name: "equivalent mutating contract tool adopts assignment",
 			extra: []api.Message{
-				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c3", Name: "replace_lines"}}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "replace_lines", ToolCallID: "c3", Outcome: api.ToolResultOutcomeCompleted}},
+				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c3", Name: "write"}}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "write", ToolCallID: "c3", Outcome: api.ToolResultOutcomeCompleted}},
 			},
-			turnTools:     []string{"replace_lines"},
+			turnTools:     []string{"write"},
 			wantSideReply: false,
 		},
 		{
@@ -246,6 +240,46 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 	}
 }
 
+// settledRun is the only finished run of a check.
+type settledRun invocation.VerificationSettlement
+
+func (r settledRun) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return nil, []invocation.VerificationSettlement{invocation.VerificationSettlement(r)}, nil
+}
+
+func (r settledRun) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return progress.Snapshot{}, nil, []invocation.VerificationSettlement{invocation.VerificationSettlement(r)}, nil
+}
+
+// unreadRuns are check runs that cannot be read.
+type unreadRuns struct{ err error }
+
+func (r unreadRuns) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return nil, nil, r.err
+}
+
+func (r unreadRuns) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return progress.Snapshot{}, nil, nil, r.err
+}
+
+// Nothing ends while the runs of its checks cannot be read, and the refusal
+// carries why.
+func TestCloseoutNamesAnUnreadCheckRun(t *testing.T) {
+	failedRow, verifSvc := failedVerificationFixture(t)
+	verifSvc.SetRevisionSource(func(context.Context, string) (string, string) { return "rev-current", "digest-current" })
+	unread := errors.New("runs cannot be read")
+	verifSvc.SetSettlementReader(unreadRuns{unread})
+	svc, sess, _ := newEligibilityTestService(t, stubParentState{
+		reading: workeroutcomes.ParentReading{Known: true, Generation: 1},
+	}, progress.Snapshot{Rows: []progress.Row{failedRow}}.WithDocumentVersion(2))
+	svc.Verification = verifSvc
+	history := []api.Message{{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run full gate"}}
+	reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.CloseoutDraft{Synthesis: "Done."}, "implement_investigate", true, nil, false)
+	if !blocked || reject == nil || !strings.Contains(reject.Copy["message"]+reject.Error(), unread.Error()) {
+		t.Fatalf("closeout with unread runs: blocked=%v refusal=%v", blocked, reject)
+	}
+}
+
 func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification.Service) {
 	t.Helper()
 	failedRow := progress.Row{
@@ -253,6 +287,7 @@ func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification
 		State: progress.ProgressStatePending,
 		Label: "Run full verification gate",
 		Verification: &progress.VerificationRecord{
+			CheckID: 2,
 			Objective: progress.VerificationObjective{
 				ItemID:    "p2",
 				SessionID: "coord-1",
@@ -270,29 +305,23 @@ func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification
 		},
 	}
 
-	db := testdbfixture.Open(t, "verification.db")
-	testdbseed.InsertSession(t, db, "coord-1", "proj-1")
-	rec := invocation.NewSQLRecorder(db).VerificationBindings()
-	_, err := rec.RecordVerificationSettlement(t.Context(), invocation.VerificationSettlement{
-		ProgramID:            "prog-full-fail-1",
-		TerminalOccurrenceID: "occ-full-fail-1",
-		SessionID:            "coord-1",
-		RootSessionID:        "coord-1",
-		TurnID:               "u1",
-		ObjectiveID:          "p2",
-		ToolCallID:           "call-full-fail-1",
-		ChildReceiptID:       "rcpt-full-fail-1",
-		RunDisposition:       "exact",
-		ExecutionState:       "executed",
-		ObservedVerdict:      "failed",
-		ObjectiveDecision:    "failed",
-		SourceRevision:       "rev-current",
-		SourceRootDigest:     "digest-current",
-	})
-	testutil.FailErr(t, "record failed verification settlement", err)
-
 	verifSvc := sessionverification.New(nil, nil, nil, nil)
-	verifSvc.SetSettlementReader(rec)
+	verifSvc.SetSettlementReader(settledRun{
+		ProgramID:         "prog-full-fail-1",
+		SessionID:         "coord-1",
+		RootSessionID:     "coord-1",
+		TurnID:            "u1",
+		ObjectiveID:       "p2",
+		CheckID:           2,
+		ToolCallID:        "call-full-fail-1",
+		ChildReceiptID:    "rcpt-full-fail-1",
+		RunDisposition:    "exact",
+		ExecutionState:    "executed",
+		ObservedVerdict:   "failed",
+		ObjectiveDecision: "failed",
+		SourceRevision:    "rev-current",
+		SourceRootDigest:  "digest-current",
+	})
 	return failedRow, verifSvc
 }
 
@@ -374,6 +403,7 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 
 	noReceiptRow := failedRow
 	noReceiptRow.Verification = &progress.VerificationRecord{
+		CheckID:   2,
 		Objective: failedRow.Verification.Objective,
 		Decision:  progress.VerificationDecision{Status: "failed"},
 	}
@@ -427,7 +457,7 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 			Workers: []workeroutcomes.WorkerReading{
 				{
 					Key:           workeroutcomes.WorkerRoundKey{WorkerID: "w-survey", Ordinal: 1, JobID: "job-survey-1"},
-					State:         workerstate.Idle,
+					State:         api.WorkerStateIdle,
 					OutcomeStatus: "complete",
 					Accounted:     true,
 				},
@@ -447,7 +477,7 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 			Workers: []workeroutcomes.WorkerReading{
 				{
 					Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w-late", Ordinal: 1, JobID: "job-late-1"},
-					State:           workerstate.Delivered,
+					State:           api.WorkerStateDelivered,
 					OutcomeStatus:   "complete",
 					Unaccounted:     true,
 					UnaccountedJobs: []string{"job-late-1"},
@@ -625,9 +655,9 @@ func TestRefusedBlockedReportNamesTheWorkThatHoldsIt(t *testing.T) {
 	seen := map[string]string{}
 	for name, reading := range map[string]workeroutcomes.ParentReading{
 		"undecided changes":   {PendingOverlayJobs: []string{"j1"}},
-		"a worker's question": {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Asking}}},
-		"a running worker":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Working}}},
-		"an unread result":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Delivered, Unaccounted: true}}},
+		"a worker's question": {Workers: []workeroutcomes.WorkerReading{{Key: key, State: api.WorkerStateAsking}}},
+		"a running worker":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: api.WorkerStateWorking}}},
+		"an unread result":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: api.WorkerStateDelivered, Unaccounted: true}}},
 	} {
 		reading.Known, reading.Generation = true, 1
 		svc, sess, _ := newEligibilityTestService(t, stubParentState{reading: reading}, progress.Snapshot{}.WithDocumentVersion(1))

@@ -32,13 +32,13 @@ Gate rules are reviewed source artifacts, not runtime downloads. Each vendored r
 
 ## Scanner execution
 
-The runner confines each scanner to its declared root, environment, and egress, bounds its output, runs it below normal priority under shared CPU admission, and cancels only the process tree it launched. A soft runtime limit records `long_running` while the scan continues; only a positive hard limit stops it, and the bundled catalog sets none, so repository size never decides whether a scan can finish. The policy is captured on the run, so later catalog edits cannot reinterpret it. Cancellation, supersession, timeout, failure, and completion are distinct terminal outcomes, and none of the first four reports a clean scan.
+The runner confines each scanner to its declared root, environment, and egress, bounds its output, runs it below normal priority under shared CPU admission, and cancels only the process tree it launched. A soft runtime limit records `long_running` while the scan continues; only a positive hard limit stops it, and the bundled catalog sets none, so repository size never decides whether a scan can finish. One file has its own time budget (`file_timeout_ms` in [`runner.yaml`](../lycaon/config/runtime/scanners/runner.yaml)): a file over it is named as unscanned and the scan goes on with the others. The policy is captured on the run, so later catalog edits cannot reinterpret it. Cancellation, supersession, timeout, failure, and completion are distinct terminal outcomes, and none of the first four reports a clean scan.
 
 ## Output normalization
 
 Every driver hands its output to one registered parser; the host stamps identity, scope, and snapshot afterwards ([Evidence binding](scan-findings.md#evidence-binding)). Parser errors, skipped rules, and unscanned targets make coverage `partial`, and infrastructure failures make it `unavailable`. Partial is never clean, and engine limits are coverage limitations, not vulnerabilities ([Agent summary](scan-findings.md#agent-summary)). An incremental run carries untouched findings forward only from a base with the same execution identity; without one, the result is partial rather than an invented full set.
 
-## `scan_compare` (verify-fix diff)
+## `scan_comparison` (verify-fix diff)
 
 Comparison shows how a finding set changed between two immutable inputs:
 
@@ -53,11 +53,11 @@ Both runs must share project, scanner, execution fingerprint, and fingerprint sc
 
 ## Workflow scan obligations and gates
 
-A workflow phase declares the categories it needs, whether it wants a full pass, and a gate ([`workflow_obligation.go`](../lycaon/internal/scan/workflow_obligation.go); policy in [`gates.yaml`](../lycaon/config/runtime/scanners/gates.yaml)). A scan execution is reusable evidence, not work owned by its first requester. A phase may adopt an existing run only when snapshot, scanner, targets, execution fingerprint, and fingerprint scheme all match; time is not part of the decision, so recency never satisfies a gate. Partial coverage fails any gate that demands completeness.
+A workflow phase declares the categories it needs, whether it wants a full pass, and a gate ([`workflow_obligation.go`](../lycaon/internal/scan/workflow_obligation.go); policy in [`gates.yaml`](../lycaon/config/runtime/scanners/gates.yaml)). A scan execution is reusable evidence, not work owned by its first requester. A phase may adopt an existing run only when snapshot, scanner, targets, execution fingerprint, and fingerprint scheme all match; time is not part of the decision, so recency never satisfies a gate. A run that ended early, or whose files changed while it read them, is not reused, because running it again closes its gap. Partial coverage fails any gate that demands completeness.
 
 ## Security scanners
 
-External scanner processes are device resources configured in Settings. A slot names the executable, parser, trust, limits, and probe. Extension packs may require a known scanner id but cannot install, enable, or redefine the process, and projects can only enable admitted ids or set fields the slot marks project-scoped. A failed probe blocks only the contribution that needs that scanner. The host starts a process only for an admitted run and never discovers or kills a daemon by name.
+External scanner processes are device resources configured in Settings. A slot names the executable, parser, trust, limits, and probe. Extension packs may require a known scanner id but cannot install, enable, or redefine the process, and projects can only enable admitted ids or set fields the slot marks project-scoped. A failed probe blocks only the contribution that needs that scanner. A scanner declares the exit codes of a completed run (`ok_exit_codes`; zero when it declares none), and which of them state findings. Where neither exit nor report shows what a scanner could not read, the bundled command keeps its error output for errors alone, and any text there is a gap. A run that ends with another code, or whose report says it failed or may be incomplete, keeps its findings with partial coverage and proves no finding fixed; if it failed without finding anything, the scan fails. gosec's report lists the source it could not load or parse; a rule or analysis that failed inside gosec appears only in its log, so the host cannot see it. A scanner added from the bundled list follows that list's later declarations until its command, parser, or exit codes are edited. The host starts a process only for an admitted run and never discovers or kills a daemon by name.
 
 ## Ignores and project overlay
 

@@ -10,11 +10,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
@@ -290,27 +288,18 @@ func TestReviewLoopVerdictAnswersFollowTheDeclaredRating(t *testing.T) {
 	}
 }
 
-func catalogVerdictSchema(t *testing.T) map[string]any {
-	t.Helper()
-	cfg, err := toolschema.LoadSchemaDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	testutil.FailErr(t, "LoadSchemaDir", err)
-	meta, ok := cfg.ToolMeta("submit_verdict")
-	if !ok {
-		t.Fatal("submit_verdict schema missing")
-	}
-	return meta.ArgsSchema
-}
-
-// Project the phase schema as provider generation guidance.
+// offeredVerdictSchema is what a phase accepts in the verdict columns of its row.
 func offeredVerdictSchema(t *testing.T, f reviewLoopFixture) map[string]any {
 	t.Helper()
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
 	m, err := manifests.Get(f.workflowID, f.version)
 	testutil.FailErr(t, "manifests.Get "+f.workflowID, err)
-	schema, err := verdictcall.Compose(catalogVerdictSchema(t), reviewLoopDef(t, f), m.ReportBrief())
-	testutil.FailErr(t, "PhaseVerdictArgsSchema", err)
-	return tools.ProjectProviderToolMeta(tools.ToolMeta{Name: "submit_verdict", ArgsSchema: schema}).ArgsSchema
+	catalog, err := verdictcall.Shipped()
+	testutil.FailErr(t, "load verdict catalog", err)
+	verdict, err := catalog.Compose(reviewLoopDef(t, f), m.ReportBrief())
+	testutil.FailErr(t, "compose verdict schema", err)
+	return map[string]any{"type": "object", "properties": map[string]any{"verdict": verdict}}
 }
 
 // verdictCall turns a stored verdict back into the call that produced it.
@@ -353,38 +342,6 @@ func TestPhaseVerdictSchemaAcceptsEveryShippedFixture(t *testing.T) {
 	}
 }
 
-func TestPhaseVerdictSchemaRejectsMembersNestedInCoverage(t *testing.T) {
-	f := reviewLoopFixtures[1] // security survey claims
-	def := reviewLoopDef(t, f)
-	stored := loadVerdictFixture(t, f.fixture)
-	call := verdictCall(t, def, stored)
-	verdict := call["verdict"].(map[string]any)
-	coverage := verdict["coverage"].(map[string]any)
-	for _, field := range []string{"set_asides", "threat_model"} {
-		coverage[field] = verdict[field]
-		delete(verdict, field)
-	}
-
-	reject := tools.ValidateCallArguments("submit_verdict", call, offeredVerdictSchema(t, f), tools.ToolContext{})
-	if reject == nil {
-		t.Fatal("phase schema accepted members nested inside coverage")
-	}
-	got, _ := reject.Data["misplaced_fields"].([]string)
-	if !slices.Equal(got, []string{"set_asides", "threat_model"}) || reject.Data["found_under"] != "verdict.coverage" || reject.Data["belongs_under"] != "verdict" {
-		t.Fatalf("misplaced = %v under %v → %v", got, reject.Data["found_under"], reject.Data["belongs_under"])
-	}
-
-	raw, err := json.Marshal(coverage)
-	testutil.FailErr(t, "marshal coverage", err)
-	stored["coverage"] = string(raw)
-	delete(stored, "set_asides")
-	delete(stored, "threat_model")
-	err = workflowvalidation.ValidateReviewLoopVerdict(def, stored, reviewLoopRules(t, f))
-	if err == nil || !strings.Contains(err.Error(), `"set_asides" is missing`) {
-		t.Fatalf("validator error = %v, want set_asides reported missing", err)
-	}
-}
-
 func TestPhaseVerdictSchemaFollowsThePhaseDeclaration(t *testing.T) {
 	claims := offeredVerdictSchema(t, reviewLoopFixtures[1])
 	challenge := offeredVerdictSchema(t, reviewLoopFixtures[2])
@@ -424,8 +381,16 @@ func TestPhaseVerdictSchemaFollowsThePhaseDeclaration(t *testing.T) {
 }
 
 func TestPhaseVerdictOutlineNamesMembersAndTerminalValue(t *testing.T) {
-	outline := verdictcall.Outline(offeredVerdictSchema(t, reviewLoopFixtures[1]))
-	for _, want := range []string{"coverage: {assessments: [", "revision}", "set_asides: [", "threat_model", "verdict: CLAIMED}"} {
+	outline := verdictcall.Outline(verdictMember(offeredVerdictSchema(t, reviewLoopFixtures[1]), "verdict"))
+	for _, want := range []string{
+		"coverage: {assessments: [",
+		"revision}",
+		"set_asides: [",
+		"need scan_group_ids, or scanner and paths",
+		"status?: claimed",
+		"threat_model",
+		"verdict: CLAIMED}",
+	} {
 		if !strings.Contains(outline, want) {
 			t.Fatalf("outline %q lacks %q", outline, want)
 		}
@@ -435,46 +400,17 @@ func TestPhaseVerdictOutlineNamesMembersAndTerminalValue(t *testing.T) {
 func TestEveryShippedReviewPhaseComposesItsVerdictSchema(t *testing.T) {
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
-	catalog := catalogVerdictSchema(t)
+	catalog, err := verdictcall.Shipped()
+	testutil.FailErr(t, "load verdict catalog", err)
 	for _, m := range manifests.All() {
 		for _, phase := range m.PhaseDefs {
 			if phase.ReviewLoop == nil {
 				continue
 			}
-			if _, err := verdictcall.Compose(catalog, *phase.ReviewLoop, m.ReportBrief()); err != nil {
+			if _, err := catalog.Compose(*phase.ReviewLoop, m.ReportBrief()); err != nil {
 				t.Errorf("%s %s phase %s: %v", m.ID, m.Version, phase.ID, err)
 			}
 		}
-	}
-}
-
-// The claims submission that stalled a security survey run: coverage was never
-// closed, so the provider passed verdict through as text and every later
-// member was read inside coverage.
-func TestObservedUnclosedCoverageSubmissionNamesItsDefect(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(configlayout.FindModuleRoot(), "internal", "workflow", "testdata", "review_loop", "survey_claims_unclosed_coverage.json"))
-	testutil.FailErr(t, "read observed submission", err)
-	var call map[string]any
-	testutil.FailErr(t, "decode observed submission", json.Unmarshal(raw, &call))
-
-	reject := tools.ValidateCallArguments("submit_verdict", call, offeredVerdictSchema(t, reviewLoopFixtures[1]), tools.ToolContext{})
-	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
-		t.Fatalf("observed submission was not refused as invalid arguments: %#v", reject)
-	}
-	data := reject.Data
-	if data["field"] != "verdict" || data["json_malformed"] != true {
-		t.Fatalf("field = %v json_malformed = %v", data["field"], data["json_malformed"])
-	}
-	if open, _ := data["json_open_paths"].([]string); !slices.Equal(open, []string{"verdict"}) {
-		t.Fatalf("json_open_paths = %v, want [verdict]", open)
-	}
-	misplaced, _ := data["misplaced_fields"].([]string)
-	if !slices.Equal(misplaced, []string{"set_asides", "threat_model", "verdict"}) ||
-		data["found_under"] != "verdict.coverage" || data["belongs_under"] != "verdict" || data["close_before"] != "set_asides" {
-		t.Fatalf("misplaced = %v under %v → %v, close before %v", misplaced, data["found_under"], data["belongs_under"], data["close_before"])
-	}
-	if _, ok := data["replacement_args_json"]; ok {
-		t.Fatal("an 11 KB submission was restated in the refusal")
 	}
 }
 
@@ -483,10 +419,10 @@ func TestOfferedVerdictAcceptsHostFactIDsAndNestedCitations(t *testing.T) {
 	loop := reviewLoopDef(t, f)
 	schema := offeredVerdictSchema(t, f)
 	facts := reviewcoverage.Facts{Obligations: []reviewcoverage.Fact{{ID: "execute/leg-1"}, {ID: "ingest/scans"}}, Gaps: []reviewcoverage.Fact{{ID: "gap/123"}, {ID: "question/claim-1"}, {ID: "worker/job-1/scope"}}}
-	testutil.FailErr(t, "host ids fit offered schema", verdictcall.CheckCoverageIDs(schema, loop, facts))
+	testutil.FailErr(t, "host ids fit offered schema", verdictcall.CheckCoverageIDs(verdictMember(schema, "verdict"), loop, facts))
 	bad := []reviewcoverage.Fact{{ID: ""}}
 	for name, facts := range map[string]reviewcoverage.Facts{"obligation": {Obligations: bad}, "gap": {Gaps: bad}} {
-		if err := verdictcall.CheckCoverageIDs(schema, loop, facts); err == nil {
+		if err := verdictcall.CheckCoverageIDs(verdictMember(schema, "verdict"), loop, facts); err == nil {
 			t.Fatalf("CheckCoverageIDs accepted a bad %s ID", name)
 		}
 	}

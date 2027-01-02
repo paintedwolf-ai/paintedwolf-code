@@ -6,26 +6,26 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // DatabaseView reuses the same project inventory, access filters and revision
 // owners as source queries. It pins only admitted editor and disk revisions.
 type DatabaseView struct {
-	module        moduleRequest
 	IdentityValue graph.Identity
 	Root          projectroot.RootRef
 	Tools         tools.ToolContext
@@ -33,24 +33,45 @@ type DatabaseView struct {
 	Scope         sandbox.CompiledReadScope
 	Boundary      *sandbox.Boundary
 	Memory        *toolcontract.ProgramMemory
-	Capture       func(context.Context, string) (string, func(), error)
-	PinnedAt      time.Time
-	files         map[string]databaseCapture
-	markers       map[string]graph.PackageMarker
-	loaded        bool
-	walkComplete  bool
-	narrow        map[string]error
-	draftsAtPin   map[string]tools.EditorDocumentState
-	blockedAtPin  bool
-	epoch         repochange.Epoch
-	watched       bool
-	settleRoot    func(context.Context, string, time.Duration) repochange.SettleStatus
-	rootIdentity  fs.FileInfo
-	history       *historyView
-	index         []graph.File
-	indexErr      error
-	ignored       *sourcescope.Scope
-	meta          *graph.SnapshotMeta
+	Digests       *workspace.DigestCache
+	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
+	// Head reads the start of a file whose name states no language.
+	Head func(ctx context.Context, path string, limit int) ([]byte, error)
+	// OpenTextFile opens one file through the host's unified file reader (the
+	// same ExecutionRevisions reader used by cat).
+	OpenTextFile func(ctx context.Context, absPath, relPath string, explicit bool) (relation.TextFile, bool, bool, error)
+	// MaxFiles overrides graph.MaxFiles when positive.
+	MaxFiles int
+	PinnedAt time.Time
+	files    map[string]*databaseCapture
+	// reads is the filter that the graph lists with.
+	reads       graph.Reads
+	facts       storedFacts
+	held        *heldText
+	loaded      bool
+	narrow      map[string]error
+	prefixes    map[string]prefixListing
+	markers     map[string]graph.PackageMarker
+	draftsAtPin map[string]tools.EditorDocumentState
+	pinned      pinnedRoot
+	history     *historyView
+	index       []graph.File
+	indexErr    error
+	ignored     *sourcescope.Scope
+	meta        *graph.SnapshotMeta
+}
+
+type prefixListing struct {
+	sel   scanSelection
+	files []graph.File
+	err   error
+}
+
+func (v *DatabaseView) fileCap() int {
+	if v.MaxFiles > 0 {
+		return v.MaxFiles
+	}
+	return graph.MaxFiles
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
@@ -77,16 +98,12 @@ func (v *DatabaseView) SnapshotMeta(ctx context.Context) graph.SnapshotMeta {
 
 // HasGitRepository reports whether this root resides in a Git repository.
 func (v *DatabaseView) HasGitRepository(context.Context) bool {
-	_, ok := gitrepo.Discover(v.Root.Path)
-	return ok
+	return gitrepo.MayHold(v.Root.Path)
 }
 
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
-	if err != nil {
-		return classifyViewError(ctx, err)
-	}
-	if scope.Key != v.Scope.Key {
+	if err != nil || scope.Key != v.Scope.Key {
 		return graph.ErrRevoked
 	}
 	return ctx.Err()
@@ -99,224 +116,359 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
 	}
+	if v.facts.active() {
+		return v.facts.confirm(ctx, v)
+	}
 	// Revalidate at the graph's delivery barriers, never once per file.
 	// A new draft must invalidate a previously disk-only pin as well.
 	if v.draftsAtPin != nil {
-		current, blocked, err := v.drafts(ctx)
-		if err != nil {
-			return classifyViewError(ctx, err)
-		}
-		if blocked != v.blockedAtPin || !maps.Equal(current, v.draftsAtPin) {
+		current, err := v.drafts(ctx)
+		if err != nil || !maps.Equal(current, v.draftsAtPin) {
 			return graph.ErrRevoked
 		}
 	}
 	return ctx.Err()
 }
 
-func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
+func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	v.reads = reads
 	if v.loaded {
 		return v.inventory(ctx)
 	}
-	return v.scan(ctx, "")
+	return v.scan(ctx, scanSelection{})
 }
 
-// FilesAt receives a planner-proven equality, never a glob. Prune siblings
-// before capture and retain the same draft revisions for later statements.
-func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, error) {
+// FilesAt receives planner-proven paths, never a glob. Prune siblings before
+// capture and retain the same draft revisions for later statements. A file it
+// names is returned even if a listing leaves it out, and without a language
+// when it has none. One that cannot be read makes the answer partial.
+func (v *DatabaseView) FilesAt(ctx context.Context, reads graph.Reads, names ...string) ([]graph.File, error) {
+	v.reads = reads
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err, seen := v.narrow[name]; seen || v.loaded {
-		if v.loaded {
-			err = v.indexErr
+	var unseen []string
+	for _, name := range names {
+		if name == "." || !fs.ValidPath(name) {
+			return nil, graph.ErrRevoked
 		}
+		_, looked := v.narrow[name]
+		_, pinned := v.files[name]
+		if !looked && !pinned {
+			unseen = append(unseen, name)
+		}
+	}
+	if len(unseen) != 0 {
+		if _, err := v.scan(ctx, selectPaths(unseen)); err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
+			return nil, err
+		}
+	}
+	var files []graph.File
+	var partial error
+	for _, name := range names {
 		if item, ok := v.files[name]; ok {
-			return []graph.File{item.file}, err
+			files = append(files, item.file)
 		}
+		if err := v.narrow[name]; err != nil {
+			partial = err
+		}
+	}
+	return files, partial
+}
+
+// Lists reports whether the ordinary listing has a file at the path, if it
+// exists.
+func (v *DatabaseView) Lists(name string) bool {
+	v.ensureScope()
+	return v.admitsPath(scanSelection{}, name)
+}
+
+// FilesUnder lists files matching an ASCII case-insensitive path prefix,
+// pruning directories that cannot hold a match, up to the file cap. It treats
+// what the prefix spells out as FilesAt does.
+func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix string) ([]graph.File, error) {
+	v.reads = reads
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if name == "" || name == "." || !fs.ValidPath(name) {
-		return nil, graph.ErrRevoked
+	if prefix == "" {
+		return v.Files(ctx, reads)
 	}
-	return v.scan(ctx, name)
+	v.ensureScope()
+	sel := v.resolve(scanSelection{prefix: prefix})
+	key := sel.key()
+	if cached, ok := v.prefixes[key]; ok {
+		return slices.Clone(cached.files), cached.err
+	}
+	if v.loaded && v.indexErr == nil {
+		var matched []graph.File
+		for _, f := range v.index {
+			if relation.MatchesPrefix(f.Path, prefix) {
+				matched = append(matched, f)
+			}
+		}
+		if v.answeredByIndex(sel, matched) {
+			return matched, nil
+		}
+	}
+	return v.scan(ctx, sel)
 }
 
-type scanCollection struct {
-	files         []graph.File
-	added         map[string]databaseCapture
-	markers       map[string]graph.PackageMarker
-	moduleItem    databaseCapture
-	manifests     manifestState
-	pinModule     bool
-	moduleBlocked bool
-	partial       bool
-	maxFilesHit   bool
-	revoked       bool
-	walkErr       error
+func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.File, error) {
+	initialScan := v.files == nil
+	for attempt := range 2 {
+		files, retry, err := v.scanOnce(ctx, sel, initialScan && attempt == 0)
+		if !retry {
+			return files, err
+		}
+		v.resetScan()
+	}
+	return nil, graph.ErrRevoked
 }
 
-func (c *scanCollection) closeTentative() {
-	for _, s := range c.added {
-		s.close()
-	}
-	if c.moduleItem.close != nil {
-		c.moduleItem.close()
-	}
+func (v *DatabaseView) resetScan() {
+	h := v.heldText()
+	h.drop(v.files)
+	v.files = nil
+	v.facts.reset()
+	v.loaded = false
+	v.pinned.forget()
+	v.narrow = nil
+	v.prefixes = nil
+	v.markers = nil
+	v.draftsAtPin = nil
+	v.index = nil
+	v.indexErr = nil
 }
 
-func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File, error) {
+func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bool) ([]graph.File, bool, error) {
 	// Resolve the profile once per admitted scan. Recheck its scope before
 	// the first open. The graph retains the original context for every
 	// delivery barrier, including when this scan supplied cached results.
 	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
 	if err != nil {
-		return nil, classifyViewError(ctx, err)
+		return nil, false, graph.ErrRevoked
 	}
 	if err := v.validateScope(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	v.ensureScope()
-	initial := v.files == nil
-	if initial {
-		if err := v.pinRootIdentity(ctx); err != nil {
-			return nil, err
-		}
-		v.epoch = repochange.CurrentEpoch(v.Root.Path)
-		v.watched = repochange.Coverage(v.Root.Path).Complete
-		drafts, blocked, err := v.drafts(ctx)
-		if err != nil {
-			return nil, classifyViewError(ctx, err)
-		}
-		v.files = map[string]databaseCapture{}
-		v.markers = map[string]graph.PackageMarker{}
-		v.narrow = map[string]error{}
-		v.draftsAtPin = drafts
-		v.blockedAtPin = blocked
-		v.module.blocked = blocked
-	} else if err := v.prepareContinuation(ctx); err != nil {
-		return nil, err
+	if err := v.pinGeneration(ctx); err != nil {
+		return nil, false, err
 	}
-	drafts := map[string]tools.EditorDocumentState{}
-	if selected == "" {
-		drafts = maps.Clone(v.draftsAtPin)
-	} else if state, ok := v.draftsAtPin[selected]; ok {
-		drafts[selected] = state
-	}
-	moduleDraft := drafts["go.mod"]
-	delete(drafts, "go.mod")
-	res := v.collectScan(ctx, selected, drafts, moduleDraft)
-	if res.revoked || errors.Is(res.walkErr, fs.ErrNotExist) {
-		res.closeTentative()
-		return nil, graph.ErrRevoked
+	sel = v.resolve(sel)
+	drafts := v.selectDrafts(sel)
+	res := v.collectScan(ctx, sel, drafts)
+	if res.revoked {
+		res.closeAdded(v.heldText())
+		return nil, false, graph.ErrRevoked
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		res.closeTentative()
-		return nil, ctxErr
+		res.closeAdded(v.heldText())
+		return nil, false, ctxErr
 	}
-	if selected == "" && res.pinModule && !res.partial && res.walkErr == nil {
-		for _, file := range res.files {
-			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
-				res.moduleItem, res.moduleBlocked = v.captureModule(ctx, moduleDraft, res.moduleBlocked)
-				break
-			}
+	var pending []scanSelection
+	if len(sel.exact) == 0 && !res.partial && res.walkErr == nil {
+		pending = append(pending, sel)
+	}
+	if err := v.verifyRead(ctx, res.added, pending...); err != nil {
+		res.closeAdded(v.heldText())
+		if again && errors.Is(err, graph.ErrRevoked) {
+			return nil, true, nil
 		}
-	}
-	complete := !res.partial && res.walkErr == nil
-	confirmSelected := ""
-	if complete {
-		confirmSelected = selected
-	}
-	if confirmErr := v.confirmRead(ctx, confirmSelected, res.added, res.markers, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
-		res.closeTentative()
-		return nil, confirmErr
+		return nil, false, err
 	}
 	maps.Copy(v.files, res.added)
-	for dir, state := range res.markers {
-		if prev, ok := v.markers[dir]; !ok || prev == graph.PackageMarkerUnknown {
-			v.markers[dir] = state
-		}
-	}
-	v.module.blocked = res.moduleBlocked
-	if res.moduleItem.close != nil {
-		v.module.item = res.moduleItem
-	}
-	if selected != "" {
-		if res.walkErr != nil || res.partial {
-			v.narrow[selected] = graph.ErrInventoryPartial
-		} else {
-			v.narrow[selected] = nil
-		}
-		return res.files, v.narrow[selected]
-	}
-	v.walkComplete = res.walkErr == nil && !res.maxFilesHit && !v.blockedAtPin
-	return v.remember(ctx, res.files, res.walkErr != nil || res.partial)
+	out, outErr := v.finishScan(ctx, sel, res.files, res.walkErr != nil || res.partial)
+	return out, false, outErr
 }
 
-func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
-	res := scanCollection{
-		added:         map[string]databaseCapture{},
-		markers:       map[string]graph.PackageMarker{},
-		pinModule:     moduleDraft.Absent,
-		moduleBlocked: v.module.blocked,
+// pinGeneration fixes the root and its unsaved documents for the
+// first statement, and checks them for each later one.
+func (v *DatabaseView) pinGeneration(ctx context.Context) error {
+	if v.files != nil {
+		return v.verifyRead(ctx, nil)
 	}
-	selectedPython := selected != "" && path.Ext(selected) == ".py"
+	if err := v.pinned.pin(v.Root.Path); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	drafts, err := v.drafts(ctx)
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	v.files = map[string]*databaseCapture{}
+	v.narrow = map[string]error{}
+	v.prefixes = map[string]prefixListing{}
+	v.markers = map[string]graph.PackageMarker{}
+	v.draftsAtPin = drafts
+	return nil
+}
+
+// PythonPackageMarker reports whether dir contains an admitted __init__.py
+// marker without reading marker file contents.
+func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
+	if err := ctx.Err(); err != nil {
+		return graph.PackageMarkerUnknown, err
+	}
+	if !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, "\\\x00") {
+		return graph.PackageMarkerUnknown, graph.ErrRevoked
+	}
+	v.ensureScope()
+	marker := dir + "/__init__.py"
+	if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
+		return graph.PackageMarkerUnknown, nil
+	}
+	if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+		return graph.PackageMarkerPresent, nil
+	}
+	if cap, ok := v.files[marker]; ok {
+		if cap != nil {
+			return graph.PackageMarkerPresent, nil
+		}
+		return graph.PackageMarkerAbsent, nil
+	}
+	if state, ok := v.markers[dir]; ok {
+		return state, nil
+	}
+	if !v.admitsPath(scanSelection{}, marker) {
+		return graph.PackageMarkerAbsent, nil
+	}
+	root, err := v.pinned.open()
+	if err != nil {
+		if errors.Is(err, graph.ErrRevoked) {
+			return graph.PackageMarkerUnknown, err
+		}
+		return graph.PackageMarkerUnknown, nil
+	}
+	defer func() { _ = root.Close() }()
+	state := v.probeMarker(root, dir)
+	if v.markers != nil {
+		v.markers[dir] = state
+	}
+	return state, nil
+}
+
+// probeMarker checks for an exact-case regular __init__.py entry inside dir so
+// case-insensitive filesystems do not treat __INIT__.py as a package marker.
+func (v *DatabaseView) probeMarker(root *os.Root, dir string) graph.PackageMarker {
+	f, err := root.Open(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return graph.PackageMarkerAbsent
+		}
+		return graph.PackageMarkerUnknown
+	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return graph.PackageMarkerUnknown
+	}
+	for _, entry := range entries {
+		if entry.Name() != "__init__.py" {
+			continue
+		}
+		if entry.Type().IsRegular() {
+			return graph.PackageMarkerPresent
+		}
+		return graph.PackageMarkerAbsent
+	}
+	return graph.PackageMarkerAbsent
+}
+
+func (v *DatabaseView) recordAncestorMarkers(root *os.Root, rel string) {
+	if v.markers == nil {
+		return
+	}
+	for dir := rel; ; {
+		slash := strings.LastIndexByte(dir, '/')
+		if slash <= 0 {
+			return
+		}
+		dir = dir[:slash]
+		if _, seen := v.markers[dir]; seen {
+			continue
+		}
+		marker := dir + "/__init__.py"
+		if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
+			v.markers[dir] = graph.PackageMarkerUnknown
+			continue
+		}
+		if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+			v.markers[dir] = graph.PackageMarkerPresent
+			continue
+		}
+		if !v.admitsPath(scanSelection{}, marker) {
+			v.markers[dir] = graph.PackageMarkerAbsent
+			continue
+		}
+		v.markers[dir] = v.probeMarker(root, dir)
+	}
+}
+
+func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files []graph.File, partial bool) ([]graph.File, error) {
+	var listErr error
+	if partial {
+		listErr = graph.ErrInventoryPartial
+	}
+	if len(sel.exact) != 0 {
+		for name, selected := range sel.exact {
+			if selected {
+				v.narrow[name] = listErr
+			}
+		}
+		return files, listErr
+	}
+	if sel.prefix != "" {
+		v.prefixes[sel.key()] = prefixListing{sel: sel, files: files, err: listErr}
+		return slices.Clone(files), listErr
+	}
+	return v.remember(ctx, files, partial)
+}
+
+type scanCollection struct {
+	files   []graph.File
+	added   map[string]*databaseCapture
+	partial bool
+	revoked bool
+	walkErr error
+}
+
+func (c *scanCollection) closeAdded(h *heldText) { h.drop(c.added) }
+
+func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState) scanCollection {
+	res := scanCollection{added: map[string]*databaseCapture{}, partial: sel.refused}
+	root, err := v.pinned.open()
+	if err != nil {
+		res.revoked = true
+		return res
+	}
+	defer func() { _ = root.Close() }()
+	capFiles := v.fileCap()
 	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-		ancestorInit := selectedPython && path.Base(e.Path) == "__init__.py" && strings.HasPrefix(selected, path.Dir(e.Path)+"/")
-		if selected != "" && e.Path != selected && !ancestorInit && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
+		if !sel.acceptsEntry(e) {
 			return sourcecatalog.WalkSkip
 		}
-		if selected == "" {
-			switch e.Path {
-			case "go.work":
-				res.manifests.goWork = true
-				res.moduleBlocked = true
-			case "vendor":
-				res.manifests.vendor = true
-				res.moduleBlocked = true
+		if step := v.admitEntry(sel, e); step != sourcecatalog.WalkContinue || e.IsDir {
+			res.partial = res.partial || step != sourcecatalog.WalkContinue && sel.spells(e.Path)
+			return step
+		}
+		delete(drafts, e.Path)
+		if taken := v.collectTaken(ctx, sel, e.Path, &res); !taken {
+			if res.revoked {
+				return sourcecatalog.WalkStop
 			}
-		}
-		if e.Path == "go.mod" && moduleDraft.Absent {
-			res.moduleBlocked = true
-		}
-		if e.IsSymlink || !v.admitsEntry(e.Path, e.IsDir) {
-			return sourcecatalog.WalkSkip
-		}
-		if e.IsDir {
 			return sourcecatalog.WalkContinue
 		}
-		if !fs.FileMode(e.Mode).IsRegular() {
-			return sourcecatalog.WalkSkip
-		}
-		if path.Base(e.Path) == "__init__.py" {
-			if dir := path.Dir(e.Path); dir != "." {
-				res.markers[dir] = graph.PackageMarkerPresent
-			}
-			if selected != "" && e.Path != selected {
-				return sourcecatalog.WalkContinue
-			}
-		}
-		if selected == "" && e.Path == "go.mod" {
-			res.manifests.goMod = true
-			res.pinModule = e.Size <= moduleLimit
-			return sourcecatalog.WalkContinue
-		}
-		if !databaseLanguage(e.Path) {
-			return sourcecatalog.WalkContinue
-		}
-		if len(res.files) >= graph.MaxFiles {
+		if len(res.files) >= capFiles {
 			res.partial = true
-			res.maxFilesHit = true
 			return sourcecatalog.WalkStop
 		}
-		draft := drafts[e.Path]
-		delete(drafts, e.Path)
-		if e.Size > graph.MaxFileBytes && draft.ID == "" {
-			res.partial = true
-			return sourcecatalog.WalkContinue
-		}
-		source, isNew, pinErr := v.pin(ctx, e.Path, draft, res.added)
-		if pinErr != nil {
-			if errors.Is(pinErr, graph.ErrRevoked) || errors.Is(pinErr, fs.ErrNotExist) {
+		item, isNew, err := v.pin(ctx, root, e.Path)
+		if err != nil {
+			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
 				return sourcecatalog.WalkStop
 			}
@@ -324,44 +476,32 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 			return sourcecatalog.WalkContinue
 		}
 		if isNew {
-			res.added[e.Path] = source
+			res.added[e.Path] = item
 		}
-		res.files = append(res.files, source.file)
+		if len(sel.exact) != 0 && item.file.Lang == "python" {
+			v.recordAncestorMarkers(root, e.Path)
+		}
+		res.files = append(res.files, item.file)
 		return sourcecatalog.WalkContinue
 	})
 	if res.revoked {
 		return res
 	}
-	if selectedPython {
-		for dir := path.Dir(selected); dir != "." && dir != "/"; dir = path.Dir(dir) {
-			if res.markers[dir] == graph.PackageMarkerPresent {
-				continue
-			}
-			marker := dir + "/__init__.py"
-			switch {
-			case v.Scope.Filter != nil && !v.Scope.Filter(marker, false):
-				res.markers[dir] = graph.PackageMarkerUnknown
-			case v.draftsAtPin[marker].ID != "":
-				res.markers[dir] = graph.PackageMarkerPresent
-			case res.walkErr == nil:
-				res.markers[dir] = graph.PackageMarkerAbsent
-			}
-		}
-	}
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
-		state := drafts[name]
-		if path.Base(name) == "__init__.py" && state.ID != "" {
-			if dir := path.Dir(name); dir != "." {
-				res.markers[dir] = graph.PackageMarkerPresent
+		if !v.collectTaken(ctx, sel, name, &res) {
+			if res.revoked {
+				break
 			}
+			continue
 		}
-		if !state.Absent || len(res.files) >= graph.MaxFiles {
+		state := drafts[name]
+		if !state.Absent || len(res.files) >= capFiles {
 			res.partial = true
 			continue
 		}
-		source, isNew, pinErr := v.pin(ctx, name, state, res.added)
-		if pinErr != nil {
-			if errors.Is(pinErr, graph.ErrRevoked) {
+		source, isNew, err := v.pin(ctx, root, name)
+		if err != nil {
+			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
 				break
 			}
@@ -376,104 +516,26 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 	return res
 }
 
-func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState, added map[string]databaseCapture) (databaseCapture, bool, error) {
+func (v *DatabaseView) collectTaken(ctx context.Context, sel scanSelection, name string, res *scanCollection) bool {
+	taken, err := v.takes(ctx, sel, name)
+	res.revoked = res.revoked || errors.Is(err, graph.ErrRevoked)
+	res.partial = res.partial || err != nil
+	return taken && err == nil
+}
+
+func (v *DatabaseView) pin(ctx context.Context, root *os.Root, name string) (*databaseCapture, bool, error) {
 	if item, ok := v.files[name]; ok {
 		return item, false, nil
 	}
-	if item, ok := added[name]; ok {
-		return item, false, nil
+	if _, missing := v.narrow[name]; missing {
+		return nil, false, graph.ErrRevoked
 	}
-	if v.provedAbsent(name) {
-		return databaseCapture{}, false, graph.ErrRevoked
+	source, err := v.pinContent(ctx, root, name)
+	if err == nil && !v.facts.matches(name, source.file.Digest) {
+		v.heldText().drop(map[string]*databaseCapture{name: source})
+		return nil, false, graph.ErrRevoked
 	}
-	source, err := v.capture(ctx, name, state)
-	if err != nil {
-		return databaseCapture{}, false, err
-	}
-	// Keep only the file's identity during listing; release its text at once
-	// so text memory never exceeds one file at a time.
-	if source.close != nil {
-		source.close()
-		source.close = nil
-	}
-	source.text = ""
-	release := func() {}
-	if v.Memory != nil {
-		var memErr error
-		release, memErr = v.Memory.ReserveProgramState(ctx, databaseIdentityBytes(source.file))
-		if memErr != nil {
-			return databaseCapture{}, false, classifyViewError(ctx, memErr)
-		}
-	}
-	source.close = release
-	return source, true, nil
-}
-
-// PythonPackageMarker reports whether dir contains an admitted __init__.py
-// marker without reading marker file contents.
-func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
-	if err := ctx.Err(); err != nil {
-		return graph.PackageMarkerUnknown, err
-	}
-	if !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, "\\\x00") {
-		return graph.PackageMarkerUnknown, graph.ErrRevoked
-	}
-	v.ensureScope()
-	if v.markers == nil {
-		v.markers = map[string]graph.PackageMarker{}
-	}
-	marker := dir + "/__init__.py"
-	if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
-		v.markers[dir] = graph.PackageMarkerUnknown
-		return graph.PackageMarkerUnknown, nil
-	}
-	if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
-		v.markers[dir] = graph.PackageMarkerPresent
-		return graph.PackageMarkerPresent, nil
-	}
-	if state, ok := v.markers[dir]; ok {
-		return state, nil
-	}
-	if v.loaded && v.walkComplete {
-		v.markers[dir] = graph.PackageMarkerAbsent
-		return graph.PackageMarkerAbsent, nil
-	}
-	return v.probePackageMarker(ctx, dir)
-}
-
-func (v *DatabaseView) probePackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
-	marker := dir + "/__init__.py"
-	if !v.admitsPath(marker) {
-		v.markers[dir] = graph.PackageMarkerAbsent
-		return graph.PackageMarkerAbsent, nil
-	}
-	var root *os.Root
-	var err error
-	if v.rootIdentity != nil {
-		root, err = v.openVerifiedRoot(ctx)
-		if errors.Is(err, graph.ErrRevoked) {
-			return graph.PackageMarkerUnknown, err
-		}
-	} else {
-		root, err = os.OpenRoot(v.Root.Path)
-	}
-	if err != nil {
-		return graph.PackageMarkerUnknown, nil
-	}
-	defer func() { _ = root.Close() }()
-	present, err := lookupRegularFile(ctx, root, marker)
-	if err != nil {
-		if ctx.Err() != nil {
-			return graph.PackageMarkerUnknown, ctx.Err()
-		}
-		return graph.PackageMarkerUnknown, nil
-	}
-	if !present {
-		v.markers[dir] = graph.PackageMarkerAbsent
-		return graph.PackageMarkerAbsent, nil
-	}
-	v.markers[dir] = graph.PackageMarkerPresent
-	return graph.PackageMarkerPresent, nil
+	return source, err == nil, err
 }
 
 func (v *DatabaseView) ensureScope() {
@@ -506,42 +568,60 @@ func (v *DatabaseView) ValidateCapture(ctx context.Context, f graph.File) error 
 	return ctx.Err()
 }
 
+var (
+	_ graph.PathInventory   = (*DatabaseView)(nil)
+	_ graph.PrefixInventory = (*DatabaseView)(nil)
+	_ graph.HeaderView      = (*DatabaseView)(nil)
+)
+
 func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if err := v.ValidateCapture(ctx, f); err != nil {
 		return nil, err
 	}
-	draft := v.draftsAtPin[f.Path]
-	fresh, err := v.capture(ctx, f.Path, draft)
+	s := v.files[f.Path]
+	if s.oversized || s.file.Size > graph.MaxFileBytes {
+		return nil, graph.ErrOversized
+	}
+	text, _, err := v.load(ctx, s)
 	if err != nil {
-		return nil, classifyViewError(ctx, err)
+		return nil, err
 	}
-	defer fresh.close()
-	if fresh.file != f {
-		return nil, graph.ErrRevoked
+	return []byte(text), nil
+}
+
+func (v *DatabaseView) Header(ctx context.Context, f graph.File) ([]byte, error) {
+	if err := v.ValidateCapture(ctx, f); err != nil {
+		return nil, err
 	}
-	return []byte(fresh.text), nil
+	s := v.files[f.Path]
+	text, header, err := v.load(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if s.oversized {
+		return slices.Clone(header), nil
+	}
+	return []byte(text[:min(len(text), graph.MaxHeaderBytes)]), nil
+}
+
+func (v *DatabaseView) load(ctx context.Context, item *databaseCapture) (string, []byte, error) {
+	if _, draft := v.draftsAtPin[item.file.Path]; !draft && item.close != nil {
+		root, err := v.pinned.open()
+		if err != nil {
+			return "", nil, err
+		}
+		defer func() { _ = root.Close() }()
+		if err := v.verifyPinned(ctx, root, item.file.Path, item); err != nil {
+			return "", nil, err
+		}
+	}
+	return v.heldText().load(ctx, item, func() (*databaseCapture, error) { return v.captureLocked(ctx, item.file.Path) })
 }
 
 func (v *DatabaseView) Close() {
-	for _, s := range v.files {
-		if s.close != nil {
-			s.close()
-		}
-	}
-	v.module.close()
-	v.files = nil
-	v.loaded = false
-	v.watched = false
-	v.rootIdentity = nil
-	v.narrow = nil
-	v.draftsAtPin = nil
-	v.index = nil
-	v.indexErr = nil
+	v.resetScan()
 	v.ignored = nil
 	if v.history != nil {
-		v.history.base.Close()
-		_ = v.history.tree.Close()
-		v.history.release()
-		v.history = nil
+		v.history.close()
 	}
 }

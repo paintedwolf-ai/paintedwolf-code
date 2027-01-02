@@ -143,7 +143,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 	}
 	reject, blocked, err := m.Block(ctx, oar.AnchorToolRejected, sess, tool, args, func(gc *oar.GuardContext) error {
 		m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
-		loopguard.ObserveDoomLoopRepeat(gc, count, tool, repeatedCode, args)
+		loopguard.ObserveDoomLoopRepeat(gc, count, tool, repeatedCode)
 		return nil
 	})
 	if err != nil {
@@ -192,6 +192,12 @@ func (m *Service) CodeRejectResponses(sessionID, tool, code string) int {
 	return m.doomLoop.CodeRejectResponses(sessionID, tool, code)
 }
 
+// AfterToolMessage applies post-tool policy and returns the delivered body with any host note appended.
+func (m *Service) AfterToolMessage(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCompletionCountAfter int, raised guidance.ToolResultFacts) string {
+	delivered, facts := m.AfterTool(ctx, sess, tool, args, output, doomCompletionCountAfter, raised)
+	return delivered + facts.HostNote
+}
+
 // AfterTool returns rendered guidance and structured result facts.
 func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCompletionCountAfter int, raised guidance.ToolResultFacts) (delivered string, facts guidance.ToolResultFacts) {
 	defer raised.IndexWatch.Release()
@@ -214,7 +220,11 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	if ingestion.IsMCPToolName(tool) && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
+	gc.Execution.CheckUnverifiable = raised.HasCode(policycode.VerifyUnverifiable)
 	ObserveConfine(gc, raised.Confine)
+	if ref := raised.SystemRefusal; ref != nil {
+		gc.PutRejectData(policycode.SystemPathRefused.String(), ref.Facts())
+	}
 	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
 		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), map[string]any{"paths": paths})
@@ -225,22 +235,32 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		}()
 	}
 	m.observeSocketResources(ctx, gc, sess.ProjectID)
+	m.observeApprovedSockets(gc, sess)
 	RegisterWorktreeFacts(ctx, gc, raised.IndexWatch)
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	ObserveLeftOut(gc, raised)
+	ObservePageNavigationPending(gc, raised)
+	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	ObserveCommandEndedWithTurn(gc, raised)
+	ObserveGitStashUnfinished(gc, raised)
+	ObserveUnlistedValue(gc, raised)
+	ObserveRowSecrets(gc, raised.RowSecrets)
 	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {
 		publication.places, publication.display, publication.total = projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
 		publication.observe(gc)
 	}
 	ObservePythonOutsidePaths(ctx, gc, raised.PythonOutsidePaths)
+	ObserveLostVersion(gc, raised.LostVersion)
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
+	ObserveGitChangeUnrecorded(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
-	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)
+	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool)
 	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {
 		loopguard.ObserveFruitlessSearch(gc, run, tool, pattern)
 	}
@@ -248,6 +268,17 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
 	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output)
+	delivered, facts = m.deliverOwnAdvisories(ctx, sess, tool, args, raised, delivered, facts)
+	if !raised.ContentReplaced && !facts.ContentReplaced {
+		if unlisted := UnlistedValueObservations(raised); len(unlisted) > 1 && facts.HasCode(policycode.RecordsValueUnknown) {
+			delivered, facts = m.deliverAdditionalWarns(ctx, sess, tool, args, output, delivered, facts, policycode.RecordsValueUnknown, unlisted[1:], nil)
+		}
+		if pages := WebPageObservations(raised); len(pages) > 1 && facts.HasCode(policycode.HttpRequestWebPage) {
+			delivered, facts = m.deliverAdditionalWarns(ctx, sess, tool, args, output, delivered, facts, policycode.HttpRequestWebPage, pages[1:], func(extraGC *oar.GuardContext) {
+				extraGC.Invocation.HTTPRequestWebPage = true
+			})
+		}
+	}
 	if publication.total == 0 || raised.ContentReplaced || facts.ContentReplaced || !m.Pipeline.AnchorEnforced(oar.AnchorReferencePublication) {
 		return delivered, facts
 	}
@@ -258,6 +289,62 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	publication.observe(ref)
 	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
 	return delivered, facts.Then(contribution)
+}
+
+// deliverOwnAdvisories evaluates a review answer and a running snapshot program apart
+// from the call's other observations. One evaluation delivers one advisory, so
+// a refusal in the same call could otherwise hide them.
+func (m *Service) deliverOwnAdvisories(ctx context.Context, sess *api.Session, tool string, args map[string]any, raised guidance.ToolResultFacts, delivered string, facts guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
+	var observations []func(*oar.GuardContext)
+	if reviews := raised.Confine.Reviews; len(reviews) > 0 {
+		observations = append(observations, func(gc *oar.GuardContext) { observeAccessReviews(gc, reviews) })
+	}
+	if raised.HasCode(policycode.SnapshotProgramRunning) {
+		observations = append(observations, func(gc *oar.GuardContext) { ObserveSnapshotProgramRunning(gc, raised) })
+	}
+	for _, observe := range observations {
+		if facts.ContentReplaced {
+			break
+		}
+		gc := oar.NewGuardContext()
+		m.FillSessionFacts(ctx, gc, sess, tool, args)
+		observe(gc)
+		var contribution guidance.ToolResultFacts
+		delivered, contribution = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, delivered)
+		facts = facts.Then(contribution)
+	}
+	return delivered, facts
+}
+
+func (m *Service) deliverAdditionalWarns(
+	ctx context.Context,
+	sess *api.Session,
+	tool string,
+	args map[string]any,
+	output string,
+	delivered string,
+	facts guidance.ToolResultFacts,
+	code policycode.Code,
+	observations []map[string]any,
+	prepare func(*oar.GuardContext),
+) (string, guidance.ToolResultFacts) {
+	for _, details := range observations {
+		extraGC := oar.NewGuardContext()
+		m.FillSessionFacts(ctx, extraGC, sess, tool, args)
+		extraGC.SetContentSegments(toolSegments(tool, output))
+		if prepare != nil {
+			prepare(extraGC)
+		}
+		extraGC.PutRejectData(code.String(), details)
+		res, err := m.Pipeline.EvaluateAdditionalWarn(ctx, oar.AnchorToolPost, extraGC, code.String())
+		if err != nil {
+			continue
+		}
+		var contribution guidance.ToolResultFacts
+		delivered, contribution = m.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, delivered, res)
+		facts = facts.Then(contribution)
+	}
+	return delivered, facts
 }
 
 func toolSegments(tool, output string) []oar.ContentSegment {

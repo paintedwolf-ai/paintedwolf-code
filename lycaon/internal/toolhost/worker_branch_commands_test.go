@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -15,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -25,17 +25,25 @@ type writeLegWorkspace struct{}
 
 func (writeLegWorkspace) ValidateMeta(context.Context) error { return nil }
 
-func (writeLegWorkspace) EnsureParents(context.Context, string) error { return nil }
-
+// newWriteLegProgram runs commands as a worker whose folder came from sources
+// without a repository. The worker has its managed Git view, as every worker has.
 func newWriteLegProgram(t *testing.T, job string, configure func(*tools.ToolContext)) *programtest.Fixture {
 	t.Helper()
-	f := newComposedProgramFixture(t)
+	views, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
+	testutil.FailErr(t, "open private Git", err)
+	f := newWorkerProgramFixture(t, views)
+	viewID := "view-" + job
+	testutil.FailErr(t, "adopt the worker's view", views.AdoptMaterializedView(t.Context(), privategit.MaterializedViewBinding{
+		ViewID: viewID, WorkerID: job, RootID: "primary", TrunkDir: t.TempDir(), WorktreeDir: f.Dir,
+	}))
+	t.Cleanup(func() { _ = views.ReleaseView(viewID) })
 	base := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		if base != nil {
 			base(tc)
 		}
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, job
+		tc.Source.WorkerBranchID = job
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, writeLegWorkspace{}
 		if configure != nil {
 			configure(tc)
@@ -64,30 +72,24 @@ func TestACOP02RevParseProbeFallsThroughToPwdOnAWriteLeg(t *testing.T) {
 	}
 }
 
-func TestWorkerBranchPinnedMutationsApplyAcrossCommandAndFormTool(t *testing.T) {
+func TestWorkerBranchPinnedMutationsApply(t *testing.T) {
 	f := newWriteLegProgram(t, "job-1", nil)
 	path := filepath.Join(f.Dir, "main.go")
-	testutil.FailErr(t, "seed main.go", os.WriteFile(path, []byte("package main\n\nfunc run() string { return wrap(\"alpha\") }\n"), 0o644))
+	testutil.FailErr(t, "seed main.go", os.WriteFile(path, []byte("package main\n\nfunc run() string { return unwrap(\"alpha\") }\n"), 0o644))
 
-	outcome := runFormTool(t, f, "code_rewrite", toolreach.CodeRewriteArgv, map[string]any{
-		"path": "main.go", "pattern": "wrap($A)", "rewrite": "unwrap($A)",
-	})
-	if outcome.State != "completed" || outcome.Status != 0 {
-		t.Fatalf("code_rewrite outcome = %+v", outcome)
-	}
-	outcome = callComposedProgram(t, f, `
-edit --path main.go --old-string 'unwrap("alpha")' --new-string 'unwrap("beta")' &&
+	outcome := callComposedProgram(t, f, `
+sed -i 's/unwrap("alpha")/unwrap("beta")/' main.go &&
 grep -q 'unwrap("beta")' main.go &&
-replace-lines --path main.go --start 3 --end 3 --content 'func run() string { return unwrap("gamma") }' &&
+sed -i '3s/.*/func run() string { return unwrap("gamma") }/' main.go &&
 grep -q 'unwrap("gamma")' main.go
 `)
 	if outcome.State != "completed" || outcome.Status != 0 {
-		t.Fatalf("edit and replace-lines outcome = %+v", outcome)
+		t.Fatalf("sed outcome = %+v", outcome)
 	}
 	mid, err := os.ReadFile(path)
-	testutil.FailErr(t, "read main.go after replace-lines", err)
+	testutil.FailErr(t, "read main.go after sed", err)
 	if !strings.Contains(string(mid), `unwrap("gamma")`) {
-		t.Fatalf("main.go after replace-lines = %q, want unwrap(\"gamma\")", mid)
+		t.Fatalf("main.go after sed = %q, want unwrap(\"gamma\")", mid)
 	}
 	outcome = callComposedProgram(t, f, `printf 'package main\n\nfunc run() string { return unwrap("delta") }\n' > main.go`)
 	if outcome.State != "completed" || outcome.Status != 0 {
@@ -120,18 +122,18 @@ func TestWorkerPathsFollowCommittedEffects(t *testing.T) {
 			t.Fatalf("%q: %+v, refusal %+v", source, got, got.Refusal)
 		}
 	}
-	miss := func() {
+	refused := func() {
 		t.Helper()
-		got, _ := f.RunToCompletion(t, "edit --path note.txt --old-string missing --new-string new")
-		if got.Refusal == nil || got.Refusal.Code != policycode.EditOldStringNotFound.String() {
-			t.Fatalf("edit miss: %+v, refusal %+v", got, got.Refusal)
+		got, _ := f.RunToCompletion(t, "yq -i --raw-output0 . note.txt")
+		if got.Refusal == nil {
+			t.Fatalf("refused write: %+v, refusal %+v", got, got.Refusal)
 		}
 	}
 	testutil.FailErr(t, "seed worker file", os.WriteFile(filepath.Join(f.Dir, "note.txt"), []byte("first\n"), 0o600))
-	miss()
+	refused()
 	assertPaths(true)
-	run("edit --path note.txt --old-string first --new-string second")
-	miss()
+	run("sed -i s/first/second/ note.txt")
+	refused()
 	assertPaths(true, "note.txt")
 	run("printf redirected > output.txt")
 	assertPaths(true, "note.txt", "output.txt")

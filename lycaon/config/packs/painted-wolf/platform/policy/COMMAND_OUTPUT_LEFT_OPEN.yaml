@@ -1,0 +1,22 @@
+spec_version: "1.0"
+id: COMMAND_OUTPUT_LEFT_OPEN
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.output_left_open]
+when: paintedwolf.output_left_open
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:command_output_left_open
+x-paintedwolf-families: [sandbox_post_invoke]
+message: a program left running still writes to the output of its ended command
+what: 'A program that the command started without the sandbox is still running and has the command output open. What it writes there from now on is not kept.'
+cause: 'The command has ended, and the host reads its output only until shortly after that. Once Painted Wolf Code has quit, the next line that the program writes there can end it.'
+fix: 'If its log is needed, or the program must outlive the app, stop it and start it again with its output going to a file, such as `>> FILE 2>&1`, and read that file.'
+x-paintedwolf-scenarios:
+  - id: service_keeps_its_output
+    vars:
+      tool: command
+      output_left_open: true

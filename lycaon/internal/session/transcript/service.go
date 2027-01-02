@@ -25,7 +25,7 @@ type Sessions interface {
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
-	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
@@ -36,13 +36,11 @@ type Transcript interface {
 	MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error)
 	MessageEventsOutboxed() bool
 	ReadTranscriptSnapshot(ctx context.Context, id string, read func(store.TranscriptSnapshot) error) error
-	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
-	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	RescreenMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
-	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	StoreAnswer(ctx context.Context, sessionID, messageID string, change store.MessageChange, guard *store.PromotionVersionGuard) (api.Message, bool, error)
 }
 
 // Results are the recorded tool results that messages cite.
@@ -51,7 +49,7 @@ type Results interface {
 }
 
 type Turns interface {
-	ListPendingModelOutputProjections(ctx context.Context) ([]store.PendingModelOutputProjection, error)
+	ListSessionsWithPendingModelOutputs(ctx context.Context, after string, limit int) ([]string, error)
 	ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]store.PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]store.TurnLoadReceipt, error)
 	ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error)
@@ -70,7 +68,7 @@ type Workspace interface {
 	Binding(context.Context, *api.Session) (project.Binding, bool, error)
 }
 type Workers interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type WorkflowDomains struct {
 	Feedback   WorkflowFeedback
@@ -83,9 +81,6 @@ type WorkflowTranscript interface {
 	StampMessages(ctx context.Context, sessionID string, msgs []api.Message) error
 }
 
-type Reconciler interface {
-	ReconcileOrphanedRuns(context.Context, string) error
-}
 type Redactor func(context.Context, api.Message) (api.Message, bool)
 
 // VisibleLocationProvider supplies a chat's visible outside anchors without filesystem work.
@@ -109,12 +104,11 @@ type Service struct {
 	Streams                 *stream.State
 	redactMessageForStorage Redactor
 	secretSweeps            sweepQueue
-	reconcile               Reconciler
 	programEffects          pendingProgramEffects
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, people People, workspace Workspace) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New(transcriptStore)}
+	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New()}
 }
 func (m *Service) SetResults(results Results)               { m.results = results }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
@@ -143,8 +137,6 @@ func (m *Service) GetWorkerJobMessages(ctx context.Context, sessionID, jobID str
 	}
 	return m.Streams.StampMessages(sessionID, messages), nil
 }
-
-func (m *Service) SetPageReconciler(reconcile Reconciler) { m.reconcile = reconcile }
 
 // SetVisibleLocations supplies DB-only visible outside anchors for navigation parsing.
 func (m *Service) SetVisibleLocations(provider VisibleLocationProvider) {

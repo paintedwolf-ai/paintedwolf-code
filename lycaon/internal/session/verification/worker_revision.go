@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +33,11 @@ func (m *Service) WorkerJobChecks(ctx context.Context, task *api.WorkerTask) (wo
 	if err != nil {
 		return empty, err
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(messages, workercompletion.SourceRevision{})
+	delivery, err := workerdeliveries.Find(ctx, m.deliveries, task.ID)
+	if err != nil {
+		return empty, err
+	}
+	proof := workercompletion.BuildWorkerCompletionProof(ctx, messages, delivery, workercompletion.SourceRevision{})
 	command := m.SourceVerifyCommand(ctx, task.WorkspacePath)
 	proof.DeclaredCommand = &command
 	return proof.WithJobSourceRuns(task.ID, messages, runs), nil
@@ -54,7 +59,7 @@ func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask)
 	if !canCompare {
 		return empty, nil, nil
 	}
-	revision, digest := m.SettledRevision(ctx, task.WorkspaceRoot)
+	revision, digest := m.Revision(ctx, task.WorkspaceRoot)
 	if err := ctx.Err(); err != nil {
 		return empty, nil, err
 	}

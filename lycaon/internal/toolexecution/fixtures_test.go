@@ -3,8 +3,6 @@ package toolexecution
 // Test fixtures for tool-profile / sandbox / hint-codes inputs.
 
 import (
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -12,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // fixtureToolProfiles loads bundled tool profiles and path scopes from lycaon/config.
@@ -69,4 +69,12 @@ func fixtureToolContext(dir string) tools.ToolContext {
 		Source: tools.InvocationSource{Roots: roots,
 			ActiveRootID: "r1"},
 	}
+}
+
+func registerTestDefinition(t *testing.T, reg *tools.DefaultRegistry, name string, handler tools.ToolHandler) {
+	t.Helper()
+	testutil.FailErr(t, "register "+name, reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: name, Description: "test tool", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: toolcontract.External("test"), Handler: handler,
+	}))
 }

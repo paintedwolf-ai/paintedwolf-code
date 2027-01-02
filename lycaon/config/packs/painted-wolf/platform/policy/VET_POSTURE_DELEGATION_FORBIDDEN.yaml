@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:vet
+x-paintedwolf-decided-by: host
 message: Vet sessions do not delegate work
 what: This vet session cannot delegate work to workers.
 cause: The vet posture is a read-only review; it dispatches no implementers.
@@ -22,4 +23,4 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: task
+      tool: command

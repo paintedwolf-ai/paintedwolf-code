@@ -8,12 +8,13 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} on `{{ paintedwolf.path }}`{% endif %}: at least one conflict path is missing merged content'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} for `{{ paintedwolf.path }}`{% endif %}'
 cause: 'Landing was asked for on conflicting changes without resolutions, or a conflict path was left out.'
-why: The host cannot guess merged content — the coordinator must supply explicit primary patches after reading preview hunks or spill_path
-fix: '{{ paintedwolf.next_steps }} For overlapping_edit pass resolutions=[{path, hunks}] back-to-front; for line_shift pass [{path, content}] from primary + branch_delta / spill.'
-instead: 'Preview first, then give tier-appropriate resolutions for every conflict path, then promote.'
+why: The host cannot know how the two sides belong together.
+fix: '{{ paintedwolf.next_steps }} A few places in a long file can be given as `hunks` with `start_line`, `end_line` and `content` in place of the whole `content`.'
+instead: 'Land it again with a choice for every conflicting path.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

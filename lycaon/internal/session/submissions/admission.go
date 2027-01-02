@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -251,7 +254,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 	ctx = context.WithValue(ctx, promptSubmissionDispatchLoopContextKey{}, true)
 	var targetFailure error
 	for {
-		queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+		queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -269,20 +272,27 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			return Result(row)
 		}
 		drafts := queued[1:]
-		if m.queue != nil && m.queue.Snapshot(sessionID).Hold {
+		if m.queueHeld(ctx, sessionID) {
 			drafts = queued
 		}
 		if err := m.routeWaitingQueueableSubmissions(ctx, drafts); err != nil {
 			return nil, err
 		}
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
-		if !force && !m.roundComplete(ctx, sessionID) {
-			if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
-				return nil, err
-			}
-			return m.waitingPromptSubmissionResult(ctx, targetID)
-		}
 		head := &queued[0]
+		if !force && !m.roundComplete(ctx, sessionID) {
+			// A host turn that a restart cut off is part of the open round, which may
+			// wait for what that turn does. Only what the person sent waits for the
+			// round.
+			host := slices.IndexFunc(queued, func(row store.PromptSubmission) bool { return row.Origin.HostInitiated() })
+			if host < 0 {
+				if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
+					return nil, err
+				}
+				return m.waitingPromptSubmissionResult(ctx, targetID)
+			}
+			head = &queued[host]
+		}
 		if m.queue != nil && m.queue.Has(sessionID, head.ID) {
 			dispatchable, dispatchErr := m.HeadDispatchable(ctx, sessionID)
 			if dispatchErr != nil {
@@ -332,6 +342,22 @@ func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID st
 		return &promptresult.Result{}, nil
 	}
 	return Result(row)
+}
+
+// queueHeld reports whether the session's drafts wait for the person. A hold
+// that cannot be read holds them, and the draft shows it.
+func (m *Service) queueHeld(ctx context.Context, sessionID string) bool {
+	if m.queue == nil {
+		return false
+	}
+	held, err := m.queue.Held(sessionID, func() (queue.HoldState, error) {
+		state, readErr := m.submissionStore.QueueHold(ctx, sessionID)
+		return queue.HoldState{Paused: state.Paused, ArrangingClients: state.ArrangingClients}, readErr
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "the stored hold of a queue is unreadable; the queue waits", "session_id", sessionID, "error", err)
+	}
+	return held
 }
 
 func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []store.PromptSubmission) error {
@@ -451,6 +477,12 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		lock.Unlock()
 		return Result(row)
 	}
+	return m.runClaimed(ctx, turn, row, lock)
+}
+
+// runClaimed runs a claimed receipt and closes it. The receipt of a wake stays
+// claimed if its turn did not begin although nothing refused it.
+func (m *Service) runClaimed(ctx context.Context, turn lifecycle.Turn, row *store.PromptSubmission, lock *promptstate.Lock) (*promptresult.Result, error) {
 	var in promptinput.Input
 	if err := in.ReadJournal(row.InputJSON); err != nil {
 		lock.Unlock()
@@ -475,15 +507,24 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		runCtx = context.WithValue(ctx, userPromptReceiptContextKey{}, true)
 	}
 	runCtx, dispatch := submissionstate.WithDispatch(runCtx, row.ID)
+	if owesTurn(row) {
+		dispatch.OweTurn()
+	}
 	resp, runErr := m.execute(runCtx, turn, row.SessionID, in, lock)
 	if m.leftToStop(turn, dispatch, runErr) {
 		return resp, runErr
 	}
-	if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
-		return nil, errors.Join(runErr, closeErr)
+	var unbegun *loopwake.UnbegunTurnError
+	if submissionstate.TurnOwed(runCtx) {
+		runErr = loopwake.UnbegunTurn(row.ID, runErr)
 	}
-	if !dispatch.Began() {
-		m.publishClosedWithoutTurn(context.WithoutCancel(ctx), row)
+	if !errors.As(runErr, &unbegun) {
+		if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
+			return nil, errors.Join(runErr, closeErr)
+		}
+		if !dispatch.Began() {
+			m.publishClosedWithoutTurn(context.WithoutCancel(ctx), row)
+		}
 	}
 	if !DispatchLoopActive(ctx) && (row.Origin == store.PromptSubmissionOriginUser || !UserReceiptOpen(ctx)) {
 		if drainErr := m.DrainPromptSubmissions(actionoutcome.IndependentWork(context.WithoutCancel(ctx)), row.SessionID); drainErr != nil {
@@ -491,6 +532,11 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		}
 	}
 	return resp, runErr
+}
+
+// owesTurn reports whether a receipt stands for a wake.
+func owesTurn(row *store.PromptSubmission) bool {
+	return row.Origin == store.PromptSubmissionOriginLoopWake
 }
 
 // Prompts closed before a turn starts have no lifecycle event.
@@ -537,12 +583,20 @@ func (m *Service) failUndecodableSubmission(ctx context.Context, submissionID st
 	return errors.Join(decodeErr, finishErr)
 }
 
-// RecoverPromptSubmissions resolves work interrupted by host exit.
-func (m *Service) RecoverPromptSubmissions(ctx context.Context) ([]string, error) {
+// RecoverPromptSubmissions resolves work interrupted by host exit. The chat of
+// each prompt comes with it, so that none has to be read before its turn.
+func (m *Service) RecoverPromptSubmissions(ctx context.Context) ([]store.QueuedPrompt, error) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, fmt.Errorf("prompt manager unavailable")
 	}
-	return m.submissionStore.RecoverPromptSubmissions(ctx)
+	queued, err := m.submissionStore.RecoverPromptSubmissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, prompt := range queued {
+		m.Gate.Know(prompt.SessionID, prompt.ChatID)
+	}
+	return queued, nil
 }
 
 func (m *Service) GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error) {

@@ -28,19 +28,21 @@ func countChildrenByParent(t *testing.T, wfStore *runstate.Repository, sessionID
 	return count
 }
 
-type barrierStartChild struct {
-	runstate.StartsRepository
+// barrierChildLookup holds the first child start after it read its parent.
+type barrierChildLookup struct {
+	runstate.RunsRepository
 	held    atomic.Bool
 	entered chan struct{}
 	release chan struct{}
 }
 
-func (b *barrierStartChild) StartChild(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
+func (b *barrierChildLookup) LatestChildByParentRunID(ctx context.Context, parentRunID string) (*api.WorkflowRun, error) {
+	child, err := b.RunsRepository.LatestChildByParentRunID(ctx, parentRunID)
 	if b.held.CompareAndSwap(false, true) {
 		close(b.entered)
 		<-b.release
 	}
-	return b.StartsRepository.StartChild(ctx, parent, child, mutation)
+	return child, err
 }
 
 func TestDelayedChildASettlementDoesNotDisturbPhaseBChild(t *testing.T) {
@@ -382,12 +384,12 @@ func TestInvokeOnPhaseEnterConcurrentStartChildRevisionConflictSettlesCleanly(t 
 	}
 	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
 
-	barrier := &barrierStartChild{
-		StartsRepository: f.mgr.Children.Starts,
-		entered:          make(chan struct{}),
-		release:          make(chan struct{}),
+	barrier := &barrierChildLookup{
+		RunsRepository: f.mgr.Children.Runs,
+		entered:        make(chan struct{}),
+		release:        make(chan struct{}),
 	}
-	f.mgr.Children.Starts = barrier
+	f.mgr.Children.Runs = barrier
 
 	startDone := make(chan *api.WorkflowRun, 1)
 	startErr := make(chan error, 1)
@@ -399,7 +401,7 @@ func TestInvokeOnPhaseEnterConcurrentStartChildRevisionConflictSettlesCleanly(t 
 		startErr <- err
 	}()
 
-	// Wait until StartHuman has read parent+vars and is about to call StartChild.
+	// Wait until StartHuman has read parent+vars and found no child.
 	select {
 	case <-barrier.entered:
 	case err := <-startErr:

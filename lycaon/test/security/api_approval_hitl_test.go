@@ -58,22 +58,12 @@ func newApprovalHITLHarness(t *testing.T) *approvalHITLHarness {
 		FollowUpText: "done",
 	}}})
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
-	// Tool authorization is independent of workflow content review.
-	manifest, err := h.Workflows.Manager.Resolver.Overlay.Get("implement", "1.0.0")
-	testutil.FailErr(t, "load approval fixture workflow", err)
-	manifest.Controls.ContentReview = nil
-	for i := range manifest.PhaseDefs {
-		manifest.PhaseDefs[i].ContentReview = nil
-	}
-	h.RegisterManifest(manifest)
 	ctx := t.Context()
 	projectDir := t.TempDir()
 	forceWriteAsk(t, projectDir)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
 	testutil.FailErr(t, "create session in store", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "h.Sessions.Manager.Chats.SetAgentType failed", err)
-	}
+	h.SetAgentType(t, sess.ID, "implementer")
 	sess.AgentType = "implementer"
 	// Progress lets write reach the approval gate.
 	h.SeedProgress(t, ctx, sess.ID)

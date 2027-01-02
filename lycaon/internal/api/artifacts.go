@@ -25,7 +25,8 @@ import (
 
 func (s *Artifacts) HandleListSessionArtifacts(w http.ResponseWriter, r *http.Request) {
 	sessionID := chi.URLParam(r, "id")
-	if _, err := s.sessionStore.Get(r.Context(), sessionID); err != nil {
+	sess, err := s.sessionStore.Get(r.Context(), sessionID)
+	if err != nil {
 		if errors.Is(err, store.ErrSessionNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "This chat no longer exists.")
 			return
@@ -38,7 +39,11 @@ func (s *Artifacts) HandleListSessionArtifacts(w http.ResponseWriter, r *http.Re
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sessionID)
+	root, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	scope := pagecursor.Scope(root)
 	var after *sessionArtifactCursor
 	if pq.Cursor != "" {
@@ -177,7 +182,11 @@ func (s *Artifacts) HandleCreateSessionArtifact(w http.ResponseWriter, r *http.R
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "live tool recording transcript origin not found")
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sess.ID)
+	root, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	holder := strings.TrimSpace(sess.ID)
 	artifact, err := s.visualStore.Put(r.Context(), root, visual.Entry{
 		Meta: visual.LiveToolRecordingMeta(recordingMediaType, pageID, originMessageID, toolCallID, recordedAt, durationMS),
@@ -379,7 +388,11 @@ func (s *Artifacts) HandleSessionArtifact(w http.ResponseWriter, r *http.Request
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sessionID)
+	root, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	res := s.visualStore.Resolve(r.Context(), root, artifactID)
 	if !res.IsPresent() {
 		if s.pythonEvidence != nil && res.Reason() != visual.AbsenceForeign && res.Reason() != visual.AbsenceUnavailable && res.Reason() != visual.AbsenceDeleted {

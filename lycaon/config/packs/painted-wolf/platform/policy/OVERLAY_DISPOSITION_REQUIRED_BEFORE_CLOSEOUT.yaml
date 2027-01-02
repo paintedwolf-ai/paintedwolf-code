@@ -8,6 +8,7 @@ when: paintedwolf.pending_overlay_promote && paintedwolf.reject_observation == "
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: 'A worker result requires a decision before closeout'
 what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}A worker{% endif %} finished, but its changes{% if paintedwolf.overlay_id %} (result `{{ paintedwolf.overlay_id }}`){% endif %} still await a decision.'
 cause: Worker completion does not apply its changes to the primary tree.

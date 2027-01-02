@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -149,9 +151,15 @@ func newDeliveryQuota(t *testing.T) *deliveryQuota {
 	return &deliveryQuota{ProgramMemory: memory}
 }
 
-func (q *deliveryQuota) ReserveSpill(context.Context, int64) (func(), error) {
+func (q *deliveryQuota) ReserveKept(context.Context, tooloutput.KeptPart, int64) (func(), error) {
 	q.disk++
 	return func() { q.disk-- }, nil
+}
+func (q *deliveryQuota) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
+	return q.ReserveKept(ctx, part, n)
+}
+func (q *deliveryQuota) NewKeptHold() tooloutput.KeptHold {
+	return testutil.NewKeptHold(q.ReserveKept, q.ReserveFreeKept)
 }
 func (q *deliveryQuota) ReserveBytes(_ context.Context, n int64) error { q.detector += n; return nil }
 func (q *deliveryQuota) ReleaseBytes(n int64)                          { q.detector -= n }
@@ -193,9 +201,8 @@ func newRetainedDeliveryFixture(t *testing.T) retainedDeliveryFixture {
 	defer parsed.Close()
 	program, rootExecution := uuid.NewString(), uuid.NewString()
 	statement := snapshot.Plan.Statements[0]
-	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobstore.Store{Root: dataDir}, session.ID, quota)
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobstore.Store{Root: dataDir}, session.ID, "", quota)
 	testutil.FailErr(t, "admit actual session output lifecycle", err)
-	testutil.FailErr(t, "restore actual retained refs", outputs.Restore(ctx))
 	projector := captureprojection.New(&secretmatch.Matcher{}, nil)
 	scope := captureprojection.Scope{ProjectID: testdbseed.DefaultProjectID, RootSessionID: session.ID, SessionID: session.ID}
 	stream := captureprojection.StreamOptions{WorkingMemory: quota, Bounds: secretmatch.StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 30}}
@@ -335,7 +342,6 @@ func TestProgramRetainedNativeSourceOnlyQualifiesActuallyDeliveredExactPages(t *
 	}
 	_, err = f.owner.core.db.ExecContext(ctx, `DELETE FROM invocation_programs WHERE id=?`, f.program)
 	testutil.FailErr(t, "release compacted invocation detail references", err)
-	testutil.FailErr(t, "collect full output while evidence owner keeps only delivered page", f.outputs.Close(ctx))
 	after, err := restored.Evidence.LoadLedger(ctx, f.session)
 	testutil.FailErr(t, "retain exact observation through output collection", err)
 	if _, ok = evidence.ResolveHandle(after, shown); !ok {
@@ -343,5 +349,95 @@ func TestProgramRetainedNativeSourceOnlyQualifiesActuallyDeliveredExactPages(t *
 	}
 	if f.quota.InUse() != (toolcontract.ProgramMemoryUsage{}) || f.quota.disk != 0 || f.quota.detector != 0 {
 		t.Fatalf("source delivery lifetime leaked: %+v", f.quota)
+	}
+}
+
+func TestTheDeliveredSourcesAreEachContentOfAFileNewestFirst(t *testing.T) {
+	dir := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(dir, "delivery-last.db"))
+	rootID := testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, dir)
+	owner := NewSQL(database)
+	owner.SetDataDir(dir)
+	session, err := owner.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	read := func(path, content string, call ...string) toolcontract.SourcePin {
+		t.Helper()
+		sum := sha256.Sum256([]byte(content))
+		size := int64(len(content))
+		pin := toolcontract.SourcePin{SourceID: "source:" + path, Revision: "revision:" + content, Representation: toolcontract.UTF8SourceBytes, SHA256: hex.EncodeToString(sum[:]), EndByte: size}
+		observation, err := evidence.ConfirmDeliveredSource(path, pin, []byte(content), []byte(content), toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, "response:"+content+strings.Join(call, ""), "delivery:"+content)
+		testutil.FailErr(t, "confirm", err)
+		_, err = owner.Evidence.CommitDeliveredSource(t.Context(), session.ID, observation)
+		testutil.FailErr(t, "commit", err)
+		return pin
+	}
+	first := read("a.txt", "one\n")
+	second := read("a.txt", "two\n")
+	again := read("a.txt", "one\n", "again")
+	read("b.txt", "three\n")
+	got, err := owner.Evidence.DeliveredSources(t.Context(), session.ID, rootID, "a.txt")
+	if want := []toolcontract.SourcePin{again, second}; err != nil || again != first || !slices.Equal(got, want) {
+		t.Fatalf("readings = %+v, %v; want %+v", got, err, want)
+	}
+	for name, at := range map[string][3]string{
+		"another session": {"none", rootID, "a.txt"}, "another folder": {session.ID, "other", "a.txt"}, "not read": {session.ID, rootID, "c.txt"},
+	} {
+		if got, err := owner.Evidence.DeliveredSources(t.Context(), at[0], at[1], at[2]); err != nil || len(got) != 0 {
+			t.Errorf("%s: found %v, %v", name, got, err)
+		}
+	}
+}
+
+func TestReadPathsReturnsMostRecentDistinctPathsWithOmittedCount(t *testing.T) {
+	dir := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(dir, "read-paths.db"))
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, dir)
+	owner := NewSQL(database)
+	owner.SetDataDir(dir)
+	session, err := owner.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	read := func(path, tag string) {
+		t.Helper()
+		content := "body-" + path + "-" + tag + "\n"
+		sum := sha256.Sum256([]byte(content))
+		size := int64(len(content))
+		pin := toolcontract.SourcePin{SourceID: "source:" + path, Revision: "rev:" + tag, Representation: toolcontract.UTF8SourceBytes, SHA256: hex.EncodeToString(sum[:]), EndByte: size}
+		observation, err := evidence.ConfirmDeliveredSource(path, pin, []byte(content), []byte(content), toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, "resp:"+tag, "deliv:"+tag)
+		testutil.FailErr(t, "confirm", err)
+		_, err = owner.Evidence.CommitDeliveredSource(t.Context(), session.ID, observation)
+		testutil.FailErr(t, "commit", err)
+	}
+
+	read("a.go", "1")
+	read("b.go", "2")
+	read("c.go", "3")
+	read("d.go", "4")
+	// Re-read a.go so it moves to the front as the most recent read.
+	read("a.go", "5")
+	// Secret-exposure markers and non-delivery evidence must not appear.
+	testutil.FailErr(t, "secret marker", owner.Evidence.MarkSecretExposureOnRead(t.Context(), session.ID, ".env"))
+	testutil.FailErr(t, "write record", owner.Evidence.UpsertEvidenceRecord(t.Context(), session.ID, evidence.Record{
+		Handle: "write#1", Kind: "write", Shape: evidence.ShapeFileRegion, Path: "written.go",
+	}))
+
+	got, omitted, err := owner.Evidence.ReadPaths(t.Context(), session.ID, 3)
+	testutil.FailErr(t, "ReadPaths(3)", err)
+	want := []string{"a.go", "d.go", "c.go"}
+	if !slices.Equal(got, want) || omitted != 1 {
+		t.Fatalf("ReadPaths(3) = (%v, %d), want (%v, 1)", got, omitted, want)
+	}
+
+	all, omittedAll, err := owner.Evidence.ReadPaths(t.Context(), session.ID, 10)
+	testutil.FailErr(t, "ReadPaths(10)", err)
+	wantAll := []string{"a.go", "d.go", "c.go", "b.go"}
+	if !slices.Equal(all, wantAll) || omittedAll != 0 {
+		t.Fatalf("ReadPaths(10) = (%v, %d), want (%v, 0)", all, omittedAll, wantAll)
+	}
+
+	none, omittedZero, err := owner.Evidence.ReadPaths(t.Context(), session.ID, 0)
+	testutil.FailErr(t, "ReadPaths(0)", err)
+	if len(none) != 0 || omittedZero != 0 {
+		t.Fatalf("ReadPaths(0) = (%v, %d), want ([], 0)", none, omittedZero)
 	}
 }

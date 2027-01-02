@@ -50,8 +50,10 @@ func (c *Commands[T]) Close() {
 
 func (c *Commands[T]) Revision() string { c.mu.Lock(); defer c.mu.Unlock(); return c.revision }
 
-// Apply accepts canonical intent bytes. Commit installs intent atomically before returning.
-func (c *Commands[T]) Apply(ctx context.Context, id, expected string, canonical []byte, commit func(string) (T, error)) (T, string, error) {
+// Apply accepts canonical intent bytes. Commit installs intent atomically before
+// returning and reports whether it changed anything. A command without effect
+// keeps the revision, so everything addressed by it stays valid.
+func (c *Commands[T]) Apply(ctx context.Context, id, expected string, canonical []byte, commit func() (T, bool, error)) (T, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var zero T
@@ -82,21 +84,22 @@ func (c *Commands[T]) Apply(ctx context.Context, id, expected string, canonical 
 	if err := c.receipts.Reserve(ctx, c.namespace, id, digest[:]); err != nil {
 		return zero, c.revision, err
 	}
-	next := uuid.NewString()
-	result, err := commit(next)
+	result, changed, err := commit()
 	if err != nil {
 		if abortErr := c.receipts.Abort(ctx, c.namespace, id); abortErr != nil {
 			return zero, c.revision, abortErr
 		}
 		return zero, c.revision, err
 	}
-	c.revision = next
-	payload, encodeErr := json.Marshal(commandResult[T]{Result: result, Revision: next})
+	if changed {
+		c.revision = uuid.NewString()
+	}
+	payload, encodeErr := json.Marshal(commandResult[T]{Result: result, Revision: c.revision})
 	if encodeErr != nil {
-		return zero, next, ErrExpired
+		return zero, c.revision, ErrExpired
 	}
 	if err := c.receipts.Complete(ctx, c.namespace, id, payload); err != nil {
-		return zero, next, err
+		return zero, c.revision, err
 	}
-	return result, next, nil
+	return result, c.revision, nil
 }

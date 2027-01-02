@@ -1,0 +1,28 @@
+# The conditions of waits and watches, in the order the API lists them. This is
+# their only definition: codegen-native-tool-contracts reads it into
+# internal/watchkind and the OpenAPI watch condition kinds.
+#   watch: a watch accepts the kind.
+#   wait: a stored wait of the released wait tool may hold the kind.
+#   arguments: condition fields the kind accepts besides kind.
+#   standing: a person may own it as a standing watch.
+#   source_backed: matches against a project root's files or Git refs.
+#   scheduled: fires on the clock.
+#   one_shot: a match always ends the watch; one_shot_with: only when that
+#     argument is set.
+#   coordinator_snapshot: initial matches come from the chat's worker and scan state.
+#   worker_decision: a worker's open decision matches it.
+kinds:
+  - {name: next_worker_done, watch: true, wait: true, arguments: [handles], coordinator_snapshot: true, worker_decision: true}
+  - {name: all_workers_idle, watch: true, wait: true, coordinator_snapshot: true}
+  - {name: overlay_promote_pending, watch: true, wait: true, coordinator_snapshot: true}
+  - {name: scan_done, watch: true, wait: true, one_shot: true, coordinator_snapshot: true}
+  - {name: process_done, watch: true, wait: true, arguments: [handles], one_shot_with: handles}
+  - {name: http_ready, watch: true, wait: true, arguments: [url, method, status_min, status_max, port]}
+  - {name: port_ready, watch: true, wait: true, arguments: [host, port]}
+  - {name: worker_decision_needed, watch: true, arguments: [handles], coordinator_snapshot: true, worker_decision: true}
+  - {name: worker_failed, watch: true, arguments: [handles], coordinator_snapshot: true}
+  - {name: process_output, watch: true, arguments: [handle, cursor]}
+  - {name: file_change, watch: true, arguments: [root, path, glob, include_own], standing: true, source_backed: true}
+  - {name: git_ref, watch: true, arguments: [root, ref], standing: true, source_backed: true}
+  - {name: timer, watch: true, arguments: [delay_ms, at, calendar, time_zone], standing: true, scheduled: true, one_shot_with: at}
+  - {name: watch_match, wait: true, arguments: [handles]}

@@ -8,14 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type citationGroundingAudit struct {
-	projectDir      string
-	projectRoots    []projectroot.RootRef
-	activeRootID    string
+	roots           evidence.CitationRoots
 	ev              evidence.Ledger
 	hints           *guidance.HintConfig
 	checks          []api.CitationGroundingCheck
@@ -24,6 +21,7 @@ type citationGroundingAudit struct {
 }
 
 func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (citationGroundingAudit, error) {
+	roots := in.citationRoots()
 	ev := evidence.Ledger{}
 	if in.Ledger != nil && strings.TrimSpace(in.ChildSessionID) != "" {
 		var err error
@@ -32,12 +30,17 @@ func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (
 			return citationGroundingAudit{}, err
 		}
 	}
+	if in.SessionLedger != nil {
+		all, err := in.SessionLedger.LoadLedger(ctx, in.ChildSessionID)
+		if err != nil {
+			return citationGroundingAudit{}, err
+		}
+		ev = guidance.MergeWorkerRoundEvidence(roots, ev, all)
+	}
 	return citationGroundingAudit{
-		projectDir:   strings.TrimSpace(in.ProjectDir),
-		projectRoots: append([]projectroot.RootRef(nil), in.ProjectRoots...),
-		activeRootID: strings.TrimSpace(in.ActiveRootID),
-		ev:           ev,
-		hints:        in.Hints,
+		roots: roots,
+		ev:    ev,
+		hints: in.Hints,
 	}, nil
 }
 
@@ -49,7 +52,7 @@ func (a *citationGroundingAudit) finish(traced bool, hintCode string, report Wor
 	}
 	guidance.FillObservedSamples(&out, a.ev)
 	if traced {
-		out.Findings = resolvedFindingsWire(a.projectDir, a.projectRoots, a.activeRootID, a.ev, report.Findings)
+		out.Findings = resolvedFindingsWire(a.roots, a.ev, report.Findings)
 		out.CitedURLs = append([]string(nil), report.CitedURLs...)
 	}
 	guidance.FillProseSamples(&out, a.proseDuplicates, a.proseAdvisories)
@@ -57,7 +60,7 @@ func (a *citationGroundingAudit) finish(traced bool, hintCode string, report Wor
 	return out
 }
 
-func resolvedFindingsWire(projectDir string, roots []projectroot.RootRef, activeRootID string, ev evidence.Ledger, findings []WorkerFinding) []api.CitationGroundingFinding {
+func resolvedFindingsWire(citationRoots evidence.CitationRoots, ev evidence.Ledger, findings []WorkerFinding) []api.CitationGroundingFinding {
 	if len(findings) == 0 {
 		return nil
 	}
@@ -66,16 +69,10 @@ func resolvedFindingsWire(projectDir string, roots []projectroot.RootRef, active
 	for i, f := range findings {
 		notes[i] = f.Note
 	}
-	citationRoots := evidence.CitationRoots{ProjectDir: projectDir, Roots: roots, ActiveRootID: activeRootID}
 	resolved := guidance.ResolveFindingsForWire(citationRoots, ev, inputs, notes)
 	out := make([]api.CitationGroundingFinding, 0, len(resolved))
 	for _, item := range resolved {
-		var openable *bool
-		if len(roots) > 0 {
-			openable = evidence.IsOpenablePath(citationRoots, item.Path)
-		} else {
-			openable = evidence.IsOpenablePath(evidence.CitationRoots{ProjectDir: projectDir}, item.Path)
-		}
+		openable := evidence.IsOpenablePath(citationRoots, item.Path)
 		out = append(out, api.CitationGroundingFinding{
 			Handle:   item.Handle,
 			Path:     item.Path,
@@ -318,9 +315,38 @@ func (a *citationGroundingAudit) recordLineCorrections(count int) {
 	})
 }
 
-func (a *citationGroundingAudit) recordScoutSurveyCheck() (ok bool) {
-	if guidance.LedgerHasSurveyHandle(a.ev) {
-		a.passLifecycle("scout_survey", "Survey tool activity", "At least one successful survey handle in leg evidence")
+// recordUnobservedLines tells the reader which findings lost the line they named.
+func (a *citationGroundingAudit) recordUnobservedLines(cited []string) {
+	if len(cited) == 0 {
+		return
+	}
+	a.addCheck(api.CitationGroundingCheck{
+		ID:      "unobserved_lines",
+		Label:   "No line observed",
+		Status:  api.CitationGroundingCheckStatusAdvisory,
+		Kind:    api.CitationGroundingCheckKindCitation,
+		Summary: fmt.Sprintf("%d finding(s) name a line that was not observed; the source was", len(cited)),
+		Failed:  cited,
+	})
+}
+
+func (a *citationGroundingAudit) recordCitedRoundObservations(observed []string) {
+	if len(observed) == 0 {
+		return
+	}
+	a.addCheck(api.CitationGroundingCheck{
+		ID:      "cited_round_observations",
+		Label:   "Observations of this round",
+		Status:  api.CitationGroundingCheckStatusAdvisory,
+		Kind:    api.CitationGroundingCheckKindCitation,
+		Summary: fmt.Sprintf("%d of the cited results are observations of this round, not earlier results", len(observed)),
+		Matched: observed,
+	})
+}
+
+func (a *citationGroundingAudit) recordScoutSurveyCheck(surveyed bool) (ok bool) {
+	if surveyed {
+		a.passLifecycle("scout_survey", "Survey tool activity", "The worker has read the project")
 		return true
 	}
 	a.addCheck(api.CitationGroundingCheck{
@@ -331,35 +357,6 @@ func (a *citationGroundingAudit) recordScoutSurveyCheck() (ok bool) {
 		Summary: "No survey-kind handles in leg evidence",
 	})
 	return false
-}
-
-// recordImplementerArtifactCheck records the artifact probe and reports
-// whether the worker clears the gate. An undetermined probe records as
-// advisory and does not reject: absence was never established.
-func (a *citationGroundingAudit) recordImplementerArtifactCheck(proof artifactProof) (ok bool) {
-	switch proof {
-	case artifactPresent:
-		a.passLifecycle("implementer_artifact", "Workspace artifact", "Mutation tools or workspace changes recorded")
-		return true
-	case artifactUndetermined:
-		a.addCheck(api.CitationGroundingCheck{
-			ID:      "implementer_artifact",
-			Label:   "Workspace artifact",
-			Status:  api.CitationGroundingCheckStatusAdvisory,
-			Kind:    api.CitationGroundingCheckKindLifecycle,
-			Summary: "Workspace probe could not run — artifact neither confirmed nor ruled out",
-		})
-		return true
-	default:
-		a.addCheck(api.CitationGroundingCheck{
-			ID:      "implementer_artifact",
-			Label:   "Workspace artifact",
-			Status:  api.CitationGroundingCheckStatusFailed,
-			Kind:    api.CitationGroundingCheckKindLifecycle,
-			Summary: "No mutation tool activity or workspace changes detected",
-		})
-		return false
-	}
 }
 
 // CitationGroundingWire returns a heap copy for JSON wire fields when audit data exists.

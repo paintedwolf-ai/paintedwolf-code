@@ -3,44 +3,25 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (r PredicateRuntime) compare(ctx context.Context, op, lhs string, rhs PredicateValue, patterns bool) (bool, error) {
-	if toolcontract.SecretReferenceTokenPattern.MatchString(lhs) {
+	if op == "=" || op == "==" || op == "!=" {
+		if patterns && r.Patterns == nil {
+			return false, errors.New("predicate pattern port unavailable")
+		}
+		equal, err := r.equalText(ctx, lhs, rhs, patterns)
+		return equal != (op == "!=") && err == nil, err
+	}
+	// The value has no order, no size and no matching part.
+	if HoldsSecretMark(lhs) || slices.ContainsFunc(rhs, func(f PredicateFragment) bool { return HoldsSecretMark(f.Value) }) {
 		return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "compare")
 	}
-	for _, frag := range rhs {
-		if toolcontract.SecretReferenceTokenPattern.MatchString(frag.Value) {
-			return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "compare")
-		}
-	}
-	switch op {
-	case "=", "==", "!=":
-		var equal bool
-		if patterns {
-			if r.Patterns == nil {
-				return false, errors.New("predicate pattern port unavailable")
-			}
-			var err error
-			equal, err = r.Patterns.MatchPredicate(ctx, "glob", lhs, rhs)
-			if err != nil {
-				return false, err
-			}
-		} else {
-			right, err := r.text(rhs)
-			if err != nil {
-				return false, err
-			}
-			equal = lhs == right
-		}
-		if op == "!=" {
-			equal = !equal
-		}
-		return equal, nil
-	case "=~":
+	if op == "=~" {
 		if r.Patterns == nil {
 			return false, errors.New("predicate pattern port unavailable")
 		}

@@ -2,7 +2,6 @@ package page
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"image"
@@ -29,23 +28,23 @@ func TestImageArtifactUsesResolvedRootAndKeepsStoredRasterReference(t *testing.T
 		testutil.FailErr(t, "store image artifact", err)
 	}
 	effect := &tools.ToolInvocationOut{}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child"}, Effects: tools.InvocationEffects{Out: effect}}
-	handler := ViewImageHandler(ViewImageDeps{VisualStore: store, RootSessionID: func(_ context.Context, id string) string {
-		if id != "child" {
-			t.Fatal("incorrect session lookup")
-		}
-		return "root"
-	}})
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child", RootSessionID: "root"}, Effects: tools.InvocationEffects{Out: effect}}
+	handler := ViewImageHandler(ViewImageDeps{VisualStore: store})
 	raw, err := handler(t.Context(), map[string]any{"handle": artifact.ID}, tc)
 	if err != nil || !json.Valid([]byte(raw)) || effect.Visual == nil || effect.Visual.ArtifactID != artifact.ID || len(effect.Visual.Bytes) != 0 || effect.Visual.Caption != "fixture" {
 		t.Fatalf("artifact reference lost: raw=%q err=%v visual=%+v", raw, err, effect.Visual)
 	}
 	effect.Visual = nil
-	foreign := ViewImageHandler(ViewImageDeps{VisualStore: store})
-	raw, err = foreign(t.Context(), map[string]any{"handle": artifact.ID}, tc)
-	var reject *toolrejection.ToolReject
-	if raw != "" || !errors.As(err, &reject) || reject.Code != policycode.RenderHandleNotFound || effect.Visual != nil {
-		t.Fatalf("foreign root exposed artifact: raw=%q err=%v", raw, err)
+	for _, root := range []string{"foreign", ""} {
+		tc.Identity.RootSessionID = root
+		// Even a handle matching the caller's own session is unavailable
+		// without its chat association.
+		tc.Identity.SessionID = "root"
+		raw, err = handler(t.Context(), map[string]any{"handle": artifact.ID}, tc)
+		var reject *toolrejection.ToolReject
+		if raw != "" || !errors.As(err, &reject) || reject.Code != policycode.RenderHandleNotFound || effect.Visual != nil {
+			t.Fatalf("chat %q exposed artifact: raw=%q err=%v", root, raw, err)
+		}
 	}
 }
 
@@ -79,7 +78,7 @@ func TestFilmstripArtifactHandleViewsContactSheetPNG(t *testing.T) {
 
 	effect := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "root"},
+		Identity: tools.InvocationIdentity{SessionID: "root", RootSessionID: "root"},
 		Effects:  tools.InvocationEffects{Out: effect},
 	}
 	handler := ViewImageHandler(ViewImageDeps{VisualStore: store})

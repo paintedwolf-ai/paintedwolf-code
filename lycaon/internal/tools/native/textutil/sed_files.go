@@ -1,15 +1,25 @@
 package textutil
 
 import (
+	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // openWrites stages every w file before any input is read, as GNU sed opens
@@ -17,7 +27,7 @@ import (
 func (r *sedRun) openWrites() (map[string]io.Writer, error) {
 	writers := map[string]io.Writer{}
 	for _, name := range r.program.WriteFiles() {
-		stage, err := r.inv.openDestination(commandprogram.Field{Value: name, Span: r.word.Span})
+		stage, err := r.inv.openDestination(commandprogram.Field{Value: name, Span: r.word.Span}, false)
 		if err != nil {
 			return nil, err
 		}
@@ -52,13 +62,22 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 	if err != nil {
 		return err
 	}
+	r.paths = paths
+	if err := inv.reserve(192 << 10); err != nil { // the buffers of one file's text
+		return err
+	}
 	for _, operand := range files {
 		if operand.Value == "-" {
 			return inv.usage(operand, "a file; standard input cannot be edited in place")
 		}
+	}
+	if err := r.reviewInPlace(files, suffix); err != nil {
+		return err
+	}
+	for _, operand := range files {
 		// The destination is pinned first, so a change between the two
 		// captures conflicts at publication instead of being overwritten.
-		stage, err := inv.openDestination(operand)
+		stage, err := inv.openDestination(operand, true)
 		if err != nil {
 			return err
 		}
@@ -69,11 +88,59 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 			}
 			continue
 		}
+		r.searched, r.written = sourceview.NewTextDigest(), sha256.New()
 		quit, err := r.editFile(operand, reader, stage, suffix)
 		if err != nil || quit {
 			return err
 		}
 	}
+	// A script over many files is meant to match in some of them.
+	if !r.found {
+		sourceview.ReportUnmatched(inv.ports.ToolContext, r.unmatched...)
+	}
+	return nil
+}
+
+// reviewInPlace settles the path rules for every file, and for each backup,
+// before the first is written.
+func (r *sedRun) reviewInPlace(files commandprogram.Fields, suffix string) error {
+	inv := r.inv
+	var changes []native.RuledChange
+	for _, operand := range files {
+		names := []string{operand.Value}
+		if suffix != "" {
+			names = append(names, backupName(operand.Value, suffix))
+		}
+		for _, name := range names {
+			bound, err := r.paths.Bind(inv.ctx, name, true)
+			if err != nil || bound.Null {
+				continue // The step for this file reports it.
+			}
+			changes = append(changes, native.RuledChange{Op: api.SourceChangeOpWrite, From: bound.Resolved})
+		}
+	}
+	if len(changes) < 2 {
+		return nil
+	}
+	_, err := native.ReviewRuledChanges(inv.ctx, inv.ports.ToolContext, inv.ports.Memory, changes)
+	return err
+}
+
+// noteSearch keeps whether the script found what it searched for in the file,
+// before its output is published.
+func (r *sedRun) noteSearch(operand commandprogram.Field) error {
+	search := r.machine.Search()
+	if !search.Missed {
+		r.found = true
+		return nil
+	}
+	bound, err := r.paths.Bind(r.inv.ctx, operand.Value, false)
+	if err != nil {
+		return err
+	}
+	file := sourceview.Searched(r.inv.ctx, r.inv.ports.ToolContext, bound.Resolved.Abs, bound.Resolved.DisplayPath, r.searched, sourceview.Extent{Part: search.Part, Reworked: search.Reworked})
+	file.Rewritten = hex.EncodeToString(r.written.Sum(nil)) != r.searched.Sum()
+	r.unmatched = append(r.unmatched, file)
 	return nil
 }
 
@@ -108,16 +175,54 @@ func (r *sedRun) editFile(operand commandprogram.Field, reader io.ReadCloser, st
 	}
 	quit = false
 	if err == nil {
-		out := nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes"))
-		input := r.input([]source{{name: operand.Value, reader: reader}})
-		quit, err = r.machine.Stream(input, out)
-		input.Close()
-		err = r.failure(err)
+		quit, err = r.editText(operand.Value, reader, stage)
+		if err == nil && !quit {
+			err = r.noteSearch(operand)
+		}
 	}
 	if backup != nil && backup.stage != nil {
 		err = inv.settleStage(backup.stage, err)
 	}
 	return quit, inv.settleStage(stage, err)
+}
+
+// editText runs the script over the text of one file. A byte order mark names
+// the encoding; the script sees neither, and the output has both again.
+func (r *sedRun) editText(name string, file io.ReadCloser, stage io.Writer) (quit bool, err error) {
+	inv := r.inv
+	buffered := bufio.NewReaderSize(io.TeeReader(file, r.searched), 64<<10)
+	head, err := buffered.Peek(utf8.UTFMax)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	encoding, text := textfile.UTF8, io.Reader(buffered)
+	switch marked := textfile.Classify(head).Encoding; marked {
+	case textfile.UTF8BOM:
+		encoding = marked
+		_, err = buffered.Discard(len("\ufeff"))
+	case textfile.UTF16LEBOM, textfile.UTF16BEBOM:
+		encoding = marked
+		text, err = textfile.NewUTF8Reader(buffered, marked)
+	default:
+		err = nil
+	}
+	if err != nil {
+		return false, err
+	}
+	out, err := textfile.NewUTF8Writer(io.MultiWriter(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")), r.written), encoding)
+	if err != nil {
+		return false, err
+	}
+	input := r.input([]source{{name: name, reader: io.NopCloser(text)}})
+	quit, err = r.machine.Stream(input, out)
+	input.Close()
+	if err == nil {
+		err = out.Close()
+	}
+	if errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported) {
+		return quit, &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: map[string]any{"path": name, "reason": err.Error()}}
+	}
+	return quit, r.failure(err)
 }
 
 // backupName follows GNU sed: SUFFIX is appended, or each * in it is the

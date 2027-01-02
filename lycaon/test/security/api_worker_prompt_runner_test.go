@@ -40,12 +40,7 @@ func TestWorkerLegPromptAppendsSummary(t *testing.T) {
 	parentID := parent.ID
 	h.SeedProgress(t, ctx, parentID)
 
-	_, err = h.ToolRegistry.Run(
-		ctx,
-		"task",
-		wiring.TaskToolArgs(orchestration.ProfileImplementer, "implement feature", "feature.go"),
-		h.CoordinatorToolContext(t, ctx, parent, projectDir),
-	)
+	_, err = h.StartWorker(t, h.CoordinatorToolContext(t, ctx, parent, projectDir), wiring.TaskToolArgs(orchestration.ProfileImplementer, "implement feature", "feature.go"))
 	testutil.FailErr(t, "task tool failed", err)
 
 	var approvalErr error

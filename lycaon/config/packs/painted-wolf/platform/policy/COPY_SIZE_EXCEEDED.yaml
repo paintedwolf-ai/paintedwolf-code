@@ -8,16 +8,18 @@ when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_SIZ
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:copy
-message: copy:copy file exceeds max_file_bytes
-what: A copy source exceeded max_file_bytes {{ paintedwolf.max_file_bytes }}; this attempt observed {{ paintedwolf.size }} bytes.
+x-paintedwolf-decided-by: outside
+message: The file is too large to copy
+what: The file has {{ paintedwolf.size }} bytes; one copy may have {{ paintedwolf.max_file_bytes }}.
 cause: The input exceeded the effective per-file cap before or during staging.
 why: A capped attempt must not publish a silently truncated destination.
-fix: Review the intended source and byte budget. Increase max_file_bytes only if the full intended copy is warranted and the current schema permits it. Preserve earlier completed pairs and retry only unfinished work; never truncate the source to hide this refusal.
-instead: Resolve the full-file byte budget before retrying the unfinished pair
+fix: The limit is fixed. Report that this file was not copied, or do without the copy. Files copied before it stay; never cut the source to fit.
+instead: Go on with the files that fit and name the one that does not
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      detail: bad args
+      size: 9000000000
+      max_file_bytes: 8589934592
       path: src/main.go
       profile: implement
       tool: copy

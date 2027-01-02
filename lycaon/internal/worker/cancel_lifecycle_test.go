@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -161,6 +160,19 @@ func (r *failingReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerT
 	return r.WorkerTasks.ReadTask(ctx, jobID)
 }
 
+// unreadableJob fails every read of one job.
+type unreadableJob struct {
+	WorkerTasks
+	id string
+}
+
+func (r unreadableJob) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if jobID == r.id {
+		return nil, false, errJobUnreadable
+	}
+	return r.WorkerTasks.ReadTask(ctx, jobID)
+}
+
 type recordedCancellations []string
 
 func (r *recordedCancellations) Append(_ context.Context, _ string, in workeroutcomes.CancellationInput) error {
@@ -189,16 +201,6 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 			return func(ctx context.Context) error {
 				return service.cancelTask(ctx, api.WorkerTask{ID: jobID, ParentSessionID: "parent", Status: api.WorkerStatusPending}, reason)
 			}, func() int { return len(*records) }
-		},
-		"the report is compiled": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
-			reports := 0
-			return func(ctx context.Context) error {
-				result, err := cancellationResultForJob(ctx, reads, jobID, ChangeReportDeps{})
-				if result != nil {
-					reports++
-				}
-				return err
-			}, func() int { return reports }
 		},
 		"its runtime is released": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			executor := &parkedRuntimeExecutor{}
@@ -303,18 +305,17 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 					}
 				}
 			}
-			replay := accountReplayedReview(ctx, TaskToolDeps{WorkerRecords: f.records}, tools.ToolContext{}, "first")
 			req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 			got, err := q.ClaimNext(ctx, req)
 			testutil.FailErr(t, "claim healthy job", err)
 			if subject == "" {
-				if got.ID != "first" || replay != nil {
-					t.Fatalf("ordinary read: %s, %v", got.ID, replay)
+				if got.ID != "first" {
+					t.Fatalf("ordinary read: %s", got.ID)
 				}
 				return
 			}
-			if got.ID != "second" || !errors.Is(replay, workerrecords.ErrReviewSubjectUnreadable) {
-				t.Fatalf("claimed %s, replay %v", got.ID, replay)
+			if got.ID != "second" {
+				t.Fatalf("claimed %s", got.ID)
 			}
 			cancel := func(ctx context.Context, id string) error {
 				return q.Cancel(ctx, id, &api.WorkerResult{Status: "canceled"})
@@ -324,7 +325,7 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 				t.Fatalf("damaged job claim: %+v %v", next, err)
 			}
 			if name == "wrong shape" {
-				_, err = f.ops.Stop(ctx, f.coord, workerrecords.Op{ID: "stop"}, "surveyor", "stop", cancel)
+				_, err = f.stop(t, "stop", "surveyor", "stop")
 			} else {
 				err = cancel(ctx, "first")
 			}
@@ -353,22 +354,30 @@ func TestClaimRequiresReadablePrerequisiteAssignment(t *testing.T) {
 	testutil.FailErr(t, "admit producer", err)
 	_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',result_json='{"status":"complete"}' WHERE id='producer'`)
 	testutil.FailErr(t, "complete producer", err)
+	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at='2026-05-01T12:00:00Z', legacy_folder_holders=0 WHERE job_id='producer'`)
+	testutil.FailErr(t, "settle producer round", err)
 	insert("dependent", "")
 	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_prerequisites(worker_job_id,prerequisite_id) VALUES('dependent','producer')`)
 	testutil.FailErr(t, "bind dependent", err)
 	req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 	verify := func(ready bool) {
 		t.Helper()
+		want := api.WorkerDependencyStateUnreadable
+		if ready {
+			want = api.WorkerDependencyStateReady
+		}
 		producer, found, err := q.store.readTask(ctx, "producer")
 		if err != nil || !found || api.WorkerOutputReady(producer) != ready {
 			t.Fatalf("producer: %+v %v", producer, err)
 		}
 		dependent, found, err := q.store.readTask(ctx, "dependent")
-		if err != nil || !found || dependent.Status != api.WorkerStatusPending || len(dependent.Dependencies) != 1 || dependent.Dependencies[0].State != api.WorkerOutputState(producer) || (dependent.Failure == nil) != ready {
+		if err != nil || !found || dependent.Status != api.WorkerStatusPending || len(dependent.Dependencies) != 1 || dependent.Dependencies[0].State != want || (dependent.Failure == nil) != ready {
 			t.Fatalf("dependent: %+v %v", dependent, err)
 		}
 	}
 	verify(true)
+	_, err = f.db.ExecContext(ctx, `DROP TRIGGER worker_rounds_settled_once`)
+	testutil.FailErr(t, "allow simulated corruption of settled round", err)
 	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET review_subject_json='{}' WHERE job_id='producer'`)
 	testutil.FailErr(t, "damage producer review", err)
 	if job, err := q.ClaimNext(ctx, req); job != nil || !errors.Is(err, workerrecords.ErrReviewSubjectUnreadable) {

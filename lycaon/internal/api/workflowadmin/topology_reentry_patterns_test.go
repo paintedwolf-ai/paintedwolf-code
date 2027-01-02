@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -220,7 +221,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 	wfMgr.SetConditionRegistry(condReg)
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 
 	sqlDB := f.sessions.DB()
@@ -229,6 +230,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
 		if rc == nil || rc.IsRunStart() || !def.TopologyBound() {
@@ -295,8 +297,9 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 			}
 			if claimed != nil {
 				_, _ = queue.Complete(ctx, claimed, wire.WorkerResult{
-					Status:  "complete",
-					Summary: fmt.Sprintf("%s:%s", visitTag, claimed.ID),
+					Status:           "complete",
+					Summary:          fmt.Sprintf("%s:%s", visitTag, claimed.ID),
+					CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 				})
 			}
 			return topoRuntime.GetUnit(dCtx, batchID, unitID)
@@ -421,6 +424,17 @@ func TestRecordTopologyStagesRequiresWorkerIDsAndRejectsClosedWorkers(t *testing
 
 	before, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "get run before", err)
+	for _, table := range []string{"sessions", "workers"} {
+		_, err := sqlDB.ExecContext(ctx, "ALTER TABLE "+table+" RENAME TO unreadable")
+		testutil.FailErr(t, "hide "+table, err)
+		err = wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"hunt_races": "result"}, map[string][]string{"hunt_races": {w1.WorkerID}}, "")
+		var held *runstate.NotWrittenError
+		if !errors.As(err, &held) {
+			t.Fatalf("stage with unreadable %s = %v", table, err)
+		}
+		_, err = sqlDB.ExecContext(ctx, "ALTER TABLE unreadable RENAME TO "+table)
+		testutil.FailErr(t, "restore "+table, err)
+	}
 	testutil.FailErr(t, "record with one closed worker", wfMgr.Phases.RecordTopologyStages(
 		ctx, run.ID,
 		map[string]string{"hunt_races": "stale"},
@@ -483,7 +497,7 @@ pack:
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 	wfMgr.SetConditionRegistry(condReg)
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 
 	sqlDB := f.sessions.DB()
@@ -492,12 +506,14 @@ pack:
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	workersHook := &hookTopologyWorkers{
 		TopologyWorkers: topoRuntime,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 			return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, wire.WorkerResult{
 				Status: "complete", Summary: "pack-done",
+				CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 			})
 		},
 	}
@@ -596,7 +612,7 @@ controls:
 				testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 				wfMgr.SetConditionRegistry(condReg)
 
-				sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+				sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 				testutil.FailErr(t, "CreateForProject", err)
 
 				sqlDB := f.sessions.DB()
@@ -612,6 +628,7 @@ controls:
 
 				// First runtime creates workers and stops before dispatching (simulating restart).
 				firstRT := workertopology.New(records, queue, tasks)
+				firstRT.Coordination = admissiontest.Allow()
 				stopBeforeDispatch := &hookTopologyWorkers{
 					TopologyWorkers: firstRT,
 					onDispatch: func(_ context.Context, _, _ string) (*orchestration.TopologyUnit, error) {
@@ -655,6 +672,7 @@ controls:
 
 				// New runtime after restart with empty in-memory batches map and real queue.
 				freshRT := workertopology.New(records, queue, tasks)
+				freshRT.Coordination = admissiontest.Allow()
 				var checkedPaths []string
 				var dispatchedWorkerIDs []string
 				var mu sync.Mutex
@@ -665,6 +683,7 @@ controls:
 						defer mu.Unlock()
 						u, dErr := workertopologytest.DispatchAndSettle(dCtx, freshRT, queue, tasks, batchID, unitID, wire.WorkerResult{
 							Status: "complete", Summary: "restored-ok",
+							CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 						})
 						if dErr != nil {
 							return nil, dErr
@@ -902,6 +921,7 @@ func TestUpdateUnitOnClosedWorkerReturnsErrTopologyUnitNotFound(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	services := worker.NewSQLServices(sqlDB, 4)
 	rt := workertopology.New(records, services.Queue, services.Tasks)
+	rt.Coordination = admissiontest.Allow()
 
 	run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "update closed worker",
@@ -923,7 +943,7 @@ func TestUpdateUnitOnClosedWorkerReturnsErrTopologyUnitNotFound(t *testing.T) {
 	testutil.FailErr(t, "close worker before UpdateUnit", err)
 
 	unit.Prompt = "updated prompt from InputFrom"
-	err = rt.UpdateUnit(ctx, batch.ID, *unit)
+	err = rt.UpdateUnit(ctx, "update-after-close", batch.ID, *unit)
 	if !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
 		t.Fatalf("UpdateUnit on closed worker err = %v, want errors.Is(ErrTopologyUnitNotFound)", err)
 	}

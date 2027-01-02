@@ -8,14 +8,15 @@ when: paintedwolf.verify_required && !paintedwolf.verifier_pass
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:source_evidence
+x-paintedwolf-decided-by: host
 message: Required workflow validation is unresolved
-what: An explicit workflow check is unresolved for revision {{ paintedwolf.source_revision }}.
+what: 'An explicit workflow check is unresolved{% if paintedwolf.source_revision %} for revision {{ paintedwolf.source_revision }}{% endif %}.'
 cause: No current passing check satisfies this workflow gate.
 why: A required test gate and permission to report a blocker are separate facts.
 fix: >-
-  Run the required check when useful recovery is possible. Both verify and command produce evidence; a different command cannot substitute for a selected verify.test check. Inspect the actual terminal outcome, not a running handle.
+  Run the required check when useful recovery is possible. A different check cannot substitute for a selected verify.test check. Inspect the actual terminal outcome, not a running handle.
 instead: >-
-  Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.
+  Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate.{% if paintedwolf.cap %} {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.{% endif %}
 x-paintedwolf-scenarios:
   - id: default
     vars: {source_revision: revision-3, cap: 3}

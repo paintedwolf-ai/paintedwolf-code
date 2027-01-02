@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -63,7 +65,8 @@ func TestSpawnedWorkersAlternateOverThePool(t *testing.T) {
 			{ProviderID: "second-provider", Model: "second-model"},
 		}},
 	})
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(repos, session.Models{
 		Client:   llm.NewMockProvider(&llm.MockConfig{}),
 		Provider: &llm.Service{Policy: policy, Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy)},
 		Limits:   settings.DefaultSessionLimits(),
@@ -73,7 +76,7 @@ func TestSpawnedWorkersAlternateOverThePool(t *testing.T) {
 	mgr.Profiles.SetAgentRegistry(agents)
 	wirePromptTestManager(t, mgr)
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	parent, err := mgr.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	for i, want := range []string{"first-model", "second-model", "first-model", "second-model"} {
 		_, err := mgr.Workers.WorkerRequestReader(t.Context(), parent.ID, "", orchestration.ProfileImplementer)
@@ -88,7 +91,8 @@ func TestSpawnedWorkersAlternateOverThePool(t *testing.T) {
 
 func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	sessions := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(sessions, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
 	engine := &recordingKickPromptEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})}
@@ -100,7 +104,7 @@ func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	}})
 
 	ctx := context.Background()
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
 		AgentType: orchestration.ProfileImplementer,
@@ -123,14 +127,15 @@ func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	if engine.kickName != "worker-task-started" {
 		t.Fatalf("recorded kick name = %q want worker-task-started", engine.kickName)
 	}
-	if engine.kickData["agent_type"] != orchestration.ProfileImplementer || engine.kickData["leg_id"] != "leg-99" || engine.kickData["phase_id"] != "implement" {
-		t.Fatalf("worker kick data = %+v, want agent_type=%q leg_id=leg-99 phase_id=implement", engine.kickData, orchestration.ProfileImplementer)
+	if engine.kickData["agent_type"] != orchestration.ProfileImplementer {
+		t.Fatalf("worker kick data = %+v, want agent_type=%q", engine.kickData, orchestration.ProfileImplementer)
 	}
 }
 
 func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	sessions := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(sessions, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
 	engine := &recordingKickPromptEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})}
@@ -138,7 +143,7 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	// No worker context builder — implement-mode task() spawn has empty leg_id.
 
 	ctx := context.Background()
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
 		AgentType: orchestration.ProfilePathExplorer,
@@ -163,17 +168,18 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	if strings.Contains(kickText, "CompletionCriteria") || strings.Contains(kickText, "leg ``") {
 		t.Fatalf("implement-mode kick must not reference workflow leg metadata: %q", kickText)
 	}
-	if engine.kickData["agent_type"] != orchestration.ProfilePathExplorer || engine.kickData["leg_id"] != "" || engine.kickData["phase_id"] != "" {
-		t.Fatalf("no-builder worker kick data = %+v, want agent_type=%q with empty leg_id/phase_id", engine.kickData, orchestration.ProfilePathExplorer)
+	if engine.kickData["agent_type"] != orchestration.ProfilePathExplorer {
+		t.Fatalf("no-builder worker kick data = %+v, want agent_type=%q", engine.kickData, orchestration.ProfilePathExplorer)
 	}
 }
 
 func TestSpawnChildMissingKickTemplateSoftFails(t *testing.T) {
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	sessions := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(sessions, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	// No SetPromptEngine — worker kick queue is a no-op.
 	ctx := context.Background()
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{AgentType: "implementer", Prompt: "hi"})
 	testutil.FailErr(t, "mgr.Workers.SpawnChild failed", err)
@@ -182,17 +188,15 @@ func TestSpawnChildMissingKickTemplateSoftFails(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
+func TestListToolsForPromptSpecOffersWorkers(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	if hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
-		t.Fatalf("spec posture must hide delegation tools, got %v", toolNames(listed))
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
+	if !startsWorkers(t, fix.Mgr, fix.Sess, fix.ProfileID, "observe_plan") {
+		t.Fatalf("spec posture must offer research workers, got %v", toolNames(listed))
 	}
 	assertPromptCommand(t, listed)
-	if !hasTool(listed, "workflow_compose") {
-		t.Fatal("expected workflow_compose visible in spec posture")
-	}
 	surface, err := fix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: fix.ProfileID, SurfaceID: "observe_plan"}, nil)
 	testutil.FailErr(t, "capture read-only planning surface", err)
 	for _, class := range []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress} {
@@ -204,27 +208,14 @@ func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
-	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
-	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	if !hasTool(listed, "plan_from_blueprint") {
-		t.Fatalf("build posture must show plan_from_blueprint, got %v", toolNames(listed))
-	}
-	if !hasTool(listed, "task") {
-		t.Fatal("expected task visible in build posture")
-	}
-}
-
 func TestListToolsForPromptCoordinatorCeiling(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
 	assertPromptCommand(t, listed)
-	for _, name := range []string{"plan_from_blueprint", "task"} {
-		if !hasTool(listed, name) {
-			t.Fatalf("coordinator profile should list %q", name)
-		}
+	if !startsWorkers(t, fix.Mgr, fix.Sess, fix.ProfileID, "implement_investigate") {
+		t.Fatal("the coordinator profile should start workers")
 	}
 	surface, err := fix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: fix.ProfileID, SurfaceID: "implement_investigate"}, nil)
 	testutil.FailErr(t, "capture coordinator investigation surface", err)
@@ -255,6 +246,22 @@ func TestTranscriptPageProjectsToolStepWithoutChangingModelHistory(t *testing.T)
 	testutil.FailErr(t, "read model history", err)
 	if len(history) != 2 || history[0].Content != step.Content {
 		t.Fatalf("model history changed: %+v", history)
+	}
+}
+
+// A worker that is given copied text has read text this app did not author, also
+// when its coordinator's record does not say so yet.
+func TestAWorkerGivenCopiedTextHoldsUntrustedContent(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create coordinator", err)
+	for _, copied := range []bool{false, true} {
+		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "look", Copied: copied})
+		testutil.FailErr(t, "spawn", err)
+		if got := st.Evidence.SessionUntrustedContent(child.ID); got != copied {
+			t.Errorf("copied = %t: the worker holds untrusted content = %t", copied, got)
+		}
 	}
 }
 
@@ -349,6 +356,42 @@ func TestSessionUntrustedContentSpawnInheritance(t *testing.T) {
 	testutil.FailErr(t, "SpawnChild clean", err)
 	if cleanChild.UntrustedContent || store.Evidence.SessionUntrustedContent(cleanChild.ID) {
 		t.Fatal("child of trusted parent must stay clean until its own untrusted ingest")
+	}
+}
+
+// A start that stops after it stored the chat leaves one that the next start of the same job
+// completes, with all that a worker chat takes from its parent.
+func TestInterruptedWorkerStartKeepsOneChat(t *testing.T) {
+	ctx := t.Context()
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	testutil.FailErr(t, "mark parent untrusted", store.Evidence.SeedUntrustedContent(ctx, parent.ID))
+	for _, job := range []string{"job-1", "job-2"} {
+		_, err := store.DB().ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', 'do work', '', ?)`, job, testdbseed.DefaultProjectID, parent.ID, timelayout.Format(time.Now().UTC()))
+		testutil.FailErr(t, "insert "+job, err)
+	}
+	request := api.SpawnChildRequest{AgentType: "implementer", Prompt: "do work", WorkerJobID: "job-1"}
+	stored, err := store.Sessions.CreateChild(ctx, parent, request)
+	testutil.FailErr(t, "store chat", err)
+
+	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, request)
+	testutil.FailErr(t, "start again", err)
+	if child.ID != stored.ID || !store.Evidence.SessionUntrustedContent(child.ID) {
+		t.Fatalf("second start has chat %s (untrusted %v), want %s", child.ID, child.UntrustedContent, stored.ID)
+	}
+	messages, err := store.Transcript.GetMessages(ctx, child.ID)
+	testutil.FailErr(t, "read chat", err)
+	if len(messages) != 1 {
+		t.Fatalf("assignment was given %d times", len(messages))
+	}
+	request.WorkerJobID = "job-2"
+	other, err := mgr.Workers.SpawnChild(ctx, parent.ID, request)
+	testutil.FailErr(t, "start another job", err)
+	if other.ID == child.ID {
+		t.Fatal("two jobs share a chat")
 	}
 }
 

@@ -54,7 +54,8 @@ func TestRenameListsSourceAndDestinationInChangedFiles(t *testing.T) {
 	testutil.FailErr(t, "seed source", os.WriteFile(src, []byte("hello\n"), 0o644))
 
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
-	testutil.FailErr(t, "rename file", renameAgentEntry(ctx, tctx, testMutationTarget(src), testMutationTarget(dst), deleteTreeSummary{}, nil))
+	_, err := renameAgentEntry(ctx, tctx, testMutationTarget(src), testMutationTarget(dst), deleteTreeSummary{}, nil)
+	testutil.FailErr(t, "rename file", err)
 
 	if !slices.Equal(tctx.Effects.Out.ChangedFiles.Paths, []string{dst, src}) {
 		t.Fatalf("ChangedFiles.Paths = %v, want [%s %s]", tctx.Effects.Out.ChangedFiles.Paths, dst, src)
@@ -97,13 +98,13 @@ func newRealScratchCommandFixture(
 						return command.NativePrepared{
 							Review: bound.Review("write"),
 							Invoke: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-								if err := applyAgentFile(ctx, tc, testMutationTarget(composePath), []byte("services: {}\n"), nil, ""); err != nil {
+								if err := applyAgentFile(ctx, tc, nothingUnread(composePath), testMutationTarget(composePath), []byte("services: {}\n"), nil, ""); err != nil {
 									return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, err
 								}
-								if err := applyAgentFile(ctx, tc, testMutationTarget(promPath), []byte("global: {}\n"), nil, ""); err != nil {
+								if err := applyAgentFile(ctx, tc, nothingUnread(promPath), testMutationTarget(promPath), []byte("global: {}\n"), nil, ""); err != nil {
 									return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, err
 								}
-								if err := applyAgentFile(ctx, tc, testMutationTarget(dashPath), []byte("{}\n"), nil, ""); err != nil {
+								if err := applyAgentFile(ctx, tc, nothingUnread(dashPath), testMutationTarget(dashPath), []byte("{}\n"), nil, ""); err != nil {
 									return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, err
 								}
 								return toolcontract.ProducerResult{
@@ -131,6 +132,7 @@ func newRealScratchCommandFixture(
 }
 
 func fitAndResolveScratchReply(
+	ctx context.Context,
 	projected []api.Message,
 	proj *project.Project,
 	areas projectroot.SessionAreas,
@@ -142,7 +144,7 @@ func fitAndResolveScratchReply(
 		ctxMsgs[i] = compaction.ContextMessageFromAPI(m)
 	}
 	cfg := compaction.CompactionConfig{KeepRecentMessages: 1}
-	fittedCtx := compaction.DeterministicFitWithReserve(cfg, ctxMsgs, maxTokens, 0)
+	fittedCtx := compaction.DeterministicFitWithReserve(ctx, cfg, ctxMsgs, maxTokens, 0)
 	fittedAPI := compaction.ContextMessagesToAPI(fittedCtx, projected)
 
 	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: fittedAPI})
@@ -214,7 +216,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 			ToolCallID: "call-real",
 			Content:    rawOutcome,
 			Outcome:    api.ToolResultOutcomeCompleted,
-			Invocation: &api.InvocationReceipt{ID: "inv-real", Tool: "command", ToolCallID: "call-real", Invoked: true},
+			Invocation: &api.InvocationReceipt{ID: "inv-real", Tool: "command", ToolCallID: "call-real", Invoked: new(true)},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              outcome.ProgramID,
 				ParentReceiptID: "inv-real",
@@ -247,7 +249,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	replyAtScratch := "Updated `@scratch/dashboard.json`."
 
 	// Generous budget retains toolMsg so all referenced spellings resolve to host FileIDs.
-	fittedFull, replyCtx, refs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyDollarAndHost)
+	fittedFull, replyCtx, refs := fitAndResolveScratchReply(t.Context(), projected, proj, areas, 64000, replyDollarAndHost)
 	if len(replyCtx.Locations) != 3 {
 		t.Fatalf("generous budget replyCtx.Locations = %d, want 3 (fitted msgs=%d)", len(replyCtx.Locations), len(fittedFull))
 	}
@@ -281,7 +283,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	}
 
 	// @scratch spelling in a separate reply resolves to the exact same host FileID.
-	_, atScratchCtx, atScratchRefs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyAtScratch)
+	_, atScratchCtx, atScratchRefs := fitAndResolveScratchReply(t.Context(), projected, proj, areas, 64000, replyAtScratch)
 	if len(atScratchCtx.Locations) != 1 || atScratchCtx.Locations[0].FileID != fileIDByBase["dashboard.json"] {
 		t.Fatalf("atScratchCtx = %+v, want dashboard.json FileID %s", atScratchCtx, fileIDByBase["dashboard.json"])
 	}
@@ -292,7 +294,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	// Real budget-driven trimming control: tight budget drops toolMsg from the SAME
 	// conversation -> reply keeps 0 locations and 0 references for both spellings.
 	for _, reply := range []string{replyDollarAndHost, replyAtScratch} {
-		fittedTrimmed, trimCtx, trimRefs := fitAndResolveScratchReply(projected, proj, areas, 80, reply)
+		fittedTrimmed, trimCtx, trimRefs := fitAndResolveScratchReply(t.Context(), projected, proj, areas, 80, reply)
 		for _, m := range fittedTrimmed {
 			if m.ID == toolMsg.ID {
 				t.Fatalf("tight budget did not trim tool message out: %+v", fittedTrimmed)

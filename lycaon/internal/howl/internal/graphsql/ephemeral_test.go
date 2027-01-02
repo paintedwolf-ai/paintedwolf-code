@@ -34,7 +34,7 @@ func newEphemeralTestView(snapID, src string) *ephemeralTestView {
 }
 
 func (v *ephemeralTestView) Identity() graph.Identity { return v.id }
-func (v *ephemeralTestView) Files(context.Context) ([]graph.File, error) {
+func (v *ephemeralTestView) Files(context.Context, graph.Reads) ([]graph.File, error) {
 	return []graph.File{v.files["a.py"]}, nil
 }
 func (v *ephemeralTestView) Read(_ context.Context, f graph.File) ([]byte, error) {
@@ -44,7 +44,7 @@ func (v *ephemeralTestView) Validate(context.Context) error { return nil }
 func (v *ephemeralTestView) PythonPackageMarker(context.Context, string) (graph.PackageMarker, error) {
 	return graph.PackageMarkerAbsent, nil
 }
-func (v *ephemeralTestView) Base(ctx context.Context) (graph.View, error) {
+func (v *ephemeralTestView) Base(ctx context.Context, _ graph.Reads) (graph.View, error) {
 	return v.baseFn(ctx)
 }
 
@@ -106,7 +106,7 @@ func TestFailedHistoryReadIsNotReusedByNextStatement(t *testing.T) {
 		t.Helper()
 		m.Begin(t.Context())
 		defer m.End()
-		if _, err := m.Load("main", []string{"changes", "diagnostics"}, evidence.Scope{}); err != nil {
+		if _, err := m.Load(t.Context(), "main", []string{"changes", "diagnostics"}, evidence.Scope{}); err != nil {
 			t.Fatalf("Load(changes, diagnostics): %v", err)
 		}
 		rows, err := conn.QueryContext(t.Context(), `SELECT kind, name FROM changes`)

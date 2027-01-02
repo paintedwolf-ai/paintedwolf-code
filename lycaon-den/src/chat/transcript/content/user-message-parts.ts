@@ -3,9 +3,8 @@
 import type { AttachmentKind, MessageContentPart } from "../../../api/types.ts";
 import type { ComposerPendingKind } from "../../composer/composer-attachments.ts";
 import { attachmentKindGlyph, formatAttachmentBytes } from "../../composer/composer-attachments.ts";
-import { normalizeLineRange } from "../../composer/path-file-ref.ts";
+import { normalizeLineRange, pathFileChipLabel, referenceBasename } from "../../composer/path-file-ref.ts";
 import { CONTENT_AUTHORITY, MESSAGE_ORIGIN, MESSAGE_REFERENCE_KIND } from "../../../api/vocab.generated.ts";
-import { slashPath } from "../../../platform/files/reveal-in-file-manager.ts";
 
 export type TranscriptAttachmentChip = {
   id: string;
@@ -49,8 +48,8 @@ type TranscriptChipTarget = {
 export function transcriptChipTarget(
   chip: TranscriptAttachmentChip,
 ): TranscriptChipTarget | null {
-  const path = chip.path?.trim();
-  if (!path) return null;
+  const path = chip.path;
+  if (!path?.trim()) return null;
   if (chip.kind === "path-file") {
     return {
       path,
@@ -73,11 +72,6 @@ export type UserMessageProjection = {
   copyText: string;
 };
 
-function basename(path: string): string {
-  const parts = slashPath(path).split("/").filter(Boolean);
-  return parts[parts.length - 1] || path || "file";
-}
-
 const ATTACHMENT_CHIP_KIND = {
   image: "image",
   text: "text",
@@ -88,14 +82,6 @@ const ATTACHMENT_CHIP_KIND = {
 /** A payload of unrecorded family shows the plain file glyph. */
 export function transcriptChipGlyph(kind: TranscriptAttachmentChip["kind"]): string {
   return kind === "attachment" ? attachmentKindGlyph("path-file") : attachmentKindGlyph(kind);
-}
-
-function labelForPath(path: string, startLine?: number, endLine?: number): string {
-  const base = basename(path);
-  const range = normalizeLineRange(startLine, endLine);
-  if (!range) return base;
-  if (range.startLine === range.endLine) return `${base}:${range.startLine}`;
-  return `${base}:${range.startLine}–${range.endLine}`;
 }
 
 function retrievalKind(
@@ -120,12 +106,12 @@ function retrievalKind(
 function chipFromPart(part: MessageContentPart, index: number): TranscriptAttachmentChip | null {
   const origin = part.origin;
   if (origin === MESSAGE_ORIGIN.ATTACHMENT) {
-    const source = part.source?.trim();
+    const source = part.source;
     const mime = part.media_type?.trim();
     const blobId = part.blob_id?.trim();
     const byteLength = part.size_bytes;
     if (
-      !source ||
+      !source?.trim() ||
       !mime ||
       !blobId ||
       byteLength == null ||
@@ -152,12 +138,12 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
     if (!kind) return null;
     const mime = part.media_type?.trim();
     if (kind === "path-folder" || kind === "external-folder") {
-      const source = part.path?.trim();
-      if (!source) return null;
+      const source = part.path;
+      if (!source?.trim()) return null;
       return {
         id: `part-${index}`,
         kind,
-        label: basename(source),
+        label: referenceBasename(source, kind === "external-folder"),
         detail: source.includes("/") || source.includes("\\") ? source : "",
         path: source,
         rootId: part.root_id?.trim() || undefined,
@@ -171,7 +157,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
       return {
         id: `part-${index}`,
         kind: "search-hit",
-        label: basename(sourceRef),
+        label: referenceBasename(sourceRef, true),
         detail: hitKind,
         sourceRef,
         hitKind,
@@ -179,14 +165,14 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
         mime,
       };
     }
-    const source = part.path?.trim();
-    if (!source) return null;
+    const source = part.path;
+    if (!source?.trim()) return null;
     const range = normalizeLineRange(part.start_line, part.end_line);
     return {
       id: `part-${index}`,
       kind,
       artifactId: part.artifact_id,
-      label: labelForPath(source, range?.startLine, range?.endLine),
+      label: pathFileChipLabel({ path: source, name: referenceBasename(source, kind === "external-file"), ...range }),
       detail: source.includes("/") || source.includes("\\") ? source : "",
       path: source,
       rootId: part.root_id?.trim() || undefined,

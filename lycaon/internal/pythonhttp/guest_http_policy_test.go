@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
@@ -177,5 +178,90 @@ func TestGuestHTTPMethodInAdmissionAndRecord(t *testing.T) {
 				t.Fatal("only the supported method should reach the receiver")
 			}
 		})
+	}
+}
+
+// A failed request reports what it may have done at the server, also when it
+// carried no body.
+func TestGuestHTTPReportsWhatAFailedRequestDid(t *testing.T) {
+	var hits atomic.Int32
+	drop := func(w http.ResponseWriter) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/drop":
+			drop(w)
+		case "/answer-then-drop":
+			w.Header().Set("Content-Length", "10")
+			_, _ = io.WriteString(w, "part")
+			_ = http.NewResponseController(w).Flush()
+			drop(w)
+		case "/redirect-to-drop":
+			http.Redirect(w, r, "/drop", http.StatusTemporaryRedirect)
+		}
+	}))
+	defer server.Close()
+	closed := httptest.NewServer(nil)
+	authority := pyhttpfixture.Authority(t, server, closed)
+	closed.Close()
+	for _, tc := range []struct {
+		name, method, url string
+		hits              int32
+		want              toolcontract.EffectCertainty
+	}{
+		{"answered", http.MethodDelete, server.URL + "/", 1, toolcontract.EffectCompleted},
+		{"no answer", http.MethodDelete, server.URL + "/drop", 1, toolcontract.EffectUnknown},
+		{"no answer to an empty body", http.MethodPost, server.URL + "/drop", 1, toolcontract.EffectUnknown},
+		{"no answer after a redirect", http.MethodDelete, server.URL + "/redirect-to-drop", 2, toolcontract.EffectUnknown},
+		{"answer cut short", http.MethodDelete, server.URL + "/answer-then-drop", 1, toolcontract.EffectCompleted},
+		{"connection refused", http.MethodDelete, closed.URL, 0, toolcontract.EffectNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits.Store(0)
+			evidence := pythonadmission.NewMemoryEvidenceStore()
+			allow := admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionAllow}}
+			adapter := pythonhttp.NewGuestHTTPAdapter(authority, "execution", "call", allow, evidence, pythonruntime.NewStopLatch(nil))
+			request, err := json.Marshal(map[string]any{"method": tc.method, "url": tc.url, "redirects": "safe"})
+			testutil.FailErr(t, "encode request", err)
+			_, _ = adapter.HandleJSON(t.Context(), request)
+			adapter.CloseAll()
+			records := evidence.HTTPRecords()
+			if len(records) != 1 || hits.Load() != tc.hits {
+				t.Fatalf("records %+v, server requests %d, want %d", records, hits.Load(), tc.hits)
+			}
+			if records[0].EffectCertainty != tc.want {
+				t.Fatalf("certainty %q, want %q: %+v", records[0].EffectCertainty, tc.want, records[0])
+			}
+		})
+	}
+}
+
+// The operation that runs the guest learns of every response the guest gets.
+func TestGuestResponsesAreReportedToTheOperation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "body") }))
+	defer server.Close()
+	var reported atomic.Int32
+	ctx := evidence.WithExchangeProvenanceObserver(t.Context(), func(exchange evidence.ExchangeProvenance) {
+		if exchange.AnyOutput {
+			reported.Add(1)
+		}
+	})
+	adapter := pythonhttp.NewGuestHTTPAdapter(pyhttpfixture.Authority(t, server), "execution", "call", admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionAllow}}, pythonadmission.NewMemoryEvidenceStore(), pythonruntime.NewStopLatch(nil))
+	defer adapter.CloseAll()
+	for want := int32(1); want <= 2; want++ {
+		raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{URL: server.URL, Method: "GET", Stream: want == 2})
+		testutil.FailErr(t, "encode request", err)
+		_, err = adapter.HandleJSON(ctx, raw)
+		testutil.FailErr(t, "send request", err)
+		if got := reported.Load(); got != want {
+			t.Fatalf("%d responses reported after %d requests", got, want)
+		}
 	}
 }

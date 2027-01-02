@@ -33,8 +33,8 @@ func (sessionMap) UpdateSession(context.Context, string, func(*api.Session)) err
 // fixedLimits gives each coordinator session its own brief limit.
 type fixedLimits map[string]int
 
-func (l fixedLimits) WorkerSummaryMaxChars(_ context.Context, parent *api.Session) int {
-	return l[parent.ID]
+func (l fixedLimits) WorkerSummaryMaxChars(_ context.Context, parent *api.Session) (int, error) {
+	return l[parent.ID], nil
 }
 
 // projection records each session the service asks to project.
@@ -66,7 +66,7 @@ func declaredReader(t *testing.T) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "declared reader", err)
 	return reader

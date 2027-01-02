@@ -39,10 +39,19 @@ type LanguageSpecification struct {
 	Platforms         map[string]string          `json:"platforms"`
 	OptionGrammar     map[string]string          `json:"option_grammar"`
 	Retention         string                     `json:"retention"`
-	SettlementReserve map[string]int64           `json:"settlement_reserve"`
+	SettlementReserve SettlementReserve          `json:"settlement_reserve"`
 	SchemaCopy        string                     `json:"schema_copy"`
 	// ValueRoles declares the host treatment of option value roles that have one.
 	ValueRoles map[string]ValueRole `json:"value_roles"`
+}
+
+// SettlementReserve is the trace capacity that a program keeps free, so that
+// each started execution and the program itself can record how they ended.
+type SettlementReserve struct {
+	ChildEvents  int64 `json:"per_live_child_events"`
+	ChildBytes   int64 `json:"per_live_child_bytes"`
+	ParentEvents int64 `json:"parent_events"`
+	ParentBytes  int64 `json:"parent_bytes"`
 }
 
 // LanguageDiagnostic identifies the typed refusal and its location/help contract.
@@ -81,14 +90,18 @@ type CommandSpecification struct {
 	SessionDatabases bool `json:"session_databases,omitempty"`
 	// ModeSelector names a host grammar that selects among Effects; absent,
 	// each mode's declared When conditions select it.
-	ModeSelector   string          `json:"mode_selector,omitempty"`
+	ModeSelector string `json:"mode_selector,omitempty"`
+	// UnresolvedMode names the declared effect mode an invocation takes while
+	// its host selector cannot settle it; absent, such an invocation is refused.
+	UnresolvedMode string          `json:"unresolved_mode,omitempty"`
 	OperationModes []OperationMode `json:"operation_modes,omitempty"`
 	// ReadsWorktree marks a form that reads the disk-backed worktree unless
 	// its selected operation mode declares otherwise.
 	ReadsWorktree *bool         `json:"reads_worktree,omitempty"`
 	Child         *ChildCommand `json:"child,omitempty"`
-	// Custody declares how a completed run moves file custody.
-	Custody string `json:"custody,omitempty"`
+	// InstalledProgram describes the command line of the installed program of
+	// this name; a command family of more than one word declares it.
+	InstalledProgram *InstalledProgram `json:"installed_program,omitempty"`
 	// PathFrame marks a command that runs on the frame's directory state.
 	PathFrame string `json:"path_frame,omitempty"`
 	// OptionGrammar names a host option grammar replacing the catalog default.
@@ -96,6 +109,9 @@ type CommandSpecification struct {
 	// ExplicitEnvironment marks an owner that receives only the environment
 	// entries a request names beyond the base environment.
 	ExplicitEnvironment bool `json:"explicit_environment,omitempty"`
+	// Expressions declares the expression language some option values are
+	// written in.
+	Expressions *ExpressionLanguage `json:"expressions,omitempty"`
 	// CapabilityGroups names the capabilities this command is one of the
 	// required forms of.
 	CapabilityGroups []string `json:"capability_groups,omitempty"`
@@ -104,12 +120,30 @@ type CommandSpecification struct {
 	Activity []nativemanifest.ActivityEntry `json:"activity,omitempty"`
 }
 
+// InstalledProgram is the grammar before an installed program's subcommand. It
+// covers what the program accepts, beyond the forms the native command binds.
+type InstalledProgram struct {
+	Options []string `json:"options"`
+	// ValueOptions take the next word or an attached =VALUE.
+	ValueOptions []string `json:"value_options"`
+	// AnsweringOptions make the program answer without running a subcommand.
+	AnsweringOptions []string `json:"answering_options"`
+	// Subcommands are the program's own; it runs them before any alias a
+	// person configured.
+	Subcommands []string `json:"subcommands"`
+	// Synonyms map a subcommand to the one it runs as.
+	Synonyms map[string]string `json:"synonyms"`
+}
+
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
 type RejectionFixture struct {
-	Kind     string   `json:"kind"`
-	Words    []string `json:"words"`
-	Code     string   `json:"code"`
-	Fallback bool     `json:"fallback"`
+	Kind  string   `json:"kind"`
+	Words []string `json:"words"`
+	Code  string   `json:"code"`
+	// Fallback runs the installed program for a form the native command does
+	// not support. False refuses it: the host's evidence, records or shell
+	// state decide what the command may do, or no such program exists.
+	Fallback bool `json:"fallback"`
 }
 
 // OptionForm freezes spelling and consumption: -1 optional, -2 a value list
@@ -142,6 +176,9 @@ type EffectRequirement struct {
 	// When selects this mode; the one mode without conditions is the default.
 	When        []ModeCondition    `json:"when,omitempty"`
 	Alternative *EffectAlternative `json:"alternative,omitempty"`
+	// ReviewsEachFile marks a mode that works out which files it changes and
+	// asks about each of them before it changes the first.
+	ReviewsEachFile bool `json:"reviews_each_file,omitempty"`
 }
 
 // ReuseReference separates existing operation evidence from new CLI qualification.
@@ -154,6 +191,7 @@ type ReuseReference struct {
 
 // ToolDisposition closes the cutover inventory over the stock manifest.
 type ToolDisposition struct {
+	RetiredJobNames            []string `json:"retired_job_names,omitempty"`
 	CommandForms               []string `json:"command_forms"`
 	Tool                       string   `json:"tool"`
 	Owner                      string   `json:"owner"`
@@ -207,8 +245,13 @@ func (c CommandSpecification) Help() string {
 	out.WriteString(c.Name + "\n" + c.Argv + "\n")
 	for _, form := range c.Forms {
 		out.WriteString(strings.Join(form.Spellings, " | "))
-		if form.Arity != 0 {
+		switch {
+		case form.Arity > 0:
 			out.WriteString(" " + form.ValueRole)
+		case form.Arity == -1:
+			out.WriteString(" [" + form.ValueRole + "]")
+		case form.Arity == -2:
+			out.WriteString(" " + form.ValueRole + "...")
 		}
 		out.WriteByte('\n')
 	}
@@ -233,9 +276,6 @@ func (c LanguageCatalog) CommandHelp(name string) (string, bool) {
 
 // DispositionReplaceRoutineSchema marks a tool whose routine use is a command form.
 const DispositionReplaceRoutineSchema = "replace-routine-schema"
-
-// DispositionToolAndCommandForm marks a callable tool that also has a command form.
-const DispositionToolAndCommandForm = "tool-and-command-form"
 
 // ReplacedRoutineSchemas maps each tool whose routine schema the language
 // replaces to the command form that replaces it.
@@ -343,9 +383,19 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 		c.OperationModes = modes
 	}
 	c.Child = clonePointer(c.Child)
+	if c.InstalledProgram != nil {
+		program := *c.InstalledProgram
+		program.Options = cloneStringSlice(program.Options)
+		program.ValueOptions = cloneStringSlice(program.ValueOptions)
+		program.AnsweringOptions = cloneStringSlice(program.AnsweringOptions)
+		program.Subcommands = cloneStringSlice(program.Subcommands)
+		program.Synonyms = cloneStringMap(program.Synonyms)
+		c.InstalledProgram = &program
+	}
 	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
 	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)
+	c.Expressions = c.Expressions.clone()
 	if c.Activity != nil {
 		c.Activity = append([]nativemanifest.ActivityEntry(nil), c.Activity...)
 	}
@@ -417,13 +467,6 @@ func cloneLanguageCatalog(c LanguageCatalog) LanguageCatalog {
 	c.Language.Platforms = cloneStringMap(c.Language.Platforms)
 	c.Language.OptionGrammar = cloneStringMap(c.Language.OptionGrammar)
 	c.Language.ValueRoles = maps.Clone(c.Language.ValueRoles)
-	if c.Language.SettlementReserve != nil {
-		reserve := make(map[string]int64, len(c.Language.SettlementReserve))
-		for k, v := range c.Language.SettlementReserve {
-			reserve[k] = v
-		}
-		c.Language.SettlementReserve = reserve
-	}
 	if c.Commands != nil {
 		commands := make([]CommandSpecification, len(c.Commands))
 		for i, cmd := range c.Commands {
@@ -435,6 +478,7 @@ func cloneLanguageCatalog(c LanguageCatalog) LanguageCatalog {
 		tools := make([]ToolDisposition, len(c.Tools))
 		for i, t := range c.Tools {
 			t.CommandForms = cloneStringSlice(t.CommandForms)
+			t.RetiredJobNames = cloneStringSlice(t.RetiredJobNames)
 			t.ImplementingIssues = cloneStringSlice(t.ImplementingIssues)
 			tools[i] = t
 		}

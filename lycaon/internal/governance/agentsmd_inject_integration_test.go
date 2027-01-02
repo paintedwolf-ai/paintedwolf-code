@@ -46,7 +46,9 @@ func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 	asm := &assembly.AssemblyEngine{}
 	asm.SetDeps(deps)
 	sess := &api.Session{ID: "sess-chain", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root, AgentType: prompts.CoordinatorProfileID}
-	policies.Warm(context.Background(), sess)
+	testutil.WaitFor(t, "the AGENTS.md index is published", func() bool {
+		return policies.Index(t.Context(), sess, true).Message.Content != ""
+	})
 	history := []api.Message{
 		{Role: api.MessageRoleUser, Content: "edit backend"},
 		{Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
@@ -104,7 +106,9 @@ func TestCoordinatorTurnIncludesRootChainBeforeAnyPathTool(t *testing.T) {
 
 type integrationPolicyRoot struct{ path string }
 
-func (integrationPolicyRoot) Applies(context.Context, string, *api.Session) bool { return true }
+func (integrationPolicyRoot) Applies(context.Context, string, *api.Session) (bool, error) {
+	return true, nil
+}
 func (r integrationPolicyRoot) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return []projectroot.RootRef{{ID: "root", Label: "project", Path: r.path, IsPrimary: true}}, nil
 }

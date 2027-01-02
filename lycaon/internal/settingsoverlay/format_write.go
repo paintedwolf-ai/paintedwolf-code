@@ -8,8 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // EnsureCurrentFormat publishes the marker before a current-format artifact is written.
@@ -19,7 +20,7 @@ func EnsureCurrentFormat(root string) error {
 		return fmt.Errorf("%w: an overlay root is required", ErrFormatInvalid)
 	}
 	path := FormatPath(root)
-	before, err := os.ReadFile(path)
+	before, err := ReadProjectFile(root, FormatFileName)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

@@ -29,8 +29,6 @@ SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
            WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
        ) OR EXISTS (
            SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
        ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
@@ -453,8 +451,14 @@ ORDER BY e.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- One class of what a session's turn brief reads, so one class cannot fill the
 -- other's page: the viewer's own command windows, or every other actor. Worker
--- branches and the viewer's own writes are in neither.
+-- branches, the viewer's own writes and files in the engine's own folders, such
+-- as a chat's scratch, are in neither.
 -- name: ListSourceEffectsForBriefClass :many
+WITH engine_input AS (SELECT CAST(sqlc.arg(engine_folders) AS TEXT) AS folders, CAST(sqlc.arg(engine_workspaces) AS TEXT) AS workspaces), engine_folders AS (
+ SELECT CAST(f.value AS TEXT) AS folder FROM engine_input, json_each(folders) f
+), engine_workspaces AS (
+ SELECT CAST(w.value AS TEXT) AS folder FROM engine_input, json_each(workspaces) w
+)
 SELECT e.id AS effect_id, e.project_id, e.operation_id, e.file_id,
        COALESCE(e.before_version_id, '') AS before_version_id,
        e.after_version_id, e.root_id, e.path, e.from_root_id, e.from_path,
@@ -470,6 +474,9 @@ WHERE e.project_id = sqlc.arg(project_id) AND e.ordinal > sqlc.arg(ordinal)
   AND (o.branch_id = '' OR substr(o.branch_id, 1, 9) = 'worktree:')
   AND (o.origin != 'agent' OR o.session_id != sqlc.arg(viewer_session_id))
   AND (COALESCE(o.command_window_id, '') != '' AND o.session_id = sqlc.arg(viewer_session_id)) = CAST(sqlc.arg(during_command) AS INTEGER)
+  AND NOT (e.root_id IN (SELECT r.id FROM project_roots r WHERE r.project_id = e.project_id AND r.kind = 'outside')
+    AND EXISTS (SELECT 1 FROM engine_folders f WHERE e.path = f.folder OR substr(e.path, 1, length(f.folder) + 1) = f.folder || '/')
+    AND NOT EXISTS (SELECT 1 FROM engine_workspaces w WHERE e.path = w.folder OR substr(e.path, 1, length(w.folder) + 1) = w.folder || '/'))
 ORDER BY e.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- name: ListSourceEffectsForPresentation :many
@@ -894,18 +901,30 @@ WHERE id = ? AND state = 'running';
 UPDATE source_command_windows SET state = 'interrupted', ended_ts = ?
 WHERE state = 'running';
 
--- name: InsertSourceCommandWindowObject :exec
-INSERT INTO source_command_window_objects (window_id, sha256) VALUES (?, ?)
-ON CONFLICT(window_id, sha256) DO NOTHING;
+-- name: UpsertSourceCommandWindowStart :exec
+INSERT INTO source_command_window_starts (window_id, path, snapshot_id, exact_file, file_sha256, file_size, session_scratch)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(window_id, path) DO UPDATE SET snapshot_id = excluded.snapshot_id;
 
--- A window's retention outlives its start only until it settles; what it
--- admitted was copied into versions by then.
--- name: DeleteSourceCommandWindowObjects :exec
-DELETE FROM source_command_window_objects WHERE window_id = ?;
+-- name: DeleteSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts WHERE window_id = ?;
 
--- name: DeleteSettledSourceCommandWindowObjects :execrows
-DELETE FROM source_command_window_objects
-WHERE window_id IN (SELECT id FROM source_command_windows WHERE state != 'running');
+-- The inventory answers for the attached roots, so an interrupted window's start
+-- there has no further use.
+-- name: DeleteInterruptedAttachedStarts :exec
+DELETE FROM source_command_window_starts
+WHERE path = '' AND window_id IN (SELECT id FROM source_command_windows WHERE state != 'running');
+
+-- name: DeleteSourceCommandWindowStart :exec
+DELETE FROM source_command_window_starts WHERE window_id = ? AND path = ?;
+
+-- name: ListInterruptedSourceCommandWindowStarts :many
+SELECT w.project_id, start.window_id, start.path, start.snapshot_id, start.exact_file,
+       start.file_sha256, start.file_size, start.session_scratch
+FROM source_command_window_starts start
+JOIN source_command_windows w ON w.id = start.window_id
+WHERE start.path != '' AND w.state = 'interrupted'
+ORDER BY w.ordinal, start.path;
 
 -- A window that left part of a folder uncompared stays to say so.
 -- name: DeleteSourceCommandWindowIfUnreferenced :execrows
@@ -922,6 +941,10 @@ DELETE FROM source_command_windows
 WHERE state != 'running'
   AND NOT EXISTS (SELECT 1 FROM source_operations o WHERE o.command_window_id = source_command_windows.id)
   AND NOT EXISTS (SELECT 1 FROM source_git_transitions g WHERE g.command_window_id = source_command_windows.id)
+  AND NOT (
+    EXISTS (SELECT 1 FROM source_command_window_starts start WHERE start.window_id = source_command_windows.id)
+    AND (source_command_windows.session_id = '' OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id))
+  )
   AND NOT (
     EXISTS (SELECT 1 FROM source_command_window_coverage c WHERE c.window_id = source_command_windows.id AND c.coverage != 'complete')
     AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id)
@@ -1132,3 +1155,37 @@ WHERE e.project_id = sqlc.arg(project_id)
   )
 ORDER BY e.ordinal, e.id
 LIMIT sqlc.arg(row_limit);
+
+-- ListSessionEffectPathsUnder names the files in one folder that the session
+-- changed on a branch. An empty folder is the whole root.
+-- name: ListSessionEffectPathsUnder :many
+SELECT DISTINCT e.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+WHERE o.project_id = sqlc.arg(project_id) AND o.session_id = sqlc.arg(session_id) AND o.session_id != ''
+  AND o.branch_id = sqlc.arg(branch_id) AND e.root_id = sqlc.arg(root_id) AND e.entry_kind = 'file'
+  AND (sqlc.arg(folder) = '' OR substr(e.path, 1, length(sqlc.arg(folder)) + 1) = sqlc.arg(folder) || '/')
+ORDER BY e.path;
+
+-- ListSessionStoredFiles lists, in order, the file contents that the session's own
+-- exact writes left in working files and that history holds. Git operations,
+-- observed program changes, restores and edits held in an open document are not
+-- among them.
+-- name: ListSessionStoredFiles :many
+SELECT e.root_id, e.path, e.op, v.content_sha256
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions v ON v.id = e.after_version_id
+WHERE o.project_id = sqlc.arg(project_id) AND o.session_id = sqlc.arg(session_id) AND o.session_id != ''
+  AND o.origin = 'agent' AND o.capture_quality = 'exact' AND o.cause IN (
+    -- codegen:SourceOperationCause.agent_write:start
+    'agent_tool', 'agent_replacement'
+    -- codegen:SourceOperationCause.agent_write:end
+  )
+  AND e.op IN (
+    -- codegen:SourceChangeOp.write:start
+    'write', 'create', 'rename'
+    -- codegen:SourceChangeOp.write:end
+  ) AND e.entry_kind = 'file'
+  AND v.state = 'content' AND v.capture_state = 'stored' AND v.landing = 'working_file'
+ORDER BY v.seq;

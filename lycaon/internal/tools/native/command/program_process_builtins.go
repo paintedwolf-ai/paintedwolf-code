@@ -1,8 +1,8 @@
 package command
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -12,10 +12,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -73,8 +72,10 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 			for _, target := range targets {
 				if handle, resolveErr := jobs.Resolve(target); resolveErr == nil {
 					wantedHandles[handle] = true
-					if pid := jobs.pid(handle); pid > 0 {
-						wantedPIDs[pid] = true
+					for pid, job := range ownedByPID {
+						if job.Handle == handle {
+							wantedPIDs[pid] = true
+						}
 					}
 					continue
 				}
@@ -126,7 +127,7 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 			return readResult(1), nil
 		}
 		var out strings.Builder
-		writePsCustomFormat(&out, parsed, visible, statuses, ownedByPID, jobs)
+		writePsCustomFormat(ctx, &out, parsed, visible, statuses, ownedByPID)
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
 		}
@@ -136,14 +137,9 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 
 // sessionProcesses is the host's process view narrowed to this session's own:
 // its jobs and every process descending from a launch it made. Other
-// processes, and their arguments, are the person's; process_list inspects
-// them after review.
+// processes, and their arguments, are the person's.
 func sessionProcesses(ctx context.Context, jobs *SessionJobs, statuses []jobStatus) ([]hostprocess.VisibleProcess, error) {
-	visible, err := hostprocess.VisibleProcesses(ctx)
-	if err != nil {
-		return nil, err
-	}
-	members, err := lineage.SessionMembers(jobs.SessionID)
+	visible, err := hostprocess.VisibleProcesses(ctx, jobs.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -155,9 +151,8 @@ func sessionProcesses(ctx context.Context, jobs *SessionJobs, statuses []jobStat
 	}
 	own := visible[:0]
 	for _, proc := range visible {
-		_, member := members[proc.PID]
 		instance, job := jobInstance[proc.PID]
-		if member || (job && instance == proc.Instance) {
+		if proc.Owned || (job && instance == proc.Instance) {
 			own = append(own, proc)
 		}
 	}
@@ -165,14 +160,14 @@ func sessionProcesses(ctx context.Context, jobs *SessionJobs, statuses []jobStat
 }
 
 type procCandidate struct {
-	id     string
-	pid    int
-	handle string
-	comm   string
-	cmd    string
+	id string
+	// process is the kernel instance matched; zero for a job without one yet.
+	process hostprocess.Process
+	handle  string
+	comm    string
+	cmd     string
 	// job marks a session job; every other candidate descends from one.
-	job     bool
-	started uint64
+	job bool
 	// parents maps each visible process to its parent, to find a candidate's
 	// job.
 	parents map[int]int
@@ -243,18 +238,17 @@ func matchProcessCandidates(ctx context.Context, jobs *SessionJobs, re *regexp.R
 		if re.MatchString(subject) || (!fullMatch && re.MatchString(proc.Name)) {
 			matches = append(matches, procCandidate{
 				id:      strconv.Itoa(proc.PID),
-				pid:     proc.PID,
+				process: proc.Process,
 				handle:  job.Handle,
 				comm:    comm,
 				cmd:     cmdLine,
 				job:     isJob,
-				started: proc.StartOrder,
 				parents: parents,
 			})
 		}
 	}
 	for _, job := range statuses {
-		if seenHandles[job.Handle] || job.PID > 0 {
+		if seenHandles[job.Handle] || job.PID > 0 || job.PublicID == 0 {
 			continue
 		}
 		comm := job.Name
@@ -263,13 +257,8 @@ func matchProcessCandidates(ctx context.Context, jobs *SessionJobs, re *regexp.R
 			subject = job.CommandLine
 		}
 		if re.MatchString(subject) {
-			id := job.Handle
-			if job.PID > 0 {
-				id = strconv.Itoa(job.PID)
-			}
 			matches = append(matches, procCandidate{
-				id:     id,
-				pid:    job.PID,
+				id:     job.Handle,
 				handle: job.Handle,
 				comm:   comm,
 				cmd:    job.CommandLine,
@@ -291,7 +280,7 @@ func pgrepOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 		oldest := len(bound.Options("-o")) > 0
 		listName := len(bound.Options("-l")) > 0
 		listFull := len(bound.Options("-a")) > 0
-		return func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			matches, err := matchProcessCandidates(ctx, jobs, pattern, fullMatch)
 			if err != nil {
 				return ownerFailure(err), err
@@ -329,92 +318,11 @@ func pgrepOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 	})
 }
 
-func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
-	return preparedHostBuiltin(spec, func(_ commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		pattern, err := processPattern(spec, bound)
-		if err != nil {
-			return nil, err
-		}
-		fullMatch := len(bound.Options("-f")) > 0
-		newest := len(bound.Options("-n")) > 0
-		oldest := len(bound.Options("-o")) > 0
-		signal := "TERM"
-		if option, ok := bound.Last("-s"); ok && len(option.Values) > 0 {
-			signal = strings.TrimPrefix(strings.ToUpper(option.Values[0].Value), "SIG")
-		}
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			matches, err := matchProcessCandidates(ctx, jobs, pattern, fullMatch)
-			if err != nil {
-				return ownerFailure(err), err
-			}
-			if len(matches) == 0 {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: false, EffectCertainty: toolcontract.EffectNone}, nil
-			}
-			if newest || oldest {
-				matches = selectProcessAge(matches, newest)
-			}
-			if len(matches) == 0 {
-				return readResult(1), nil
-			}
-			_, name, ok := jobSignal(signal)
-			if !ok {
-				return refusedResult(policycode.CommandOperandInvalid), refuseSignal(spec.Name, spec.Argv, signal)
-			}
-			// Jobs first: stopping one ends its descendants, which then need no
-			// signal of their own.
-			slices.SortStableFunc(matches, func(a, b procCandidate) int {
-				switch {
-				case a.job == b.job:
-					return 0
-				case a.job:
-					return -1
-				}
-				return 1
-			})
-			stopped := map[int]bool{}
-			for _, m := range matches {
-				if !m.job {
-					if underStoppedJob(m, stopped) {
-						continue
-					}
-					err := jobs.signalDescendant(ctx, m.pid, name)
-					// A process the scan found as the session's own and no longer is
-					// left with a job this pkill stopped.
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ProcessNotOwned && len(stopped) > 0 {
-						continue
-					}
-					if err != nil && !errors.Is(err, errDescendantGone) {
-						if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-							reject.Data["command"] = "pkill"
-						}
-						return ownerFailure(err), err
-					}
-					continue
-				}
-				ref := m.handle
-				if ref == "" {
-					ref = m.id
-				}
-				if err := jobs.Signal(ctx, ref, signal); err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "pkill"
-					}
-					return ownerFailure(err), err
-				}
-				if m.pid > 0 {
-					stopped[m.pid] = true
-				}
-			}
-			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectAttempted}, nil
-		}, nil
-	})
-}
-
 // underStoppedJob reports whether a descendant's job was already stopped,
 // which stops its whole process tree.
 func underStoppedJob(m procCandidate, stopped map[int]bool) bool {
 	seen := map[int]bool{}
-	for pid := m.parents[m.pid]; pid > 1 && !seen[pid]; pid = m.parents[pid] {
+	for pid := m.parents[m.process.PID]; pid > 1 && !seen[pid]; pid = m.parents[pid] {
 		if stopped[pid] {
 			return true
 		}
@@ -424,18 +332,12 @@ func underStoppedJob(m procCandidate, stopped map[int]bool) bool {
 }
 
 func selectProcessAge(matches []procCandidate, newest bool) []procCandidate {
-	known := slices.DeleteFunc(slices.Clone(matches), func(p procCandidate) bool { return p.started == 0 })
+	known := slices.DeleteFunc(slices.Clone(matches), func(p procCandidate) bool { return p.process.StartOrder == 0 })
 	if len(known) == 0 {
 		return nil
 	}
 	slices.SortStableFunc(known, func(a, b procCandidate) int {
-		if a.started < b.started {
-			return -1
-		}
-		if a.started > b.started {
-			return 1
-		}
-		return a.pid - b.pid
+		return cmp.Or(cmp.Compare(a.process.StartOrder, b.process.StartOrder), a.process.PID-b.process.PID)
 	})
 	if newest {
 		return known[len(known)-1:]

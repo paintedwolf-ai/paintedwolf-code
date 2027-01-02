@@ -2,53 +2,58 @@ package graph
 
 import "strings"
 
-func (d *document) documentName(i int) (string, string) {
-	n := d.unit.nodes[i]
-	switch d.unit.file.Lang {
+// labelReader reads the names that documents and settings give to their parts,
+// such as an anchor, a stage or a namespace.
+type labelReader struct{ unit *unit }
+
+// declared returns the kind and name of a label that node i declares.
+func (r labelReader) declared(i int) (string, string) {
+	n := r.unit.nodes[i]
+	switch r.unit.file.Lang {
 	case "xml":
-		if n.Kind == "AttValue" && d.unit.nodes[n.Parent].Kind == "Attribute" {
-			if prefix, ok := strings.CutPrefix(d.unit.raw(d.unit.first[n.Parent]), "xmlns:"); ok {
+		if n.Kind == "AttValue" && r.unit.nodes[n.Parent].Kind == "Attribute" {
+			if prefix, ok := strings.CutPrefix(r.unit.raw(r.unit.first[n.Parent]), "xmlns:"); ok {
 				return "namespace", prefix
 			}
 		}
 	case "yaml":
 		if n.Kind == "anchor_name" {
-			return "anchor", d.unit.name(i)
+			return "anchor", r.unit.name(i)
 		}
 	case "dockerfile":
 		if n.Kind == "image_alias" {
-			return "stage", d.unit.name(i)
+			return "stage", r.unit.name(i)
 		}
 	case "html":
-		if has("quoted_attribute_value attribute_value", n.Kind) && d.unit.nodes[n.Parent].Kind == "attribute" && strings.EqualFold(d.unit.raw(d.unit.first[n.Parent]), "id") {
-			return "control", d.unit.name(i)
+		if has("quoted_attribute_value attribute_value", n.Kind) && r.unit.nodes[n.Parent].Kind == "attribute" && strings.EqualFold(r.unit.raw(r.unit.first[n.Parent]), "id") {
+			return "control", r.unit.name(i)
 		}
 	case "hcl":
-		if n.Kind == "identifier" && d.unit.nodes[n.Parent].Kind == "attribute" && d.unit.first[n.Parent] == i {
-			block := d.unit.ancestor(i, "block")
-			if block > 0 && d.unit.raw(d.unit.first[block]) == "locals" && d.unit.ancestor(block, "block") < 0 {
-				return "local", d.unit.name(i)
+		if n.Kind == "identifier" && r.unit.nodes[n.Parent].Kind == "attribute" && r.unit.first[n.Parent] == i {
+			block := r.unit.ancestor(i, "block")
+			if block > 0 && r.unit.raw(r.unit.first[block]) == "locals" && r.unit.ancestor(block, "block") < 0 {
+				return "local", r.unit.name(i)
 			}
 		}
 	}
 	return "", ""
 }
 
-// labelPlace leaves out the quotes and prefixes around a declared label.
-func (d *document) labelPlace(i int, name string) place {
-	n, lead := d.unit.nodes[i], ""
+// place leaves out the quotes and prefixes around a declared label.
+func (r labelReader) place(i int, name string) place {
+	n, lead := r.unit.nodes[i], ""
 	switch {
-	case d.unit.file.Lang == "xml" && n.Kind == "AttValue":
-		i, lead = d.unit.first[n.Parent], "xmlns:"
-	case d.unit.file.Lang == "proto" && n.Kind == "message":
+	case r.unit.file.Lang == "xml" && n.Kind == "AttValue":
+		i, lead = r.unit.first[n.Parent], "xmlns:"
+	case r.unit.file.Lang == "proto" && n.Kind == "message":
 		if n.Parent != 0 {
 			return place{}
 		}
-		i = d.unit.first[i]
+		i = r.unit.first[i]
 	case n.Kind == "pair":
-		i = d.unit.field(i, "key")
+		i = r.unit.field(i, "key")
 	}
-	return d.unit.spelled(i, name, lead)
+	return r.unit.spelled(i, name, lead)
 }
 
 func (u *unit) declarationName(i int) int {
@@ -58,7 +63,21 @@ func (u *unit) declarationName(i int) int {
 			return u.field(u.first[i], "pattern")
 		}
 
-	case "commonlisp", "scheme":
+	case "cairo":
+		i = u.cairoSignature(i)
+	case "commonlisp":
+		if header := u.first[i]; header > 0 && u.nodes[header].Kind == "defun_header" {
+			return u.first[header]
+		}
+		return u.first[i]
+	case "scheme":
+		if head := u.first[i]; head > 0 && has("define define-syntax", u.raw(head)) {
+			name := u.next[head]
+			if name > 0 && u.nodes[name].Kind == "list" {
+				return u.first[name]
+			}
+			return name
+		}
 		return u.first[i]
 	case "clojure":
 		return u.word(u.next[u.first[i]])

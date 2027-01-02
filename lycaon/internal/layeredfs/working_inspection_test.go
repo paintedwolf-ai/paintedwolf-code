@@ -4,12 +4,22 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// stored is changes as a later process reads them. Writes are counted only while the view is open.
+func stored(changes []ChangeEntry) []ChangeEntry {
+	changes = slices.Clone(changes)
+	for i := range changes {
+		changes[i].Writes = 0
+	}
+	return changes
+}
 
 func TestInspectDisconnectedWorkingState(t *testing.T) {
 	for _, end := range []string{"exit", "disconnect"} {
@@ -58,7 +68,7 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 				got, err := ReadWorkingChanges(f.backing)
 				if damage == "intact" {
 					testutil.FailErr(t, "inspect", err)
-					if diff := cmp.Diff(want, got.Changes); diff != "" {
+					if diff := cmp.Diff(stored(want), got.Changes); diff != "" {
 						t.Fatalf("changed after disconnect (-live +stored):\n%s", diff)
 					}
 				} else if err == nil {
@@ -93,7 +103,7 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 		inspected, err := ReadWorkingChanges(f.backing)
 		testutil.FailErr(t, "inspect", err)
 		got := inspected.Changes
-		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, want) {
+		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, stored(want)) {
 			t.Fatalf("unexpected changes: %+v, want %+v", got, want)
 		}
 	}
@@ -123,5 +133,68 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	testutil.FailErr(t, "add unknown file", os.WriteFile(filepath.Join(f.backing, "working", "work-99999999"), nil, 0o600))
 	if _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
 		t.Fatalf("unknown working file: %v", err)
+	}
+}
+
+func TestIncompleteWorkingLogNamesSurviveWithoutReleaseProof(t *testing.T) {
+	for _, damage := range []string{"missing", "unreadable", "gap", "torn", "intact"} {
+		t.Run(damage, func(t *testing.T) {
+			f := newLogFixture(t, nil)
+			c := f.open(t)
+			write := func(name string) {
+				t.Helper()
+				_, err := c.WriteFile(primary(name), []byte(name), 0o600)
+				testutil.FailErr(t, "working file", err)
+			}
+			write("first")
+			c.wal.seq++
+			testutil.FailErr(t, "compact", c.wal.writeSnapshot(c.state.snapshot(c.cfg.ViewID, c.wal.seq)))
+			write("second")
+			if damage == "gap" {
+				c.wal.seq++
+			}
+			write("third")
+			exit(c)
+
+			snapshot := filepath.Join(f.backing, "journal", workingSnapshotName)
+			want := []QualifiedPath{primary("first"), primary("second"), primary("third")}
+			switch damage {
+			case "missing", "unreadable":
+				testutil.FailErr(t, "remove snapshot", os.Remove(snapshot))
+				if damage == "unreadable" {
+					testutil.FailErr(t, "block snapshot", os.Mkdir(snapshot, 0o700))
+				}
+				want = want[1:]
+			case "torn":
+				log, err := os.OpenFile(filepath.Join(f.backing, "journal", workingLogName), os.O_APPEND|os.O_WRONLY, 0)
+				testutil.FailErr(t, "open log", err)
+				_, err = log.WriteString("end")
+				testutil.FailErr(t, "tear log", errors.Join(err, log.Close()))
+			}
+
+			read, err := ReadWorkingChanges(f.backing)
+			changes, paths := read.Changes, read.Touched
+			if diff := cmp.Diff(want, paths); diff != "" {
+				t.Fatalf("known paths (-want +got):\n%s", diff)
+			}
+			if damage == "intact" {
+				testutil.FailErr(t, "inspect", err)
+				if len(changes) != len(want) {
+					t.Fatalf("changes: %+v", changes)
+				}
+			} else if changes != nil || !errors.Is(err, ErrWorkingStateUnusable) {
+				t.Fatalf("damage authorized removal: %v, %v", changes, err)
+			}
+			resumed, report, err := Resume(f.config())
+			if damage == "intact" || damage == "torn" {
+				testutil.FailErr(t, "resume valid prefix", err)
+				defer exit(resumed)
+				if (report.TruncatedBytes > 0) != (damage == "torn") {
+					t.Fatalf("resume report %+v", report)
+				}
+			} else if !errors.Is(err, ErrWorkingStateUnusable) {
+				t.Fatalf("resumed an incomplete log: %+v, %v", report, err)
+			}
+		})
 	}
 }

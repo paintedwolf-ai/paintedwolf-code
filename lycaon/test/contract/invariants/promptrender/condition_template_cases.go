@@ -26,17 +26,18 @@ const maxKickReaders = 12
 // the kick's declared envelope variables from their typed domains, and renders
 // it through the production kick renderer with branch observation on.
 type kickCaseProducer struct {
-	s        *Stock
-	reg      *anchor.Registry
-	base     *hoststate.CoverageTracker
-	coord    []coordRep
-	workers  []workerRep
-	kickUnit map[string]string
-	vars     map[string][]hoststate.AnchorVarSpec
-	reaches  map[string][]string
-	sources  map[string]string
-	observed map[string]*hoststate.ObservedCondition
-	runs     int
+	s         *Stock
+	reg       *anchor.Registry
+	base      *hoststate.CoverageTracker
+	coord     []coordRep
+	workers   []workerRep
+	kickUnit  map[string]string
+	forWorker []string
+	vars      map[string][]hoststate.AnchorVarSpec
+	reaches   map[string][]string
+	sources   map[string]string
+	observed  map[string]*hoststate.ObservedCondition
+	runs      int
 }
 
 func newKickCaseProducer(s *Stock, sites []interactions.ConditionSite) (*kickCaseProducer, error) {
@@ -65,7 +66,7 @@ func newKickCaseProducer(s *Stock, sites []interactions.ConditionSite) (*kickCas
 		return nil, err
 	}
 	p := &kickCaseProducer{
-		s: s, reg: reg, base: base,
+		s: s, reg: reg, base: base, forWorker: workerKickIDs(reg),
 		coord:    distinctReps(cReps, func(r coordRep) string { return r.auth.Reader.Fingerprint() }),
 		workers:  distinctReps(wReps, func(r workerRep) string { return r.auth.Reader.Fingerprint() }),
 		kickUnit: map[string]string{}, vars: map[string][]hoststate.AnchorVarSpec{}, reaches: map[string][]string{}, sources: map[string]string{},
@@ -148,7 +149,11 @@ func siteUnit(site string) string {
 func (p *kickCaseProducer) kicksFor(site, recipient string) []string {
 	var out []string
 	for _, k := range p.reaches[siteUnit(site)] {
-		if strings.HasPrefix(k, "worker-") == (recipient == interactions.RecipientWorker) {
+		reads := !strings.HasPrefix(k, "worker-")
+		if recipient == interactions.RecipientWorker {
+			reads = slices.Contains(p.forWorker, k)
+		}
+		if reads {
 			out = append(out, k)
 		}
 	}
@@ -280,7 +285,7 @@ func (p *kickCaseProducer) recipientReader(kick, recipient string, idx int, data
 		wr := p.workers[idx]
 		if kick == "worker-closeout" || kick == "worker-cancel-closeout" {
 			r, err := workerCloseoutReader(wr.ws)
-			return r, []string{"complete_leg"}, err == nil, err
+			return r, []string{"command"}, err == nil, err
 		}
 		return wr.auth.Reader, wr.auth.Offered, true, nil
 	}

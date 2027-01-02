@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -53,7 +54,7 @@ func seedTurn(t *testing.T, sqlStore *store.Repositories, sessionID string, exch
 // so the projection reads it as current rather than as a narrower receiver's.
 func publishCoverage(t *testing.T, svc *Service, sqlStore *store.Repositories, sess *api.Session, canonical []api.Message, covered, summarized int64) {
 	t.Helper()
-	sessionID, window := sess.ID, svc.compactionConfig(t.Context(), sess).ModelContextWindow
+	sessionID, window := sess.ID, requireHistoryBudget(t, svc, sess).ModelContextWindow
 	messages := []api.Message{
 		{ID: "checkpoint", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, CompactionCheckpoint: true, Content: "checkpoint"},
 		{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "summary"}}},
@@ -251,7 +252,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 			t.Fatal("omission lacks a notice")
 		}
 		next := projected[noticeAt+1]
-		want, err := omissionNoticeForRecall(t.Context(), effectiveRecallAvailable(t.Context(), svc.recallAvailable, sess), historyCoverageNoticeID, 41, next.Ord-1)
+		want, err := omissionNotice(t.Context(), historyCoverageNoticeID, 41, next.Ord-1, nil)
 		testutil.FailErr(t, "render expected notice", err)
 		if projected[noticeAt].Content != want.Content {
 			t.Fatalf("notice does not name interval 41-%d", next.Ord-1)
@@ -275,19 +276,29 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		}
 	})
 
-	t.Run("stale source identity discards the view", func(t *testing.T) {
+	t.Run("an edited row outdates only what was read from it", func(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
 		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
-		edited := canonical[5]
-		edited.Content = "edited observation"
-		_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
-		testutil.FailErr(t, "edit covered row", err)
-		projected := loadProjected(t, svc, sess)
-		if countID(projected, "summary") != 0 || countID(projected, edited.ID) != 1 {
-			t.Fatal("stale view still supplied coverage")
+		summarized, retained := canonical[5], canonical[30]
+		for _, row := range []*api.Message{&summarized, &retained} {
+			row.Content = "edited observation"
+			_, err := storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, row.ID, *row)
+			testutil.FailErr(t, "edit covered row", err)
 		}
+		projected := loadProjected(t, svc, sess)
+		if countID(projected, "summary") != 1 || countID(projected, retained.ID) != 1 || projected[indexOfID(projected, retained.ID)].Content != retained.Content {
+			t.Fatal("the request lacks the record or the edited row it retains")
+		}
+		view, _, err := sqlStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+		testutil.FailErr(t, "read repaired view", err)
+		for _, source := range view.Continuation.Sources {
+			if source.MessageID == summarized.ID && source.IsPendingReference() {
+				return
+			}
+		}
+		t.Fatalf("the edited row does not wait for a new summary: %+v", view.Continuation.Sources)
 	})
 }
 
@@ -392,10 +403,10 @@ func (b feedBudgets) RequestBudget(ctx context.Context, _ string, req modelcall.
 	return catalog.RequestBudget(ctx, req)
 }
 
-func requestForWithRecall(t *testing.T, sess *api.Session, frame string, rows []api.Message) modelcall.CompletionRequest {
+func requestForWithRecords(t *testing.T, sess *api.Session, frame string, rows []api.Message) modelcall.CompletionRequest {
 	t.Helper()
 	req := requestFor(sess, frame, rows)
-	req.Tools = []tools.ToolMeta{recallToolMeta(t)}
+	req.Tools = []tools.ToolMeta{commandToolMeta(t)}
 	return req
 }
 
@@ -411,7 +422,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		t.Helper()
 		svc, sqlStore := newCompactionManager(t, compaction.DefaultCompactionConfig())
 		svc.Limits.SetModelSources(feedPolicy{llm.ModelRef{ProviderID: "fixture", Model: "feed-model"}}, feed)
-		svc.recallAvailable = func(context.Context, *api.Session) bool { return recall }
+		svc.recordsReadable = func(context.Context, *api.Session) bool { return recall }
 		sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "fixture", Model: "feed-model"}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create session", err)
 		return svc, sqlStore, sess
@@ -423,7 +434,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		unknown := modelinfo.DefaultModelContextWindows().FallbackTrueWindow * compaction.DefaultCompactionConfig().LiveBudgetPct / 100
 		for _, tc := range []struct{ window, live int }{{0, unknown}, {providerWindow, 196608}, {32768, 24576}} {
 			feed.window = tc.window
-			cfg := svc.compactionConfig(t.Context(), sess)
+			cfg := requireHistoryBudget(t, svc, sess)
 			if cfg.ModelContextWindow != tc.live || cfg.HardCeilingTokens != tc.live*85/100 {
 				t.Fatalf("window %d: live %d hard %d, want %d", tc.window, cfg.ModelContextWindow, cfg.HardCeilingTokens, tc.live)
 			}
@@ -438,7 +449,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		if !ok || view.Continuation == nil {
 			t.Fatal("fixture published no continuation")
 		}
-		if want := svc.compactionConfig(t.Context(), sess).ModelContextWindow; view.Continuation.Window != want || want != 49152 {
+		if want := requireHistoryBudget(t, svc, sess).ModelContextWindow; view.Continuation.Window != want || want != 49152 {
 			t.Fatalf("view window %d, live config %d", view.Continuation.Window, want)
 		}
 	})
@@ -450,7 +461,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		t.Run("replay stays under the ceiling on "+tc.name, func(t *testing.T) {
 			svc, sqlStore, sess := setup(t, true)
 			feed.window = tc.window
-			hard := svc.compactionConfig(t.Context(), sess).HardCeilingTokens
+			hard := requireHistoryBudget(t, svc, sess).HardCeilingTokens
 			seedTurn(t, sqlStore, sess.ID, 300, strings.Repeat("recorded observation ", 150))
 			frame := strings.Repeat("Standing instructions. ", 400)
 			for step := range 4 {
@@ -479,8 +490,8 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		seedTurn(t, sqlStore, sess.ID, 1, huge)
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		hard := svc.compactionConfig(t.Context(), sess).HardCeilingTokens
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestForWithRecall(t, sess, frame, history), feedBudgets{feed}, nil)
+		hard := requireHistoryBudget(t, svc, sess).HardCeilingTokens
+		fitted, err := svc.FitRequest(recordsReachCtx(t), sess, history, requestForWithRecords(t, sess, frame, history), feedBudgets{feed}, nil)
 		testutil.FailErr(t, "bounded representation", err)
 		if input := modelcall.EstimateRequestInput(fitted); input > hard {
 			t.Fatalf("input %d exceeds hard ceiling %d", input, hard)

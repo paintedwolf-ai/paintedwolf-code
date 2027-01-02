@@ -1,0 +1,12 @@
+# WorkerPathKind: path kind of rows in the worker_paths record relation.
+name: WorkerPathKind
+go_package: lycaon/internal/coordinationrecords
+go_untyped: true
+go_const_prefix: WorkerPathKind
+description: Kind of path recorded for a worker task in the worker_paths relation.
+values:
+  - id: scope
+  - id: file
+  - id: read
+  - id: touched
+  - id: reported

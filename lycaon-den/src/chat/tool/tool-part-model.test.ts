@@ -308,8 +308,7 @@ describe("tool-part-model", () => {
       true,
     );
     expect(shouldOmitToolPartFromTranscript(undefined, "task", chat)).toBe(false);
-    expect(shouldOmitToolPartFromTranscript(undefined, "instruct_worker", chat)).toBe(false);
-    for (const name of ["summarize", "command", "verify"]) {
+    for (const name of ["summarize", "command"]) {
       expect(shouldOmitToolPartFromTranscript(undefined, name, chat)).toBe(true);
       expect(shouldOmitToolPartFromTranscript(undefined, name, { ...chat, shownInFlight: true })).toBe(false);
     }
@@ -354,7 +353,6 @@ describe("tool-part-model", () => {
       }),
     ).toBe(false);
 
-    expect(shouldOmitToolPartFromTranscript(benignRejected, "instruct_worker", chat)).toBe(false);
     expect(shouldOmitToolPartFromTranscript(benignRejected, "summarize", chat)).toBe(true);
     expect(shouldOmitToolPartFromTranscript(benignRejected, "survey_repo", { ...chat, shownInFlight: true })).toBe(false);
     expect(shouldOmitToolPartFromTranscript(benignRejected, "task", chat)).toBe(

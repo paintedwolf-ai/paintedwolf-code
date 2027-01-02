@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func TestScriptedParentNeverFallsBackForUnplannedChildren(t *testing.T) {
 	h := newScriptedHarness(t, map[string]string{"app.py": "baseline"})
 	controller := h.workers()
 	setup := Setup{Policy: WorkerPolicyScripted, Overlays: []Overlay{{Label: "Existing", Files: map[string]string{"app.py": "prepared"}}}}
-	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
+	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, workerrecords.New(h.database), h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare", err)
 	testutil.FailErr(t, "install", controller.Install(h.parent.ID, setup, evidence))
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}
@@ -98,7 +99,7 @@ func TestAnsweredDecisionDeliveryErrorDoesNotBecomeComplete(t *testing.T) {
 	job.ChildSessionID = bound.ChildSessionID
 	_, err = h.queue.Complete(t.Context(), job, result)
 	testutil.FailErr(t, "hold decision job", err)
-	testutil.FailErr(t, "answer decision", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, worker.DecisionAnswerMessage(api.WorkerDecisionRequest{Question: "Which option?", Options: []string{"first", "second"}}, "first", worker.DecisionResolvedByCoordinator)))
+	testutil.FailErr(t, "answer decision", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, answerMessage(t, api.WorkerDecisionRequest{Question: "Which option?", Options: []string{"first", "second"}}, "first", worker.DecisionResolvedByCoordinator)))
 	controller.verify = func(context.Context, *api.Session, *api.WorkerTask, string) (*tools.SourceRunCapture, error) {
 		return nil, errors.New("decision delivery verification failed")
 	}
@@ -191,12 +192,21 @@ func TestAnsweredOptionTiesAnswerToPendingQuestion(t *testing.T) {
 	testutil.FailErr(t, "hold stage 1", err)
 
 	// Answer Q1 with "alpha" and complete Q1's delivery.
-	testutil.FailErr(t, "answer Q1", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID,
-		worker.DecisionAnswerMessage(api.WorkerDecisionRequest{Question: "First choice?", Options: []string{"alpha", "beta"}}, "alpha", worker.DecisionResolvedByCoordinator)))
+	first, _, err := h.decisions.Get(t.Context(), bound.ChildSessionID)
+	testutil.FailErr(t, "load Q1", err)
+	testutil.FailErr(t, "answer Q1", worker.NewSQLDecisionResolver(h.sessions, h.queue).Resolve(t.Context(), first,
+		answerMessage(t, first, "alpha", worker.DecisionResolvedByCoordinator)))
+	job1, err = h.queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: h.attached.ID, ClaimedBy: "local", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim answered job", err)
 	res1Done, err := controller.Execute(t.Context(), *job1, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "stage 1 deliver", err)
 	if res1Done.Status != string(api.WorkerSummaryStatusComplete) || h.outcome(job1.ID).Option != "alpha" {
 		t.Fatalf("stage 1 delivery = %+v outcome=%+v", res1Done, h.outcome(job1.ID))
+	}
+
+	settled, err := h.queue.Complete(t.Context(), job1, res1Done)
+	if err != nil || !settled {
+		t.Fatalf("settle stage 1: %v, %v", settled, err)
 	}
 
 	// Stage 2 asks Q2; Q1's earlier "alpha" answer must not satisfy Q2.
@@ -215,7 +225,7 @@ func TestAnsweredOptionTiesAnswerToPendingQuestion(t *testing.T) {
 
 	// Answering Q2 with "beta" delivers Q2's chosen option.
 	testutil.FailErr(t, "answer Q2", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID,
-		worker.DecisionAnswerMessage(api.WorkerDecisionRequest{Question: "Second choice?", Options: []string{"alpha", "beta"}}, "beta", worker.DecisionResolvedByCoordinator)))
+		answerMessage(t, api.WorkerDecisionRequest{Question: "Second choice?", Options: []string{"alpha", "beta"}}, "beta", worker.DecisionResolvedByCoordinator)))
 	res2Done, err := controller.Execute(t.Context(), *job2, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "stage 2 deliver", err)
 	if res2Done.Status != string(api.WorkerSummaryStatusComplete) || h.outcome(job2.ID).Option != "beta" {

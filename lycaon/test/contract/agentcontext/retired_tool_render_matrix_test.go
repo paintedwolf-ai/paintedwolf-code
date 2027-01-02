@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -23,7 +25,6 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
-	"gopkg.in/yaml.v3"
 )
 
 // TestRenderedStockCopyNeverNamesFullyRetiredTools walks the stock render
@@ -87,7 +88,7 @@ func TestRenderedStockCopyNeverNamesFullyRetiredTools(t *testing.T) {
 		}
 		if strings.HasPrefix(binding.Render, "worker-") {
 			for _, profile := range profiles {
-				if !profile.Tools["complete_leg"] {
+				if !slices.Contains(profile.RecordWriteOperations, "deliveries.insert") {
 					continue
 				}
 				t.Run("kick/"+binding.Render+"/"+profile.ID, func(t *testing.T) {
@@ -98,9 +99,10 @@ func TestRenderedStockCopyNeverNamesFullyRetiredTools(t *testing.T) {
 						}
 					}
 					reader, err := prompts.NewReader(prompts.HostFacts{
-						Profiles:  []sandbox.ToolProfile{profile},
-						RootCount: 1,
-						WebSearch: true,
+						Profiles:    []sandbox.ToolProfile{profile},
+						RootCount:   1,
+						WebSearch:   true,
+						SessionMode: "agent",
 					}, prompts.TurnProjection{
 						ProfileID: profile.ID,
 						Plan:      toolsurface.Compile(reachable, nil),

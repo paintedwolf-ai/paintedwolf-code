@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
@@ -24,21 +25,9 @@ func currentUserIntentID(history []api.Message) string {
 	return strings.TrimSpace(intent.ID)
 }
 
-func canActAndUpdateProgress(callable []tools.ToolMeta) bool {
-	hasUpdateProgress := false
-	hasActionTool := false
-	for _, meta := range callable {
-		name := strings.TrimSpace(meta.Name)
-		if name == "" {
-			continue
-		}
-		if name == toolcontract.ToolUpdateProgress {
-			hasUpdateProgress = true
-		} else {
-			hasActionTool = true
-		}
-	}
-	return hasUpdateProgress && hasActionTool
+// canChangePlan reports whether the turn has the tool that changes plan items.
+func canChangePlan(callable []tools.ToolMeta) bool {
+	return slices.ContainsFunc(callable, func(meta tools.ToolMeta) bool { return meta.Name == toolcontract.ToolCommand })
 }
 
 func (l *modelTurn) appendCompletionCue(
@@ -63,7 +52,7 @@ func (l *modelTurn) appendCompletionCue(
 	} else {
 		ordinary := (st == nil || !st.proseFinish) &&
 			toolUse == modelcall.ToolUseAllowed &&
-			canActAndUpdateProgress(callable) &&
+			canChangePlan(callable) &&
 			!hasTrailingStructuredRemedy(history, st)
 		workflowRunID := ""
 		if st != nil {

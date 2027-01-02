@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -15,11 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"gopkg.in/yaml.v3"
 )
 
 // GuardClause captures one enclosing template or OAR predicate arm (positive or
@@ -128,6 +128,12 @@ func DiscoverCatalogInstructionsWithGraph(
 		if anyOf := strings.TrimSpace(sk.Metadata["paintedwolf.any_of_tools"]); anyOf != "" {
 			sel = append(sel, "any_of_tools:"+anyOf)
 		}
+		if anyOf := sk.AnyOfRelations(); len(anyOf) > 0 {
+			sel = append(sel, "any_of_relations:"+strings.Join(anyOf, ", "))
+		}
+		if anyOf := sk.AnyOfOperations(); len(anyOf) > 0 {
+			sel = append(sel, "any_of_operations:"+strings.Join(anyOf, ", "))
+		}
 		packID := "stock"
 		if u, ok := eff.Loaded["skills/"+sk.Name]; ok && u.WinnerPackID != "" {
 			packID = u.WinnerPackID
@@ -138,8 +144,14 @@ func DiscoverCatalogInstructionsWithGraph(
 			nil, sel, nil, map[string]bool{},
 			addSite,
 		)
-		for _, rel := range sk.MarkdownResources() {
-			if resBytes, rErr := sk.ReadResource(rel); rErr == nil {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		for _, rel := range refs {
+			if resBytes, rErr := sk.ReadResource(rel); rErr != nil {
+				return nil, rErr
+			} else {
 				cid := "skills/" + sk.Name + "/" + rel
 				walkTemplateContribution(
 					eff, names, vocab, reachFacts,
@@ -362,14 +374,12 @@ func emitActionsFromText(
 				if need, ok := ex.Args["need"].(string); ok && need != "" {
 					action = "request_tools(need=" + need + ")"
 				}
-			} else if ex.Tool == "wait" && strings.Contains(ex.Raw, "process_done") {
-				action = "wait(process_done)"
 			}
 			actions[action] = true
 		}
 	}
 	for _, t := range toolvocab.ToolsIn(names, text) {
-		if names.KnownName(t) && !toolcontract.CommandFormTool(t) && !actions[t] {
+		if names.KnownName(t) && !actions[t] {
 			actions[t] = true
 		}
 	}

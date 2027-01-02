@@ -13,20 +13,21 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workerCoordSpy struct {
 	before         int
-	path           string
+	targets        []tools.WorkerWriteTarget
 	after          int
 	writeFacts     []tools.WorkerFileObservationFacts
 	pending        bool
 	untracked      bool
 	pendingByJob   map[string]int
 	untrackedByJob map[string]bool
+	kept           []string
 }
 
 func (s *workerCoordSpy) isPending(job string) bool {
@@ -37,9 +38,9 @@ func (s *workerCoordSpy) isUntracked(job string) bool {
 	return s.untrackedByJob[job]
 }
 
-func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, path string) error {
+func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, targets ...tools.WorkerWriteTarget) error {
 	s.before++
-	s.path = path
+	s.targets = append(s.targets, targets...)
 	return nil
 }
 
@@ -68,6 +69,14 @@ func (s *workerCoordSpy) BeginWorkerEffect(job string) func(bool) {
 func (s *workerCoordSpy) ObserveWorkerRead(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {
 }
 
+func (s *workerCoordSpy) CheckWorkerScope(context.Context, tools.ToolContext, string) error {
+	return nil
+}
+
+func (s *workerCoordSpy) UnconfirmedWorkerWrite(_, _, path string) { s.kept = append(s.kept, path) }
+
+func (s *workerCoordSpy) EndWorkerCall(context.Context, tools.ToolContext) {}
+
 func (s *workerCoordSpy) AfterWorkerWrite(_ context.Context, _ tools.ToolContext, facts tools.WorkerFileObservationFacts) {
 	s.after++
 	s.writeFacts = append(s.writeFacts, facts)
@@ -82,55 +91,76 @@ func (s *workerCoordSpy) EnsureBranch(_ context.Context, tctx tools.ToolContext)
 }
 
 func TestWorkerMutationHooksTrackOnlyTheWorkerBranch(t *testing.T) {
-	for _, surface := range []string{toolcontract.SurfaceImplementInvestigate, "implement_dispatch"} {
-		t.Run(surface, func(t *testing.T) {
-			branch := t.TempDir()
-			spy := &workerCoordSpy{}
-			tc := tools.ToolContext{
-				Turn: tools.InvocationTurn{TurnSurfaceID: surface},
-				Source: tools.InvocationSource{
-					WorkerCoord: spy, WorkerBranchRoot: branch,
-					Roots: []projectroot.RootRef{{ID: "primary", Path: branch, IsPrimary: true}},
-				},
-			}
-			path := filepath.Join(branch, "item.txt")
-			testutil.FailErr(t, "coordinator write", beforeWorkerMutation(t.Context(), tc, "item.txt"))
-			observeCommittedWorkerWrite(t.Context(), tc, path, "other", 23)
-			tc.Identity.WorkerJobID = "worker"
-			testutil.FailErr(t, "worker write", beforeWorkerMutation(t.Context(), tc, "item.txt"))
-			observeCommittedWorkerWrite(t.Context(), tc, filepath.Join(t.TempDir(), "outside"), "outside", 17)
-			observeCommittedWorkerWrite(t.Context(), tc, path, "digest", 42)
-			if !spy.untracked || spy.before != 1 || spy.after != 1 || len(spy.writeFacts) != 1 {
-				t.Fatalf("worker hooks: %+v", spy)
-			}
-			got := spy.writeFacts[0]
-			if got.RootID != "primary" || got.RelPath != "item.txt" || got.SHA256 != "digest" || got.Size != 42 || !got.Complete || got.Layer != "private" {
-				t.Fatalf("worker facts: %+v", got)
-			}
-		})
+	branch, scratch := t.TempDir(), t.TempDir()
+	spy := &workerCoordSpy{}
+	tc := tools.ToolContext{
+		Source: tools.InvocationSource{
+			WorkerCoord: spy, WorkerBranchRoot: branch, BranchWorkspace: testutil.CompleteBranchWorkspace{},
+			Roots: []projectroot.RootRef{{ID: "primary", Path: branch, IsPrimary: true}},
+		},
+		Host: tools.InvocationHost{SessionScratchDir: scratch},
+	}
+	path := filepath.Join(branch, "item.txt")
+	observeCommittedWorkerWrite(t.Context(), tc, path, "other", 23)
+	tc.Identity.WorkerJobID = "worker"
+	observeCommittedWorkerWrite(t.Context(), tc, path, "digest", 42)
+	observeCommittedWorkerWrite(t.Context(), tc, filepath.Join(scratch, "note"), "note", 4)
+	if spy.untracked || spy.after != 1 || len(spy.writeFacts) != 1 {
+		t.Fatalf("worker hooks: %+v", spy)
+	}
+	got := spy.writeFacts[0]
+	if got.RootID != "primary" || got.RelPath != "item.txt" || got.SHA256 != "digest" || got.Size != 42 || !got.Complete || got.Layer != "private" {
+		t.Fatalf("worker facts: %+v", got)
+	}
+	observeCommittedWorkerWrite(t.Context(), tc, filepath.Join(t.TempDir(), "outside"), "outside", 17)
+	if !spy.untracked || spy.after != 1 {
+		t.Fatalf("a write to an unknown place left no gap: %+v", spy)
 	}
 }
 
-func TestWorkerMutationHookMapsNativeAbsolutePaths(t *testing.T) {
-	branch := t.TempDir()
-	spy := &workerCoordSpy{}
-	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1"},
-		Source: tools.InvocationSource{
-			Roots:        []projectroot.RootRef{{ID: "primary", Path: branch, IsPrimary: true}},
-			ActiveRootID: "primary", WorkerBranchRoot: branch,
-			BranchWorkspace: testutil.CompleteBranchWorkspace{}, WorkerCoord: spy,
-		},
+func TestEveryChangeReservesTheWorkersFiles(t *testing.T) {
+	branch, scratch, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	at := func(names ...string) string { return filepath.Join(names...) }
+	reserved := func(path string) tools.WorkerWriteTarget {
+		return tools.WorkerWriteTarget{RootID: "primary", Path: path}
 	}
-	testutil.FailErr(t, "reserve native worker path", beforeWorkerMutation(t.Context(), tc, filepath.Join(branch, "main.go")))
-	if spy.before != 1 || spy.path != "main.go" {
-		t.Fatalf("reservation = %d %q", spy.before, spy.path)
-	}
-	if err := beforeWorkerMutation(t.Context(), tc, filepath.Join(filepath.Dir(branch), "outside.go")); err == nil {
-		t.Fatal("outside branch path admitted to reservation")
-	}
-	if spy.before != 1 {
-		t.Fatal("outside branch path reached reservation")
+	for name, tt := range map[string]struct {
+		change tools.FileChange
+		want   []tools.WorkerWriteTarget
+	}{
+		"write":       {tools.FileChange{Path: at(branch, "a")}, []tools.WorkerWriteTarget{reserved("a")}},
+		"move":        {tools.FileChange{Path: at(branch, "b"), FromPath: at(branch, "a")}, []tools.WorkerWriteTarget{reserved("b"), reserved("a")}},
+		"removal":     {tools.FileChange{Path: at(branch, "a"), Removes: true}, []tools.WorkerWriteTarget{reserved("a")}},
+		"to scratch":  {tools.FileChange{Path: at(scratch, "a"), FromPath: at(branch, "a")}, []tools.WorkerWriteTarget{reserved("a")}},
+		"in scratch":  {tools.FileChange{Path: at(scratch, "a")}, nil},
+		"new folder":  {tools.FileChange{Path: at(branch, "d"), Folder: true, Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpCreate)}}, []tools.WorkerWriteTarget{{Path: at(branch, "d")}}},
+		"outside":     {tools.FileChange{Path: at(outside, "a")}, []tools.WorkerWriteTarget{{Path: at(outside, "a")}}},
+		"index entry": {tools.FileChange{Path: at(branch, "a"), Preview: api.ApprovalFileChange{Target: tools.FileChangeTargetIndex}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spy := &workerCoordSpy{}
+			tc := tools.ToolContext{
+				Source: tools.InvocationSource{
+					WorkerCoord: spy, WorkerBranchRoot: branch, BranchWorkspace: testutil.CompleteBranchWorkspace{},
+					Roots: []projectroot.RootRef{{ID: "primary", Path: branch, IsPrimary: true}}, ActiveRootID: "primary",
+				},
+				Host: tools.InvocationHost{SessionScratchDir: scratch},
+			}
+			testutil.FailErr(t, "coordinator change", tc.ReviewFileChanges(t.Context(), tt.change))
+			if spy.before != 0 {
+				t.Fatal("the coordinator reserved a file")
+			}
+			tc.Identity.WorkerJobID = "worker"
+			declined := tc
+			declined.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return errors.New("declined") }
+			if err := declined.ReviewFileChanges(t.Context(), tt.change); err == nil || spy.before != 0 {
+				t.Fatalf("a declined change reserved %+v: %v", spy.targets, err)
+			}
+			testutil.FailErr(t, "worker change", tc.ReviewFileChanges(t.Context(), tt.change))
+			if !slices.Equal(spy.targets, tt.want) {
+				t.Fatalf("reserved %+v, want %+v", spy.targets, tt.want)
+			}
+		})
 	}
 }
 
@@ -146,10 +176,10 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 	}
 	path := filepath.Join(branch, "item")
 	refused := errors.New("refused before publication")
-	err := applyAgentFileAdmitted(t.Context(), tc, testMutationTarget(path), []byte("blocked"), nil, "", func() error {
+	err := applyAgentFileAdmitted(t.Context(), tc, nothingUnread(path), testMutationTarget(path), []byte("blocked"), nil, "", func() error {
 		return refused
 	})
-	if !errors.Is(err, refused) || spy.after != 0 || spy.pending || spy.untracked {
+	if !errors.Is(err, refused) || spy.after != 0 || spy.pending || spy.untracked || len(spy.kept) != 0 {
 		t.Fatalf("refusal changed observations: err=%v observer=%+v", err, spy)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -164,7 +194,7 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 		}
 		return entryOutcome(syncErr)
 	})
-	if !errors.Is(err, syncErr) || spy.after != 0 || spy.pending || !spy.untracked {
+	if !errors.Is(err, syncErr) || spy.after != 0 || spy.pending || !spy.untracked || !slices.Equal(spy.kept, []string{"item"}) {
 		t.Fatalf("uncertain publication: err=%v observer=%+v", err, spy)
 	}
 }
@@ -211,18 +241,18 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	_, err = mkdirAgentPath(t.Context(), tc, target("a/c"), nil)
 	testutil.FailErr(t, "existing parent", err)
 	check("a/c")
-	testutil.FailErr(t, "text", applyAgentFile(t.Context(), tc, target("a/file"), []byte("data"), nil, ""))
+	testutil.FailErr(t, "text", applyAgentFile(t.Context(), tc, nothingUnread(target("a/file").Abs), target("a/file"), []byte("data"), nil, ""))
 	check("a/file")
-	_, err = applyAgentStream(t.Context(), tc, agentStreamRequest{Target: target("nested/file"), Source: strings.NewReader("data"), KnownAbsent: true})
+	_, err = applyAgentStream(t.Context(), tc, sourceview.NewEntry(target("nested/file").Abs), agentStreamRequest{Target: target("nested/file"), Source: strings.NewReader("data")})
 	testutil.FailErr(t, "stream", err)
 	check("nested/file")
 	refusal := errors.New("refused")
-	err = applyAgentFileAdmitted(t.Context(), tc, target("other/sub/no"), []byte("blocked"), nil, "", func() error { return refusal })
+	err = applyAgentFileAdmitted(t.Context(), tc, nothingUnread(target("other/sub/no").Abs), target("other/sub/no"), []byte("blocked"), nil, "", func() error { return refusal })
 	if !errors.Is(err, refusal) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(branch, "other", "sub")); err != nil {
-		t.Fatalf("expected implicit parent before refusal: %v", err)
+	if _, err := os.Stat(filepath.Join(branch, "other")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused write left its parent folder: %v", err)
 	}
 	check()
 	syncErr := errors.New("directory sync failed")
@@ -377,8 +407,8 @@ func TestPublishAgentStreamsRecordsCheckoutUsed(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt"} {
 		abs := filepath.Join(root, name)
 		wantPaths = append(wantPaths, abs)
-		stage, _, err := stageAgentStream(t.Context(), tc, agentStreamRequest{
-			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name), KnownAbsent: true,
+		stage, _, err := stageAgentStream(t.Context(), tc, sourceview.NewEntry(abs), agentStreamRequest{
+			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name),
 		})
 		testutil.FailErr(t, "stage "+name, err)
 		t.Cleanup(stage.Close)

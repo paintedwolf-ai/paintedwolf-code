@@ -1,0 +1,42 @@
+spec_version: "1.0"
+id: RECORD_TURN_END_REPEATED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_line, paintedwolf.database_other_relation, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "RECORD_TURN_END_REPEATED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
+message: Two rows that each end the work of this call
+what: >-
+  {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} after the same call had put one into {{ paintedwolf.database_other_relation }}. Neither row was kept.
+cause: >-
+  Each of the two rows ends the work of this call, and the host cannot tell which one you want.
+why: >-
+  Nobody was asked anything, and no result was handed over.{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  Decide which one is right now and insert only that row, as the last statement. {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: result-after-question
+    vars:
+      tool: command
+      database_line: 2
+      database_relation: deliveries
+      database_other_relation: decision_requests
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: two-questions-from-python
+    vars:
+      tool: python
+      database_relation: user_questions
+      database_other_relation: user_questions
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0

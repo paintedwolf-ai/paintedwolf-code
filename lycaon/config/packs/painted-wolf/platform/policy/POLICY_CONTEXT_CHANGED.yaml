@@ -3,18 +3,32 @@ id: POLICY_CONTEXT_CHANGED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.count, paintedwolf.limit, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "POLICY_CONTEXT_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: Project guidance prerequisite
 what: 'The reached operation did not run because its applicable project guidance was not included in the proposing model request.'
-cause: 'The operation entered a new policy scope or its guidance changed.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The operation entered a folder with guidance of its own, or its guidance changed.{% endif %}'
 why: 'Applicable guidance must reach the model before it chooses this effect.'
-fix: 'Read the current scoped guidance supplied on the next request, reconsider the operation, and issue a fresh call. Earlier completed program effects remain completed; do not replay them.'
-instead: 'Continue read-only investigation, then propose only the remaining effects after fresh guidance is delivered.'
+fix: '{% if paintedwolf.reason_fix %}{{ paintedwolf.reason_fix }}{% else %}Read the current guidance that your next request holds, reconsider the operation, and issue a fresh call.{% endif %} Earlier completed program effects remain completed; do not replay them.'
+instead: ''
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [scope_limit]
+  words:
+    scope_limit:
+      cause: 'Its files lie in {{ paintedwolf.count }} folders with guidance of their own, and one request holds the guidance of {{ paintedwolf.limit }} at most.'
+      fix: 'Split it into operations that each change files in fewer of these folders. The guidance of the folders an operation reaches comes with the request after it was refused; then issue it again.'
 x-paintedwolf-scenarios:
   - id: reached_operation
     vars:
       tool: command
+  - id: scope_limit
+    vars:
+      tool: command
+      reason: scope_limit
+      count: 70
+      limit: 64

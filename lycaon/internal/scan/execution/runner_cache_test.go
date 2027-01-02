@@ -32,11 +32,11 @@ func TestCurrentScanCacheSurvivesUnavailableBaseBytes(t *testing.T) {
 	entries, err := snapshots.EntriesUnder(t.Context(), base.ID, root, ".")
 	testutil.FailErr(t, "base entries", err)
 	finding := findingstest.Finding("rule", api.FindingLevelHigh, "found", "a.go", 1)
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB(), Snapshots: snapshots}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, Snapshots: snapshots}
 	result := &scanoutput.Result{ScannedPaths: []string{"a.go"}, Findings: []api.SecurityFinding{finding}}
 	runner.cacheCurrentFindings(t.Context(), &api.CodeScan{CanonicalPath: root, SourceSnapshotID: base.ID, SourceCaptureQuality: string(base.Quality), ExecutionFingerprint: "execution"}, scancatalog.ScannerContract{}, result)
 	testutil.FailErr(t, "remove old source", os.Remove(filepath.Join(root, "a.go")))
-	cached, err := runner.baseFindings(t.Context(), &api.CodeScan{ExecutionFingerprint: "execution"}, entries)
+	cached, err := runner.baseFindings(t.Context(), &api.CodeScan{ExecutionFingerprint: "execution"}, scancatalog.ScannerContract{}, entries)
 	testutil.FailErr(t, "compare without source bytes or engine", err)
 	if len(cached) != 1 || cached[0].Fingerprints.Primary != finding.Fingerprints.Primary {
 		t.Fatalf("cached=%+v", cached)
@@ -51,7 +51,7 @@ func TestCurrentScanCacheSurvivesUnavailableBaseBytes(t *testing.T) {
 
 func TestFileCacheRequiresCompleteSingleFileCoverage(t *testing.T) {
 	store := scanbase.NewSQLStore(testdbfixture.Open(t, "cache.db"))
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	entries := []sourcesnapshot.Entry{}
 	for _, rel := range []string{"clean.go", "unscanned.go", "moved.go", "partial.go", "first.go", "second.go"} {
 		entries = append(entries, sourcesnapshot.Entry{Path: rel, SHA256: rel})
@@ -74,5 +74,30 @@ func TestFileCacheRequiresCompleteSingleFileCoverage(t *testing.T) {
 	result.Warnings = append(result.Warnings, api.ScanWarning{Kind: api.ScanWarningRuleParseError})
 	if len(fileFindingCache(result)) != 0 {
 		t.Fatal("global coverage failure cached as complete")
+	}
+}
+
+// An advisory published later changes the findings of an unchanged dependency
+// file, so its content alone never answers for them.
+func TestDependencyFindingsAreNotKeptByContent(t *testing.T) {
+	store := scanbase.NewSQLStore(testdbfixture.Open(t, "cache.db"))
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
+	root := t.TempDir()
+	repochangetest.Watch(t, root)
+	writeScanSource(t, root, "go.mod", "module example.com/a\n")
+	base, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "capture", err)
+	entries, err := snapshots.EntriesUnder(t.Context(), base.ID, root, ".")
+	testutil.FailErr(t, "read entries", err)
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, Snapshots: snapshots}
+	job := &api.CodeScan{CanonicalPath: root, SourceSnapshotID: base.ID, SourceCaptureQuality: string(base.Quality), ExecutionFingerprint: "execution"}
+	for _, scope := range []scancatalog.ScopeKind{scancatalog.ScopeDependencies, scancatalog.ScopeSecrets} {
+		want := scope == scancatalog.ScopeSecrets
+		runner.cacheCurrentFindings(t.Context(), job, scancatalog.ScannerContract{Scope: scope}, &scanoutput.Result{ScannedPaths: []string{"go.mod"}})
+		_, kept, err := store.Findings.BlobFindings(t.Context(), "execution", entries[0].ContentID(), "go.mod")
+		testutil.FailErr(t, "read kept findings", err)
+		if kept != want {
+			t.Errorf("findings of scope %s kept = %t, want %t", scope, kept, want)
+		}
 	}
 }

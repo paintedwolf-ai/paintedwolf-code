@@ -1,8 +1,6 @@
 package sourcetree
 
 import (
-	"path"
-
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
@@ -21,28 +19,7 @@ func (v *View) RefreshWorkerWorkspace(workspaceKey string, rootID string, dirs [
 		v.mu.Unlock()
 		return
 	}
-	singleRoot := len(mount.roots) == 1
-	for _, mr := range mount.roots {
-		if rootID != "" && mr.captured.ID != rootID {
-			continue
-		}
-		targetDirs := dirs
-		if len(targetDirs) == 0 {
-			// Refresh all currently open directories under this root.
-			targetDirs = v.openWorkerDirsLocked(workspaceKey, mr.captured.ID, singleRoot)
-		}
-		for _, dir := range targetDirs {
-			if dir == "" {
-				dir = "."
-			}
-			if !validAddress(Address{WorkspaceKey: workspaceKey, Root: mr.captured.ID, Path: dir}) {
-				continue
-			}
-			if v.isWorkerDirOpenLocked(workspaceKey, mr.captured.ID, dir, singleRoot) {
-				mount.loadLocked(v, mr, dir)
-			}
-		}
-	}
+	mount.refreshLocked(v, rootID, dirs)
 	coalescer := mount.coalescer
 	v.mu.Unlock()
 
@@ -51,36 +28,46 @@ func (v *View) RefreshWorkerWorkspace(workspaceKey string, rootID string, dirs [
 	}
 }
 
-func (v *View) isWorkerDirOpenLocked(workspaceKey, capturedRootID, dir string, singleRoot bool) bool {
-	if !v.rules.At(Address{WorkspaceKey: workspaceKey, Root: workspaceKey, Path: "."}).Open {
-		return false
-	}
-	for current := dir; ; current = path.Dir(current) {
-		if current == "." {
-			if singleRoot {
-				return true
-			}
-			return v.rules.At(Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: "."}).Open
+// refreshLocked lists the open folders among dirs again, or every open folder
+// when dirs names none.
+func (m *workerMount) refreshLocked(v *View, rootID string, dirs []string) {
+	singleRoot := len(m.roots) == 1
+	for _, mr := range m.roots {
+		if rootID != "" && mr.captured.ID != rootID {
+			continue
 		}
-		if !v.rules.At(Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: current}).Open {
-			return false
+		targetDirs := dirs
+		if len(targetDirs) == 0 {
+			// Refresh all currently open directories under this root.
+			targetDirs = v.rules.openWorkerFolders(m.workspaceKey, mr.captured.ID, singleRoot)
+		}
+		for _, dir := range targetDirs {
+			if dir == "" {
+				dir = "."
+			}
+			if !validAddress(Address{WorkspaceKey: m.workspaceKey, Root: mr.captured.ID, Path: dir}) {
+				continue
+			}
+			if v.rules.workerFolderOpen(m.workspaceKey, mr.captured.ID, dir, singleRoot) {
+				m.loadLocked(v, mr, dir)
+			}
 		}
 	}
 }
 
-func (v *View) openWorkerDirsLocked(workspaceKey, capturedRootID string, singleRoot bool) []string {
-	var out []string
-	if singleRoot || v.rules.At(Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: "."}).Open {
-		out = append(out, ".")
-	}
-	visitRules(v.rules.root, func(value ruleValue) {
-		if value.address.WorkspaceKey == workspaceKey && value.address.Root == capturedRootID && value.address.Path != "." && value.open {
-			if v.isWorkerDirOpenLocked(workspaceKey, capturedRootID, value.address.Path, singleRoot) {
-				out = append(out, value.address.Path)
+// rereadLocked lists the open folders again whose last listing failed.
+func (m *workerMount) rereadLocked(v *View) {
+	for address := range m.unread {
+		if !v.rules.workerFolderOpen(m.workspaceKey, address.Root, address.Path, len(m.roots) == 1) {
+			delete(m.unread, address)
+			continue
+		}
+		for _, root := range m.roots {
+			if root.captured.ID == address.Root {
+				m.loadLocked(v, root, address.Path)
 			}
 		}
-	})
-	return out
+	}
 }
 
 // A committed listing can already be visible while ObserveDirectory is
@@ -99,11 +86,12 @@ func (m *workerMount) loadLocked(v *View, root mountedWorkerRoot, dir string) {
 func (m *workerMount) observe(v *View, address Address, root sourcecatalog.Root) {
 	defer v.workers.Done()
 	for {
-		_, _ = v.catalog.Directories.ObserveDirectory(v.ctx, v.scope.Project, root, address.Path,
+		listing, err := v.catalog.Directories.ObserveDirectory(v.ctx, v.scope.Project, root, address.Path,
 			sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
 		v.mu.Lock()
+		m.unread.note(address, listing, err)
 		again := m.loading[address] && v.workerMounts[m.workspaceKey] == m &&
-			v.isWorkerDirOpenLocked(m.workspaceKey, address.Root, address.Path, len(m.roots) == 1)
+			v.rules.workerFolderOpen(m.workspaceKey, address.Root, address.Path, len(m.roots) == 1)
 		if again {
 			m.loading[address] = false
 		} else {

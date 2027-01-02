@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/flosch/pongo2/v6"
+
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -42,23 +43,25 @@ type Stock struct {
 
 // Engine renders the stock templates under the checkout's site overlay.
 func (s *Stock) Engine() *prompts.FileTemplateEngine {
-	return s.engineFor(s.Catalog)
+	return templateEngine(s.Site, s.Catalog)
 }
 
-// engineFor pins catalog's sources as a turn does, so a template is compiled
-// once and not for every render.
-func (s *Stock) engineFor(catalog *extpacks.EffectiveCatalog) *prompts.FileTemplateEngine {
+// templateEngine renders catalog under site. Without overlay files the engine
+// is a snapshot, whose revision lets renders reuse a compiled template instead
+// of compiling it for every render.
+func templateEngine(site string, catalog *extpacks.EffectiveCatalog) *prompts.FileTemplateEngine {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
 		ModuleRoot: configlayout.FindModuleRoot(),
-		Site:       s.Site,
+		Site:       site,
 		Catalog:    catalog,
 	})
-	pinned, err := engine.Snapshot()
-	if err != nil {
-		// The unpinned engine reads the same source and reports the fault.
+	if hasSiteOverlayFiles(site) {
 		return engine
 	}
-	return pinned
+	if snapshot, err := engine.Snapshot(); err == nil {
+		return snapshot
+	}
+	return engine
 }
 
 // LoadStock resolves the stock catalog with no device choices.
@@ -115,12 +118,12 @@ type Text struct {
 	Resource bool
 }
 
-// SkillRender is one stock skill rendered for one reader authority.
+// SkillRender is one stock skill rendered for one reader authority, which the
+// renders of one recipient share.
 type SkillRender struct {
 	Skill     skills.Skill
 	Reader    string
-	State     prompts.Reader
-	Authority hoststate.TurnAuthority
+	Authority *hoststate.TurnAuthority
 	Parts     []Text
 }
 
@@ -173,28 +176,12 @@ func RenderStockSkills(stock *Stock) ([]SkillRender, error) {
 	return audit.Renders, nil
 }
 
-var cachedStockSkillAudit = sync.OnceValues(func() (SkillSurfaceAudit, error) {
-	ctx := context.Background()
-	s, err := LoadStock(ctx)
-	if err != nil {
-		return SkillSurfaceAudit{}, err
-	}
-	return auditStockSkillSurfacesUncached(ctx, s, hoststate.NewRenderCache())
-})
-
 // AuditStockSkillSurfaces evaluates skill admission, exclusion, discovery
 // listings, preloads, warm/cold projected-schema narrowing, and body/resource
-// renders across CoordinatorStates and WorkerStates.
+// renders across CoordinatorStates, WorkerStates and the editor turns. Its
+// renders hold recipient authorities, so a caller keeps them only while it
+// checks them.
 func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate.RenderCache) (SkillSurfaceAudit, error) {
-	if stock != nil && !hasSiteOverlayFiles(stock.Site) && pongoplain.ActiveBranchRecorder.Load() == nil {
-		if defaultStock, err := LoadStock(ctx); err == nil && defaultStock.Catalog.Revision == stock.Catalog.Revision {
-			return cachedStockSkillAudit()
-		}
-	}
-	return auditStockSkillSurfacesUncached(ctx, stock, cache)
-}
-
-func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *hoststate.RenderCache) (SkillSurfaceAudit, error) {
 	defer holdRecipients()()
 	var audit SkillSurfaceAudit
 	loaded, err := StockSkills(stock)
@@ -252,6 +239,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		}
 		varsWithCfg["configuration"] = map[string]any{}
 
+		authority := auth
 		var admitted []skills.Skill
 		renderedBody := make(map[string]string, len(activeSkills))
 		for _, sk := range activeSkills {
@@ -273,11 +261,13 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			admitted = append(admitted, sk)
 			if overlayID == "stock" {
 				audit.StockDeliveredSkills[sk.Name] = true
-				if recordImplement && !slices.Equal(sk.AnyOfTools(), []string{"command"}) {
+				requiresCommand := slices.Equal(sk.AnyOfTools(), []string{"command"}) ||
+					len(sk.AnyOfRelations()) > 0 || len(sk.AnyOfOperations()) > 0 || strings.TrimSpace(sk.Metadata["host_resources"]) != ""
+				if recordImplement && !requiresCommand {
 					audit.StockImplementSkills[sk.Name] = true
 				}
 			}
-			if overlayID == "own-implement-deferred-command-with-verify" && profileID == "implement" {
+			if overlayID == "own-implement-full-deferred-command" && profileID == "implement" {
 				audit.DeferredCommandImplementSkills[sk.Name] = true
 			}
 
@@ -288,17 +278,16 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			if len(parts) > 0 {
 				renderedBody[sk.Name] = parts[0].Text
 			}
-			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
+			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v/%v",
 				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
-				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
-				vars["session_scratch_dir"], vars["on_worker_branch"])
+				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_write"],
+				vars["session_scratch_dir"], vars["on_worker_branch"], vars["worker_leg"])
 			if !seenRenderAuth[pairKey] {
 				seenRenderAuth[pairKey] = true
 				audit.Renders = append(audit.Renders, SkillRender{
 					Skill:     sk,
 					Reader:    label,
-					State:     auth.Reader,
-					Authority: auth,
+					Authority: &authority,
 					Parts:     parts,
 				})
 			}
@@ -353,6 +342,15 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	workerPairs, err := cachedWorkerPairs()
 	if err != nil {
 		return audit, err
+	}
+	editors, err := editorTurnReps(ctx, workerPairs)
+	if err != nil {
+		return audit, err
+	}
+	for _, e := range editors {
+		if err := processState(e.ws.ID, "stock", stock.Catalog.Revision, e.ws.ToolProfile, stock.Profiles, e.ws.ParentSessionMode, e.ws.Posture, e.auth, nil, false); err != nil {
+			return audit, err
+		}
 	}
 	for _, wp := range workerPairs {
 		overlaySkills, catalogRev, err := effectiveSkillsOf(wp.ws.Overlay)
@@ -448,7 +446,10 @@ func skillMarkdownResourcesCached(catalogRev string, sk skills.Skill) ([]cachedS
 	if v, ok := skillResourcesCache.Load(key); ok {
 		return v.([]cachedSkillResource), nil
 	}
-	rels := sk.MarkdownResources()
+	rels, walkErr := sk.MarkdownResources()
+	if walkErr != nil {
+		return nil, walkErr
+	}
 	out := make([]cachedSkillResource, 0, len(rels))
 	for _, rel := range rels {
 		raw, err := sk.ReadResource(rel)

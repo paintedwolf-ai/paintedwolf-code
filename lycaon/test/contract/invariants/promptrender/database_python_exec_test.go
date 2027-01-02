@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -39,29 +38,41 @@ func TestDatabasePythonProgramsExecute(t *testing.T) {
 	svc := databaseGuest(t)
 	sum, err := cachedTaughtCalls()
 	contractcheck.FailErr(t, "collect taught calls", err)
-	mapped := 0
-	for _, n := range sum.PythonPrograms {
-		mapped += n
+	mappedRead := 0
+	for p, n := range sum.PythonPrograms {
+		if !p.Writable {
+			mappedRead += n
+		}
 	}
-	if sum.PythonCells == 0 || mapped != sum.PythonCells {
-		t.Fatalf("%d eligible cells, %d mapped to programs", sum.PythonCells, mapped)
+	if sum.PythonCells == 0 || mappedRead != sum.PythonCells {
+		t.Fatalf("%d eligible cells, %d mapped to read programs", sum.PythonCells, mappedRead)
 	}
 	surfaces, namespaces := map[string]bool{}, map[string]bool{}
+	writePrograms := 0
 	for p := range sum.PythonPrograms {
 		surfaces[p.Surface], namespaces[p.Namespace] = true, true
+		if p.Writable {
+			writePrograms++
+		}
 	}
-	if len(surfaces) != 1 || !surfaces[PythonHelp] || len(namespaces) < 2 {
-		t.Fatalf("programs cover surfaces %v and namespaces %v", surfaces, namespaces)
+	if len(surfaces) != 1 || !surfaces[PythonHelp] || len(namespaces) < 2 || writePrograms == 0 {
+		t.Fatalf("programs cover surfaces %v, namespaces %v, %d write programs", surfaces, namespaces, writePrograms)
 	}
 	programs := slices.SortedFunc(maps.Keys(sum.PythonPrograms), func(a, b PythonProgram) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Basename, b.Basename), cmp.Compare(a.Surface, b.Surface), cmp.Compare(a.Code, b.Code))
 	})
-	t.Logf("%d eligible cells teach %d distinct programs", sum.PythonCells, len(programs))
+	t.Logf("%d eligible cells teach %d distinct programs (%d write)", sum.PythonCells, len(programs), writePrograms)
 	for _, p := range programs {
 		resp := runDatabaseProgram(t, svc, p)
 		w := resp.Workspace
+		if p.Writable {
+			if !resp.CleanCompletion || resp.ExitCode != 0 || w.Partial != 0 || w.Refused != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
+				t.Fatalf("write %s %s/%s taught by %d cells: exit=%d clean=%t stderr=%q databases=%+v usage=%+v", p.Surface, p.Namespace, p.Basename, sum.PythonPrograms[p], resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Databases, w)
+			}
+			continue
+		}
 		if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != pythonHelpOutput || w.Rows != 1 || w.Partial != 0 || w.Refused != 0 {
-			t.Fatalf("%s %s/%s taught by %d cells: exit=%d clean=%t stdout=%q stderr=%q usage=%+v", p.Surface, p.Namespace, p.Basename, sum.PythonPrograms[p], resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, w)
+			t.Fatalf("%s %s/%s taught by %d cells: exit=%d clean=%t stdout=%q stderr=%q stop=%+v databases=%+v diag=%v usage=%+v", p.Surface, p.Namespace, p.Basename, sum.PythonPrograms[p], resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, resp.Stop, resp.Databases, resp.RuntimeDiagnostics, w)
 		}
 	}
 }
@@ -92,7 +103,7 @@ type fixtureView struct{ key string }
 func (v fixtureView) Identity() graph.Identity {
 	return graph.Identity{RootID: v.key, Label: "root", SnapshotID: "1", Visibility: "owner"}
 }
-func (fixtureView) Files(context.Context) ([]graph.File, error) {
+func (fixtureView) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	return []graph.File{{Path: pythonFixturePath, Lang: filekind.LanguageForPath(pythonFixturePath), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(pythonFixture))), Size: int64(len(pythonFixture))}}, nil
 }
 func (fixtureView) Read(_ context.Context, f graph.File) ([]byte, error) {
@@ -101,10 +112,10 @@ func (fixtureView) Read(_ context.Context, f graph.File) ([]byte, error) {
 	}
 	return []byte(pythonFixture), nil
 }
-func (fixtureView) Validate(ctx context.Context) error { return ctx.Err() }
-func (fixtureView) PythonPackageMarker(context.Context, string) (graph.PackageMarker, error) {
-	return graph.PackageMarkerAbsent, nil
+func (fixtureView) PythonPackageMarker(ctx context.Context, _ string) (graph.PackageMarker, error) {
+	return graph.PackageMarkerAbsent, ctx.Err()
 }
+func (fixtureView) Validate(ctx context.Context) error { return ctx.Err() }
 
 type fixtureBudget struct{ held atomic.Int64 }
 
@@ -126,9 +137,8 @@ func (b *fixtureBudget) Reserve(_ context.Context, _ string, n int64) (func(), e
 func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgram) *portablepython.ToolResponse {
 	t.Helper()
 	ctx := t.Context()
-	dir := t.TempDir()
-	reg := fixtureRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: "s", Actor: "a"}, Roots: []workspace.Root{{ID: "fixture", Label: "root", Visible: true, Authority: "visible", ReadOnly: true}}}}
-	directory := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
+	reg := fixtureRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: "s", Actor: "a"}, Roots: []workspace.Root{{ID: "fixture", Label: "root", Visible: true, Authority: "visible", ReadOnly: !p.Writable}}}}
+	directory := workspace.NewDirectory(t.TempDir(), nil)
 	defer func() { contractcheck.FailErr(t, "close directory", directory.Close()) }()
 	frame, err := directory.Capture(ctx, reg, reg.Scope)
 	contractcheck.FailErr(t, "capture frame", err)
@@ -139,22 +149,29 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 	// The cache retains syntax under its own budget, as in production.
 	budget, retained := &fixtureBudget{}, &fixtureBudget{}
 	cache := graph.NewCacheWithBudget(retained)
-	broker, err := frame.StoredBroker("/db", false, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
+	broker, err := frame.StoredBroker("/db", p.Writable, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
 		src := graph.NewSourceWithBudget(cache, fixtureView{key}, sourceparse.New(), budget)
 		return src, src, nil
 	})
 	contractcheck.FailErr(t, "stored broker", err)
 	keys := []string{entries[0].Key}
-	validate := func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) }
+	validate := func(ctx context.Context, _ ...string) error {
+		return frame.Guard(ctx, keys, func() error { return nil })
+	}
+	writableMap := map[string]bool{}
+	if p.Writable {
+		writableMap[p.Basename] = true
+	}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs:  map[string]any{"code": p.Code},
-		ReadOnly: true, CallID: "cartesian", Actor: "coordinator", View: "primary", Surface: "agent",
-		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
+		ReadOnly: !p.Writable, CallID: "cartesian", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir(), ReadOnly: !p.Writable}},
 		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
 			return portablepython.Databases{
 				Namespace: p.Namespace,
 				Order:     []string{p.Basename},
 				Roots:     map[string]string{p.Basename: "/db/" + entries[0].Name},
+				Writable:  writableMap,
 				Broker:    broker,
 				Budget:    budget,
 				Validate:  validate,
@@ -163,9 +180,7 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		}},
 	})
 	contractcheck.FailErr(t, "execute taught program", err)
-	for _, e := range entries {
-		cache.Revoke(e.Key)
-	}
+	contractcheck.FailErr(t, "close cache", cache.Close())
 	if held, kept := budget.held.Load(), retained.held.Load(); held != 0 || kept != 0 {
 		t.Fatalf("%d query and %d retained bytes still charged", held, kept)
 	}

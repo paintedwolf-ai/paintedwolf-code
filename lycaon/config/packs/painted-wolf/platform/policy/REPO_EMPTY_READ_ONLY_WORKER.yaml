@@ -8,11 +8,12 @@ when: paintedwolf.tool_is_task && paintedwolf.repo_known_empty && !paintedwolf.p
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: read-only project-tree survey workers cannot run on a measured-empty workspace
 what: '{{ paintedwolf.agent_type }} surveys the project tree, but the host has measured no indexed files in the current workspace.'
 cause: The current source index reports a measured empty scope, so this tree-survey assignment has no indexed material to inspect.
 why: An empty indexed scope is not evidence about unattached or excluded paths and does not establish that new files should be created.
-fix: 'Use the measured scope and the current task to choose the next step. If content creation is required, select an offered mutation-capable profile and the current task scope schema. For external research, use an offered profile with the required source capability. Resolve an unclear target with the user.'
+fix: 'Use the measured scope and the current task to choose the next step. If you have files to hand over (for example from `$scratch`), pass them in `files` so this reading worker is admitted. If content creation is required, select an offered mutation-capable profile and the current task scope schema. For external research, use an offered profile with the required source capability. Resolve an unclear target with the user.'
 instead: 'Do not redispatch the same tree survey against the unchanged empty scope or invent a fixed worker role; preserve current profile and scope constraints.'
 x-paintedwolf-scenarios:
   - id: default
@@ -21,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: empty workspace
       path: .
       profile: coordinator
-      tool: task
+      tool: command

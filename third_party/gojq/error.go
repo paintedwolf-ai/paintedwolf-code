@@ -437,12 +437,18 @@ func typeErrorPreview(v any) string {
 	if _, ok := v.(Iter); ok {
 		return "gojq.Iter"
 	}
+	if kind, ok := v.(valueKind); ok {
+		return string(kind)
+	}
 	return TypeOf(v) + " (" + truncatedDump(v, 15) + ")"
 }
 
 // truncatedDump is jv_dump_string_trunc into a buffer of size bytes: a
 // dump that does not fit keeps size-4 bytes and an ellipsis.
 func truncatedDump(v any, size int) string {
+	if kind, ok := v.(valueKind); ok {
+		return string(kind)
+	}
 	dump := jsonMarshal(v)
 	if len(dump) > size-1 {
 		dump = dump[:size-4] + "..."

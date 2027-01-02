@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -39,9 +40,12 @@ func TestProgramDefinitionsStoredOncePerProgramAcrossLoopExecutions(t *testing.T
 	if hasExecDefinitionCol != 0 {
 		t.Fatal("invocation_program_executions still duplicates definition_json")
 	}
+	admission := feedbackAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil })
 	for _, bound := range []toolcontract.BoundOperation{firstGrep, secondGrep, thirdGrep, firstWrite, secondWrite} {
-		rebound, err := f.recorder.ReadProgramExecutionBinding(t.Context(), f.session, bound.Invocation().Identity.ExecutionID)
+		feedback, err := f.recorder.ReadProgramFeedback(t.Context(), f.session, f.program, bound.Invocation().Identity.ExecutionID, 1, admission)
 		testutil.FailErr(t, "read execution binding from deduplicated definition", err)
+		rebound := feedback.Binding
+		feedback.Close()
 		if rebound.DefinitionDigest != bound.Definition().Digest() || rebound.DefinitionJSON != string(bound.Definition().Serialized()) {
 			t.Fatalf("definition mismatch: got %s (%s) want %s", rebound.DefinitionDigest, rebound.DefinitionJSON, bound.Definition().Digest())
 		}
@@ -55,21 +59,7 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	f.start(t, runningChild)
 	testutil.FailErr(t, "hold second child for approval", f.recorder.WaitChild(t.Context(), heldChild.Invocation().Identity.ExecutionID, "approval:held-write"))
 
-	progressID := toolcontract.ProgramProgressIdentity{
-		ProgramID:     f.program,
-		ExecutionID:   uuid.NewString(),
-		ActorID:       "fixture-person",
-		SessionID:     f.session,
-		RootSessionID: f.session,
-		Scope:         toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
-	}
-	progressReview, releaseProgress, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), map[string]any{"replace": []any{map[string]any{"label": "reserve"}}})
-	testutil.FailErr(t, "freeze progress review", err)
-	defer releaseProgress()
-	observer := invocation.ProgramAdmissionRecorder{Recorder: f.recorder, Inputs: f.capture(t)}
-	testutil.FailErr(t, "start live progress", observer.BeforeProgressOwner(t.Context(), progressID, "actual-model-call", progressReview))
-
-	// Active reservations: parent (32/16384) + progress (32/16384) + 2 live children (64/32768) = 128 events, 65536 bytes.
+	// Active reservations: parent (32/16384) + 2 live children (64/32768) = 96 events, 49152 bytes.
 	// Exhaust non-terminal trace events while preserving all live settlement reserves.
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "read command catalog", err)
@@ -92,15 +82,15 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	}
 
 	// With ample trace events, non-terminal output attachment must preserve the
-	// 65536-byte live settlement reserve independently of trace_events.
-	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536, f.program)
+	// 49152-byte live settlement reserve independently of trace_events.
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-49152, f.program)
 	testutil.FailErr(t, "set trace_bytes to non-terminal boundary", err)
 	beforeEvents, beforeBytes, beforeOutputs := readTraceCounters()
 	const boundaryBody = "byte boundary output"
 	boundaryOutput := invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:byte-boundary", Complete: true}
 	boundarySpill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(boundaryBody))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":byte-boundary", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain byte-boundary candidate stream", err)
-	_, _, attachErr := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, boundarySpill, quota)
+	_, attachErr := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, boundarySpill, quota)
 	reject := toolrejection.AsToolReject(attachErr)
 	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "trace_bytes" {
 		t.Fatalf("AttachProgramOutput byte-reserve refusal = %v (reject=%+v)", attachErr, reject)
@@ -117,12 +107,12 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	chargeBytes := observedBytes - byteLimit
 
 	// One byte short of fitting before the live settlement reserve must still be refused.
-	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536-chargeBytes+1, f.program)
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-49152-chargeBytes+1, f.program)
 	testutil.FailErr(t, "set trace_bytes one byte past boundary", err)
 	beforeEvents, beforeBytes, beforeOutputs = readTraceCounters()
 	shortSpill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(boundaryBody))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":byte-boundary", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain one-byte-short stream", err)
-	_, _, shortErr := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, shortSpill, quota)
+	_, shortErr := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, shortSpill, quota)
 	shortReject := toolrejection.AsToolReject(shortErr)
 	if shortReject == nil || shortReject.Code != policycode.CommandLimitExceeded || shortReject.Data["limit_id"] != "trace_bytes" {
 		t.Fatalf("one-byte-short AttachProgramOutput refusal = %v (reject=%+v)", shortErr, shortReject)
@@ -134,19 +124,19 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	}
 
 	// An identical attachment that fits exactly before the live settlement reserve succeeds.
-	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536-chargeBytes, f.program)
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-49152-chargeBytes, f.program)
 	testutil.FailErr(t, "set trace_bytes to exact fit boundary", err)
 	fitSpill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(boundaryBody))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":byte-boundary", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain just-fitting stream", err)
-	if _, _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, fitSpill, quota); err != nil {
+	if _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, fitSpill, quota); err != nil {
 		t.Fatalf("just-fitting AttachProgramOutput failed: %v", err)
 	}
 	afterEvents, afterBytes, afterOutputs = readTraceCounters()
-	if afterEvents != beforeEvents+1 || afterBytes != byteLimit-65536 || afterOutputs != beforeOutputs+1 {
-		t.Fatalf("just-fitting AttachProgramOutput counters: events %d->%d bytes=%d (want %d) outputs %d->%d", beforeEvents, afterEvents, afterBytes, byteLimit-65536, beforeOutputs, afterOutputs)
+	if afterEvents != beforeEvents+1 || afterBytes != byteLimit-49152 || afterOutputs != beforeOutputs+1 {
+		t.Fatalf("just-fitting AttachProgramOutput counters: events %d->%d bytes=%d (want %d) outputs %d->%d", beforeEvents, afterEvents, afterBytes, byteLimit-49152, beforeOutputs, afterOutputs)
 	}
 
-	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_events=? WHERE id=?`, eventLimit-128, f.program)
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_events=? WHERE id=?`, eventLimit-96, f.program)
 	testutil.FailErr(t, "set trace_events to non-terminal boundary", err)
 
 	// New child admission must be refused because it needs events + its own 32-event reserve.
@@ -154,7 +144,7 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	def, err := toolcontract.ToolOperation("grep", json.RawMessage(`{"type":"object"}`), contract)
 	testutil.FailErr(t, "freeze extra child definition", err)
 	extraIn := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: f.program, NodeID: "cat-node", ExecutionID: uuid.NewString(), ParentExecutionID: f.root}, ActorID: "fixture-person", SessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope}, SourceUnitID: "submitted", Span: f.span, CatalogDigest: toolcontract.LanguageCatalogDigest()}
-	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), map[string]any{"path": "input"})
+	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), map[string]any{"path": "input"})
 	testutil.FailErr(t, "freeze extra child inputs", err)
 	defer releaseExpanded()
 	if err := f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: f.parent, Invocation: extraIn, Definition: def, ArgumentsReference: "output:extra", ExpandedInputs: expanded, Canonical: "grep input"}); err == nil || toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != policycode.CommandLimitExceeded {
@@ -164,23 +154,21 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	// Non-terminal output attachment must also be refused when non-terminal trace events are exhausted.
 	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString("blocked output"))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":blocked", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain candidate stream", err)
-	if _, _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:blocked", Complete: true}, spill, quota); err == nil {
+	if _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:blocked", Complete: true}, spill, quota); err == nil {
 		t.Fatal("AttachProgramOutput consumed terminal settlement reserve")
 	}
 	testutil.FailErr(t, "close unattached candidate stream", spill.Close())
 
 	// Exhaust non-terminal trace bytes up to the live settlement reservation.
-	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536, f.program)
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-49152, f.program)
 	testutil.FailErr(t, "set trace_bytes to non-terminal boundary", err)
 
-	// Started work (runningChild, heldChild, progress, and parent program) must all settle from reserved capacity.
+	// Started work (runningChild, heldChild and the parent program) must all settle from reserved capacity.
 	completed := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result"}}
 	testutil.FailErr(t, "settle running child from reserve", f.recorder.SettleChild(t.Context(), runningChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: completed, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:running-done"}))
 
 	denied := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ApprovalDenied, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle held child from reserve", f.recorder.SettleChild(t.Context(), heldChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: denied, OwnerInvoked: false, DetailReference: "output:approval-denied"}))
-
-	testutil.FailErr(t, "settle live progress from reserve", f.recorder.SettleProgramProgress(t.Context(), invocation.ProgressSettlement{Identity: progressID, OwnerInvoked: true, State: "committed", DetailReference: "output:progress-done"}))
 
 	status := 1
 	testutil.FailErr(t, "settle parent program from reserve", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", Status: &status, StopCode: policycode.ApprovalDenied.String(), DetailReference: "output:program-done"}))
@@ -241,7 +229,7 @@ func TestProgramChildAndSettlementLedgerFaultsRollBackCleanly(t *testing.T) {
 	def, err := toolcontract.ToolOperation("grep", json.RawMessage(`{"type":"object"}`), contract)
 	testutil.FailErr(t, "freeze grep definition", err)
 	in := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: f.program, NodeID: "cat-node", ExecutionID: uuid.NewString(), ParentExecutionID: f.root}, ActorID: "fixture-person", SessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope}, SourceUnitID: "submitted", Span: f.span, CatalogDigest: toolcontract.LanguageCatalogDigest()}
-	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), map[string]any{"path": "input"})
+	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), map[string]any{"path": "input"})
 	testutil.FailErr(t, "freeze expanded inputs", err)
 	defer releaseExpanded()
 	if err := f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: f.parent, Invocation: in, Definition: def, ArgumentsReference: "output:fault", ExpandedInputs: expanded, Canonical: "grep input"}); err == nil {
@@ -287,9 +275,8 @@ func TestProgramDeliveryReceiptFaultPreservesOwnerAcknowledgementAndReconcilesOn
 	child := f.child(t)
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore empty output set", lifetime.Restore(t.Context()))
 
 	const body = "alpha\nbeta\n"
 	sum := sha256.Sum256([]byte(body))
@@ -332,22 +319,5 @@ func TestProgramDeliveryReceiptFaultPreservesOwnerAcknowledgementAndReconcilesOn
 	testutil.FailErr(t, "reconcile delivery receipt after fault cleared", err)
 	if !settlement.ReceiptRecorded || settlement.SourceOwnerReference != "evidence:owner-1" {
 		t.Fatalf("delivery reconciliation failed: %+v", settlement)
-	}
-}
-
-func TestProgramFeedbackReadsRejectedProgressEnvelopeWithoutExecution(t *testing.T) {
-	f := newProgramReceiptFixture(t)
-	admission := feedbackAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil })
-	if _, err := f.recorder.ReadProgramFeedback(t.Context(), f.session, f.program, "", 2, admission); err == nil {
-		t.Fatal("ReadProgramFeedback accepted empty execution before progress rejection")
-	}
-	testutil.FailErr(t, "record progress refusal", f.recorder.RecordProgressRefusal(t.Context(), f.program, "output:progress-refused"))
-	status := 1
-	testutil.FailErr(t, "settle program on progress refusal", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", Status: &status, StopCode: "CLOSED_PLAN_STATE", DetailReference: "output:progress-refused"}))
-	lease, err := f.recorder.ReadProgramFeedback(t.Context(), f.session, f.program, "", 2, admission)
-	testutil.FailErr(t, "read progress refusal feedback without execution", err)
-	defer lease.Close()
-	if lease.Execution.ID != "" || lease.Projection.Program.State != "rejected" || lease.Projection.Program.ProgressState != "rejected" || lease.Projection.Program.StopCode != "CLOSED_PLAN_STATE" {
-		t.Fatalf("unexpected progress refusal feedback lease: %+v", lease.Projection.Program)
 	}
 }

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "jq" && paintedwolf.rejection_code == "JQ_INPUT_T
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: outside
 message: jq document exceeds the input size cap
 what: 'jq: input limit exceeded for {{ paintedwolf.path }} (maximum {{ paintedwolf.max_bytes }} bytes).{% if paintedwolf.bytes %} Input is at least {{ paintedwolf.bytes }} bytes.{% endif %}'
 cause: The input exceeded its byte limit before the query could finish.

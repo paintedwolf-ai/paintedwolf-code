@@ -49,16 +49,19 @@ func TestApprovalResolutionPreservesUnresolvedTargets(t *testing.T) {
 	}
 }
 
-func TestApprovalPathPreservesLiteralDollarFilenameOutsideCwdAndPythonScript(t *testing.T) {
+func TestApprovalReviewsTheFileADollarPathOpens(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	dashDir := filepath.Join(base, "dash")
 	apiDir := filepath.Join(base, "api")
-	literalDir := filepath.Join(dashDir, "$api")
-	literalFile := filepath.Join(literalDir, "notes.txt")
-	testutil.FailErr(t, "mkdir literal $api", os.MkdirAll(literalDir, 0o755))
-	testutil.FailErr(t, "mkdir api", os.MkdirAll(apiDir, 0o755))
-	testutil.FailErr(t, "write literal file", os.WriteFile(literalFile, []byte("literal\n"), 0o644))
+	files := map[string]string{
+		"$api/notes.txt":   filepath.Join(apiDir, "notes.txt"),
+		"./$api/notes.txt": filepath.Join(dashDir, "$api", "notes.txt"),
+	}
+	for _, file := range files {
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(file), 0o755))
+		testutil.FailErr(t, "write file", os.WriteFile(file, []byte("notes\n"), 0o644))
+	}
 
 	var tc tools.ToolContext
 	tc.Source.Roots = []projectroot.RootRef{
@@ -67,26 +70,29 @@ func TestApprovalPathPreservesLiteralDollarFilenameOutsideCwdAndPythonScript(t *
 	}
 	tc.Source.ActiveRootID = "r-dash"
 
-	// Generic structured path fields and socket paths keep literal "$api/notes.txt"
-	// faithful to actual execution under the active root.
-	approvalAbs, err := tools.ApprovalFilePath(tc, "$api/notes.txt")
-	testutil.FailErr(t, "ApprovalFilePath literal $api/notes.txt", err)
-	execResolved, err := projectpaths.ResolveRead(t.Context(), nil, tc, "$api/notes.txt")
-	testutil.FailErr(t, "ResolveRead literal $api/notes.txt", err)
-	if approvalAbs != execResolved.Abs || approvalAbs != literalFile {
-		t.Fatalf("literal $api/notes.txt mismatch: approval=%q exec=%q want=%q", approvalAbs, execResolved.Abs, literalFile)
-	}
+	// $api names the attached folder and ./$api a folder of that name. The
+	// review, the effect and the socket all mean the same file.
 	tc.Invocation.PathArguments = approvalCatalog(t).Tools["read"].PathArguments
-	reviewed := ResolvedApprovalFiles("read", map[string]any{"path": "$api/notes.txt"}, tc)
-	wantCanon := fspath.CanonicalPath(literalFile)
-	if len(reviewed) != 1 || reviewed[0] != wantCanon {
-		t.Fatalf("ResolvedApprovalFiles literal $api/notes.txt = %v, want [%q]", reviewed, wantCanon)
-	}
-	if sock := tools.SocketArgPath(tc, "$api/notes.txt"); sock != literalFile {
-		t.Fatalf("SocketArgPath literal $api/notes.txt = %q, want %q", sock, literalFile)
+	for written, want := range files {
+		approval, err := tools.ApprovalFilePath(tc, written)
+		testutil.FailErr(t, "ApprovalFilePath "+written, err)
+		read, err := projectpaths.ResolveRead(t.Context(), nil, tc, written)
+		testutil.FailErr(t, "ResolveRead "+written, err)
+		changed, err := projectpaths.ResolveWrite(t.Context(), nil, tc, written)
+		testutil.FailErr(t, "ResolveWrite "+written, err)
+		if approval != want || read.Abs != want || changed.Abs != want {
+			t.Fatalf("%s: approval %q, read %q, write %q, want %q", written, approval, read.Abs, changed.Abs, want)
+		}
+		reviewed := ResolvedApprovalFiles("read", map[string]any{"path": written}, tc)
+		if len(reviewed) != 1 || reviewed[0] != fspath.CanonicalPath(want) {
+			t.Fatalf("%s: reviewed files %v, want [%q]", written, reviewed, want)
+		}
+		if socket := tools.SocketArgPath(tc, written); socket != want {
+			t.Fatalf("%s: socket %q, want %q", written, socket, want)
+		}
 	}
 
-	// Only cwd and python script expand leading $name via ApprovalFolderVariablePath.
+	// A cwd and a Python script take only an attached folder.
 	scriptAbs, err := tools.ApprovalFolderVariablePath(tc, "$api/tools/check.py")
 	testutil.FailErr(t, "ApprovalFolderVariablePath python script", err)
 	if want := filepath.Join(apiDir, "tools", "check.py"); scriptAbs != want {
@@ -271,7 +277,6 @@ func TestBoundCatalogCommandsReviewTheirOwnerPathTargets(t *testing.T) {
 	child := parent
 	child.Identity = toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "stage", ExecutionID: "child", ParentExecutionID: "parent"}
 	b := Boundary{Metadata: &Metadata{}}
-	want := []hitl.NativePathTarget{{Path: "/outside/input"}, {Path: "/outside/output", Write: true}}
 	bound := 0
 	for _, spec := range catalog.Commands {
 		if toolcontract.IsClass(spec.Name, toolcontract.ClassCommandSurface) || toolcontract.IsCommandOperation(spec.Name) {
@@ -291,6 +296,7 @@ func TestBoundCatalogCommandsReviewTheirOwnerPathTargets(t *testing.T) {
 			continue
 		}
 		bound++
+		want := []hitl.NativePathTarget{{Path: "/outside/input", NamesOnly: operation.NamesOnly()}, {Path: "/outside/output", Write: true}}
 		args := commandprogram.ArgvReview{PathTargets: []commandprogram.PathTarget{{Path: "/outside/input"}, {Path: "/outside/output", Write: true}}}.Arguments()
 		for _, call := range []struct {
 			tool   string

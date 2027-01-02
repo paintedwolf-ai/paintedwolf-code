@@ -2,53 +2,43 @@ package prompts
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
 	// CoordinatorProfileID is the bundled coordinator tool profile id.
 	CoordinatorProfileID = "coordinator"
-	coordinatorReadScope = "coordinator_product_read"
 )
 
 type CoordinatorPathScopeData struct {
-	ReadScopeName  string
-	ReadGlobs      []string
-	WriteGlobs     []string
-	WriteDenyGlobs []string
+	ReadGlobs  []string
+	WriteGlobs []string
 }
 
-// LoadInvestigatePathScopes loads product read/write scopes for implement_investigate.
-func LoadInvestigatePathScopes() (CoordinatorPathScopeData, error) {
+// coordinatorPathScopes are the scopes the boundary enforces on a coordinator
+// turn: the profile's own, with product writes where the surface admits them.
+func coordinatorPathScopes(profiles []sandbox.ToolProfile, surfaceID string) (CoordinatorPathScopeData, error) {
+	scopes, err := CoordinatorPathScopesFromProfiles(profiles)
+	if err != nil || !toolcontract.SurfaceAdmitsProductWrites(surfaceID) {
+		return scopes, err
+	}
 	reg, err := sandbox.LoadPathScopes()
 	if err != nil {
 		return CoordinatorPathScopeData{}, err
 	}
-	readScope, ok := reg["coordinator_product_read"]
+	writeScope, ok := reg[toolcontract.CoordinatorProductWriteScope]
 	if !ok {
-		return CoordinatorPathScopeData{}, fmt.Errorf("missing path scope coordinator_product_read")
+		return CoordinatorPathScopeData{}, fmt.Errorf("missing path scope %q", toolcontract.CoordinatorProductWriteScope)
 	}
-	writeScope, ok := reg["coordinator_product_write"]
-	if !ok {
-		return CoordinatorPathScopeData{}, fmt.Errorf("missing path scope %q", "coordinator_product_write")
-	}
-	readGlobs := append([]string(nil), readScope.Read...)
-	sort.Strings(readGlobs)
-	writeGlobs := append([]string(nil), writeScope.Write...)
-	sort.Strings(writeGlobs)
-	denyGlobs := append([]string(nil), writeScope.Deny...)
-	sort.Strings(denyGlobs)
-	return CoordinatorPathScopeData{
-		ReadScopeName:  "coordinator_product_read",
-		ReadGlobs:      readGlobs,
-		WriteGlobs:     writeGlobs,
-		WriteDenyGlobs: denyGlobs,
-	}, nil
+	scopes.WriteGlobs = slices.Sorted(slices.Values(writeScope.Write))
+	return scopes, nil
 }
 
 // CoordinatorPathScopesFromProfiles finds the coordinator profile in profiles.
@@ -68,9 +58,8 @@ func coordinatorPathScopesFromProfile(p sandbox.ToolProfile) CoordinatorPathScop
 	writeGlobs := append([]string(nil), p.WriteGlobs...)
 	sort.Strings(writeGlobs)
 	return CoordinatorPathScopeData{
-		ReadScopeName: coordinatorReadScope,
-		ReadGlobs:     readGlobs,
-		WriteGlobs:    writeGlobs,
+		ReadGlobs:  readGlobs,
+		WriteGlobs: writeGlobs,
 	}
 }
 

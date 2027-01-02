@@ -35,8 +35,8 @@ func (a *mixedReleaseMount) Release(ctx context.Context, viewID string) (adapter
 
 func TestDestroyRetainsWriteLossAcrossSiblingReleaseFailure(t *testing.T) {
 	stateRoot := t.TempDir()
-	mgr := &Manager{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}
-	root := filepath.Join(mgr.branchRoot, "proj-a", "job-mixed")
+	mgr := &Manager{placement: branchPlacement{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}}
+	root := filepath.Join(mgr.placement.branchRoot, "proj-a", "job-mixed")
 	paths := []string{root, enginepaths.MetaDirForBranchRoot(root)}
 	for _, path := range paths {
 		testutil.FailErr(t, "create branch", os.MkdirAll(path, 0o750))
@@ -54,7 +54,7 @@ func TestDestroyRetainsWriteLossAcrossSiblingReleaseFailure(t *testing.T) {
 	}
 	mgr.recordBranchViews(root, WorkspaceStrategySelection{Adapter: mount, AdapterID: mount.ID(), Facts: mount.Facts()}, views...)
 	references := 0
-	binding := &Binding{Root: root, Adapter: mount, View: views[0], ReleaseReference: func(proof *recovery.WorkingProof) (bool, error) {
+	binding := &Binding{Root: root, Adapter: mount, View: views[0], ReleaseReference: func(_ HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if proof == nil {
 			return false, errors.New("no storage proof")
 		}

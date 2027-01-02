@@ -2,6 +2,7 @@ package hitl_test
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -233,7 +234,7 @@ func TestRecordChatGrantPersistsOutsideACheckpoint(t *testing.T) {
 	if got := restored.grantIDs(); len(got) != 1 || got[0] != grant.ID {
 		t.Fatalf("restored grants = %v, want [%s]", got, grant.ID)
 	}
-	if got := restored.installed[0].Authority[0].Grant; got == nil || got.Predicate.Path == nil || *got.Predicate.Path != *path {
+	if got := restored.installed[0].Authority[0].Grant; got == nil || !reflect.DeepEqual(got.Predicate.Path, path) {
 		t.Fatalf("restored path predicate = %+v, want %+v", got, path)
 	}
 }

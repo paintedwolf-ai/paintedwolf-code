@@ -395,8 +395,7 @@ func (v rebuiltView) expectSaved(t *testing.T, fx *recoveryFixture, id string, w
 	saved := publishView(t, fx, "cp-"+id, checkpoint.PublisherConfig{
 		Core: v.copied.Core, ParentCheckpoints: v.parents,
 		Callbacks: checkpoint.BarrierCallbacks{AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-			receipt, release, err := adp.CheckpointBarrier(ctx, v.copied.ViewID)
-			return receipt.Token, release, err
+			return adp.CheckpointBarrier(ctx, v.copied.ViewID)
 		}},
 	})
 	next, err := fx.stackedCopy(t, "view-"+id, saved.CheckpointID)

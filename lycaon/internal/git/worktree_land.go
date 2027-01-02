@@ -2,17 +2,15 @@ package git
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
-	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -22,13 +20,23 @@ type WorktreeLandRequest struct {
 	WorktreePath, Branch string
 }
 
-// WorktreeLandError is a state refusal, not a Git execution failure.
+// WorktreeLandError is a land that did not happen.
 type WorktreeLandError struct {
 	Reason        string
 	CurrentBranch string
+	// Output is what Git said when it did not make the merge.
+	Output string
 }
 
-func (e *WorktreeLandError) Error() string { return "worktree land blocked: " + e.Reason }
+// GitLine is the last line of what Git said.
+func (e *WorktreeLandError) GitLine() string { return strings.TrimSpace(tailLines(e.Output, 1)) }
+
+func (e *WorktreeLandError) Error() string {
+	if e.Output != "" {
+		return "worktree land blocked: " + e.Reason + ": " + e.Output
+	}
+	return "worktree land blocked: " + e.Reason
+}
 
 // LandWorktree validates and merges under the repository lease.
 // Zero commits means the source is already contained in the base.
@@ -60,22 +68,23 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err != nil || ahead == 0 {
 		return 0, err
 	}
-	before, err := m.RepoConfigFingerprint(ctx, dir)
+	writes, err := mergeWrites(ctx, dir, source)
 	if err != nil {
 		return 0, err
 	}
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return 0, err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
+	if err != nil {
+		return 0, err
+	}
+	defer finish()
 	message := fmt.Sprintf("Merge %s into %s", req.Branch, req.BaseBranch)
-	if err := mergeCommit(ctx, dir, source, message); err != nil {
+	if err := mergeCommit(effect, dir, source, message); err != nil {
 		return 0, err
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	after, err := m.RepoConfigFingerprint(ctx, dir)
-	if err != nil {
-		return 0, err
-	}
-	if after != before {
-		return 0, fmt.Errorf("repository config changed during land")
-	}
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return ahead, nil
 }
 
@@ -83,6 +92,9 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 	if err := m.ValidateWorktree(ctx, req.BaseDir, req.WorktreePath, req.Branch); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if _, ok := errors.AsType[*WorktreeBranchError](err); ok {
+			return err
 		}
 		return &WorktreeLandError{Reason: "worktree_stale"}
 	}
@@ -123,18 +135,21 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 	return nil
 }
 
+// mergeCommit merges source into the checkout. A merge that Git ends itself
+// leaves the checkout as it was; one cut off by the time limit before Git
+// recorded it can leave files changed.
 // The caller holds the repository lease and has validated both checkouts.
-func mergeCommit(ctx context.Context, dir, source, message string) error {
-	identity := commitIdentity(ctx, dir)
+func mergeCommit(effect gitstate.Effect, dir, source, message string) error {
+	identity := commitIdentity(effect, dir)
 	opts := gitexec.Opts{Profile: gitexec.ProfileHermetic, Identity: &identity}
-	out, code, err := gitexec.Run(ctx, dir, []string{"merge", "--no-ff", "--no-edit", "-m", message, gitargv.EndOfOptions, source}, opts)
-	if err != nil {
-		return err
-	}
-	if code == 0 {
+	out, code, err := gitexec.Change(effect, dir, []string{"merge", "--no-ff", "--no-edit", "-m", message, gitargv.EndOfOptions, source}, opts)
+	if err == nil && code == 0 {
 		return nil
 	}
-	return abortFailedMerge(ctx, dir, out)
+	if err == nil {
+		err = &WorktreeLandError{Reason: "merge_failed", Output: strings.TrimSpace(string(out))}
+	}
+	return abortFailedMerge(effect, dir, err)
 }
 
 func splitNullTerminatedPaths(raw []byte) []string {
@@ -152,23 +167,32 @@ func splitNullTerminatedPaths(raw []byte) []string {
 	return paths
 }
 
-func abortFailedMerge(ctx context.Context, dir string, mergeOut []byte) error {
-	conflictOut, conflictCode, conflictErr := gitexec.Run(ctx, dir, []string{"diff", "-z", "--name-only", "--diff-filter=U"}, hermeticOpts(0))
-	pathsUnavailable := conflictErr != nil || conflictCode != 0
-	var paths []string
-	if !pathsUnavailable {
-		paths = splitNullTerminatedPaths(conflictOut)
+// abortFailedMerge takes back a merge that Git left open and reports its
+// conflicts, or the failure when there are none. A merge Git had not recorded
+// yet has nothing to take back.
+func abortFailedMerge(effect gitstate.Effect, dir string, failure error) error {
+	state, err := readRepositoryMetadata(effect, dir)
+	if err != nil {
+		return errors.Join(failure, fmt.Errorf("read merge state: %w", err))
 	}
-	abortOut, abortCode, abortErr := gitexec.Run(ctx, dir, []string{"merge", "--abort"}, hermeticOpts(0))
-	if abortErr != nil {
-		return fmt.Errorf("git merge failed: %s; merge --abort failed: %w",
-			strings.TrimSpace(string(mergeOut)), abortErr)
+	if state.MergeHead == "" {
+		return failure
 	}
-	if abortCode != 0 {
-		return fmt.Errorf("git merge failed: %s; merge --abort failed: %s",
-			strings.TrimSpace(string(mergeOut)), strings.TrimSpace(string(abortOut)))
+	conflicts, conflictsErr := gitPaths(effect, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+	if conflictsErr != nil {
+		failure = errors.Join(failure, fmt.Errorf("read merge conflicts: %w", conflictsErr))
 	}
-	return &MergeConflictError{Paths: paths, PathsUnavailable: pathsUnavailable}
+	out, code, err := gitexec.Change(effect, dir, []string{"merge", "--abort"}, hermeticOpts(0))
+	if err != nil {
+		return errors.Join(failure, fmt.Errorf("git merge --abort: %w", err))
+	}
+	if code != 0 {
+		return errors.Join(failure, fmt.Errorf("git merge --abort failed: %s", strings.TrimSpace(string(out))))
+	}
+	if len(conflicts) > 0 || conflictsErr != nil {
+		return &MergeConflictError{Paths: conflicts, PathsUnavailable: conflictsErr != nil}
+	}
+	return failure
 }
 
 // AheadBehindRefs counts commits unique to head and base.
@@ -207,38 +231,4 @@ func aheadBehindRefs(ctx context.Context, dir, base, head string) (ahead, behind
 		return 0, 0, fmt.Errorf("parse ahead count %q: %w", fields[1], err)
 	}
 	return ahead, behind, nil
-}
-
-// RepoConfigFingerprint hashes configuration from the common git directory.
-func (m *Manager) RepoConfigFingerprint(ctx context.Context, toplevel string) (string, error) {
-	return repoConfigFingerprint(ctx, toplevel)
-}
-
-func repoConfigFingerprint(ctx context.Context, toplevel string) (string, error) {
-	dir, err := absProjectDir(toplevel)
-	if err != nil {
-		return "", err
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"rev-parse", "--git-common-dir"}, hermeticOpts(0))
-	if err != nil {
-		return "", err
-	}
-	if code != 0 {
-		return "", fmt.Errorf("git rev-parse --git-common-dir failed: %s", strings.TrimSpace(string(out)))
-	}
-	common := strings.TrimSpace(string(out))
-	if common == "" {
-		return "", fmt.Errorf("git rev-parse --git-common-dir returned empty")
-	}
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(dir, common)
-	}
-	common = filepath.Clean(common)
-	cfgPath := filepath.Join(common, "config")
-	data, err := gitrepo.File(cfgPath).Read(gitrepo.MaxConfigBytes)
-	if err != nil {
-		return "", fmt.Errorf("read git common config: %w", err)
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
 }

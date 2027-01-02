@@ -19,6 +19,7 @@ type chatAreas struct {
 
 // Reclaim keeps all of a chat's work areas while any member can use them.
 // Worker commands reach their saved rows through the root chat's directory.
+// ErrProgramsLeft reports a deleted chat's folder kept for a program.
 func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	listed, err := f.listAreas(ctx, workAreaParents)
 	if err != nil {
@@ -69,6 +70,11 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
 		if chat := assigned[name]; chat != nil {
 			chat.names = append(chat.names, name)
+			continue
+		}
+		if f.keptInUse(name) {
+			kept = append(kept, name)
+			errs = append(errs, ErrProgramsLeft)
 			continue
 		}
 		errs = append(errs, f.removeUnassigned(ctx, name, groups[name]))

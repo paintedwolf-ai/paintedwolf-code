@@ -15,9 +15,6 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
-	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -390,90 +387,4 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 			t.Fatalf("details.restorable = %v, want true", e.Details["restorable"])
 		}
 	})
-}
-
-func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testing.T) {
-	srv, p, sess, primary, branchRoot, _, workspaceKey := setupWorkerSourceFixture(t)
-	rootID := p.Roots[0].ID
-	testutil.FailErr(t, "write trunk file", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package trunk\n"), 0o644))
-	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(branchRoot, "app.go"), []byte("package worker\n"), 0o644))
-	testutil.FailErr(t, "write worker png", os.WriteFile(filepath.Join(branchRoot, "img.png"), tinyPNG, 0o644))
-
-	roots := []layeredfs.RootSpec{{ID: rootID, Label: p.Roots[0].Label, TrunkPath: primary, IsPrimary: true}}
-	core, err := layeredfs.New(layeredfs.Config{ViewID: "view-h4", BackingDir: t.TempDir(), Roots: roots})
-	testutil.FailErr(t, "new core", err)
-	t.Cleanup(func() { _ = core.ReleaseView() })
-	tracker, err := observation.NewTracker(observation.TrackerConfig{
-		ViewID: "view-h4",
-		Facts: observation.VisibilityFacts{
-			AdapterName:                        "fuse-linux",
-			UntouchedVisibility:                observation.VisibilityLive,
-			SupportsInvalidation:               true,
-			SupportsNegativeLookupInvalidation: true,
-			AttributionCompleteness:            observation.CompletenessComplete,
-		},
-	})
-	testutil.FailErr(t, "new tracker", err)
-	engine, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID: "view-h4", Roots: roots, MountedRootPaths: map[string]string{rootID: branchRoot},
-		BackingDir: t.TempDir(), Core: core, Tracker: tracker,
-	})
-	testutil.FailErr(t, "new engine", err)
-	t.Cleanup(func() { consumer.UnregisterEngine(engine) })
-
-	// Issue hits, misses, and raw reads against the mounted worker workspace.
-	for _, tc := range []struct {
-		endpoint string
-		path     string
-		want     int
-	}{
-		{"/source", "app.go", http.StatusOK},
-		{"/source", "does-not-exist.go", http.StatusNotFound},
-		{"/source/raw", "img.png", http.StatusOK},
-		{"/source/raw", "missing.png", http.StatusNotFound},
-	} {
-		q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {rootID}, "path": {tc.path}}
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+tc.endpoint+"?"+q.Encode(), nil))
-		if rec.Code != tc.want {
-			t.Fatalf("%s %s = %d %s, want %d", tc.endpoint, tc.path, rec.Code, rec.Body.String(), tc.want)
-		}
-	}
-
-	if obs := len(tracker.BindVerificationReceipt("reads", "", nil).ObservedSources); obs != 0 {
-		t.Fatalf("human reads polluted worker observations: count=%d", obs)
-	}
-	// Prove zero negative lookups via the existing production CoherenceTracker
-	// reader embedded on Tracker: RecordWorkerMutation(TrunkWriteInPlace) emits
-	// InvalidateNegativeName if and only if the path was recorded as a negative lookup.
-	for _, missingPath := range []string{"does-not-exist.go", "missing.png"} {
-		events := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: missingPath}, observation.TrunkWriteInPlace)
-		for _, ev := range events {
-			if ev.Kind == observation.InvalidateNegativeName {
-				t.Fatalf("human miss for %q polluted worker negative lookups: %+v", missingPath, ev)
-			}
-		}
-	}
-
-	// Positive control (H4): prove the tracker is wired and records observations
-	// and negative lookups when the agent itself reads through ReadEvidence.
-	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "app.go"}); err != nil {
-		t.Fatalf("agent ReadEvidence(app.go) failed: %v", err)
-	}
-	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}); err == nil {
-		t.Fatal("agent ReadEvidence(agent-missing.go) unexpectedly succeeded")
-	}
-	if obs := len(tracker.BindVerificationReceipt("reads", "", nil).ObservedSources); obs != 1 {
-		t.Fatalf("positive control: agent ReadEvidence observations = %d, want 1", obs)
-	}
-	negEvents := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}, observation.TrunkWriteInPlace)
-	negCount := 0
-	for _, ev := range negEvents {
-		if ev.Kind == observation.InvalidateNegativeName {
-			negCount++
-		}
-	}
-	if negCount != 1 {
-		t.Fatalf("positive control: agent ReadEvidence negative lookup invalidations = %d, want 1 (events=%+v)", negCount, negEvents)
-	}
 }

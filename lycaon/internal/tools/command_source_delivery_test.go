@@ -25,16 +25,16 @@ type recordedByteRead struct {
 type commandDraftReader struct {
 	EditorDocuments
 	doc       EditorDocumentText
+	content   string
 	whole     int
 	byteReads []recordedByteRead
-	spans     []documentcore.LineSpan
 }
 
-func (r *commandDraftReader) ReadPinnedDocument(_ context.Context, project, document string, revision int64) (EditorDocumentText, error) {
+func (r *commandDraftReader) DraftFile(_ context.Context, project, document string, revision int64) (EditorDraftFile, error) {
 	if project != "fixture-project" || document != r.doc.ID || revision != r.doc.Revision {
-		return EditorDocumentText{}, errors.New("pin does not identify the fixture draft")
+		return EditorDraftFile{}, errors.New("pin does not identify the fixture draft")
 	}
-	return r.doc, nil
+	return EditorDraftFile{Document: r.doc, Content: r.content, Bytes: []byte(r.content)}, nil
 }
 
 func (r *commandDraftReader) RememberAgentRead(string, string, EditorDocumentText) { r.whole++ }
@@ -50,10 +50,6 @@ func (r *commandDraftReader) RememberAgentReadBytes(project, session string, doc
 	})
 }
 
-func (r *commandDraftReader) RememberAgentReadSpans(_ string, _ string, _ EditorDocumentText, spans []documentcore.LineSpan) {
-	r.spans = append(r.spans, spans...)
-}
-
 func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 	draft := []byte("first line\nsecond line\n")
 	for _, tc := range []struct {
@@ -63,17 +59,16 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 		diskDigest string
 		wantWhole  int
 		wantBytes  int
-		wantSpans  int
 	}{
-		{"whole draft", "7", draft, textfile.SHA256(draft), 1, 0, 0},
-		{"complete prefix line", "7", []byte("first line\n"), textfile.SHA256(draft), 0, 1, 1},
-		{"screened output", "7", []byte("first line\n***********"), textfile.SHA256(draft), 0, 0, 0},
-		{"different revision", "5", draft, textfile.SHA256(draft), 0, 0, 0},
-		{"different content digest", "7", draft, textfile.SHA256([]byte("other")), 0, 0, 0},
+		{"whole draft", "7", draft, textfile.SHA256(draft), 1, 0},
+		{"complete prefix line", "7", []byte("first line\n"), textfile.SHA256(draft), 0, 1},
+		{"screened output", "7", []byte("first line\n***********"), textfile.SHA256(draft), 0, 0},
+		{"different revision", "5", draft, textfile.SHA256(draft), 0, 0},
+		{"different content digest", "7", draft, textfile.SHA256([]byte("other")), 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reader := &commandDraftReader{doc: EditorDocumentText{
-				ID: "fixture-document", Revision: 7, Text: string(draft), Encoding: textfile.UTF8, EOL: "lf", Dirty: true,
+			reader := &commandDraftReader{content: string(draft), doc: EditorDocumentText{
+				ID: "fixture-document", Revision: 7, Text: string(draft), Encoding: textfile.UTF8, EOL: "lf",
 			}}
 			tcCtx := ToolContext{
 				Identity: InvocationIdentity{ProjectID: "fixture-project", SessionID: "fixture-session"},
@@ -88,10 +83,10 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 					Representation: toolcontract.OriginalEncodedBytes, SHA256: tc.diskDigest, EndByte: int64(len(draft))},
 				SourceEndByte: int64(len(tc.delivered)), OutputEndByte: int64(len(tc.delivered)),
 			}
-			RememberCommandSourceDelivery(t.Context(), tcCtx, memory, mapping, tc.delivered)
-			if reader.whole != tc.wantWhole || len(reader.byteReads) != tc.wantBytes || len(reader.spans) != tc.wantSpans {
-				t.Fatalf("delivery credited %d whole reads, %d byte reads, and %v spans, want %d whole, %d byte reads, and %d spans",
-					reader.whole, len(reader.byteReads), reader.spans, tc.wantWhole, tc.wantBytes, tc.wantSpans)
+			RememberCommandSourceDeliveries(t.Context(), tcCtx, memory, []CommandSourceRead{{Mapping: mapping, Delivered: tc.delivered}})
+			if reader.whole != tc.wantWhole || len(reader.byteReads) != tc.wantBytes {
+				t.Fatalf("delivery credited %d whole reads and %d byte reads, want %d and %d",
+					reader.whole, len(reader.byteReads), tc.wantWhole, tc.wantBytes)
 			}
 			if len(reader.byteReads) > 0 {
 				wantRead := recordedByteRead{
@@ -110,9 +105,6 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 				if reader.byteReads[0] != wantRead {
 					t.Fatalf("credited byte read = %+v, want %+v", reader.byteReads[0], wantRead)
 				}
-			}
-			if len(reader.spans) > 0 && reader.spans[0] != (documentcore.LineSpan{StartLine: 1, EndLine: 1}) {
-				t.Fatalf("credited prefix span = %+v, want line 1", reader.spans[0])
 			}
 		})
 	}

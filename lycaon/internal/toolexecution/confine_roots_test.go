@@ -68,10 +68,10 @@ func TestConfineRootsNameEveryRootInAMultiRootBranch(t *testing.T) {
 	tctx := rootsCtx("/proj/a", "/proj/b")
 	tctx.Source.WorkerBranchRoot = "/branches/job1"
 	got := tools.ConfineRootsForAction(tctx)
-	if len(got) != 3 || got[0] != "/branches/job1" {
-		t.Fatalf("roots = %v, want the branch and one directory per root", got)
+	if len(got) != 2 || slices.Contains(got, "/branches/job1") {
+		t.Fatalf("roots = %v, want only one directory per root (not the bare container)", got)
 	}
-	for _, root := range got[1:] {
+	for _, root := range got {
 		if _, ok := confine.AgentPolicyPath(root+"/.paintedwolf/approvals.yaml", got...); !ok {
 			t.Errorf("%s: project approvals not classified as agent policy", root)
 		}
@@ -208,7 +208,7 @@ func TestConfineRootsSkipsBlankPaths(t *testing.T) {
 func TestValidateRootsForActionPublishRegisteredCode(t *testing.T) {
 	for name, reject := range map[string]*toolrejection.ToolReject{
 		"attached": tools.ValidateAttachedRootsForAction([]string{"relative"}),
-		"granted":  tools.ValidateGrantedRootsForAction([]string{"relative"}),
+		"granted":  tools.ValidateGrantedRootsForAction([]string{"relative"}, ""),
 	} {
 		if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 			t.Fatalf("%s reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", name, reject)

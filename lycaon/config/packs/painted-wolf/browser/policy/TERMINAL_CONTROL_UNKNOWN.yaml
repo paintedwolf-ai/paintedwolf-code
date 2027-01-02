@@ -10,12 +10,13 @@ when: paintedwolf.rejection_code == "TERMINAL_CONTROL_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:terminal_session
+x-paintedwolf-decided-by: host
 message: unknown or malformed control token in terminal_send input
 what: input contained an unknown {Token} or an unterminated control marker.
 cause: '{{ paintedwolf.rejection_reason }}'
 why: Control markers are parsed before any bytes are sent; malformed input has not reached the terminal.
 fix: Use a named control such as {Enter} or {Ctrl-C}. For literal text containing braces, encode each opening brace as {LeftBrace}; {RightBrace} also emits a literal closing brace. Preserve the intended text.
-instead: Branch on Code TERMINAL_CONTROL_UNKNOWN; use a locked control token
+instead: Use a locked control token
 x-paintedwolf-scenarios:
   - id: default
     vars:

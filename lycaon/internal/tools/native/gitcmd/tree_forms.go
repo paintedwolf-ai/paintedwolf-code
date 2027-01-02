@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -12,6 +13,14 @@ import (
 )
 
 func (p Prepared) bindLaunch(ctx context.Context, tc tools.ToolContext, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+	if p.writes {
+		// Git finds out which files changed by their size and dates. One that
+		// hides them counts as unchanged, and then nobody is asked about it.
+		tc.Files.PathRules = slices.Clone(tc.Files.PathRules)
+		for i := range tc.Files.PathRules {
+			tc.Files.PathRules[i].ShowsAttributes = true
+		}
+	}
 	return p.owners.Launch(ctx, tc, "git", p.commandLine(), services)
 }
 
@@ -62,7 +71,8 @@ func (p Prepared) prepareWorktree(ctx context.Context) error {
 
 func (p Prepared) mutations() native.GitMutations {
 	return native.GitMutations{
-		Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit,
+		Git: p.owners.Git, Boundary: p.owners.Boundary, View: p.view,
 		BeforeWorktree: p.saveWorktreeDrafts,
+		SessionStaged:  func(sessionID, root string) []string { return sessionStaged(p.owners, sessionID, root) },
 	}
 }

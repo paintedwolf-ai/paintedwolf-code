@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,8 +182,13 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 			t.Fatalf("stale declaration=%+v", hit)
 		}
 	}
-	if len(changed.Hits) != symbolsearch.OutlineFileCap {
-		t.Fatalf("changed source did not restart bounded progress: %d", len(changed.Hits))
+	// The first run also starts warming the inventory. The next answer is a
+	// fresh bounded slice, or complete if the inventory already caught up.
+	switch {
+	case len(changed.Hits) == symbolsearch.OutlineFileCap && len(changed.Issues) != 0:
+	case len(changed.Hits) == 59 && len(changed.Issues) == 0:
+	default:
+		t.Fatalf("changed source gave neither a fresh slice nor a complete answer: hits=%d issues=%+v", len(changed.Hits), changed.Issues)
 	}
 }
 
@@ -404,4 +410,32 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 			t.Fatalf("expected clean exhaustive result after expiry: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
 		}
 	})
+}
+
+// The first search of a root can start before its catalog publishes anything.
+// What that slice reads belongs to the generation it waited for, so it keeps
+// its declarations and offers a continuation even when watch coverage is incomplete.
+func TestSymbolSearchKeepsItsFirstSliceOfAColdRoot(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, twoSliceFiles)
+	trees := sourcecatalog.Process().Trees
+	testutil.FailErr(t, "return the root to cold", trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
+	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "search the cold root", err)
+	if len(first.Hits) == 0 || !slices.ContainsFunc(first.Issues, func(issue search.Issue) bool {
+		return issue.Reason == search.IssueSymbolPending
+	}) {
+		t.Fatalf("cold slice discarded what it read: hits=%d issues=%+v", len(first.Hits), first.Issues)
+	}
+	testutil.FailErr(t, "settle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	last := first
+	for range 4 {
+		if len(last.Issues) == 0 {
+			break
+		}
+		last, err = e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+		testutil.FailErr(t, "continue the search", err)
+	}
+	if len(last.Hits) != twoSliceFiles || len(last.Issues) != 0 {
+		t.Fatalf("cold search did not converge: hits=%d issues=%+v", len(last.Hits), last.Issues)
+	}
 }

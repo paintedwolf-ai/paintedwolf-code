@@ -77,18 +77,6 @@ func TestKickEngineQueueAndTake(t *testing.T) {
 	}
 }
 
-func TestKickEngineWorkerTaskFinishedIncludesDigest(t *testing.T) {
-	engine := kickEngineWithPrompts(t)
-	engine.QueueDeferred("sess-1", anchor.InformRender(anchor.WorkerTaskFinished), kick.WithWorkerDigest("Host worker digest — agent=implementer status=complete"))
-	if id := engine.TakePendingKickIDUnless("sess-1", nil); id != anchor.InformRender(anchor.WorkerTaskFinished) {
-		t.Fatalf("kick id = %q", id)
-	}
-	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-1", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
-	if !ok || !strings.Contains(text, "Host worker digest") {
-		t.Fatalf("nudge = %q ok=%v", text, ok)
-	}
-}
-
 func TestKickEngineWorkerTaskFinishedNudge(t *testing.T) {
 	engine := kickEngineWithPrompts(t)
 	engine.QueueDeferred("sess-1", anchor.InformRender(anchor.WorkerTaskFinished))
@@ -96,7 +84,7 @@ func TestKickEngineWorkerTaskFinishedNudge(t *testing.T) {
 		t.Fatalf("kick id = %q", id)
 	}
 	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-1", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
-	if !ok || !strings.Contains(text, "host digest") {
+	if !ok || !strings.Contains(text, "`<task>`") {
 		t.Fatalf("nudge = %q ok=%v", text, ok)
 	}
 }
@@ -121,7 +109,7 @@ func TestKickEngineQueuesMultipleCoordinatorKicksFIFO(t *testing.T) {
 		t.Fatalf("first kick id = %q want %q", id, anchor.InformRender(anchor.WorkerTaskFinished))
 	}
 	text, lease, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-race", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
-	if !ok || !strings.Contains(text, "host digest") {
+	if !ok || !strings.Contains(text, "`<task>`") {
 		t.Fatalf("first nudge = %q ok=%v want worker-task-finished", text, ok)
 	}
 	engine.AckPendingNudge("sess-race", lease)
@@ -145,8 +133,9 @@ func TestKickEngineLegFinishedRelativeAgo(t *testing.T) {
 
 func TestKickEngineRawNudge(t *testing.T) {
 	engine := &kick.KickEngine{}
-	engine.QueuePendingText("sess-3", "custom nudge", anchor.InformRender(anchor.GateBlocked))
-	if id := engine.TakePendingKickIDUnless("sess-3", nil); id != anchor.InformRender(anchor.GateBlocked) {
+	feedback := api.ToolFeedback{Code: "PROBE"}
+	engine.QueuePendingGuidance("sess-3", "custom nudge", feedback)
+	if id := engine.TakePendingKickIDUnless("sess-3", nil); id != api.RepairSignal(feedback) {
 		t.Fatalf("kick id = %q", id)
 	}
 	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-3", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
@@ -185,9 +174,10 @@ func integrationCoordReader(t *testing.T) prompts.Reader {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	r, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
@@ -287,7 +277,9 @@ func TestBuildCompletionMessagesWorkerLeg(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Workers: assembly.Workers{Leg: stubWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{AssemblyDeps: func() assembly.AssemblyDeps { return withFixtureReader(deps) }})
@@ -322,9 +314,10 @@ func TestRenderCoordinatorTripartiteComposeDraft(t *testing.T) {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_synthesis",
@@ -353,9 +346,11 @@ func TestSessionPromptCacheSecondIterationKeepsRunContext(t *testing.T) {
 	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	deps := assembly.AssemblyDeps{
-		Prompts:          pe,
-		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{WorkflowID: "wf-1", CoordinatorBrief: "b"}},
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{AssemblyDeps: func() assembly.AssemblyDeps { return withListedFixtureReader(deps, prompttest.CoordinatorTools) }})
@@ -381,7 +376,9 @@ func TestAssemblyImplementSpawnInjectWithoutWorkflow(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{
 			AllowedAgents: spawn.AmbientAllowedAgents(),
 		}},
@@ -415,7 +412,9 @@ func TestAssemblyWorkflowSessionIncludesSpawnRoster(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",
@@ -458,7 +457,9 @@ func TestAssemblyImplementSpawnInjectEveryIteration(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{
 			AllowedAgents: spawn.AmbientAllowedAgents(),
 		}},
@@ -518,7 +519,9 @@ func TestAssemblyWorkerLegInjectUsesRenderer(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Workers: assembly.Workers{Leg: stubWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", PhaseID: "implement", Checklist: []string{"step"}}}},
 		Board:   boardEng,
 	}
@@ -559,6 +562,7 @@ func TestQueueEagerDelivery(t *testing.T) {
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	bus := anchor.NewBus(engine)
+	bus.SetSessions(testutil.WorkerSession)
 	bus.SetRegistry(reg)
 	bus.EmitEager(t.Context(), "child-1", anchor.WorkerTaskStarted, map[string]string{"agent_type": "implementer"})
 	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "child-1", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
@@ -572,9 +576,11 @@ func TestBoardInjectHashViaAssembly(t *testing.T) {
 	boardEng := assembly.NewBoardEngine(stubBoardBuilder{hash: "xyz"}, stubBoardFormatter{}, nil)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	deps := assembly.AssemblyDeps{
-		Prompts:          pe,
-		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{WorkflowID: "plan", CurrentPhase: "stub"}},
 		Board:            boardEng,
 	}
@@ -681,9 +687,11 @@ func TestTransitionInjectOncePerPromptTurn(t *testing.T) {
 	store := surface.NewExecutionModeStateStore()
 	store.Save("s1", surfacecatalog.ExecutionModeInvestigate)
 	deps := assembly.AssemblyDeps{
-		Prompts:        pe,
-		Injects:        prompts.NewInjectRenderer(pe),
-		Limits:         func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		ExecutionModes: store,
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return surface.ImplementSessionState{WorkersInFlight: 1, PendingOverlayIDs: []string{}}
@@ -737,5 +745,5 @@ type workerToolSelection struct{}
 func (workerToolSelection) FullCatalog(string) bool             { return false }
 func (workerToolSelection) OmittedUnits(string) map[string]bool { return nil }
 func (workerToolSelection) LoadedTools(string) map[string]bool {
-	return map[string]bool{"task": true, "pack_board": true, "worker_cancel": true, "answer_decision": true}
+	return map[string]bool{"task": true, "pack_board": true, "worker_cancel": true}
 }

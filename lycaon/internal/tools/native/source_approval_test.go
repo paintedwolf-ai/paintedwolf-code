@@ -54,7 +54,7 @@ func TestPolicyWriteWaitsForReviewAndRetainsRejectedBytes(t *testing.T) {
 		return nil
 	}
 	apply := func() error {
-		return applyAgentFile(t.Context(), tc, testMutationTarget(path), after, before, textfile.SHA256(before))
+		return applyAgentFile(t.Context(), tc, nothingUnread(path), testMutationTarget(path), after, before, textfile.SHA256(before))
 	}
 	if err := apply(); !errors.Is(err, refused) {
 		t.Fatalf("rejected write = %v", err)
@@ -70,7 +70,7 @@ func TestPolicyWriteWaitsForReviewAndRetainsRejectedBytes(t *testing.T) {
 func TestPolicyWriteWithoutReviewCannotLand(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "AGENTS.md")
-	err := applyAgentFile(t.Context(), nativefixture.Context(dir), testMutationTarget(path), []byte("instructions"), nil, "")
+	err := applyAgentFile(t.Context(), nativefixture.Context(dir), nothingUnread(path), testMutationTarget(path), []byte("instructions"), nil, "")
 	if err == nil {
 		t.Fatal("unwired policy write succeeded")
 	}
@@ -92,7 +92,7 @@ func TestReachedProgressAppliesOnlyToAttachedFileEdits(t *testing.T) {
 		return refused
 	}
 	projectPath := filepath.Join(project, "created.txt")
-	if err := applyAgentFile(t.Context(), tc, testMutationTarget(projectPath), []byte("project"), nil, ""); !errors.Is(err, refused) {
+	if err := applyAgentFile(t.Context(), tc, nothingUnread(projectPath), testMutationTarget(projectPath), []byte("project"), nil, ""); !errors.Is(err, refused) {
 		t.Fatalf("project creation = %v, want progress refusal", err)
 	}
 	if checks != 1 {
@@ -102,7 +102,7 @@ func TestReachedProgressAppliesOnlyToAttachedFileEdits(t *testing.T) {
 		t.Fatalf("project file landed after refusal: %v", err)
 	}
 	scratchPath := filepath.Join(scratch, "temporary.txt")
-	testutil.FailErr(t, "scratch creation", applyAgentFile(t.Context(), tc, testMutationTarget(scratchPath), []byte("scratch"), nil, ""))
+	testutil.FailErr(t, "scratch creation", applyAgentFile(t.Context(), tc, nothingUnread(scratchPath), testMutationTarget(scratchPath), []byte("scratch"), nil, ""))
 	if checks != 1 {
 		t.Fatalf("scratch creation checked progress %d times", checks)
 	}
@@ -123,7 +123,7 @@ func TestFileReviewRechecksConcurrentChanges(t *testing.T) {
 		_, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(path), Source: bytes.NewBufferString("Human edit\n"), Mode: 0o644})
 		return err
 	}
-	err := applyAgentFile(t.Context(), tc, testMutationTarget(path), []byte("Agent edit\n"), before, textfile.SHA256(before))
+	err := applyAgentFile(t.Context(), tc, nothingUnread(path), testMutationTarget(path), []byte("Agent edit\n"), before, textfile.SHA256(before))
 	if err == nil {
 		t.Fatal("stale review overwrote a human edit")
 	}
@@ -185,12 +185,12 @@ func TestCommandOutputReviewsActualBytesBeforeReplacingInstructions(t *testing.T
 				}
 				return refused
 			}
-			args := map[string]any{"command": "true", "stdout_to": rel, "append": true}
+			args := map[string]any{"command": `printf 'after\n' >> ` + rel}
 			plan, err := commandsurface.ParsePlan(args)
 			testutil.FailErr(t, "parse plan", err)
-			params, err := command.CommandIO(t.Context(), nativefixture.Boundary(t), tc, plan, args, "command")
+			params, err := command.CommandIO(t.Context(), nativefixture.Boundary(t), tc, plan, "command")
 			testutil.FailErr(t, "prepare command output", err)
-			_, err = exec.RunPipeline(t.Context(), []exec.Stage{{Name: "printf", Args: []string{"after\n"}}}, exec.ExecOpts{
+			_, err = exec.RunPipeline(t.Context(), plan.Stages, exec.ExecOpts{
 				Launch: exec.HostLaunch("redirect approval fixture"), Dir: root, Redirect: params.Redirect,
 			})
 			if !errors.Is(err, refused) || !reviewed {
@@ -236,7 +236,7 @@ func TestStagedStreamRechecksActualEntryBeforePublication(t *testing.T) {
 				testutil.FailErr(t, "seed original", os.WriteFile(path, []byte(before), 0o644))
 			}
 			tc := nativefixture.Context(dir)
-			stage, _, err := stageAgentStream(t.Context(), tc, agentStreamRequest{Target: testMutationTarget(path), Source: strings.NewReader("new bytes")})
+			stage, _, err := stageAgentStream(t.Context(), tc, nothingUnread(path), agentStreamRequest{Target: testMutationTarget(path), Source: strings.NewReader("new bytes")})
 			testutil.FailErr(t, "stage reviewed stream", err)
 			defer stage.Close()
 			testutil.FailErr(t, "race destination after review", os.WriteFile(path, []byte("raced"), 0o644))

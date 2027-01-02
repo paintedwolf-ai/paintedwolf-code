@@ -2,7 +2,7 @@
 
 Workflow YAML authoring — plan paths only.
 
-- **Read paths:** `{{ read_globs|join:"`, `" }}`
-- **Write paths:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 
 Use compose tools only — do not dispatch implementers during compose draft.

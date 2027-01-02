@@ -61,7 +61,9 @@ type foregroundPolicyRoots struct {
 	applies bool
 }
 
-func (r foregroundPolicyRoots) Applies(context.Context, string, *api.Session) bool { return r.applies }
+func (r foregroundPolicyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
+	return r.applies, nil
+}
 func (r foregroundPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }
@@ -312,22 +314,21 @@ func startForegroundOptionalHolds(
 
 	if h := activeHolds["global_policy_listing"]; h != nil {
 		hold := foregroundListIndex(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
-			if err := h.block(ctx); err != nil {
+			err := h.block(ctx)
+			h.done <- err
+			if err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}, {Path: "sub/AGENTS.md"}}, nil
 		})
 		shared.listIndex.Store(&hold)
-		go func() {
-			shared.polSvc.Warm(t.Context(), sess)
-			h.done <- nil
-		}()
+		_ = shared.polSvc.Index(t.Context(), sess, true)
 	}
 	if h := activeHolds["source_inventory_gen0"]; h != nil {
 		releaseScopes := shared.catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, _, err := shared.catalog.ObserveWithin(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Hour)
+			_, err := shared.catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 			h.done <- err
 		}()
 	}
@@ -337,7 +338,7 @@ func startForegroundOptionalHolds(
 		}
 		shared.histSvc.Schedule(t.Context(), sess)
 		go func() {
-			shared.histSvc.Wait()
+			testutil.FailErr(t, "wait for compaction", shared.histSvc.Runner.WaitContext(t.Context()))
 			h.done <- nil
 		}()
 	}
@@ -443,7 +444,7 @@ func setupForegroundOptionalSharedServices(
 	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, lifecycle.New(sessionStore.Sessions), workspace, lim, nil, func(context.Context, *api.Session) bool { return false })
 	histSvc.SetDataDir(t.TempDir())
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
-	t.Cleanup(histSvc.Wait)
+	t.Cleanup(func() { _ = histSvc.Runner.WaitContext(context.Background()) })
 
 	listIndex := foregroundSwappableListIndex()
 	polSvc := policyindex.New(nil, foregroundPolicyRoots{
@@ -529,8 +530,10 @@ func runForegroundOptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateE
 
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -627,8 +630,10 @@ func buildForegroundRequiredChildDeps(
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	return promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -838,8 +843,10 @@ func TestCredentialWarmReuseAndLeakageRejection(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -929,8 +936,10 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},

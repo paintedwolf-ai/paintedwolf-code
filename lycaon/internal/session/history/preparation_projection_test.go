@@ -69,7 +69,7 @@ func TestPreparationHistoryDoesNotScheduleStaleCompaction(t *testing.T) {
 	service.Gate = gate
 	loaded, err := service.Load(t.Context(), sess)
 	testutil.FailErr(t, "load stale view", err)
-	service.Runner.Wait()
+	testutil.FailErr(t, "wait runner", service.Runner.WaitContext(t.Context()))
 	if len(loaded) != 1 || loaded[0].Content != "Known request" {
 		t.Fatalf("loaded stale history = %+v, want Known request", loaded)
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/people"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,7 +34,7 @@ type SecretCapture func(ctx context.Context, req SecretCaptureRequest) (SecretCa
 // SecretVariableCheck validates an explicit secret variable name before prompting.
 type SecretVariableCheck func(ctx context.Context, projectID, rootSessionID, scope, variable string) (reason, holder string, ok bool, err error)
 
-// SetSecretCapture installs protected storage for secret ask_user responses.
+// SetSecretCapture installs protected storage for secret answers.
 func (m *Asks) SetSecretCapture(capture SecretCapture) {
 	if m != nil {
 		m.SecretCapture = capture
@@ -87,11 +88,9 @@ func (m *Asks) ResolveUserSecret(
 	if err != nil {
 		return nil, err
 	}
-	rootSessionID := sessionID
-	if m.RootSessionID != nil {
-		if root := m.RootSessionID(ctx, sessionID); root != "" {
-			rootSessionID = root
-		}
+	rootSessionID, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		return nil, err
 	}
 	result, err := m.SecretCapture(ctx, SecretCaptureRequest{
 		ProjectID: sess.ProjectID, RootSessionID: rootSessionID, SessionID: sessionID,
@@ -116,7 +115,13 @@ func (m *Asks) ResolveUserSecret(
 	}
 
 	var answered runstate.CoordinatorAsk
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, current *api.WorkflowRun, currentVars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, runID, func(ctx context.Context, current *api.WorkflowRun, currentVars map[string]any) (map[string]any, bool, error) {
+		if err := runstate.VerifyExpectedRevision(ctx, current); err != nil {
+			return nil, false, err
+		}
+		if current.CurrentPhase != run.CurrentPhase {
+			return nil, false, fmt.Errorf("%w: %q", runstate.ErrFeedbackNotPending, phaseID)
+		}
 		pending, ok := runstate.CoordinatorAskPendingFromVars(currentVars)
 		if !ok || pending.ID != phaseID || pending.ResponseType != api.FeedbackResponseSecret {
 			return nil, false, runstate.ErrFeedbackNotPending
@@ -149,7 +154,7 @@ func (m *Asks) ResolveUserSecret(
 		}
 		return nil, runstate.ErrNotFound
 	}
-	m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, answered)
+	m.Cards.answered.add(sessionID, answered)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, runstate.AnnouncementMessageID(runID, phaseID), result.Reference, answerer.ID)
 	return m.Feedback.advanceAfterFeedback(ctx, stamped, phaseID, result.Reference)
 }

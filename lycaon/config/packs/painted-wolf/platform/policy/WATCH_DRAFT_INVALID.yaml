@@ -3,23 +3,25 @@ id: WATCH_DRAFT_INVALID
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - watch
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.watch_invalid_fields]
 when: paintedwolf.rejection_code == "WATCH_DRAFT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
-message: Standing watch draft is invalid
-what: 'Standing watch draft rejected ({{ paintedwolf.watch_invalid_fields }}): {{ paintedwolf.rejection_reason }}.'
-cause: Standing drafts require a project chat, delivery="collect", timer/git_ref/file_change conditions without include_own, a 1-80 character name, a 1-8000 character prompt, and an existing standing watch UUID when replaces is set.
-why: Only durable project-scoped sources can run unattended after a person keeps the draft.
-fix: Fix the named standing draft fields or omit standing when registering an ordinary session watch.
-instead: Do not attach standing drafts on worker turns, chats without a project, or session-bound condition kinds
+x-paintedwolf-decided-by: host
+message: The proposed watch is invalid
+what: 'The `standing_watches` row was refused at {{ paintedwolf.watch_invalid_fields }}: {{ paintedwolf.rejection_reason }}. Nothing in this transaction was saved.'
+cause: A watch that the person keeps runs without a chat. It can wait for a time, a Git ref or changed files of this project, and for nothing that belongs to one chat.
+why: The person can keep only a complete watch.
+fix: Correct the named columns and insert the row again. `.schema standing_watches` shows what `conditions` takes.
+instead: Use `subscribe` for anything that this chat itself waits for
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
-      reason: standing drafts allow only file_change, git_ref, or timer conditions
-      tool: watch
-      watch_invalid_fields: [standing, conditions.0.kind]
+      reason: a standing watch allows only file_change, git_ref, or timer conditions
+      tool: command
+      watch_invalid_fields: [conditions.0.kind]

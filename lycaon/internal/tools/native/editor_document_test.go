@@ -1,8 +1,10 @@
 package native
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
 // fakeEditorDocuments is the open-document view a test controls: which
@@ -43,17 +46,6 @@ func (f *fakeEditorDocuments) RememberAgentRead(_ string, sessionID string, docu
 	if f.reads == nil {
 		f.reads = make(map[string]tools.EditorDocumentText)
 	}
-	document.ReadWhole = true
-	document.ReadSpans = nil
-	f.reads[sessionID+"/"+document.ID] = document
-}
-
-func (f *fakeEditorDocuments) RememberAgentReadSpans(_ string, sessionID string, document tools.EditorDocumentText, spans []documentcore.LineSpan) {
-	if f.reads == nil {
-		f.reads = make(map[string]tools.EditorDocumentText)
-	}
-	document.ReadWhole = false
-	document.ReadSpans = append([]documentcore.LineSpan(nil), spans...)
 	f.reads[sessionID+"/"+document.ID] = document
 }
 
@@ -70,12 +62,10 @@ func (f *fakeEditorDocuments) AgentReadBase(_ context.Context, _ string, session
 		return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
 	}
 	if frozen != nil {
-		basis, ok := frozen.Basis(documentID)
-		if !ok || basis.Revision != document.Revision || (!basis.Whole && len(basis.Spans) == 0) {
+		revision, ok := frozen.Basis(documentID)
+		if !ok || revision != document.Revision {
 			return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
 		}
-		document.ReadWhole = basis.Whole
-		document.ReadSpans = append([]documentcore.LineSpan(nil), basis.Spans...)
 	}
 	return document, nil
 }
@@ -84,12 +74,8 @@ func (f *fakeEditorDocuments) AgentReadBase(_ context.Context, _ string, session
 // the basis; a result holding anyone else's text withdraws it.
 func (f *fakeEditorDocuments) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, document tools.EditorDocumentText) {
 	if document.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
-		if document.ReadWhole {
-			f.RememberAgentRead(projectID, sessionID, document)
-		} else {
-			f.RememberAgentReadSpans(projectID, sessionID, document, document.ReadSpans)
-		}
-		frozen.AdvanceBasis(document.ID, documentcore.ReadBasis{Revision: document.Revision, Whole: document.ReadWhole, Spans: document.ReadSpans})
+		f.RememberAgentRead(projectID, sessionID, document)
+		frozen.AdvanceBasis(document.ID, document.Revision)
 		return
 	}
 	delete(f.reads, sessionID+"/"+document.ID)
@@ -115,7 +101,7 @@ func (f *fakeEditorDocuments) VisitUnsavedDocuments(_ context.Context, _ string,
 		return f.dirtyErr
 	}
 	for key, doc := range f.docs {
-		if !doc.Dirty && !doc.Diverged {
+		if doc.IsItsFile {
 			continue
 		}
 		r, p, _ := strings.Cut(key, "/")
@@ -132,6 +118,12 @@ func (f *fakeEditorDocuments) VisitUnsavedDocuments(_ context.Context, _ string,
 	return nil
 }
 
+func (f *fakeEditorDocuments) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (f *fakeEditorDocuments) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (f *fakeEditorDocuments) RetainRevision(context.Context, string, string, int64) error {
 	return nil
 }
@@ -143,11 +135,21 @@ func (f *fakeEditorDocuments) SaveForAgentOperation(ctx context.Context, project
 		if doc.Diverged {
 			return &tools.EditorFileChanged{RootID: state.RootID, Path: state.Path, BaseSHA256: doc.BaseSHA256, DiskAbsent: true}
 		}
-		doc.Dirty, doc.BaseSHA256, doc.Revision = false, doc.SHA256, doc.Revision+1
+		doc.IsItsFile, doc.BaseSHA256, doc.Revision = true, doc.SHA256, doc.Revision+1
 		return nil
 	})
 }
 
+func (f *fakeEditorDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	for _, doc := range f.docs {
+		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
+			content := textfile.SerializeEOL(doc.Text, doc.EOL)
+			raw, err := textfile.EncodeBounded(content, cmp.Or(doc.Encoding, textfile.UTF8), textfile.LimitsForRaw(readcaps.MaxFileBytes))
+			return tools.EditorDraftFile{Document: *doc, Content: content, Bytes: raw}, err
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
 func (f *fakeEditorDocuments) SaveForAgentLaunch(ctx context.Context, projectID string, branch sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	var save tools.EditorLaunchSave
 	err := f.VisitUnsavedDocuments(ctx, projectID, branch, "", "", true, func(state tools.EditorDocumentState) error {
@@ -156,8 +158,7 @@ func (f *fakeEditorDocuments) SaveForAgentLaunch(ctx context.Context, projectID 
 			save.Unsaved = append(save.Unsaved, tools.EditorUnsavedDocument{RootID: state.RootID, Path: state.Path, Cause: toolcontract.UnsavedChangedOutside})
 			return nil
 		}
-		doc.Dirty, doc.BaseSHA256, doc.Revision = false, doc.SHA256, doc.Revision+1
-		save.Published = true
+		doc.IsItsFile, doc.BaseSHA256, doc.Revision = true, doc.SHA256, doc.Revision+1
 		return nil
 	})
 	return save, err
@@ -169,7 +170,7 @@ func (f *fakeEditorDocuments) DirtyDocuments(_ context.Context, _ string, _ sour
 	}
 	var out []tools.EditorDocumentPath
 	for key, doc := range f.docs {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		rootID, path, _ := strings.Cut(key, "/")
@@ -203,7 +204,7 @@ func (f *fakeEditorDocuments) ApplyAgentEdit(_ context.Context, _ string, edit t
 	}
 	doc.Text = edit.Content
 	doc.Revision++
-	doc.Dirty = f.unsaved
+	doc.IsItsFile = !f.unsaved
 	return tools.EditorDocumentApplied{Document: *doc, Saved: !f.unsaved}, nil
 }
 
@@ -223,7 +224,7 @@ func editorCtx(dir string, documents tools.EditorDocuments) tools.ToolContext {
 }
 
 func openDoc(id, text string, dirty bool) *tools.EditorDocumentText {
-	return &tools.EditorDocumentText{ID: id, Revision: 4, Text: text, SHA256: strings.Repeat("d", 64), Dirty: dirty}
+	return &tools.EditorDocumentText{ID: id, Revision: 4, Text: text, SHA256: strings.Repeat("d", 64), IsItsFile: !dirty}
 }
 
 // An edit to an open file lands in the document, not on disk, and the
@@ -336,9 +337,9 @@ func TestWritesLandInTheOpenDocument(t *testing.T) {
 	docs.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, *docs.docs["r1/a.txt"])
 	replace := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	_, err = replace.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "one\nTWO\n"}, tctx)
-	testutil.FailErr(t, "replace_lines", err)
+	testutil.FailErr(t, "second write", err)
 	if got := docs.docs["r1/a.txt"].Text; got != "one\nTWO\n" {
-		t.Fatalf("replace_lines landed %q in the document", got)
+		t.Fatalf("second write landed %q in the document", got)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "a.txt"))
 	testutil.FailErr(t, "read disk", err)
@@ -419,29 +420,48 @@ func TestMutationRequiresARememberedRead(t *testing.T) {
 	testutil.FailErr(t, "write from delivered read", err)
 }
 
-func (f *fakeEditorDocuments) FreezeAgentReads(_ string, sessionID string) map[string]documentcore.ReadBasis {
-	out := make(map[string]documentcore.ReadBasis)
+func (f *fakeEditorDocuments) FreezeAgentReads(_ string, sessionID string) map[string]int64 {
+	out := make(map[string]int64)
 	for key, doc := range f.reads {
 		if strings.HasPrefix(key, sessionID+"/") {
-			out[doc.ID] = documentcore.ReadBasis{Revision: doc.Revision, Whole: doc.ReadWhole, Spans: doc.ReadSpans}
+			out[doc.ID] = doc.Revision
 		}
 	}
 	return out
 }
 
-func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
+func TestSourceLoadDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	dir := t.TempDir()
 	fake := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{
-		"r1/a.go": {ID: "doc", Revision: 1, Text: "package main\nfunc f() { println(1) }\n"},
+		"r1/a.go": {ID: "doc", Revision: 1, IsItsFile: true, Text: "package main\nfunc f() { println(1) }\n"},
 	}}
 	tctx := editorCtx(dir, fake)
 	fake.reads = nil
 	resolved := projectpaths.Resolved{Root: tctx.Source.Roots[0], ScopeRel: "a.go", DisplayPath: "a.go"}
-	_, err := sourceview.LoadText(t.Context(), "code_rewrite", sourceview.AccessMutate, tctx, resolved)
-	testutil.FailErr(t, "preview without a prior read", err)
-	_, _, err = loadAgentSourceText(t.Context(), "code_rewrite", tctx, resolved)
+	_, err := sourceview.LoadText(t.Context(), "write", sourceview.AccessMutate, tctx, resolved)
+	testutil.FailErr(t, "load without a prior read", err)
+	_, err = loadAgentSourceText(t.Context(), "write", tctx, resolved)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
-		t.Fatalf("preview authorized an unseen full snapshot: %v", err)
+		t.Fatalf("load authorized an unseen full snapshot: %v", err)
+	}
+}
+
+// Only an edit that the document took keeps the worker's reservation.
+func TestADocumentEditKeepsItsReservationOnlyWhenItLanded(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("moved %t", moved), func(t *testing.T) {
+			dir := t.TempDir()
+			docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.txt": openDoc("doc-a", "old\n", true)}, alwaysMoved: moved}
+			spy := &workerCoordSpy{}
+			tc := editorCtx(dir, docs)
+			tc.Identity.WorkerJobID, tc.Source.WorkerCoord = "worker", spy
+			target := DocumentEditTarget{RootID: tc.Source.Roots[0].ID, Path: "a.txt", Abs: filepath.Join(tc.Source.Roots[0].Path, "a.txt")}
+			edit := tools.EditorDocumentEdit{DocumentID: "doc-a", ExpectedRevision: 4, Content: "new\n"}
+			_, _, err := ApplyReviewedDocumentEdit(t.Context(), tc, nothingUnread(target.Abs), docs, target, edit, func() error { return nil })
+			if (err != nil) != moved || len(spy.targets) != 1 || (len(spy.kept) == 1) == moved {
+				t.Fatalf("reserved %+v, kept %q, error %v", spy.targets, spy.kept, err)
+			}
+		})
 	}
 }

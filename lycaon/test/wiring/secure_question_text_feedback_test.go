@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,9 +24,8 @@ func TestSecureQuestionTextFeedbackReachesNextModelRequest(t *testing.T) {
 		Fallback: func(context.Context, llmtest.Snapshot) modelcall.Completion {
 			if calls.Add(1) == 1 {
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID: toolID, Name: "ask_user", Args: map[string]any{
-						"prompt": "Provide the password", "response_type": "secret",
-						"secret": map[string]any{"name": "Password", "scope": "chat", "purpose": "Sign in"},
+					ID: toolID, Name: "command", Args: map[string]any{
+						"command": `sqlite3 "$db/records.db" "INSERT INTO user_questions(question, response_type, secret) VALUES ('Provide the password', 'secret', json_object('name', 'Password', 'scope', 'chat', 'purpose', 'Sign in'))"`,
 					},
 				}}}
 			}
@@ -62,7 +61,7 @@ func TestSecureQuestionTextFeedbackReachesNextModelRequest(t *testing.T) {
 	}
 	next, err := recorder.AwaitRequest(ctx, prior)
 	testutil.FailErr(t, "await resumed model request", err)
-	assertModelTextFeedback(t, next, toolID, answer)
+	assertModelTextFeedback(t, next, answer)
 	var secrets, versions, deliveries, reveals int
 	err = h.Store.DB().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM managed_secrets), (SELECT count(*) FROM managed_secret_versions),
@@ -73,17 +72,15 @@ func TestSecureQuestionTextFeedbackReachesNextModelRequest(t *testing.T) {
 	}
 }
 
-func assertModelTextFeedback(t *testing.T, req modelcall.CompletionRequest, toolID, answer string) {
+func assertModelTextFeedback(t *testing.T, req modelcall.CompletionRequest, answer string) {
 	t.Helper()
 	for _, msg := range req.Messages {
-		if result := msg.ToolResult; result != nil && result.ToolCallID == toolID {
-			var body workflowinputs.AskUserAnswerBody
-			testutil.FailErr(t, "decode resumed ask result", json.Unmarshal([]byte(result.Content), &body))
-			if result.Tool != "ask_user" || body.Status != "answered" || body.ResponseType != "text" || body.Response != answer || body.OffMenu {
+		if msg.Kind == api.MessageKindPersonDecision {
+			if !strings.Contains(msg.Content, answer) {
 				t.Fatal("next model request did not receive the ordinary typed answer")
 			}
 			return
 		}
 	}
-	t.Fatal("next model request did not contain the original ask result")
+	t.Fatal("next model request did not contain the answer")
 }

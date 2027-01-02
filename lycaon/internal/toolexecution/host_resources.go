@@ -2,11 +2,12 @@ package toolexecution
 
 import (
 	"context"
+	"sort"
+
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/hostresources"
 
@@ -83,7 +84,7 @@ func (e *Network) expandHostResourceConnections(
 				return nil, &resolution, err
 			}
 		}
-		return nil, &resolution, e.Rejections.renderReject(&toolrejection.ToolReject{
+		return nil, &resolution, e.Rejections.renderReject(ctx, &toolrejection.ToolReject{
 			Code:        policycode.HostResourcePolicyDenied,
 			Observation: "host_resource_policy_denied",
 			Data:        map[string]any{"host_resources": resolution.Deny, "action_host_resource_denials": resolution.Deny},

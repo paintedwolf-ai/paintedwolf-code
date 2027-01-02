@@ -14,7 +14,7 @@ func commandResultMessage(t *testing.T) api.Message {
 	status := 2
 	body, err := json.Marshal(map[string]any{"program_id": "program", "state": "rejected", "status": status, "stdout": "earlier\noutput\n", "stderr": "native\nerror\n", "stdout_ref": "output:stdout", "executed_children": 2, "completed_effects": 1, "uncertain_effects": 0, "refusal": map[string]any{"code": "COMMAND_SYNTAX_INVALID", "feedback": "Rejected: missing quote\nFix: close the string\nCode: COMMAND_SYNTAX_INVALID", "details": map[string]any{"source_line": 2}}})
 	testutil.FailErr(t, "encode command result", err)
-	return api.Message{ID: "message", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: string(body), ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: string(body), Outcome: api.ToolResultOutcomeCompleted, Invocation: &api.InvocationReceipt{ID: "invocation", Tool: "command", ToolCallID: "call", Invoked: true}, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation", State: "rejected", StatusCode: &status, StopCode: "COMMAND_SYNTAX_INVALID"}}}
+	return api.Message{ID: "message", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: string(body), ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: string(body), Outcome: api.ToolResultOutcomeCompleted, Invocation: &api.InvocationReceipt{ID: "invocation", Tool: "command", ToolCallID: "call", Invoked: new(true)}, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation", State: "rejected", StatusCode: &status, StopCode: "COMMAND_SYNTAX_INVALID"}}}
 }
 
 func TestCommandResultProjectionPreservesTextAndCanonicalHistory(t *testing.T) {
@@ -50,7 +50,7 @@ func TestCommandResultProjectionRequiresMatchingHostReceipts(t *testing.T) {
 		func(m *api.Message) { m.ToolResult.Tool = "mcp_command" },
 		func(m *api.Message) { m.ToolResult.ToolCallID = "other" },
 		func(m *api.Message) { m.ToolResult.Invocation.Tool = "other" },
-		func(m *api.Message) { m.ToolResult.Invocation.Invoked = false },
+		func(m *api.Message) { m.ToolResult.Invocation.Invoked = new(false) },
 		func(m *api.Message) { m.ToolResult.CommandProgram.ParentReceiptID = "other" },
 		func(m *api.Message) { m.ToolResult.CommandProgram.ID = "other" },
 		func(m *api.Message) { m.ToolResult.CommandProgram.State = "completed" },
@@ -226,7 +226,7 @@ func TestCommandResultProjectionPreservesChangedFilesMetadata(t *testing.T) {
 			ToolCallID: "call-effects",
 			Content:    string(body),
 			Outcome:    api.ToolResultOutcomeCompleted,
-			Invocation: &api.InvocationReceipt{ID: "inv-effects", Tool: "command", ToolCallID: "call-effects", Invoked: true},
+			Invocation: &api.InvocationReceipt{ID: "inv-effects", Tool: "command", ToolCallID: "call-effects", Invoked: new(true)},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              "prog-effects",
 				ParentReceiptID: "inv-effects",
@@ -249,5 +249,32 @@ func TestCommandResultProjectionPreservesChangedFilesMetadata(t *testing.T) {
 		if !strings.Contains(meta, want) {
 			t.Fatalf("projected command metadata missing %s:\n%s", want, meta)
 		}
+	}
+}
+
+// The model reads each ended job's report as text of its own, and its handle and
+// the call for its output among the facts.
+func TestCommandProjectionShowsEndedJobs(t *testing.T) {
+	message := commandResultMessage(t)
+	var body map[string]any
+	testutil.FailErr(t, "decode command fixture", json.Unmarshal([]byte(message.Content), &body))
+	body["ended_jobs"] = []map[string]any{{"handle": "job-1", "report": "first\nreport"}, {"handle": "job-2", "report": "second", "next_calls": []map[string]any{{"tool": "command", "args": map[string]any{"command": "read job-2"}}}}}
+	body["not_started"] = []map[string]any{{"program": "/tool", "unset_variables": []string{"gone"}}}
+	content, err := json.Marshal(body)
+	testutil.FailErr(t, "encode command fixture", err)
+	message.Content, message.ToolResult.Content = string(content), string(content)
+	plain := len(projectCommandResult(commandResultMessage(t), api.MessageTextParts(commandResultMessage(t))))
+	parts := projectCommandResult(message, api.MessageTextParts(message))
+	if len(parts) != plain+2 {
+		t.Fatalf("%d parts, want one for each ended job beside %d others", len(parts), plain)
+	}
+	facts := parts[1].Content
+	for _, want := range []string{`"job-1"`, `"job-2"`, `"read job-2"`, `"/tool"`, `"gone"`} {
+		if !strings.Contains(facts, want) {
+			t.Errorf("the facts lack %s: %s", want, facts)
+		}
+	}
+	if strings.Contains(facts, "second") || !strings.Contains(parts[2].Content, "first\nreport") || !strings.Contains(parts[3].Content, "second") {
+		t.Errorf("the reports are not text of their own: %+v", parts)
 	}
 }

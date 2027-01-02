@@ -2,11 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, untrack } from "soli
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
 import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
-import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
-import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
-import { TOOL_WATCH_ROLES, TOOL_WATCH_ROLE } from "../../chat/tool/tool-presentation.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
-import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { formatHostWatchError } from "../../watches/watch-format.ts";
 import {
   cancelSessionWatchAction,
@@ -20,49 +16,10 @@ import {
 import { DenButton } from "../primitives/DenButton.tsx";
 
 type Props = {
-  part: ToolPartView;
   sessionId?: string;
-  projectId?: string;
   processId?: string;
   client?: LycaonClient | null;
 };
-
-function watchRoleForTool(tool: string) {
-  return catalogOwn(TOOL_WATCH_ROLES, presentedToolName(tool));
-}
-
-function parseWatchHandlesFromPart(part: ToolPartView): string[] {
-  const handles: string[] = [];
-  const watchRole = watchRoleForTool(part.tool);
-  if (watchRole === TOOL_WATCH_ROLE.CONTROL && typeof part.args?.handle === "string") {
-    const h = part.args.handle.trim();
-    if (h) handles.push(h);
-  }
-  if (typeof part.output === "string" && part.output.trim().startsWith("{")) {
-    try {
-      const parsed = JSON.parse(part.output) as Record<string, unknown>;
-      if (watchRole === TOOL_WATCH_ROLE.CREATE && typeof parsed.handle === "string") {
-        handles.push(parsed.handle.trim());
-      }
-      if (Array.isArray(parsed.derived_watches)) {
-        for (const item of parsed.derived_watches) {
-          if (
-            item &&
-            typeof item === "object" &&
-            typeof (item as Record<string, unknown>).handle === "string"
-          ) {
-            handles.push(
-              ((item as Record<string, unknown>).handle as string).trim(),
-            );
-          }
-        }
-      }
-    } catch {
-      // Non-JSON tool output carries no watch handles.
-    }
-  }
-  return [...new Set(handles.filter(Boolean))];
-}
 
 function canWakeWatch(watch: AgentWatch): boolean {
   if (watch.owner_kind !== "session" || watch.standing_draft != null) {
@@ -77,7 +34,7 @@ function canWakeWatch(watch: AgentWatch): boolean {
   return true;
 }
 
-/** Expanded-only watch controls inside a `watch` or originating `command` ActionCard. */
+/** Controls of the watches on a card's running process, in the expanded card. */
 export function ActionWatchControls(props: Props) {
   const resolveClient = () => props.client ?? getLycaonClient();
   const [busyHandles, setBusyHandles] = createSignal<ReadonlySet<string>>(
@@ -96,14 +53,9 @@ export function ActionWatchControls(props: Props) {
     });
   };
 
-  const explicitHandles = createMemo(() => parseWatchHandlesFromPart(props.part));
-  const isRelevantTool = createMemo(() =>
-    Boolean(watchRoleForTool(props.part.tool) || props.processId),
-  );
-
   createEffect(
     () => {
-      if (!isRelevantTool()) return;
+      if (!props.processId) return;
       const sid = props.sessionId?.trim();
       const client = resolveClient();
       return sid && client ? { client, sid } : undefined;
@@ -115,26 +67,8 @@ export function ActionWatchControls(props: Props) {
 
   const matchedWatches = createMemo((): AgentWatch[] => {
     const sid = props.sessionId?.trim();
-    if (!sid || !isRelevantTool()) return [];
-    const view = sessionWatchesFor(sid);
-    const out: AgentWatch[] = [];
-    const seen = new Set<string>();
-    for (const h of explicitHandles()) {
-      const found = view.byHandle.get(h);
-      if (found && !seen.has(found.handle)) {
-        seen.add(found.handle);
-        out.push(found);
-      }
-    }
-    if (props.processId) {
-      for (const w of view.watches) {
-        if (w.source_process_id === props.processId && !seen.has(w.handle)) {
-          seen.add(w.handle);
-          out.push(w);
-        }
-      }
-    }
-    return out;
+    if (!sid || !props.processId) return [];
+    return sessionWatchesFor(sid).watches.filter((watch) => watch.source_process_id === props.processId);
   });
 
   const receiptFor = (handle: string): AgentWatchReceipt | undefined => {
@@ -206,16 +140,6 @@ export function ActionWatchControls(props: Props) {
                     <dt>Condition</dt>
                     <dd>{watch.condition_summary}</dd>
                   </div>
-                  <Show when={watch.standing_draft} keyed>
-                    {(draft) => (
-                      <div data-kind="watch-draft">
-                        <dt>Standing draft</dt>
-                        <dd data-testid={`action-watch-draft-${watch.handle}`}>
-                          {draft.name} — {draft.prompt}
-                        </dd>
-                      </div>
-                    )}
-                  </Show>
                   <Show when={receipt()} keyed>
                     {(rec) => (
                       <div data-kind="watch-receipt">
@@ -252,33 +176,6 @@ export function ActionWatchControls(props: Props) {
                       {watch.delivery === "wake"
                         ? "Switch to collect"
                         : "Switch to wake"}
-                    </DenButton>
-                  </Show>
-
-                  <Show
-                    when={
-                      watch.state === "live" &&
-                      watch.keepable &&
-                      !watch.standing_draft &&
-                      Boolean(props.projectId?.trim())
-                    }
-                  >
-                    <DenButton
-                      variant="secondary"
-                      compact
-                      disabled={isBusy()}
-                      data-testid={`action-watch-keep-${watch.handle}`}
-                      onClick={() =>
-                        openRunningStage({
-                          projectId: props.projectId,
-                          prefillFromWatch: {
-                            sessionId: sid(),
-                            handle: watch.handle,
-                          },
-                        })
-                      }
-                    >
-                      Keep as standing watch
                     </DenButton>
                   </Show>
 

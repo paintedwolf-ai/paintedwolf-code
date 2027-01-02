@@ -8,12 +8,11 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: archive path is a directory
 what: The archive extraction path {{ paintedwolf.path }} is a directory, not an archive file.
 cause: Pass a file path to a zip/tar archive, not a directory.
-why: Structured rejects let agents branch without parsing free-form errors.
 fix: Point path at the archive file and retry.
-instead: Branch on Code; fix args and retry once
 x-paintedwolf-scenarios:
   - id: default
     vars:

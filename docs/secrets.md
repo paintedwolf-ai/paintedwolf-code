@@ -21,15 +21,15 @@ Exact-match screening can confirm a guessed low-entropy value, and split or tran
 
 ## Credential vault
 
-Every credential family shares one encrypted document, `{configdir}/credential-vault.age`, partitioned by namespace and encrypted to an age X25519 identity. The vault is owner-only and excluded from backups, restores, diagnostics and agent-readable paths.
+Every credential family shares one encrypted document, `{configdir}/credential-vault.age`, partitioned by namespace and encrypted to an age X25519 identity. Backups, diagnostics and agents never read it.
 
 The design question is who holds the identity, because whoever holds it can read every credential:
 
 - **macOS:** a random identity in the data-protection Keychain, this device only, never synchronized, readable only by the signed engine helper's private access group. There is no file fallback.
-- **Linux:** a random identity held by the `pw-vault-identity` system service, whose state belongs to no login user. It releases an identity only to a verified engine of the requesting user whose parent is the installed desktop, both running inside the [protected launch](security.md#protected-linux-launch) and matching the root-owned manifest of an active package generation. The NixOS module installs the same service, the protected launcher and the desktop entry that uses it,, trusting exactly the generations its configuration selects.
+- **Linux:** a random identity held by the `pw-vault-identity` system service, whose state belongs to no login user. It releases an identity only to a verified engine of the requesting user, started by the installed desktop inside the [protected launch](security.md#protected-linux-launch).
 - **Development and tests:** a plain identity under the development config root. Shipped builds never select it.
 
-There is no app password, password-wrapped identity or custody transfer, because each would move the key back within reach of same-user programs. A missing or unreachable custodian preserves the encrypted vault and refuses credential operations with a structured code; only an explicit, confirmed reset removes saved credentials, and it never touches projects or history.
+There is no app password, password-wrapped identity or custody transfer, because each would move the key back within reach of same-user programs. Without its custodian the vault stays as it is and credential operations are refused; only a confirmed reset removes saved credentials, never projects or history.
 
 The boundary protects secrets at rest and keeps plaintext out of ordinary files and backups. It does not protect an unlocked vault from code running with the same process authority.
 
@@ -37,15 +37,17 @@ The boundary protects secrets at rest and keeps plaintext out of ordinary files 
 
 The `secrets` section of `.paintedwolf/ignores.yaml` is the single store of exceptions for exact public examples and fixture values. Each entry is an exact value with a required reason and optional expiry; there are no regex, path or prefix exceptions, because a pattern exception would silently cover a real credential. The file is committed plaintext under the usual overlay review ([format](project-overlay.md#ignoresyaml)).
 
-Declarations apply only while the project's scanning-and-ignores trust surface is on, and they stop detection at project-attributed boundaries. Managed evidence always wins: an exception never reveals, sends or downgrades a protected credential,. A bundled catalog of documented example credentials likewise only removes asks, only for the strings it names.
+Declarations apply only while the project's scanning-and-ignores trust surface is on, and they stop detection at project-attributed boundaries. Managed evidence always wins: an exception never reveals, sends or downgrades a protected credential. A bundled catalog of documented example credentials likewise only removes asks, only for the strings it names.
 
 ## Origins and scopes
 
-A capability's origin (generated, asked, protected detection, marked in a file or draft, entered in settings, or a cookie or token jar) is immutable provenance, never a claim that the copy still matches its source.
+A capability's origin is immutable provenance, never a claim that the copy still matches its source.
 
 Chat scope makes a reference usable by the chat and its workers; project scope by later chats in the project. Scope decides which chats may spend a capability, never how long it lives ([Lifecycle](#lifecycle)). Promotion to project scope is one-way.
 
 Values have a recognition floor of four runes, the length of a PIN, shared by the mint path and the screen, so the host never creates a capability the screen could not match. Marking a file never edits it.
+
+Every screen hides the same parts of a value: the whole and, because diffs and excerpts show a key line by line, each line. A line counts from eight characters and only where it stands alone; otherwise a stored configuration's `data:` or `true` would hide ordinary text. The headings of a key are the same in every key and stay readable. Base64 of a longer text around a value or one of its lines is hidden wherever it stands. In an edited review, each hidden part comes back only at a place that the person left unchanged.
 
 ## Custody
 
@@ -64,7 +66,9 @@ Custody says who supplied a value's current bytes, and so what releasing them re
 
 Protected bytes live only in the vault. The database holds value-free identity, scope, version, lifecycle and use metadata; ordinary API reads and agent tools never return a value, fragment, hash or derived length.
 
-Every managed secret other than a jar has a variable name, unique in its scope. In `command` and `verify` it is an unexported shell variable holding the reference; in Python it is in `os.environ`. A variable is opaque: it may flow into a declared credential position (a header, credential flag, body value or an explicitly exported environment value), and computing on it (length, slicing, comparison) is refused with `SECRET_VALUE_OPAQUE`. The value is substituted only at those declared positions, for the services shown on the card.
+Every managed secret other than a jar has a variable name, unique in its scope. It is in `os.environ` in Python and an unexported shell variable in `command`. While a command runs, the variable holds a stand-in that travels through variables, functions, pipes and the commands that pass text on. The value replaces it at one place, after the approval, where a text is saved, given to a program or sent. So ordinary shell works, and what needs the text itself, such as a length, a slice, a pattern or an order, is refused: the stand-in would give a wrong answer, and the true one would show part of the value. An unquoted secret is never split: it stays one word, and a custom `IFS` that could split it is refused. Whether a whole value equals another is answered from the value, after its own approval, because the chat learns the answer.
+
+Only references the program states count: a secret variable, or a token typed in the command. A reference that arrived in text read while the program ran stays a reference, because whoever wrote that text would otherwise choose where a secret goes. In SQL a secret can stand only in the text of a row, which keeps the reference. A saved text is an ordinary write with the reference in its `content`, which the person reviews. A value of several lines needs its reference alone on a line; elsewhere its rest would stand outside its place. A new file is readable only by its person.
 
 ```mermaid
 flowchart LR
@@ -82,17 +86,14 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 ## Credential files
 
-Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
+Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output. A value built around a managed secret, such as a connection string, is not harvested either: the managed secret already stops it at every screen.
 
-- **Current as of the call.** Admission compares every folder it listed and every file it read with the disk ([`Evidence.Confirm`](../lycaon/internal/repochange/confirm.go)) and reads again only what differs. File events do not take part, because macOS can lose them silently. While files keep changing, a pass that began after the request is enough.
-- **File systems.** An unchanged file can be skipped only on file systems whose change times were measured and hold: APFS, Btrfs, ext4, tmpfs and XFS. On others each admission walks the project and reads its credential files again. That includes overlay, the usual root of a container, where a program can change a mapped file without moving its change time.
-- **Memory-mapped writes.** On macOS a change through a memory mapping is noticed when the program flushes or closes the mapping.
-- **Traversal.** Directory and file operations use the attached root’s handle to guard against path replacement and symlink escapes.
-- **Unreadable folders.** A folder that cannot be read stops admission with a retryable error.
+- **Current as of the call.** Admission compares every folder it listed and every file it read with the disk and reads again only what differs. File events do not take part, because macOS can lose them silently. While files keep changing, a pass that began after the request is enough.
+- **File systems.** An unchanged file is skipped only where the file system's change times were measured and hold. Elsewhere, such as on a container's overlay root, a program can change a mapped file without moving its change time, so each admission reads the credential files again.
 
 ## Protected user responses
 
-`ask_user(response_type: secret)` submits through a dedicated endpoint. The raw answer never passes through ordinary feedback, workflow variables, transcripts, events or tool results; the waiting invocation receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).
+A secret answer to a question goes straight to the vault, and the coordinator receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).
 
 ## Outbound screening and approval
 
@@ -100,7 +101,7 @@ Before host-built plaintext leaves through a mediated seam, the screen compares 
 
 ### Who receives the send, and which option is faced
 
-Every card names its destination and a closed receiver kind: `model_provider`, `service` or `process`. For a raw detection to a model provider the face is **Protect**, which vaults the value and sends a reference; for a managed value it is the chat release. **Redaction is never the face**: on credential-carrying seams stripping the value fails the call, and command input cannot be rewritten at all. A release grant binds the exact value fingerprints, the reviewed recipient set and surfaces, scope and expiry; a destination's identity includes its resolved endpoint, so repointing a provider withdraws the grant.
+Every card names its destination and a closed receiver kind: `model_provider`, `service`, `process`, `file`, or `comparison` with the command that compares. For a raw detection to a model provider the face is **Protect**, which vaults the value and sends a reference; for a managed value it is the chat release. **Redaction is never the face**: on credential-carrying seams stripping the value fails the call, and command input cannot be rewritten at all. A release covers exactly the reviewed values and recipients; a destination's identity includes its resolved endpoint, so repointing a provider withdraws the release.
 
 ### Images before perception
 
@@ -108,7 +109,7 @@ An image's text is screened before a model perceives it ([Visual surface](visual
 
 ### Reusing a secret with a service
 
-A secret-use permission approves exact current bytes for particular recipients; rotation needs fresh permission. `command`, `verify` and terminal calls may declare `secret_use.services`, HTTP origins that receive the value alongside the process, so one review covers the whole handoff. One card per tool call: every pre-run gate contributes its items to that card, so a secret release and the socket, port or network capability the call needs are reviewed and applied together. A one-use permit is a grant with scope `once`. A recipient may still store or forward what it receives.
+A secret-use permission approves exact current bytes for particular recipients; rotation needs fresh permission. A command may name the services that receive the value alongside its process. Each tool call has one card, so the release and the socket, port or network access it needs are reviewed together. A recipient may still store or forward what it receives.
 
 #### Secrets the chat generated
 
@@ -130,9 +131,7 @@ Requests the host makes for itself (compaction, titles, summaries) never need a 
 
 Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output rather than claiming redaction it did not perform.
 
-A value can become known after text that holds it was stored. A sweep then screens the messages of the chat and its workers again, their recorded tool results (body, paths, addresses, titles and matched lines) and the search rows of both. One matcher screens a result and the message that cites it, so `recall` reads what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. What cannot be rewritten waits for the next sweep. An earlier body is reclaimed once no record refers to it.
-
-Every other stored copy keeps the screening it was stored with, for example raw model output, retained output files, compaction views, draft versions, worker briefs and backups.
+A value can become known after text that holds it was stored. A sweep then screens the messages and recorded tool results of the chat and its workers again. One matcher screens a result and the message that cites it, so a read of the records shows what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. Every other stored copy, such as raw model output or a backup, keeps the screening it was stored with.
 
 ## Lifecycle
 
@@ -150,17 +149,11 @@ A secret-scanner finding never becomes a managed secret automatically, because t
 
 ## Credential argument advisories
 
-A catalog recognizes credential slots in tool arguments, command flags, environment assignments and authored configuration, and OAR policies warn about literal or weak credentials there. Matches never protect bytes or establish permission; misses never prove safety. New credentials should come from `secret_generate`; existing ones from a variable, a reference or a protected `ask_user` answer.
-
-## Credential-slot extensions
-
-Extension packs can add recognition through credential-slot units; the [example pack](../lycaon/config/fixtures/example-packs/credential-recognition) shows the format. Contributions only add recognition; project content cannot add or disable them.
+A catalog recognizes the places where credentials are usually written, and policies warn about a literal or weak one there. Matches never protect bytes or establish permission; misses never prove safety. Extension packs can only add recognition ([example](../lycaon/config/fixtures/example-packs/credential-recognition)); project content cannot change it.
 
 ## Invariants
 
 - Agent-visible records carry variables, references or redaction markers, never managed plaintext; only the execution owner and the outbound screen hold resolved bytes.
-- Durable redaction precedes truncation and every persistence fan-out.
-- After a sweep, no message or recorded result of the chat holds a value the sweep masks.
 - Plaintext of a person-held value leaves only under a reviewed release while its chat is unlocked, and both rest on fresh native presence.
 - Custody and unlocks never rest on storage a same-user process can rewrite.
 - Vault contents never leave this host; references resolve only where their vault is.

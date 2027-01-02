@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -67,20 +68,19 @@ func (s *Service) PersistedAdmissionsForExecution(executionID string, scope pyth
 
 // finalizeResponse screens stdout/stderr/stop text for secrets, enforces the
 // inline output budget (retaining overflow in RetainedArtifactStore), records
-// execution/admission/document/publication evidence into pythonevidence, and
-// attaches a non-nil Den-ready EvidenceSummary to resp.
+// execution/admission/document/publication evidence into pythonevidence. The
+// evidence stays with the receipt: a program may read thousands of files.
 func (s *Service) finalizeResponse(
 	ctx context.Context,
-	run settledRun,
+	req ToolRequest,
 	resp *ToolResponse,
 	startedAt time.Time,
+	memAdm *pythonadmission.MemoryEvidenceStore,
+	memDoc *pythondocuments.EvidenceLog,
 ) {
 	if resp == nil {
 		return
 	}
-	req := run.req
-	memAdm := run.memAdm
-	memDoc := run.memDoc
 	ctx = context.WithoutCancel(ctx)
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
@@ -109,16 +109,13 @@ func (s *Service) finalizeResponse(
 		Actor:      actor,
 		View:       view,
 	}
-	scr := run.screener
-	if scr == nil {
-		scr = s.executionScreener(ctx, run.http.EchoScreen)
-	}
+	scr := s.executionScreener(ctx, req.HTTP.EchoScreen)
 	recordPersistErr := func(step string, err error) {
 		logPersistErr(ctx, scr, resp.ExecutionID, step, err)
 	}
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
+	populateDatabaseRefusals(resp)
 
-	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
 	if submittedSource == "" {
 		submittedSource = req.SubmittedScript
@@ -220,9 +217,6 @@ func (s *Service) finalizeResponse(
 			resp.ReceiptID = receipt.ExecutionID
 		}
 	}
-
-	proj := pythonevidence.ProjectForDen(ledger, scope)
-	resp.EvidenceSummary = &proj
 }
 
 func logPersistErr(ctx context.Context, scr pythonevidence.SecretScreener, executionID, step string, err error) {
@@ -237,7 +231,7 @@ func logPersistErr(ctx context.Context, scr pythonevidence.SecretScreener, execu
 	)
 }
 
-func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
+func (s *Service) effectiveInlineBudget(req ToolRequest) int {
 	budget := req.InlineBudgetBytes
 	if budget <= 0 {
 		budget = s.inlineBudget
@@ -245,8 +239,19 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if budget <= 0 {
 		budget = DefaultInlineBudgetBytes
 	}
+	return budget
+}
+
+func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
+	budget := s.effectiveInlineBudget(req)
 	resp.InlineBudgetBytes = budget
 
+	if resp.StdoutCut {
+		resp.Stdout = resp.Stdout[:scr.ScreenableEnd(resp.Stdout, len(resp.Stdout))]
+	}
+	if resp.StderrCut {
+		resp.Stderr = resp.Stderr[:scr.ScreenableEnd(resp.Stderr, len(resp.Stderr))]
+	}
 	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
 	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
@@ -254,14 +259,16 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 	if !resp.OutsidePaths.Empty() {
 		screenedOutside := resp.OutsidePaths.Clone()
-		for i := range screenedOutside.Samples {
-			if screenedOutside.Samples[i].Withheld {
-				screenedOutside.Samples[i].Path = ""
-				continue
+		for _, samples := range [][]pythonruntime.OutsidePathSample{screenedOutside.Samples, screenedOutside.Looked} {
+			for i := range samples {
+				if samples[i].Withheld {
+					samples[i].Path = ""
+					continue
+				}
+				screenedPath, red := pythonevidence.ScreenText(scr, samples[i].Path)
+				samples[i].Path = screenedPath
+				redactedTotal += red
 			}
-			screenedPath, red := pythonevidence.ScreenText(scr, screenedOutside.Samples[i].Path)
-			screenedOutside.Samples[i].Path = screenedPath
-			redactedTotal += red
 		}
 		resp.OutsidePaths = screenedOutside
 	}
@@ -274,8 +281,8 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stop = &cp
 	}
 
-	// Enforce inline budget and retain overflow in RetainedArtifactStore through
-	// one shared path for stdout and stderr.
+	// A stream over the inline budget shows its start and its end; the whole of
+	// it goes to RetainedArtifactStore.
 	retainStream := func(stream, text string) string {
 		if s.retainedStore == nil {
 			return ""
@@ -308,7 +315,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if len(screenedStdout) > budget {
 		resp.StdoutTruncated = true
 		resp.RetainedStdoutArtifactID = retainStream("stdout", screenedStdout)
-		resp.Stdout = screenedStdout[:budget]
+		resp.Stdout = runeclamp.FitBytesMiddle(screenedStdout, budget)
 	} else {
 		resp.Stdout = screenedStdout
 	}
@@ -316,7 +323,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if len(screenedStderr) > budget {
 		resp.StderrTruncated = true
 		resp.RetainedStderrArtifactID = retainStream("stderr", screenedStderr)
-		resp.Stderr = screenedStderr[:budget]
+		resp.Stderr = runeclamp.FitBytesMiddle(screenedStderr, budget)
 	} else {
 		resp.Stderr = screenedStderr
 	}
@@ -348,21 +355,81 @@ func (s *Service) executionScreener(ctx context.Context, echo *secretcap.EchoScr
 		scr = active.ForExecution(context.WithoutCancel(ctx))
 	}
 	if echo != nil {
-		scr = runEvidenceScreen{echo, scr}
+		scr = runEvidenceScreen{echoScreener{echo}, scr}
 	}
 	return scr
 }
 
-type runEvidenceScreen struct {
-	echo    *secretcap.EchoScreen
-	durable pythonevidence.SecretScreener
+// echoScreener counts a text that a run's echo screen rewrote as one redaction.
+type echoScreener struct{ *secretcap.EchoScreen }
+
+func (s echoScreener) ScreenText(text string) (string, int) {
+	projected := s.ReferenceEchoes(text)
+	if projected == text {
+		return text, 0
+	}
+	return projected, 1
 }
 
+// runEvidenceScreen applies every screen of a run in order.
+type runEvidenceScreen []pythonevidence.SecretScreener
+
 func (s runEvidenceScreen) ScreenText(text string) (string, int) {
-	projected := s.echo.ReferenceEchoes(text)
-	out, count := s.durable.ScreenText(projected)
-	if text != projected {
-		count++
+	total := 0
+	for _, screen := range s {
+		var count int
+		text, count = screen.ScreenText(text)
+		total += count
 	}
-	return out, count
+	return text, total
+}
+
+// populateDatabaseRefusals copies deduplicated refused statements and commits
+// onto the tool result in first-seen order with occurrence counts, omitting any
+// refusal whose rendered text already stands whole in the shown output and
+// reporting how many additional distinct refusals exceeded the inline budget.
+func populateDatabaseRefusals(resp *ToolResponse) {
+	if resp == nil || (len(resp.DatabaseEffects.Refusals) == 0 && resp.DatabaseEffects.OmittedRefusals == 0) {
+		return
+	}
+	var out []DatabaseRefusal
+	for _, ref := range resp.DatabaseEffects.Refusals {
+		if ref.Text == "" {
+			continue
+		}
+		if strings.Contains(resp.Stdout, ref.Text) || strings.Contains(resp.Stderr, ref.Text) {
+			continue
+		}
+		count := ref.Count
+		if count <= 0 {
+			count = 1
+		}
+		out = append(out, DatabaseRefusal{
+			Code:  ref.Code,
+			Text:  ref.Text,
+			Count: count,
+		})
+	}
+	if len(out) == 0 && resp.DatabaseEffects.OmittedRefusals == 0 {
+		resp.DatabaseRefusals = nil
+		return
+	}
+	resp.DatabaseRefusals = &DatabaseRefusals{
+		Entries: out,
+		Omitted: resp.DatabaseEffects.OmittedRefusals,
+	}
+}
+
+// ScreenableEnd returns an end that suits every screen, since where one stops can
+// split what another finds.
+func (s runEvidenceScreen) ScreenableEnd(text string, end int) int {
+	for {
+		before := end
+		for _, screen := range s {
+			end = screen.ScreenableEnd(text, end)
+		}
+		if end == before {
+			return end
+		}
+	}
 }

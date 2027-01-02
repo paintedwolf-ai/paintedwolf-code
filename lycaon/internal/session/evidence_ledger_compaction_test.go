@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -163,6 +164,7 @@ func TestEvidenceLedgerCompactionIndependence(t *testing.T) {
 	cfg.Enabled = true
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 40000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr := newSQLCompactionManager(t, store, cfg)
 
 	ctx := context.Background()
@@ -182,7 +184,7 @@ func TestEvidenceLedgerCompactionIndependence(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	readJSON := `{"path":"src/a.go","content":"1|package a","offset":1,"end_line":1,"limit":1}`
-	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, projectDir, "read", map[string]any{"path": "src/a.go"}, readJSON)
+	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, projectDir, "read", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: readJSON}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	if handle != "read#1" {
 		t.Fatalf("handle = %q want read#1", handle)
@@ -203,7 +205,7 @@ func TestEvidenceLedgerCompactionIndependence(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, sess); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 	// Messages stay canonical; the compacted chunk lives only in the applied view.
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "GetMessages", err)
@@ -345,7 +347,7 @@ func newHostEventManager(t *testing.T, run *api.WorkflowRun) (*Host, string) {
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(store, Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	workflowFixture1 := &activeRunView{run: run}
-	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Blueprints: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Recovery: workflowFixture1, Cleanup: workflowFixture1})
+	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Cleanup: workflowFixture1})
 	ctx := context.Background()
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "store.Create failed", err)

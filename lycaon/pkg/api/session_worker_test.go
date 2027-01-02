@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 )
@@ -49,7 +50,7 @@ func TestWorkerTaskLegStatusUsesHostGrade(t *testing.T) {
 			task.Result.CompletionReport = &WorkerCompletionReport{LegStatus: leg}
 			want := string(status)
 			if status == WorkerStatusComplete {
-				want = string(leg)
+				want = cmp.Or(string(leg), WorkerLegUnreported)
 			}
 			check(task, want, status == WorkerStatusComplete && leg == CompletionLegStatusComplete)
 		}
@@ -87,8 +88,9 @@ func TestReviewSettlementRequiresClosedOverlay(t *testing.T) {
 			}
 			stale := task
 			stale.Status = status
-			if WorkerTaskOverlayOpen(&stale) || WorkerReviewSucceeded(stale) {
-				t.Errorf("stale grade on %q with merge %q changed settlement", status, merge)
+			wantStaleOpen := status.IsTerminal() && wantOpen
+			if WorkerTaskOverlayOpen(&stale) != wantStaleOpen || WorkerReviewSucceeded(stale) {
+				t.Errorf("stale grade on %q with merge %q: open=%v (want %v), review success=%v", status, merge, WorkerTaskOverlayOpen(&stale), wantStaleOpen, WorkerReviewSucceeded(stale))
 			}
 		}
 		if WorkerTaskOverlayOpen(&task) != wantOpen || WorkerReviewSucceeded(task) == wantOpen {

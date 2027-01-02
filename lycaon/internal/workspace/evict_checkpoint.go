@@ -24,7 +24,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	jobID := BranchName(branchRoot)
 	coord, _, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
-		evictErr := EvictJobTree(ctx, m.stateRoot, branchRoot, saved)
+		evictErr := EvictJobTree(ctx, m.placement.stateRoot, branchRoot, saved)
 		if evictErr != nil {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, evictErr)
 		}
@@ -34,14 +34,14 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	if err := evictTree(ctx, m.stateRoot, branchRoot, func(clear func(BranchEvidence) error) error {
-		if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
+	if err := evictTree(ctx, m.placement.stateRoot, branchRoot, func(clear func(BranchEvidence) error) error {
+		if err := storageForBranch(m.placement.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
 			return err
 		}
 		releaseBranchClaimState(branchRoot)
 		return nil
 	}); err != nil {
-		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) || errors.Is(err, ErrBranchInUse) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
 		return err
@@ -63,8 +63,8 @@ func (s branchStorage) evictCheckpointStorage(ctx context.Context, clear func(Br
 	return err
 }
 
-// RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and
-// reconstructs its state from the worker's last validated published checkpoint.
+// RebuildWorkerWorkspaceFromCheckpoint recreates a branch tree at branchRoot and brings its state
+// back from the worker's working storage or its last validated published checkpoint.
 func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, branchRoot string, coord *recovery.Coordinator, choice WorkspaceStrategySelection, req recovery.RecoverRequest) (*recovery.RecoveryResult, SandboxLayout, error) {
 	if coord == nil {
 		return nil, SandboxLayout{}, fmt.Errorf("rebuild checkpoint branch: coordinator is required")
@@ -85,18 +85,27 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		return rErr
 	}, func(branchRoot string) error {
 		m.recordBranchViews(branchRoot, choice, recRes.PreparedView)
-		manifest, err := coord.CheckpointStore().LoadManifest(recRes.CurrentCheckpointID)
-		if err != nil {
-			return err
-		}
-		dir, err := openBranchMeta(m.stateRoot, branchRoot)
+		dir, err := openBranchMeta(m.placement.stateRoot, branchRoot)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = dir.Close() }()
-		return recordBranchCheckpoint(dir, m.stateRoot, coord.CheckpointStore(), manifest, func(meta *JobMeta) {
+		complete := func(meta *JobMeta) {
 			meta.markSnapshotCompleteWithClaim(choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
-		})
+		}
+		if recRes.CurrentCheckpointID == "" {
+			meta, err := loadHeldMeta(dir)
+			if err != nil {
+				return err
+			}
+			complete(&meta)
+			return writeHeldMeta(dir, meta, replaceRecord)
+		}
+		manifest, err := coord.CheckpointStore().LoadManifest(recRes.CurrentCheckpointID)
+		if err != nil {
+			return err
+		}
+		return recordBranchCheckpoint(dir, m.placement.stateRoot, coord.CheckpointStore(), manifest, complete)
 	})
 	return recRes, layout, err
 }

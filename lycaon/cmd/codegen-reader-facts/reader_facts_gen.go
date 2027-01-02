@@ -10,9 +10,10 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
-	"gopkg.in/yaml.v3"
 )
 
 type readerFactCatalogFile struct {
@@ -62,7 +63,7 @@ func loadReaderFactCatalog(moduleRoot string) (readerFactCatalogFile, error) {
 			return readerFactCatalogFile{}, fmt.Errorf("%s: %w", path, err)
 		}
 		switch fam.Over {
-		case "tools", "receipt_tools", "evidence_kinds", "skills", "command_programs":
+		case "tools", "receipt_tools", "evidence_kinds", "skills", "command_programs", "database_tables", "record_operations", "delivery_columns":
 		default:
 			return readerFactCatalogFile{}, fmt.Errorf("%s: family %q ranges over unknown domain %q", path, fam.Pattern, fam.Over)
 		}
@@ -103,7 +104,7 @@ func syncGeneratedFile(target string, want []byte, check bool) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(target, want, 0o600); err != nil {
+	if err := os.WriteFile(target, want, 0o600); err != nil { //nolint:gosec // The developer names the file to generate.
 		return err
 	}
 	fmt.Println("wrote", target)

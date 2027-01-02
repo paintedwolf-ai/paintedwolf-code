@@ -130,6 +130,9 @@ func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 						}
 					} else if inFlight == 0 && (delivered > 0 || pending > 0) {
 						want := surface.SurfaceImplementOverlayPromote
+						if pending == 0 {
+							want = toolcontract.SurfaceImplementInvestigate
+						}
 						if posture == api.SessionPostureVet {
 							want = "observe_investigate"
 						}
@@ -143,7 +146,7 @@ func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 					if inFlight > 0 {
 						eff, err := surfacecatalog.AdmittedCommandEffects(profiles, toolcontract.CoordinatorProfileID, ev.SurfaceID)
 						testutil.FailErr(t, "AdmittedCommandEffects "+ev.SurfaceID, err)
-						if eff != readOnlyOnly {
+						if eff&toolcontract.AllCommandEffects() != readOnlyOnly {
 							t.Fatalf("inFlight=%d delivered=%d pending=%d posture=%s surface=%s: effects=%v want read_only only",
 								inFlight, delivered, pending, posture, ev.SurfaceID, eff)
 						}
@@ -270,7 +273,7 @@ func TestBR09DirectWorkReturnsPropertyAndLifecycle(t *testing.T) {
 				settled.PendingOverlayIDs = nil
 				settledHistory := []api.Message{userMsg}
 				prof := surface.ResolveTurnProfile(tc.runCtx, tc.sess, settledHistory, settled)
-				if !surface.SurfaceAdmitsProductWrites(prof.SurfaceID) {
+				if !toolcontract.SurfaceAdmitsProductWrites(prof.SurfaceID) {
 					t.Fatalf("DirectWorkReturns=true but settled surface %q does not admit product writes", prof.SurfaceID)
 				}
 			}

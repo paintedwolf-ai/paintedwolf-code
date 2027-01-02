@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/testutil"
-	wire "github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type limitedRemoval struct {
@@ -42,8 +44,8 @@ func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, proje
 	return m.ManagedFiles.Remove(ctx, id, operation, projectDeleted)
 }
 func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
-	o, _, id := fixture(t)
-	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir()}, failed: true}
+	o, reg, id := fixture(t)
+	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir(), Projects: reg}, failed: true}
 	o.Managed = m
 	req := review(t, o, id)
 	original, staged, err := m.paths(id, req.OperationID)
@@ -53,12 +55,15 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, file), nil, 0600))
 	}
 	del := o.Delete
-	o.Delete = func(ctx context.Context, id string, force bool, digest string, progress func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(ctx context.Context, removal Removal) error {
 		r, found, err := o.Store.read(ctx, req.OperationID)
 		if err != nil || !found || r.Result.ManagedFilesState != "pending" {
 			t.Fatalf("missing durable cleanup before delete: %+v %v", r, err)
 		}
-		return del(ctx, id, force, digest, progress)
+		if ctx, err = removal.Gate.EnterPointOfNoReturn(ctx); err != nil {
+			return err
+		}
+		return del(ctx, removal)
 	}
 	result, err := o.Remove(t.Context(), id, req)
 	testutil.FailErr(t, "remove", err)
@@ -80,14 +85,60 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 	}
 }
 
+func TestRemovalCleansWhatWorkWritesWhileTheProjectIsRemoved(t *testing.T) {
+	for _, tc := range []struct{ name, when string }{
+		{"before the point of no return", "before"},
+		{"after the point of no return", "after"},
+		{"once the project is deleted", "deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, reg, id := fixture(t)
+			m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+			o.Managed = m
+			req := review(t, o, id)
+			original, _, err := m.paths(id, req.OperationID)
+			testutil.FailErr(t, "identity", err)
+			write := func(when string) {
+				if when != tc.when {
+					return
+				}
+				testutil.FailErr(t, "work uses the folder", os.MkdirAll(original, 0700))
+				testutil.FailErr(t, "work writes", os.WriteFile(filepath.Join(original, "scan"), nil, 0600))
+			}
+			del := o.Delete
+			o.Delete = func(ctx context.Context, removal Removal) error {
+				write("before")
+				ctx, err := removal.Gate.EnterPointOfNoReturn(ctx)
+				if err != nil {
+					return err
+				}
+				write("after")
+				if err := del(ctx, removal); err != nil {
+					return err
+				}
+				write("deleted")
+				return nil
+			}
+			result, err := o.Remove(t.Context(), id, req)
+			testutil.FailErr(t, "remove", err)
+			if result.ManagedFilesState != wire.ManagedFilesStateRemoved {
+				t.Fatalf("managed files = %q, want removed", result.ManagedFilesState)
+			}
+			if _, err := os.Stat(original); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("managed folder after removal: %v", err)
+			}
+		})
+	}
+}
+
 func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
-	m := ManagedFiles{DataDir: t.TempDir()}
-	o, _, id := fixture(t)
+	o, reg, id := fixture(t)
+	m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
 	req := review(t, o, id)
 	original, _, err := m.paths(id, req.OperationID)
 	testutil.FailErr(t, "paths", err)
 	testutil.FailErr(t, "original", os.MkdirAll(original, 0700))
-	testutil.FailErr(t, "mark", m.Prepare(t.Context(), id, req.OperationID))
+	testutil.FailErr(t, "mark", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
 	testutil.FailErr(t, "move original", os.Rename(original, original+".old"))
 	testutil.FailErr(t, "create replacement", os.Mkdir(original, 0700))
 	state, err := m.Remove(t.Context(), id, req.OperationID, true)
@@ -109,7 +160,7 @@ func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 }
 
 func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t *testing.T) {
-	m := ManagedFiles{DataDir: t.TempDir()}
+	m := ManagedFiles{DataDir: t.TempDir(), Projects: &registry{}}
 	projID := uuid.NewString()
 	opID := uuid.NewString()
 
@@ -135,4 +186,111 @@ func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t 
 	if state, err := m.Remove(t.Context(), projID, markerOpID, true); err != nil || state != wire.ManagedFilesStateRetained {
 		t.Fatalf("non-regular marker = (%q, %v), want retained + nil", state, err)
 	}
+}
+
+func TestManagedPrepareRepeatsAfterInterruptionAndCleansUpOnFailure(t *testing.T) {
+	t.Run("stopped after record", func(t *testing.T) {
+		o, reg, id := fixture(t)
+		m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+		req := review(t, o, id)
+		original, staged, err := m.paths(id, req.OperationID)
+		testutil.FailErr(t, "paths", err)
+		testutil.FailErr(t, "seed original", os.MkdirAll(original, 0o700))
+		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, "data"), []byte("x"), 0o600))
+
+		// First Prepare writes record and marker; remove the marker to simulate stopping right after the record.
+		testutil.FailErr(t, "first prepare", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
+		marker := filepath.Join(original, removalMarker(req.OperationID))
+		testutil.FailErr(t, "drop marker", os.Remove(marker))
+
+		// Restart runs Prepare again for the same operation and project, then finishes removal.
+		testutil.FailErr(t, "repeat prepare", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
+		state, err := m.Remove(t.Context(), id, req.OperationID, true)
+		testutil.FailErr(t, "finish removal", err)
+		if state != wire.ManagedFilesStateRemoved {
+			t.Fatalf("state = %q, want removed", state)
+		}
+		for _, gone := range []string{proofPath(staged), marker, original} {
+			if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected %s gone, got %v", gone, err)
+			}
+		}
+	})
+
+	t.Run("stopped after marker", func(t *testing.T) {
+		o, reg, id := fixture(t)
+		m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+		req := review(t, o, id)
+		original, staged, err := m.paths(id, req.OperationID)
+		testutil.FailErr(t, "paths", err)
+		testutil.FailErr(t, "seed original", os.MkdirAll(original, 0o700))
+		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, "data"), []byte("x"), 0o600))
+
+		testutil.FailErr(t, "first prepare", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
+		testutil.FailErr(t, "repeat prepare", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
+		state, err := m.Remove(t.Context(), id, req.OperationID, true)
+		testutil.FailErr(t, "finish removal", err)
+		if state != wire.ManagedFilesStateRemoved {
+			t.Fatalf("state = %q, want removed", state)
+		}
+		for _, gone := range []string{proofPath(staged), filepath.Join(original, removalMarker(req.OperationID)), original} {
+			if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected %s gone, got %v", gone, err)
+			}
+		}
+	})
+
+	t.Run("refuses another project record and malformed record", func(t *testing.T) {
+		o, reg, id := fixture(t)
+		m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+		otherOp := uuid.NewString()
+		_, stagedOther, err := m.paths(id, otherOp)
+		testutil.FailErr(t, "paths", err)
+		testutil.FailErr(t, "mkdir staged", os.MkdirAll(filepath.Dir(stagedOther), 0o700))
+		otherContent := []byte(`{"project_id":"other-project"}`)
+		testutil.FailErr(t, "write other proof", os.WriteFile(proofPath(stagedOther), otherContent, 0o600))
+		if err := m.Prepare(t.Context(), reg.rows[id], otherOp); err == nil {
+			t.Fatal("Prepare accepted a proof belonging to another project")
+		}
+		if got, err := os.ReadFile(proofPath(stagedOther)); err != nil || string(got) != string(otherContent) {
+			t.Fatalf("other project proof changed: %q, %v", got, err)
+		}
+
+		badOp := uuid.NewString()
+		_, stagedBad, err := m.paths(id, badOp)
+		testutil.FailErr(t, "paths bad", err)
+		testutil.FailErr(t, "write malformed proof", os.WriteFile(proofPath(stagedBad), []byte("{not-json"), 0o600))
+		if err := m.Prepare(t.Context(), reg.rows[id], badOp); err == nil {
+			t.Fatal("Prepare accepted an unreadable/malformed proof")
+		}
+		if _, err := os.Lstat(proofPath(stagedBad)); err != nil {
+			t.Fatalf("malformed proof was removed: %v", err)
+		}
+		_ = o
+	})
+
+	t.Run("retained removal removes both record and marker", func(t *testing.T) {
+		o, reg, id := fixture(t)
+		m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+		req := review(t, o, id)
+		original, staged, err := m.paths(id, req.OperationID)
+		testutil.FailErr(t, "paths", err)
+		testutil.FailErr(t, "seed original", os.MkdirAll(original, 0o700))
+		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, "keep"), []byte("ok"), 0o600))
+
+		testutil.FailErr(t, "prepare", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
+		state, err := m.Remove(t.Context(), id, req.OperationID, false)
+		testutil.FailErr(t, "retained remove", err)
+		if state != wire.ManagedFilesStateRetained {
+			t.Fatalf("state = %q, want retained", state)
+		}
+		for _, gone := range []string{proofPath(staged), filepath.Join(original, removalMarker(req.OperationID))} {
+			if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected %s gone after retained removal, got %v", gone, err)
+			}
+		}
+		if got, err := os.ReadFile(filepath.Join(original, "keep")); err != nil || string(got) != "ok" {
+			t.Fatalf("retained project data changed: %q, %v", got, err)
+		}
+	})
 }

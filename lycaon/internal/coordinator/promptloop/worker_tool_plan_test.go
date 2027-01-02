@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,9 +31,9 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 			},
 		},
 	})
-	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_output", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
-	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
-	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_output", "terminal_read", "scan_query"} {
+	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
+	plan := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, loop.Context.workerToolFloor(metas), map[string]bool{"scan_query": true, "git_commit": true})
+	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "terminal_read", "scan_query"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("missing eligible tool %s", name)
 		}
@@ -42,7 +41,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 	if !plan.Deferred("page_open") {
 		t.Fatal("resource promoted its opener")
 	}
-	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot", "command_stop"} {
+	for _, name := range []string{"git_commit", "restore_version", "page_snapshot"} {
 		if plan.Addressable(name) {
 			t.Fatalf("promoted unavailable tool %s", name)
 		}
@@ -58,50 +57,25 @@ func TestWorkerPlanDoesNotRestoreDisabledResearch(t *testing.T) {
 		},
 	})
 	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "web_search", Deferred: true}, {Name: "fetch_url", Deferred: true}}
-	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"web_search": true, "fetch_url": true})
+	plan := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, loop.Context.workerToolFloor(metas), map[string]bool{"web_search": true, "fetch_url": true})
 	if !plan.Immediate("read") || !plan.Immediate("request_tools") || plan.Addressable("web_search") || plan.Addressable("fetch_url") {
 		t.Fatalf("disabled research remained reachable: %v", plan.AddressableNames())
 	}
 }
 
-// TestTaskSpawnAllowlistForTurnNilVsEmpty pins the nil-vs-empty distinction taskSpawnAllowlistForTurn
-// carries: nil when the frame has no roster (declared fallback applies), empty non-nil when the
-// roster filtered every agent out — the repoKnownEmpty scenario, where nothing is dispatchable.
-func TestTaskSpawnAllowlistForTurnNilVsEmpty(t *testing.T) {
-	if got := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{}); got != nil {
-		t.Fatalf("no roster must yield nil, got %#v", got)
-	}
-
-	filtered := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
-		Declared: []string{"implementer", "repo-researcher"},
-		Excluded: []inject.ExcludedAgent{
-			{Name: "implementer", Code: policycode.RepoEmptyReadOnlyWorker.String()},
-			{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()},
-		},
-	}}
-	got := taskSpawnAllowlistForTurn(filtered)
-	if got == nil || len(got) != 0 {
-		t.Fatalf("all-excluded roster must yield empty non-nil, got %#v", got)
-	}
-
-	populated := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
-		Declared:  []string{"implementer"},
-		Effective: []string{"implementer"},
-	}}
-	if got := taskSpawnAllowlistForTurn(populated); len(got) != 1 || got[0] != "implementer" {
-		t.Fatalf("effective roster lost: %#v", got)
-	}
-}
-
-func TestTaskSpawnCommitted(t *testing.T) {
-	if !taskSpawnCommitted("task", &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Dispatch: &api.WorkerDispatch{WorkerID: "j"}}, true) {
-		t.Fatal("expected committed")
-	}
-	if taskSpawnCommitted("task", &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted}, true) {
-		t.Fatal("expected not committed")
-	}
-	if taskSpawnCommitted("read", &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Dispatch: &api.WorkerDispatch{WorkerID: "j"}}, true) {
-		t.Fatal("expected not committed for read")
+func TestStartedWorkerNeedsARowThatStartsOne(t *testing.T) {
+	for _, tc := range []struct {
+		operations []string
+		want       bool
+	}{
+		{nil, false},
+		{[]string{"plan.insert"}, false},
+		{[]string{"plan.insert", "workers.insert"}, true},
+	} {
+		call := toolInvocation{captures: toolCaptures{callRecord: callRecord{operations: tc.operations}}}
+		if got := call.startedWorker(); got != tc.want {
+			t.Errorf("rows %v started a worker = %t, want %t", tc.operations, got, tc.want)
+		}
 	}
 }
 
@@ -114,7 +88,7 @@ Code: BANNER_TASK_QUEUED
 >>> Tool feedback
 Workflow gate blocked at phase adjudicate
 Code: WORKFLOW_GATE_BLOCKED`
-	msg := loop.Tools.toolRejectMessage("task", "call-1", "asst-1", map[string]any{"agent_type": "skeptic"},
+	msg := loop.Tools.toolRejectMessage("command", "call-1", "asst-1", map[string]any{"agent_type": "skeptic"},
 		guidance.NewRefusal(policycode.WorkflowGateBlocked, body))
 	if msg.ToolResult == nil {
 		t.Fatal("missing tool_result")
@@ -171,17 +145,20 @@ func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T)
 		return out
 	}
 
-	pc := &promptContext{Deps: ContextDeps{OfferOrder: turnload.NewLedger().OfferOrder}}
+	ledger := turnload.NewLedger()
+	pc := &promptContext{Deps: ContextDeps{OfferOrder: ledger.OfferOrder}}
 	sess := &api.Session{ID: "order-session"}
 
 	// Deterministic first offer: floor sorted alphabetically before joined sorted alphabetically.
 	first := pc.orderOffered(sess, metasFor("zeta", "delta", "beta", "alpha"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	ledger.RecordOffered(sess.ID, namesOf(first))
 	if got, want := namesOf(first), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("first offer = %v, want %v", got, want)
 	}
 
 	// Retry with the same set in scrambled input order is idempotent.
 	retry := pc.orderOffered(sess, metasFor("alpha", "zeta", "beta", "delta"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	ledger.RecordOffered(sess.ID, namesOf(retry))
 	if got, want := namesOf(retry), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("retry offer = %v, want %v", got, want)
 	}
@@ -189,110 +166,37 @@ func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T)
 	// Promotion: alpha moves from joined onto the floor, ahead of beta alphabetically,
 	// yet keeps its existing position after delta.
 	promoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "beta", "delta"}, []string{"zeta"}))
+	ledger.RecordOffered(sess.ID, namesOf(promoted))
 	if got, want := namesOf(promoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("promoted offer = %v, want %v", got, want)
 	}
 
 	// Demotion: beta leaves the floor for joined yet keeps its existing position ahead of delta.
 	demoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "delta"}, []string{"beta", "zeta"}))
+	ledger.RecordOffered(sess.ID, namesOf(demoted))
 	if got, want := namesOf(demoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("demoted offer = %v, want %v", got, want)
 	}
 
 	// Additions: new floor tool (aardvark) and new joined tool (omega) append after survivors.
 	added := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega", "zeta"}))
+	ledger.RecordOffered(sess.ID, namesOf(added))
 	if got, want := namesOf(added), []string{"beta", "delta", "alpha", "zeta", "aardvark", "omega"}; !slices.Equal(got, want) {
 		t.Fatalf("added offer = %v, want %v", got, want)
 	}
 
 	// Withdrawal: dropping delta and zeta preserves relative order of all remaining survivors.
 	withdrawn := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha"}, []string{"beta", "omega"}))
+	ledger.RecordOffered(sess.ID, namesOf(withdrawn))
 	if got, want := namesOf(withdrawn), []string{"beta", "alpha", "aardvark", "omega"}; !slices.Equal(got, want) {
 		t.Fatalf("withdrawn offer = %v, want %v", got, want)
 	}
 
 	// Re-addition after withdrawal appends at the end without reordering survivors.
 	readded := pc.orderOffered(sess, metasFor("delta", "omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega"}))
+	ledger.RecordOffered(sess.ID, namesOf(readded))
 	if got, want := namesOf(readded), []string{"beta", "alpha", "aardvark", "omega", "delta"}; !slices.Equal(got, want) {
 		t.Fatalf("readded offer = %v, want %v", got, want)
-	}
-}
-
-func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
-	catalog := map[string]any{"type": "object", "properties": map[string]any{"verdict": map[string]any{"type": "object"}}}
-	phase := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{"verdict": map[string]any{
-			"type":     "object",
-			"required": []any{"verdict"},
-			"properties": map[string]any{
-				"verdict": map[string]any{"type": "string", "enum": []any{"CLAIMED"}},
-			},
-		}},
-	}
-	metas := []tools.ToolMeta{{Name: "submit_verdict", ArgsSchema: catalog}, {Name: "read", ArgsSchema: map[string]any{"type": "object"}}}
-	frame := inject.CoordinatorTurnFrame{Runtime: inject.WorkflowRuntimeSnapshot{PhaseExit: &inject.PhaseExitView{SubmitVerdictArgsSchema: phase}}}
-
-	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), toolsurface.Compile([]string{"submit_verdict", "read"}, nil), "", metas, nil, nil, phaseVerdictSchema(frame))
-	var verdict tools.ToolMeta
-	for _, meta := range offered {
-		if meta.Name == "submit_verdict" {
-			verdict = meta
-		}
-	}
-	props, _ := verdict.ArgsSchema["properties"].(map[string]any)
-	member, _ := props["verdict"].(map[string]any)
-	if got := argdiag.Outline(member); got != "{verdict: CLAIMED}" {
-		t.Fatalf("offered verdict member = %s, want the phase schema", got)
-	}
-	if _, ok := metas[0].ArgsSchema["additionalProperties"]; ok {
-		t.Fatal("offering the phase schema mutated the catalog meta")
-	}
-	if outside := phaseVerdictSchema(inject.CoordinatorTurnFrame{}); outside != nil {
-		t.Fatal("a turn outside a review phase got a phase verdict schema")
-	}
-}
-
-func TestAskOffersProgressOnlyForAnActiveWorkflow(t *testing.T) {
-	command := tools.ToolMeta{Name: "command", ArgsSchema: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"line":            map[string]any{"type": "string"},
-			"progress_update": map[string]any{"type": "object"},
-		},
-	}}
-	loop := NewPromptLoop(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: []tools.ToolMeta{command, {Name: "update_progress"}}},
-	}})
-	sess := &api.Session{ID: "ask", AgentType: "coordinator", Mode: api.SessionModeAsk, WorkspacePath: "/project"}
-	for _, tt := range []struct {
-		name, runID string
-		want        bool
-	}{
-		{"ordinary conversation", "", false},
-		{"active workflow", "run-1", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{RunID: tt.runID}}
-			offered, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, "coordinator", nil, 0, 8, frame, nil)
-			testutil.FailErr(t, "compile Ask tool plan", err)
-			if got := offered.Plan.Addressable("update_progress"); got != tt.want {
-				t.Fatalf("update_progress addressable = %t, want %t", got, tt.want)
-			}
-			for _, meta := range offered.Metas {
-				if meta.Name == "command" {
-					properties := meta.ArgsSchema["properties"].(map[string]any)
-					if _, got := properties["progress_update"]; got != tt.want {
-						t.Fatalf("command progress_update offered = %t, want %t", got, tt.want)
-					}
-					return
-				}
-			}
-			if tools.AllowedInAsk(command) {
-				t.Fatal("read-only command was not offered")
-			}
-		})
 	}
 }
 
@@ -357,7 +261,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	testutil.FailErr(t, "CompileToolPlan", err)
 
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register update_progress", reg.Register("update_progress", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		liveState.WorkersInFlight = 2
 		liveState.PendingOverlayIDs = nil
 		liveState.DeliveredJobIDs = nil
@@ -385,7 +289,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
 			BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, tool string, _ map[string]any) (string, bool, error) {
-				if tool == "update_progress" {
+				if tool == "command" {
 					liveState.WorkersInFlight = 2
 					liveState.PendingOverlayIDs = nil
 					liveState.DeliveredJobIDs = nil
@@ -415,7 +319,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 		},
 	}
 	calls := []api.ToolCall{
-		{ID: "c1", Name: "update_progress", Args: map[string]any{}},
+		{ID: "c1", Name: "command", Args: map[string]any{"command": "true"}},
 		{ID: "c2", Name: "write", Args: map[string]any{"path": "Books/ch1.md", "content": "hi"}},
 	}
 	out, execErr := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, baseTC, nil, "go", "", surface.SurfaceImplementOverlayReview, st)
@@ -517,7 +421,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			settled.DeliveredJobIDs = nil
 			settled.PendingOverlayIDs = nil
 			postProfile := surface.ResolveTurnProfile(tc.runCtx, sess, tc.history, settled)
-			postAdmits := surface.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
+			postAdmits := toolcontract.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
 			if postAdmits != tc.wantDWR {
 				t.Fatalf("independent post-settlement surface %q admits=%v, want %v", postProfile.SurfaceID, postAdmits, tc.wantDWR)
 			}
@@ -568,13 +472,33 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			if !strings.Contains(body, "Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 				t.Fatalf("missing COORDINATOR_ORCHESTRATE_WRITE_DENIED:\n%s", body)
 			}
-			hasReturnClause := strings.Contains(body, "You work directly again when no worker is running and no result is waiting.")
-			if hasReturnClause != postAdmits {
-				t.Fatalf("delivered refusal return clause=%v disagrees with independent post-settlement surface %q (admits=%v):\n%s",
-					hasReturnClause, postProfile.SurfaceID, postAdmits, body)
+			for _, line := range linesForDirectWork(t, rejectFmt, postAdmits) {
+				if !strings.Contains(body, line) {
+					t.Fatalf("delivered refusal disagrees with independent post-settlement surface %q (admits=%v), lacks %q:\n%s",
+						postProfile.SurfaceID, postAdmits, line, body)
+				}
 			}
 		})
 	}
+}
+
+// linesForDirectWork are the lines of the refusal that only the given answer to
+// whether direct work returns renders.
+func linesForDirectWork(t *testing.T, rejects *guidance.StaticRejectFormatter, returns bool) []string {
+	t.Helper()
+	render := func(returns bool) []string {
+		block, err := rejects.Format(t.Context(), policycode.CoordinatorOrchestrateWriteDenied.String(), map[string]any{
+			"workers_in_flight": 1, "results_pending": 0, "direct_work_returns": returns,
+		})
+		testutil.FailErr(t, "Format", err)
+		return strings.Split(strings.TrimSpace(block), "\n")
+	}
+	other := render(!returns)
+	lines := slices.DeleteFunc(render(returns), func(line string) bool { return slices.Contains(other, line) })
+	if len(lines) == 0 {
+		t.Fatal("the refusal reads the same whether or not direct work returns")
+	}
+	return lines
 }
 
 // offerSequence drives one session through tool joins and returns the tool
@@ -622,6 +546,7 @@ func (o *offerSequence) request(t *testing.T) ([]string, []string) {
 		}
 	}
 	o.last = sent
+	o.ledger.RecordOffered(o.sess.ID, namesOf(turn.Metas))
 	return namesOf(turn.Metas), turn.Plan.DeferredNames()
 }
 
@@ -685,8 +610,8 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 		})
 	})
 	t.Run("worker", func(t *testing.T) {
-		metas := []tools.ToolMeta{{Name: "command"}, {Name: "edit"}}
-		for _, name := range []string{"alpha_lookup", "command_output", "command_stop", "git_commit", "scan_query", "web_search"} {
+		metas := []tools.ToolMeta{{Name: "command"}, {Name: "restore_version"}}
+		for _, name := range []string{"alpha_lookup", "git_commit", "scan_query", "web_search"} {
 			metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 		}
 		assertJoinsAppend(t, &offerSequence{

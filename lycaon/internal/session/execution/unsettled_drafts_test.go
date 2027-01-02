@@ -13,8 +13,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A live draft whose model output never settled holds no reply; recovery
-// withdraws it from prompt history and keeps a draft whose output settled.
+// A draft still live after its turn died reached nobody as a reply, whether or not
+// its model output settled; recovery withdraws it from prompt history.
 func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 	for _, fixture := range []struct {
 		name string
@@ -33,7 +33,7 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 				recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil, nil)
 				sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create session", err)
-				turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+				turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 				testutil.FailErr(t, "begin turn", err)
 				live := func(id string) api.Message {
 					return api.Message{ID: id, Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
@@ -41,7 +41,7 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 				testutil.FailErr(t, "append drafts", st.Transcript.AppendMessages(ctx, sess.ID, live("settled"), live("unsettled")))
 				_, err = st.Turns.SettleModelOutput(ctx, store.ModelOutput{
 					ID: "output-1", TurnAttemptID: turn.Attempt.ID, SessionID: sess.ID, Iteration: 1,
-					MessageID: "settled", Content: "Reading.", ToolCallsJSON: "[]", ReasoningJSON: "null", CreatedAt: time.Now().UTC(),
+					MessageID: "settled", Content: "Reading.", ToolCallsJSON: `[{"id":"call","name":"read"}]`, ReasoningJSON: "null", CreatedAt: time.Now().UTC(),
 				})
 				testutil.FailErr(t, "settle output", err)
 
@@ -52,11 +52,11 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 						testutil.FailErr(t, "recover session", recovery.RecoverOrphanedTurnsForSession(ctx, sess.ID))
 					}
 				}
-				for id, wantPrompt := range map[string]bool{"settled": true, "unsettled": false} {
+				for _, id := range []string{"settled", "unsettled"} {
 					msg, err := st.Transcript.GetMessage(ctx, sess.ID, id)
 					testutil.FailErr(t, "read "+id, err)
-					if api.IsPromptHistoryMessage(msg) != wantPrompt {
-						t.Errorf("draft %s in prompt history = %v, want %v (status %q)", id, !wantPrompt, wantPrompt, msg.DraftStatus)
+					if api.IsPromptHistoryMessage(msg) {
+						t.Errorf("draft %s stays in prompt history (status %q)", id, msg.DraftStatus)
 					}
 				}
 			})
@@ -84,7 +84,7 @@ func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
 			testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-			turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 			testutil.FailErr(t, "begin turn", err)
 			placeholder := api.Message{ID: "unpublished-draft", Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
 			testutil.FailErr(t, "append streamed reservation", st.Transcript.AppendMessages(ctx, sess.ID, placeholder))

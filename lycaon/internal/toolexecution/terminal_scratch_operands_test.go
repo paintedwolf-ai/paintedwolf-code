@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
@@ -47,7 +48,7 @@ func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 		`npm install @types/node`,
 	}
 
-	for _, tool := range []string{"command", "verify", "terminal_open"} {
+	for _, tool := range []string{"command", "terminal_open"} {
 		for _, tcCase := range retiredCases {
 			entered := false
 			reg := tools.NewDefaultRegistry()
@@ -56,10 +57,10 @@ func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 				_ = os.WriteFile(marker, []byte("ran"), 0o600)
 				return "ok", nil
 			}))
-			exec := NewExecutor(nil, reg, "coordinator")
+			exec := NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 			tctx := tools.ToolContext{
 				Invocation: tools.Invocation{Contract: catalogContract(t, tool)},
-				Identity:   tools.InvocationIdentity{SessionID: "s1", ToolCallID: "c1", ProjectID: "p1", Agent: "coordinator"},
+				Identity:   tools.InvocationIdentity{SessionID: "s1", ToolCallID: "c1", ProjectID: "p1", Agent: "implement"},
 				Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Label: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 				Host:       tools.InvocationHost{SessionScratchDir: scratch},
 			}
@@ -166,7 +167,7 @@ func TestRetiredScratchOperandRefusesInProgramEntryAndNativeOperation(t *testing
 }
 
 func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T) {
-	for _, toolName := range []string{"command", "verify", "terminal_open"} {
+	for _, toolName := range []string{"command", "terminal_open"} {
 		t.Run(toolName+"/compound", func(t *testing.T) {
 			host := newRetiredVariableHost(t)
 			cmdStr := "touch " + host.marker + ` && cat "$my_app/config.json"`
@@ -190,7 +191,7 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 		t.Run(toolName+"/pipeline_stages", func(t *testing.T) {
 			host := newRetiredVariableHost(t)
 			rej := host.refuse(t, toolName, map[string]any{
-				"pipeline": []any{"touch " + host.marker, `cat "$my_app/config.json"`},
+				"command": "touch " + host.marker + ` | cat "$my_app/config.json"`,
 			})
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s pipeline address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
@@ -278,7 +279,7 @@ func (h retiredVariableHost) invoke(t *testing.T, toolName string, args map[stri
 			return "ran", nil
 		},
 	}))
-	_, err := NewExecutor(nil, reg, "coordinator").Invoke(context.Background(), toolName, args, h.call)
+	_, err := NewExecutor(toolstest.OpenPolicy{}, reg, "implement").Invoke(context.Background(), toolName, args, h.call)
 	return reached, err
 }
 

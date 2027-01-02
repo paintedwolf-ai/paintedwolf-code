@@ -40,10 +40,10 @@ type RunsRepository interface {
 }
 
 type StateRepository interface {
-	CreateState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
-	Update(ctx context.Context, run *api.WorkflowRun) error
-	CommitState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
 	UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
+	ActiveVarsTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error)
+	UpdateVarsTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, vars map[string]any) error
+	AcknowledgeWake(ctx context.Context, run *api.WorkflowRun, vars map[string]any) error
 	UpdateTopologyVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error
 }
 
@@ -54,10 +54,12 @@ type StartsRepository interface {
 }
 
 type CommandsRepository interface {
-	CancelActiveTree(ctx context.Context, target *api.WorkflowRun, reason string, posture api.SessionPosture, teardowns map[string]*TeardownIntent) ([]api.WorkflowRun, error)
+	CancelActiveTree(ctx context.Context, target *api.WorkflowRun, exit TreeExit) ([]api.WorkflowRun, error)
 	ReplayCommand(ctx context.Context, runID string, sourceRevision int64, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	ReplayCommandOperation(ctx context.Context, operationID, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	CommitCommand(ctx context.Context, run *api.WorkflowRun, mutation CommandMutation) error
+	CommitCommandTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, mutation CommandMutation) error
+	Announce()
 }
 
 type BlueprintsRepository interface {
@@ -79,6 +81,8 @@ type VerdictsRepository interface {
 	MarkVerdictEvidencePublished(ctx context.Context, toolCallID string) error
 	PendingVerdictOperations(ctx context.Context) ([]VerdictOperation, error)
 	CommitVerdictOperation(ctx context.Context, op VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome ReviewOutcome) error
+	RecordVerdictTx(ctx context.Context, tx *sql.Tx, op VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome ReviewOutcome) (VerdictOperation, error)
+	Announce()
 	ResolveVerdictOperationDiverged(ctx context.Context, toolCallID, reason string) error
 	RebaseVerdictOperation(ctx context.Context, toolCallID string, sourceRevision int64) error
 }
@@ -104,7 +108,7 @@ type Transcript interface {
 type RunnableNotifier interface{ NotifyRunnable() }
 
 type AssignmentsRepository interface {
-	RecordReviewBinding(context.Context, *api.WorkflowRun, reviewcoverage.Binding) error
+	RecordReviewBindingTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error
 	ReviewBinding(context.Context, string) (*reviewcoverage.Binding, error)
 	ReviewBindings(context.Context, string, string, string, int) ([]reviewcoverage.Binding, error)
 	ReviewInputRevision(context.Context, string) (int64, error)

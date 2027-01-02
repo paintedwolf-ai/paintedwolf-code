@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/session/chats"
+	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -80,6 +82,53 @@ func TestSweepRewritesRowsScreenedBeforeTheEvidenceGrew(t *testing.T) {
 	}
 }
 
+// Screening is the one change to a message that a model has already read. The
+// next request records it as a cut, wherever the row stands.
+func TestAScreenedMessageIsRecordedAsACut(t *testing.T) {
+	for _, summarized := range []bool{false, true} {
+		t.Run(fmt.Sprintf("summarized=%v", summarized), func(t *testing.T) {
+			ctx := t.Context()
+			sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := NewHost(sessionStore, Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			evidence := &growingRedactor{}
+			mgr.Runner.Transcript.SetRedactor(evidence.redact)
+			sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			for _, content := range []string{"before", "token " + sweepSecret, "after"} {
+				testutil.FailErr(t, "append", mgr.Runner.Transcript.Append(ctx, sess.ID, api.Message{
+					ID: strings.Fields(content)[0], Role: api.MessageRoleUser, Content: content,
+				}))
+			}
+			rows, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read messages", err)
+			if summarized {
+				testutil.FailErr(t, "put summary", sessionStore.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+					Generation: 1, CoveredThroughOrd: rows[1].Ord, CoveredThroughID: rows[1].ID, SourceSeq: rows[1].Seq,
+					Messages: []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary"}},
+				}))
+			}
+			read := func() store.HistorySnapshot {
+				snap, err := sessionStore.Compaction.ReadHistorySnapshot(ctx, sess.ID, 100)
+				testutil.FailErr(t, "read history", err)
+				return snap
+			}
+			now := time.Now()
+			sent, err := history.SnapshotFromHistorySnapshot(read(), "renderer", now)
+			testutil.FailErr(t, "record what was sent", err)
+
+			evidence.known = true
+			mgr.Runner.Transcript.SweepSessionTree(ctx, sess.ID, 1)
+
+			decision, err := history.ValidateHistoryContinuityFromSnapshot(&sent, read(), "renderer", now, 0)
+			testutil.FailErr(t, "compare with what was sent", err)
+			recorded := decision.AffectedOrdFrom <= rows[1].Ord && rows[1].Ord <= decision.AffectedOrdThrough
+			if !decision.ReprojectCanonical || !recorded {
+				t.Fatalf("the screened row is in no recorded cut: %+v", decision)
+			}
+		})
+	}
+}
+
 // A second sweep at the same revision rewrites nothing: the stamp keeps a
 // growing evidence base from re-walking settled history.
 func TestSweepSkipsRowsAlreadyStampedAtTheGeneration(t *testing.T) {
@@ -141,11 +190,11 @@ type failingUpdateStore struct {
 	messageID string
 }
 
-func (s *failingUpdateStore) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+func (s *failingUpdateStore) RescreenMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error) {
 	if messageID == s.messageID {
-		return api.Message{}, errors.New("row is locked")
+		return api.Message{}, false, errors.New("row is locked")
 	}
-	return s.TranscriptRepository.ReplaceScreenedMessage(ctx, sessionID, messageID, msg)
+	return s.TranscriptRepository.RescreenMessage(ctx, sessionID, messageID, change)
 }
 
 func TestSweepContinuesPastARowTheStoreRefuses(t *testing.T) {

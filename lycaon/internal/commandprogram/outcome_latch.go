@@ -18,6 +18,9 @@ const (
 	StopInterrupted   HostStopKind = "interrupted"
 	StopRequiredInput HostStopKind = "required_input_incomplete"
 	StopOwner         HostStopKind = "owner_stop"
+	// StopTurnDecided ends the program without a failure: an operation wrote
+	// the record row that ends or parks the turn.
+	StopTurnDecided HostStopKind = "turn_decided"
 )
 
 // InterruptionCause distinguishes why a stream or command was interrupted.
@@ -43,6 +46,8 @@ type OutcomeLatch struct {
 	mu        sync.Mutex
 	stop      *HostStop
 	parent    *OutcomeLatch
+	settled   *OutcomeLatch
+	stage     bool
 	recordErr error
 }
 
@@ -56,7 +61,7 @@ func (l *OutcomeLatch) Stream() *OutcomeLatch { return &OutcomeLatch{parent: l} 
 func (l *OutcomeLatch) Contained() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
+	return l.parent != nil && l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
 }
 
 func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool) error {
@@ -80,11 +85,17 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 		kind = StopOwner
 	case !requiredInputComplete:
 		kind = StopRequiredInput
+	case result.DecidesTurn:
+		kind = StopTurnDecided
 	}
 	if kind != "" {
 		stopCause := InterruptProgramStopped
 		l.mu.Lock()
-		if kind == StopInterrupted && l.parent != nil {
+		if settled := l.settled; settled != nil {
+			l.mu.Unlock()
+			return settled.RecordWithCause(executionID, result, requiredInputComplete, cause)
+		}
+		if kind == StopInterrupted && (l.parent != nil || l.stage) {
 			stopCause = cause
 		}
 		first := l.stop == nil
@@ -104,8 +115,31 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 	return err
 }
 
+// settleStages runs once every pipeline stage has settled. The leftmost stage
+// that stopped stops the pipeline, and a stop a stage records later, such as
+// a refused publication, goes to the pipeline.
+func (l *OutcomeLatch) settleStages(stages []*OutcomeLatch) {
+	for _, stage := range stages {
+		stage.mu.Lock()
+		stop := stage.stop
+		recErr := stage.recordErr
+		stage.settled = l
+		stage.mu.Unlock()
+		if recErr != nil {
+			l.recordingFailed("", recErr)
+		}
+		if stop != nil {
+			_ = l.RecordWithCause(stop.ExecutionID, stop.Result, stop.Kind != StopRequiredInput, stop.Cause)
+		}
+	}
+}
+
 func (l *OutcomeLatch) Stop() (HostStop, bool) {
 	l.mu.Lock()
+	if settled := l.settled; settled != nil {
+		l.mu.Unlock()
+		return settled.Stop()
+	}
 	stop, parent := l.stop, l.parent
 	l.mu.Unlock()
 	if stop != nil {
@@ -145,6 +179,11 @@ func (e *ResultNotRecorded) Unwrap() error { return e.Cause }
 // Keep the first stop and retain the recording failure for the caller as well.
 func (l *OutcomeLatch) recordingFailed(id string, err error) {
 	l.mu.Lock()
+	if settled := l.settled; settled != nil {
+		l.mu.Unlock()
+		settled.recordingFailed(id, err)
+		return
+	}
 	if l.recordErr == nil {
 		l.recordErr = err
 	}

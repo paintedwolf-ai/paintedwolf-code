@@ -187,6 +187,18 @@ def _pins_match(read_pin, edit_pin):
     return not (r_cnt and e_cnt and r_cnt != e_cnt)
 
 
+def _anchored_by_source_ledger(execs, pins, write_row, rel_path, final_hashes):
+    before_sha = str(write_row.get('source_ledger_before_sha256') or '')
+    after_sha = str(write_row.get('source_ledger_after_sha256') or '')
+    if len(before_sha) != 64 or len(after_sha) != 64 or before_sha == after_sha:
+        return False
+    if final_hashes and final_hashes.get(rel_path) and final_hashes.get(rel_path) != after_sha:
+        return False
+    read_ids = {e['id'] for e in execs if e.get('operation_id') == 'read' and e.get('state') == 'completed'}
+    read_pins = [p for p in pins if p.get('execution_id') in read_ids and p.get('role') == 'source' and str(p.get('path') or '').lstrip('./') == rel_path and _pin_digest(p)]
+    return any(_pin_digest(rp) == before_sha for rp in read_pins)
+
+
 def _anchored_by_matching_pins(execs, pins, write_exec_id, rel_path):
     read_ids = {e['id'] for e in execs if e.get('operation_id') == 'read' and e.get('state') == 'completed'}
     read_pins = [p for p in pins if p.get('execution_id') in read_ids and p.get('role') == 'source' and str(p.get('path') or '').lstrip('./') == rel_path and _pin_digest(p)]
@@ -214,30 +226,17 @@ def inspect_edit_and_bounds(case, audit, receipts, effects, deliveries, sidecar,
     pins = audit['invocation_program_revision_pins']
     segments = audit.get('invocation_program_revision_pin_segments') or []
     delivered_paths = {d['path'] for d in deliveries if d.get('delivered') is True}
-    # 1) Q05 anchored_edit: require matching read and edit source revision pins + delivered path + changed bytes.
-    edit_receipts = [r for r in audit.get('invocation_receipts') or () if r.get('tool_name') == 'edit' and r.get('status') == 'completed']
-    if edit_receipts:
-        turn_paths = [
-            str((t.get('arguments') or {}).get('path') or '').lstrip('./')
-            for t in (case.get('turns') or ()) if t.get('structured_tool') == 'edit'
-        ]
-        anchored = False
-        for er, rel_path in zip(edit_receipts, turn_paths):
-            changed = bool(rel_path and rel_path in final_hashes and (baseline_hashes is None or final_hashes.get(rel_path) != baseline_hashes.get(rel_path)))
-            row = {'execution_id': er['id'], 'operation': 'write', 'outcome': 'completed', 'path': rel_path, 'accepted': True, 'published': True}
-            if not any(r.get('execution_id') == er['id'] for r in receipts):
-                receipts.append(row)
-                effects.append({k: v for k, v in row.items() if k != 'execution_id'})
-            if rel_path in delivered_paths and changed and _anchored_by_matching_pins(execs, pins, er['id'], rel_path):
-                anchored = True
-        facts['anchored_edit'] = anchored
-    elif delivered_paths:
+    # 1) Q05 anchored_edit: require matching read and edit source revision pins (or source ledger before/after) + delivered path + changed bytes.
+    if delivered_paths:
         write_rows = [r for r in receipts if r.get('operation') == 'write' and r.get('outcome') == 'completed' and r.get('published') is True]
         if write_rows:
             facts['anchored_edit'] = any(
                 str(r.get('path') or '').lstrip('./') in delivered_paths
                 and (baseline_hashes is None or final_hashes.get(str(r.get('path') or '').lstrip('./')) != baseline_hashes.get(str(r.get('path') or '').lstrip('./')))
-                and _anchored_by_matching_pins(execs, pins, r.get('execution_id'), str(r.get('path') or '').lstrip('./'))
+                and (
+                    _anchored_by_matching_pins(execs, pins, r.get('execution_id'), str(r.get('path') or '').lstrip('./'))
+                    or _anchored_by_source_ledger(execs, pins, r, str(r.get('path') or '').lstrip('./'), final_hashes)
+                )
                 for r in write_rows
             )
     if case['id'] == 'unseen-output-no-edit-base' and invocations and len(invocations) >= 2:

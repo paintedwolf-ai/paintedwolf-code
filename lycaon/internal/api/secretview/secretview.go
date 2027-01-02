@@ -93,14 +93,14 @@ func ReferenceBlock(store sessiontree.Reader, secrets *secretcap.Service, ctx co
 	if err != nil {
 		return "", err
 	}
-	lines, err := ReferenceLines(store, secrets, ctx, sess, refs)
+	lines, err := ReferenceLines(secrets, ctx, sess, refs)
 	if err != nil {
 		return "", err
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-func ReferenceLines(store sessiontree.Reader, secrets *secretcap.Service,
+func ReferenceLines(secrets *secretcap.Service,
 	ctx context.Context,
 	sess *wire.Session,
 	refs []wire.PromptSecretReferencePart,
@@ -114,7 +114,10 @@ func ReferenceLines(store sessiontree.Reader, secrets *secretcap.Service,
 	if secrets == nil {
 		return nil, fmt.Errorf("managed secret storage not configured")
 	}
-	chatSessionID := sessiontree.RootID(ctx, store, sess.ID)
+	chatSessionID, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		return nil, err
+	}
 	seen := make(map[string]struct{}, len(refs))
 	lines := make([]string, 0, len(refs))
 	for _, ref := range refs {

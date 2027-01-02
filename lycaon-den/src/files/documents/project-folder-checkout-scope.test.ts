@@ -3,9 +3,7 @@ import "../../test/document-outbox-fixture.ts";
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceWorkspace } from "../../api/types.ts";
-import { stubClient } from "../../test/client-fixture.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
-import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
 import {
   navigateProjectJumpBack,
@@ -198,6 +196,9 @@ describe("project folder checkout scope with host worktree_id", () => {
       intent: "permanent",
     });
 
+    applyFilesBufferLoad(PROJECT_ID, projectKey, loadedSource("src/app.ts", "hello", PRIMARY_WS));
+    applyFilesBufferLoad(PROJECT_ID, linkedKey, loadedSource("src/app.ts", "hello", LINKED_WS));
+
     // Realistic host shape: project folder buffer carries the folder's worktreeId with empty branchId.
     expect(projectFilesState(PROJECT_ID).byKey[projectKey]?.worktreeId).toBe(PRIMARY_WT);
     expect(projectFilesState(PROJECT_ID).byKey[projectKey]?.branchId).toBe("");
@@ -211,16 +212,14 @@ describe("project folder checkout scope with host worktree_id", () => {
     scheduleFilesDraftSync(PROJECT_ID, projectKey, flushProjectDraft);
     scheduleFilesDraftSync(PROJECT_ID, linkedKey, flushLinkedDraft);
 
-    // Direction 1: rename in the project folder.
-    const client = stubClient({
-      renameProjectSource: vi.fn(async () => ({ root_id: ROOT_ID, path: "src/renamed-project.ts" })),
-    });
-    await renameSourcePath(
-      client,
-      PROJECT_ID,
-      { rootId: ROOT_ID, from: "src/app.ts", to: "src/renamed-project.ts", isDir: false },
-      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
-    );
+    const renamed = (workspaceId: string, from: string, to: string) =>
+      applyBufferSourceChanged(PROJECT_ID, "project", {
+        root_id: ROOT_ID, path: to, from_path: from, op: "rename", origin: "user", is_dir: false,
+        changed_at: "2026-11-15T01:00:00Z",
+      }, workspaceId);
+
+    // Direction 1: the host reports a rename in the project folder.
+    renamed(PRIMARY_WS, "src/app.ts", "src/renamed-project.ts");
 
     const renamedProjectKey = fileBufferKey(ROOT_ID, "src/renamed-project.ts", undefined, undefined, "");
     expect(flushProjectDraft).toHaveBeenCalledTimes(1);
@@ -231,7 +230,7 @@ describe("project folder checkout scope with host worktree_id", () => {
     expect(getFilesEditorView(PROJECT_ID, renamedProjectKey)).toBe(projectView);
     expect(getFilesEditorView(PROJECT_ID, linkedKey)).toBe(linkedView);
 
-    // Direction 2: open same path in both checkouts, switch root checkout to linked, and rename linked.
+    // Direction 2: open same path in both checkouts, switch root checkout to linked, and the host reports a rename there.
     const projectSharedKey = openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
       rootLabel: "repo",
@@ -247,18 +246,12 @@ describe("project folder checkout scope with host worktree_id", () => {
       workspaceId: LINKED_WS,
       intent: "permanent",
     });
+    applyFilesBufferLoad(PROJECT_ID, projectSharedKey, loadedSource("src/shared.ts", "hello", PRIMARY_WS));
+    applyFilesBufferLoad(PROJECT_ID, linkedSharedKey, loadedSource("src/shared.ts", "hello", LINKED_WS));
     const projectSharedView = attachFakeEditorHost(projectSharedKey, "src/shared.ts");
     const linkedSharedView = attachFakeEditorHost(linkedSharedKey, "src/shared.ts");
 
-    const linkedRenameClient = stubClient({
-      renameProjectSource: vi.fn(async () => ({ root_id: ROOT_ID, path: "src/renamed-linked.ts" })),
-    });
-    await renameSourcePath(
-      linkedRenameClient,
-      PROJECT_ID,
-      { rootId: ROOT_ID, from: "src/shared.ts", to: "src/renamed-linked.ts", isDir: false },
-      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
-    );
+    renamed(LINKED_WS, "src/shared.ts", "src/renamed-linked.ts");
 
     const renamedLinkedKey = fileBufferKey(ROOT_ID, "src/renamed-linked.ts", undefined, undefined, `worktree:${LINKED_WT}`);
     expect(projectFilesState(PROJECT_ID).byKey[projectSharedKey]?.path).toBe("src/shared.ts");

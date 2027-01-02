@@ -74,7 +74,7 @@ func (c *LiteralSearch) IndexLiteralCandidates(ctx context.Context, reader *Inde
 	}
 	if stale {
 		reader.store.mu.Lock()
-		reader.store.invalidateContentLocked()
+		invalidateContentLocked(reader.store)
 		reader.store.mu.Unlock()
 	}
 	result.Warming = c.prepareIndexLiterals(ctx, reader, query)
@@ -149,6 +149,7 @@ func (c *LiteralSearch) prepareIndexLiterals(ctx context.Context, reader *IndexR
 		build.finished = time.Now()
 		close(build.done)
 		s.mu.Unlock()
+		s.stores.reapStore(s.treeKey, s)
 	}()
 	return true
 }
@@ -209,4 +210,27 @@ func (c *LiteralSearch) buildIndexLiterals(ctx context.Context, s *indexStore, q
 
 func indexLiteralScopeKey(query LiteralQuery) string {
 	return query.FileScope.countColumn() + "\x00" + query.IncludeKey
+}
+
+// invalidateContent advances preparation without treating eviction as a write.
+func (c *TreeStores) invalidateContent(rootPath string) {
+	c.mu.Lock()
+	var stores []*indexStore
+	for _, store := range c.trees {
+		if index, ok := store.(*indexStore); ok && cleanAbs(index.root.Path) == rootPath {
+			stores = append(stores, index)
+		}
+	}
+	c.mu.Unlock()
+	for _, store := range stores {
+		store.mu.Lock()
+		invalidateContentLocked(store)
+		store.mu.Unlock()
+	}
+}
+
+func invalidateContentLocked(s *indexStore) {
+	for _, build := range s.content {
+		build.invalidated = true
+	}
 }

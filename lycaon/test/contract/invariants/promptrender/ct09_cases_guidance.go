@@ -80,8 +80,11 @@ func newGuidanceCaseEnv(ctx context.Context, s *Stock) (*guidanceCaseEnv, error)
 // guidanceCaseBuilders build each producer's cases from the stock recipients.
 var guidanceCaseBuilders = []func(context.Context, *guidanceCaseEnv) ([]guidanceCase, error){
 	viewContextCases,
+	workerCharterCases,
 	workerRoundCases,
+	workerContinuationCases,
 	scanGuidanceCases,
+	scanFinishedCases,
 	rejectCases,
 	continuationRecordCases,
 	sourceChangesCases,
@@ -164,7 +167,7 @@ func (e *guidanceCaseEnv) sweep(ctx context.Context, tracker *hoststate.Coverage
 		if err != nil {
 			return err
 		}
-		mergeInjectSummaries(sum, parts)
+		mergeSummaries(sum, parts)
 		sweeps = sweeps[:0]
 		return nil
 	}
@@ -388,7 +391,8 @@ func offers(auth hoststate.TurnAuthority, tools ...string) string {
 // toolReachKey distinguishes offered, requestable, and unavailable tools so
 // representative selection keeps profile_can_request profiles separate.
 func toolReachKey(auth hoststate.TurnAuthority, tools ...string) string {
-	canReq, _ := auth.Reader.Facts()["profile_can_request"].(map[string]bool)
+	rawCanReq, _ := auth.Reader.Fact("profile_can_request")
+	canReq, _ := rawCanReq.(map[string]bool)
 	req := auth.Reader.Requestable()
 	var b strings.Builder
 	for _, t := range tools {
@@ -397,8 +401,23 @@ func toolReachKey(auth hoststate.TurnAuthority, tools ...string) string {
 	return b.String()
 }
 
+// writesRow reports whether the reader can make the named change of the session
+// records.
+func writesRow(r prompts.Reader, operation string) bool {
+	rawCan, _ := r.Fact("can_write")
+	can, _ := rawCan.(map[string]bool)
+	return can[operation]
+}
+
+func readsTable(r prompts.Reader, table string) bool {
+	rawCan, _ := r.Fact("can_read")
+	can, _ := rawCan.(map[string]bool)
+	return can[table]
+}
+
 func readerFact(r prompts.Reader, name string) bool {
-	v, _ := r.Facts()[name].(bool)
+	rawV, _ := r.Fact(name)
+	v, _ := rawV.(bool)
 	return v
 }
 
@@ -421,7 +440,7 @@ func workerRender(text string, wr workerRep) guidanceRender {
 }
 
 func (e *guidanceCaseEnv) zeroAuth() hoststate.TurnAuthority {
-	return zeroToolAuthority(e.cReps[0].auth)
+	return zeroToolAuthority(utilitySessionBaseAuthority(e.cReps))
 }
 
 func (e *guidanceCaseEnv) unscopedRender(text string) guidanceRender {
@@ -440,7 +459,6 @@ func init() {
 const (
 	srcAbsentMember  = "a member of an absent template value resolves empty, so a test on the member holds only when the value is present"
 	srcScanOnlyKind  = "internal/app/build_workflows.go registers only the scan obligation kind, and internal/workflow/obligation.go stamps obligations.<kind> only for a registered kind"
-	srcRecallFields  = "config/packs/painted-wolf/platform/tools/schemas/recall.yaml declares query beside history, no projection drops history, and prompts.GuidanceRenderer.RenderWithReach derives both facts from the one recall reach"
 	srcNonBlockLevel = "a warn or nudge effect is not block"
 )
 
@@ -452,29 +470,8 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 	{Atom: "review_verdict.survey_challenged", Implies: "review_verdict", Recipient: interactions.RecipientCoordinator, Source: srcAbsentMember},
 	{Atom: "obligations.scan", Implies: "obligations", Recipient: interactions.RecipientCoordinator, Source: srcAbsentMember},
 	{Atom: "obligations", Implies: "obligations.scan", Recipient: interactions.RecipientCoordinator, Source: srcScanOnlyKind},
-	{Atom: "can_recall_query", Implies: "can_recall_history", Recipient: unscopedRecipient, Source: srcRecallFields},
 	{Atom: `effect == "warn"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 	{Atom: `effect == "nudge"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
-}
-
-// guidanceSiteFixed are atoms one guard site holds constant because of
-// where its producer renders it.
-var guidanceSiteFixed = map[string][]independence.Fixed{
-	// Inside the references level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L3:C802:elif": {{
-		Atom: "through_ord", Value: independence.True,
-		Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
-	}},
-}
-
-// guidanceDerived returns the constraints a guidance site's producer fixes
-// on recipient.
-func guidanceDerived(site interactions.ConditionSite, recipient string) independence.Constraints {
-	var c independence.Constraints
-	if recipient == unscopedRecipient {
-		c.Fixed = append(c.Fixed, guidanceSiteFixed[site.ID]...)
-	}
-	return c
 }
 
 // registerGuidanceExpectedZeroBranches records the guidance arms the host's
@@ -485,9 +482,9 @@ func guidanceDerived(site interactions.ConditionSite, recipient string) independ
 // the run's current phase, which its manifest declares.
 func registerGuidanceExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	const reason = "an active run's snapshot (runtime.Snapshots.Project) carries every manifest phase, at least one (definition/manifest.go), and the current phase's exit"
-	for _, branch := range []string{"guidance/active-workflow@L31:C4:if", "guidance/active-workflow@L33:C4:if", "guidance/active-workflow@L51:C39:if"} {
+	for _, branch := range []string{"guidance/active-workflow@L32:C4:if", "guidance/active-workflow@L34:C4:if", "guidance/active-workflow@L52:C39:if"} {
 		tracker.ExpectZeroTemplateBranch(branch, hoststate.ExpectedZeroFalse, reason)
 	}
-	tracker.ExpectZeroTemplateBranch("guidance/active-workflow@L49:C27:if", hoststate.ExpectedZeroFalse,
+	tracker.ExpectZeroTemplateBranch("guidance/active-workflow@L50:C27:if", hoststate.ExpectedZeroFalse,
 		"every shipped guidance/gate-feedback/*.yaml leaf declares an unconditional missing signal (when: \"true\"), so feedback.ProjectObligations always lists what is missing")
 }

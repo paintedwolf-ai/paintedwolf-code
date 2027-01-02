@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -46,8 +45,6 @@ func (m *Host) SetCoordinatorTurnFrameSource(source inject.CoordinatorTurnFrameS
 func (m *Host) SetWorkerContextBuilder(b assembly.WorkerContextBuilder) {
 	if m != nil {
 		m.Coordinator.Assembly.WorkerContext = b
-
-		m.Workers.SetContext(b)
 	}
 }
 
@@ -57,8 +54,8 @@ func (m *Host) SetWorkflowHints(cfg *guidance.HintConfig, gateFeedback *feedback
 		m.Coordinator.Completion.Hints = cfg
 		m.Coordinator.Assembly.Hints = cfg
 
-		m.Workers.Summaries.SetEvaluation(m.Workers.WorkspaceCheck, m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
-		m.Workers.SetEvaluation(m.Workers.WorkspaceCheck, m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
+		m.Workers.Summaries.SetEvaluation(m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
+		m.Workers.SetEvaluation(m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
 		m.Coordinator.Assembly.Feedback = gateFeedback
 
 		m.Coordinator.Guidance.SetFeedback(gateFeedback)
@@ -69,16 +66,6 @@ func (m *Host) SetWorkflowHints(cfg *guidance.HintConfig, gateFeedback *feedback
 		m.Coordinator.Tools.Results.Enricher = guidance.NewToolOutputEnricher(cfg, gateFeedback, tools.HintNextStepsResolver(m.ToolPolicy.Pipeline.Rules()))
 
 		m.Resources.Tools.Outputs = m.Coordinator.Tools.Results.Enricher
-	}
-}
-
-// SetWorkspaceChecker wires git/workspace proof for worker summary validation.
-func (m *Host) SetWorkspaceChecker(c workercompletion.WorkspaceChangeChecker) {
-	if m != nil {
-		m.Workers.WorkspaceCheck = c
-		m.Coordinator.Guards.SetWorkspaceCheck(c)
-		m.Workers.Summaries.SetEvaluation(m.Workers.WorkspaceCheck, m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
-		m.Workers.SetEvaluation(m.Workers.WorkspaceCheck, m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
 	}
 }
 

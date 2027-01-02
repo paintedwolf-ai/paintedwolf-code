@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -21,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -55,7 +53,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	var delivered []string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
+			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "page_act", Deferred: true}}},
 			LoadedTools: func(string) map[string]bool { return active },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -64,7 +62,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 				ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 					offered := reader.Offered()
 					delivered = slices.Clone(offered)
-					if slices.Contains(offered, "verify") {
+					if slices.Contains(offered, "page_act") {
 						return "runner procedure", nil
 					}
 					return "", nil
@@ -77,12 +75,12 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	for _, activated := range []bool{false, true, false, true} {
 		active = map[string]bool{}
 		if activated {
-			active["verify"] = true
+			active["page_act"] = true
 		}
 		turn, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
 		testutil.FailErr(t, "build provider request", err)
 		wireNames := namesOf(turn.Req.Tools)
-		if !slices.Equal(delivered, wireNames) {
+		if slices.Sort(delivered); !slices.Equal(delivered, slices.Sorted(slices.Values(wireNames))) {
 			t.Fatalf("procedures saw %v, provider saw %v", delivered, wireNames)
 		}
 		count := 0
@@ -167,7 +165,7 @@ func TestProseFinishTurnForbidsCoordinatorToolUse(t *testing.T) {
 	procedures := 0
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "submit_verdict"}}},
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "command_output"}}},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
@@ -210,7 +208,7 @@ func TestToolProceduresSurviveContextFit(t *testing.T) {
 	history = append(history, api.Message{Role: api.MessageRoleUser, Content: "current request"})
 	got, err := loop.Tools.appendToolProcedures(t.Context(), &api.Session{}, testCoordinatorReader(t, "command"), history)
 	testutil.FailErr(t, "append procedures", err)
-	fitted := compaction.DeterministicFitWithReserve(compaction.CompactionConfig{KeepRecentMessages: 2}, compaction.ContextMessagesFromAPI(got), 100, 0)
+	fitted := compaction.DeterministicFitWithReserve(t.Context(), compaction.CompactionConfig{KeepRecentMessages: 2}, compaction.ContextMessagesFromAPI(got), 100, 0)
 	found := false
 	for _, msg := range fitted {
 		if msg.Content == "runner procedure" {
@@ -251,22 +249,15 @@ func TestDeferredToolPreLoadSchemaMatchesPostLoadRequestUnderNarrowing(t *testin
 			},
 		},
 	}
-	rawTaskSchema := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"agent_type": map[string]any{"type": "string", "enum": []string{"code-reviewer", "implementer"}},
-		},
-	}
 	active := map[string]bool{}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
 				{Name: "request_tools", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"need": map[string]any{"type": "string"}}}},
 				{Name: "command", Deferred: true, ArgsSchema: toolschema.PruneCommandReadOnlySchema(rawCommandSchema)},
-				{Name: "task", Deferred: true, ArgsSchema: rawTaskSchema},
 			}},
 			LoadedTools:      func(string) map[string]bool { return active },
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
@@ -295,31 +286,6 @@ func TestDeferredToolPreLoadSchemaMatchesPostLoadRequestUnderNarrowing(t *testin
 	if !ok || postReach.Status("command") != toolreach.Callable || !reflect.DeepEqual(preCmdSchema, postCmdSchema) {
 		t.Fatalf("pre-load command schema %#v != post-load schema %#v", preCmdSchema, postCmdSchema)
 	}
-
-	active = map[string]bool{}
-	coordAsk := &api.Session{ID: "coord-ask-narrow", AgentType: prompts.CoordinatorProfileID, Mode: api.SessionModeAsk, Posture: api.SessionPostureBuild, WorkspacePath: "/tmp/repo"}
-	frame := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{Effective: []string{"code-reviewer", "implementer"}}}
-	stAsk1 := &promptLoopTurnState{}
-	stAsk1.coordinatorFrame, stAsk1.coordinatorFrameReady = frame, true
-	turnAsk1, err := loop.Model.buildTurnRequest(t.Context(), coordAsk, coordAsk.ID, history, prompts.CoordinatorProfileID, 0, 20, false, stAsk1)
-	testutil.FailErr(t, "pre-load ask coordinator request", err)
-	stAsk1.turnToolPlan = turnAsk1.ToolPlan
-	preAskReach := stAsk1.requestReach()
-	if preAskReach.Status("task") != toolreach.Loadable || !preAskReach.AcceptsEnumValue("task", "agent_type", "code-reviewer") || preAskReach.AcceptsEnumValue("task", "agent_type", "implementer") {
-		t.Fatalf("pre-load ask task enum did not apply read-only spawn narrowing: status=%d", preAskReach.Status("task"))
-	}
-	preTaskSchema, _ := preAskReach.ToolSchema("task")
-
-	active["task"] = true
-	stAsk2 := &promptLoopTurnState{}
-	stAsk2.coordinatorFrame, stAsk2.coordinatorFrameReady = frame, true
-	turnAsk2, err := loop.Model.buildTurnRequest(t.Context(), coordAsk, coordAsk.ID, history, prompts.CoordinatorProfileID, 1, 20, false, stAsk2)
-	testutil.FailErr(t, "post-load ask coordinator request", err)
-	stAsk2.turnToolPlan = turnAsk2.ToolPlan
-	postTaskSchema, ok := stAsk2.requestReach().ToolSchema("task")
-	if !ok || !reflect.DeepEqual(preTaskSchema, postTaskSchema) {
-		t.Fatalf("pre-load ask task schema %#v != post-load schema %#v", preTaskSchema, postTaskSchema)
-	}
 }
 
 // The request's projected schemas reach the procedures through its Reader:
@@ -331,7 +297,7 @@ func TestAppendToolProceduresRenderTheReaderProjectedSchemas(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
 		ModuleRoot: configlayout.FindModuleRoot(),
 	}))
-	narrowedVerify := map[string]any{
+	narrowedTerminal := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}},
 	}
@@ -344,15 +310,15 @@ func TestAppendToolProceduresRenderTheReaderProjectedSchemas(t *testing.T) {
 			},
 		},
 	})
-	turn := TurnTools{ProfileID: "implement", Plan: toolsurface.Compile([]string{"verify", "command"}, nil)}
-	callable := []tools.ToolMeta{{Name: "verify", ArgsSchema: narrowedVerify}, {Name: "command"}}
+	turn := TurnTools{ProfileID: "implement", Plan: toolsurface.Compile([]string{"terminal_open", "command"}, nil)}
+	callable := []tools.ToolMeta{{Name: "terminal_open", ArgsSchema: narrowedTerminal}, {Name: "command"}}
 	reader, err := loop.Context.requestReader(t.Context(), &api.Session{ID: "s", ParentSessionID: "p"}, turn, callable)
 	testutil.FailErr(t, "request reader", err)
 	out, err := loop.Tools.appendToolProcedures(t.Context(), &api.Session{ID: "s"}, reader, []api.Message{{Role: api.MessageRoleUser, Content: "hi"}})
 	testutil.FailErr(t, "append partial schemas", err)
 	facts := reader.Facts()
-	if got, _ := facts["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"verify"}) {
-		t.Fatalf("runner_socks_proxy_tools = %v, want [verify]", got)
+	if got, _ := facts["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"terminal_open"}) {
+		t.Fatalf("runner_socks_proxy_tools = %v, want [terminal_open]", got)
 	}
 	if got, _ := facts["runner_capability_request_tools"].([]string); len(got) != 0 {
 		t.Fatalf("runner_capability_request_tools = %v, want empty", got)
@@ -367,7 +333,7 @@ func TestAppendToolProceduresRenderTheReaderProjectedSchemas(t *testing.T) {
 
 func testCoordinatorReader(t *testing.T, offered ...string) prompts.Reader {
 	t.Helper()
-	host, err := testHostFacts(t.Context(), &api.Session{})
+	host, err := testHostFacts(t.Context(), &api.Session{}, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "host facts", err)
 	reader, err := prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
@@ -378,53 +344,12 @@ func testCoordinatorReader(t *testing.T, offered ...string) prompts.Reader {
 	return reader
 }
 
-func TestCitationRepairQuestionCannotParkOrConsumeRetainedAnswer(t *testing.T) {
-	const report = "The app rendered its home screen and displayed the expected title."
-	retained := guidance.RetainedCloseout{Active: true, CitationRepair: true, Attempt: 1, Draft: guidance.ParseCloseoutDraft(report, citationmd.Options{}), Revision: 2}
-	registry := toolstest.NewRegistry()
-	testutil.FailErr(t, "register evidence read", registry.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "observed", nil }))
-	asks := 0
-	testutil.FailErr(t, "register interaction owner", registry.Register("ask_user", func(context.Context, map[string]any, tools.ToolContext) (string, error) { asks++; return "park", nil }))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{Tools: registry, Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}, {Name: "ask_user"}, {Name: "request_tools"}}}, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-			return h, nil
-		}},
-		Closeout: CloseoutDeps{CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout { return retained }, CloseoutTrackingDeps: CloseoutTrackingDeps{ResumeCloseoutWork: func(context.Context, string) { retained = guidance.RetainedCloseout{} }}},
-	})
-	sess := &api.Session{ID: "repair", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkspacePath: t.TempDir()}
-	h := []api.Message{{Role: api.MessageRoleUser, Content: "Report the outcome"}}
-	state := &promptLoopTurnState{}
-	state.coordinatorFrameReady = true
-	state.coordinatorFrame.RunContext.RunID = "run"
-	state.coordinatorFrame.RunContext.PhaseCoordinatorSurface = "implement_routing"
-	req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 0, 20, false, state)
-	testutil.FailErr(t, "build repair request", err)
-	names := offeredToolNames(req.Req.Tools)
-	if slices.Contains(names, "ask_user") || !req.ToolPlan.Addressable("recall") || req.ToolPlan.Addressable("ask_user") {
-		t.Fatalf("citation repair reach %+v plan %+v", names, req.ToolPlan.AddressableNames())
-	}
-	call := api.ToolCall{ID: "ask", Name: "ask_user", Args: map[string]any{"prompt": "?"}}
-	settle := loop.Closeout.keepRetainedForObservers(t.Context(), sess.ID, state, []api.ToolCall{call})
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}, Turn: tools.InvocationTurn{TurnOfferedToolNames: names, TurnToolPlan: req.ToolPlan, TurnSurfaceID: req.SurfaceID}}
-	result := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", h, call, tc, nil, 0, "", api.CoordinatorRunContext{})
-	settle(h, "assistant")
-	if result.reject == nil || result.invoked || asks != 0 || !retained.Active || retained.Revision != 2 || retained.Draft.Parsed.Source != report {
-		t.Fatalf("question count %d, retained %+v, result %+v", asks, retained, result.reject)
-	}
-	loop.Closeout.resumeWork(t.Context(), sess.ID, state)
-	req, err = loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 1, 20, false, state)
-	testutil.FailErr(t, "build resumed request", err)
-	if !req.ToolPlan.Addressable("ask_user") {
-		t.Fatal("resumed question unavailable")
-	}
-}
-
 func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans(t *testing.T) {
-	activations := []modelcall.StandingActivation{{ID: 1, Tools: []string{"task"}}}
+	activations := []modelcall.StandingActivation{{ID: 1, Tools: []string{"capture_page"}}}
 	surfaceState := surface.ImplementSessionState{WorkersInFlight: 2}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "task", Deferred: true}}},
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "capture_page", Deferred: true}}},
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message{{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, h...), nil
 			},
@@ -455,8 +380,8 @@ func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans
 	if !reflect.DeepEqual(discarded.Req.Provenance.Standing.Activations, activations) || !reflect.DeepEqual(rebuilt.Req.Provenance.Standing.Activations, activations) {
 		t.Fatalf("activations mutated across discarded/rebuilt plans: discarded=%+v rebuilt=%+v", discarded.Req.Provenance.Standing.Activations, rebuilt.Req.Provenance.Standing.Activations)
 	}
-	if got := rebuilt.Req.Provenance.Standing.ProcedureTools([]string{"task"}); !slices.Equal(got, []string{"task"}) {
-		t.Fatalf("ProcedureTools = %v, want [task]", got)
+	if got := rebuilt.Req.Provenance.Standing.ProcedureTools([]string{"capture_page"}); !slices.Equal(got, []string{"capture_page"}) {
+		t.Fatalf("ProcedureTools = %v, want [capture_page]", got)
 	}
 }
 

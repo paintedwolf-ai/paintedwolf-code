@@ -1,7 +1,8 @@
 # Result fields whose string values are prose or captured output rather than
 # outcome, identity or pagination. When a tool result exceeds its wire budget,
-# only these fields are shortened, each marked <field>_truncated with its
-# original size in <field>_bytes. Every other string keeps its value.
+# only these fields are shortened to their start and end, each marked
+# <field>_truncated with its original size in <field>_bytes. A field that came
+# in truncated without a size gets none. Every other string keeps its value.
 body_fields:
   - diff
   - content

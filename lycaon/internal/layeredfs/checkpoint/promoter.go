@@ -26,6 +26,9 @@ type TargetObservation struct {
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
 	ExactName       bool                    `json:"exact_name,omitempty"`
+	// Unreadable is an entry whose permissions shut this user out, so its content is not known. A
+	// path in a folder like that has no kind either.
+	Unreadable bool `json:"unreadable,omitempty"`
 
 	// target is the place Path named when it was observed.
 	target layeredfs.QualifiedPath
@@ -47,11 +50,13 @@ const (
 
 // PlannedChange describes one validated mutation in a PromotionPreview.
 type PlannedChange struct {
-	Path              layeredfs.QualifiedPath  `json:"path"`
-	Action            PlannedActionKind        `json:"action"`
-	Mode              fs.FileMode              `json:"mode,omitempty"`
-	MergedBytes       []byte                   `json:"merged_bytes,omitempty"`
-	MergedSHA256      string                   `json:"merged_sha256,omitempty"`
+	Path         layeredfs.QualifiedPath `json:"path"`
+	Action       PlannedActionKind       `json:"action"`
+	Mode         fs.FileMode             `json:"mode,omitempty"`
+	MergedBytes  []byte                  `json:"merged_bytes,omitempty"`
+	MergedSHA256 string                  `json:"merged_sha256,omitempty"`
+	// Source holds the content when it is neither in memory nor in the checkpoint's store.
+	Source            ContentSource            `json:"-"`
 	LinkTarget        string                   `json:"link_target,omitempty"`
 	HardLinkGroup     string                   `json:"hard_link_group,omitempty"`
 	HardLinkSource    *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`
@@ -99,6 +104,9 @@ type PromoterConfig struct {
 	PrimaryRoot string
 	// RetainedGitObjects are the engine's retained object stores the checkpoint's Git history builds on.
 	RetainedGitObjects []string
+	// ApprovedWritePaths are exact-path write approvals for this chat that open
+	// key-material or credential-stores targets. Host storage stays closed.
+	ApprovedWritePaths []string
 }
 
 // Promoter executes exact-base three-way preview and transactional promotion.

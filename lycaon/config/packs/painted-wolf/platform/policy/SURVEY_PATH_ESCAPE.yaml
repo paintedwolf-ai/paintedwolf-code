@@ -3,21 +3,46 @@ id: SURVEY_PATH_ESCAPE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.receiving_tool_summarize, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.app_storage, paintedwolf.address_in_command, paintedwolf.outside_read_asks, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SURVEY_PATH_ESCAPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:survey
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [peer_shared]
-message: survey path escapes project sandbox
-what: '{{ tool }} could not establish path authority for {{ paintedwolf.path }}.'
-cause: This path is outside the attached folders and current access grants.
-why: Structured rejects keep sandbox enforcement consistent across read-only survey tools.
-fix: If you meant a project file, use a path inside an attached folder ("." or no path covers every attached folder; "@label/sub/path" selects one — inspect with an offered listing capability). If the user named this exact path, say it is outside the attached folders and ask them to attach that folder; do not respell the path to look reachable. {% if paintedwolf.receiving_tool_summarize %}For nonprotected text you already have, pass `content` and omit `path` and `paths` on this tool.{% endif %}
-instead: Preserve the path boundary; do not respell the path or request pasted protected content
+message: path is outside the attached folders
+what: '{{ tool }} did not open {{ paintedwolf.path }}.'
+cause: '{% if paintedwolf.app_storage %}The app keeps this path for its own records and recovery copies.{% else %}This path is outside the attached folders, and nothing approved for this call covers it.{% endif %}'
+why: '{% if paintedwolf.app_storage %}Work is restored from there, so no approval opens it.{% else %}Only a person can open a place outside the attached folders.{% endif %}'
+fix: '{% if paintedwolf.app_storage %}Leave this path out and go on with the project''s own files.{% else %}If you meant a project file, {% if paintedwolf.address_in_command %}use its path relative to the working directory{% else %}use a path inside an attached folder ("." or no path covers every attached folder; "@label/sub/path" selects one){% endif %}. {% if paintedwolf.outside_read_asks %}To read this exact path, give it to the command that reads it as an operand of its own: that asks the person, and a yes opens it.{% else %}If the user named this exact path, say it is outside the attached folders and ask them{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to attach that folder.{% endif %}{% endif %}'
+instead: Keep the path as it is; another spelling of it is the same place
 x-paintedwolf-scenarios:
   - id: default
     vars:
       path: ../outside
       profile: explore_readonly
       tool: find
+  - id: worker_leg
+    vars:
+      path: ../outside
+      profile: explore_readonly
+      tool: find
+      worker_leg: true
+  - id: command_can_ask
+    vars:
+      path: ../outside
+      address_in_command: true
+      outside_read_asks: true
+      tool: command
+  - id: command_cannot_ask
+    vars:
+      path: ../outside
+      address_in_command: true
+      worker_leg: true
+      tool: command
+  - id: app_storage
+    vars:
+      path: .paintedwolf/recovery
+      address_in_command: true
+      app_storage: true
+      tool: command

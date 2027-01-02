@@ -1,0 +1,44 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: rule:overlay_promote
+x-paintedwolf-decided-by: outside
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot be landed because its saved checkpoint is not usable.'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The checkpoint is missing, damaged, failed integrity checks, or belongs to a different worker, task, project, or source generation.{% endif %}'
+why: 'Landing from a missing, mismatched, or damaged checkpoint would risk partial or corrupted project writes.'
+fix: '{{ paintedwolf.next_steps }}'
+instead: 'Reject the unusable result and run a fresh worker round instead of retrying landing.'
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [corrupt_blob, generation_mismatch, invalid_manifest, missing_base_blob, not_found, ownership_mismatch]
+  words:
+    corrupt_blob:
+      cause: A saved file in the checkpoint failed its integrity check.
+    generation_mismatch:
+      cause: The saved checkpoint was recorded for a different source generation.
+    invalid_manifest:
+      cause: The saved checkpoint manifest is invalid.
+    missing_base_blob:
+      cause: A base file needed to land the checkpoint is missing.
+    not_found:
+      cause: The saved checkpoint could not be found.
+    ownership_mismatch:
+      cause: The saved checkpoint belongs to a different worker, task, or project.
+x-paintedwolf-scenarios:
+  - id: generation_mismatch
+    vars:
+      overlay_id: result-gen
+      worker: parser-fix
+      reason: generation_mismatch
+  - id: corrupt_blob
+    vars:
+      overlay_id: result-corrupt
+      worker: parser-fix
+      reason: corrupt_blob

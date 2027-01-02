@@ -141,6 +141,37 @@ func (s StandingState) TransitionReceipts(previous StandingState, before map[str
 		}
 	}
 
+	explained := func(id string) bool {
+		return slices.ContainsFunc(out, func(r PromptChangeReceipt) bool { return r.SourceID == id })
+	}
+	if changed(StandingToolProceduresSourceID) && !explained(StandingToolProceduresSourceID) {
+		if moved := s.offerChange(before, after); len(moved) > 0 {
+			out = append(out, PromptChangeReceipt{
+				Kind:      ReceiptStandingDecision,
+				Tier:      PromptSourceTierStanding,
+				SourceID:  StandingToolProceduresSourceID,
+				Reason:    string(StandingAuthorityToolOffer),
+				Revision:  revision,
+				RequestID: strings.Join(moved, ","),
+			})
+		}
+	}
+	for id, now := range current {
+		if !changed(id) || explained(id) {
+			continue
+		}
+		if moved := changedInputs(before[id].Inputs, now.Inputs); len(moved) > 0 {
+			out = append(out, PromptChangeReceipt{
+				Kind:      ReceiptStandingDecision,
+				Tier:      PromptSourceTierStanding,
+				SourceID:  id,
+				Reason:    string(StandingAuthorityInputs),
+				Revision:  revision,
+				RequestID: strings.Join(moved, ","),
+			})
+		}
+	}
+
 	slices.SortFunc(out, func(a, b PromptChangeReceipt) int {
 		if c := strings.Compare(a.SourceID, b.SourceID); c != 0 {
 			return c
@@ -151,4 +182,48 @@ func (s StandingState) TransitionReceipts(previous StandingState, before map[str
 		return strings.Compare(a.RequestID, b.RequestID)
 	})
 	return out
+}
+
+// offerChange names the tools that joined or left the offer and can have moved
+// the procedures. A tool that left is no longer offered to the reader who
+// judges participation, so its leaving counts as such.
+func (s StandingState) offerChange(before map[string]PromptSourceEntry, after []PromptSourceEntry) []string {
+	offered := make(map[string]bool)
+	var joined, moved []string
+	for _, entry := range after {
+		if entry.Tier != PromptSourceTierTools {
+			continue
+		}
+		offered[entry.SourceID] = true
+		if _, sent := before[entry.SourceID]; !sent {
+			joined = append(joined, toolSourceName(entry.SourceID))
+		}
+	}
+	for id, entry := range before {
+		if entry.Tier == PromptSourceTierTools && !offered[id] {
+			moved = append(moved, toolSourceName(id))
+		}
+	}
+	if len(joined) > 0 && s.ProcedureTools != nil {
+		moved = append(moved, s.ProcedureTools(joined)...)
+	}
+	slices.Sort(moved)
+	return slices.Compact(moved)
+}
+
+// changedInputs names, sorted, the inputs whose digest differs.
+func changedInputs(before, after map[string]string) []string {
+	var moved []string
+	for name, digest := range after {
+		if before[name] != digest {
+			moved = append(moved, name)
+		}
+	}
+	for name := range before {
+		if _, still := after[name]; !still {
+			moved = append(moved, name)
+		}
+	}
+	slices.Sort(moved)
+	return moved
 }

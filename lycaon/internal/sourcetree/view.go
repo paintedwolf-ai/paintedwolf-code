@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -17,6 +18,8 @@ type Root struct {
 	sourcecatalog.Root
 	Label       string
 	Unavailable bool
+	// Worker is the workspace key of the worker whose row holds this root.
+	Worker string
 }
 
 type View struct {
@@ -37,16 +40,22 @@ type View struct {
 	rules          Rules
 	review         *ReviewSet
 
-	ctx           context.Context
-	cancel        context.CancelFunc
-	workers       sync.WaitGroup
-	notify        func()
-	closed        bool
-	loading       map[Address]struct{}
-	relistPending map[Address]bool
-	prepareDone   chan struct{}
-	prepareCancel context.CancelFunc
-	prepareError  error
+	ctx             context.Context
+	cancel          context.CancelFunc
+	workers         sync.WaitGroup
+	notify          func()
+	closed          bool
+	loading         map[Address]struct{}
+	relistPending   map[Address]bool
+	prepareDone     chan struct{}
+	prepareCancel   context.CancelFunc
+	prepareError    error
+	prepareSeq      uint64
+	prepareCoverage func(context.Context) error
+	// unread names the folders whose last listing failed.
+	unread unreadFolders
+	// remounting is set while open workers without a mount are leased again.
+	remounting bool
 }
 
 // New follows the host lifetime.
@@ -64,6 +73,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		revision:       uuid.NewString(),
 		loading:        make(map[Address]struct{}),
 		relistPending:  make(map[Address]bool),
+		unread:         make(unreadFolders),
 		demandReleases: make(map[string]func()),
 		workersByKey:   make(map[string]WorkerWorkspace),
 		workerMounts:   make(map[string]*workerMount),
@@ -96,7 +106,8 @@ type RulesBasis struct {
 	Replace bool
 }
 
-// Disclose publishes an ordered set of changes as one intent revision.
+// Disclose publishes an ordered set of changes as one intent revision. Changes
+// that leave every rule as it was keep the revision.
 func (v *View) Disclose(ctx context.Context, basis *RulesBasis, changes ...IntentEntry) error {
 	return v.changeDisclosures(ctx, func(rules *Rules) []IntentEntry {
 		if basis != nil && basis.Replace {
@@ -105,6 +116,23 @@ func (v *View) Disclose(ctx context.Context, basis *RulesBasis, changes ...Inten
 			rules.limitToRoots(roots)
 		}
 		return changes
+	})
+}
+
+// DiscloseIfUnset applies each change whose address has no explicit rule in
+// this view yet, leaving any rule already chosen by the user untouched.
+func (v *View) DiscloseIfUnset(ctx context.Context, changes ...IntentEntry) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	return v.changeDisclosures(ctx, func(rules *Rules) []IntentEntry {
+		var unset []IntentEntry
+		for _, change := range changes {
+			if !rules.At(change.Address).Explicit {
+				unset = append(unset, change)
+			}
+		}
+		return unset
 	})
 }
 
@@ -277,11 +305,13 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 			closeStaged()
 			continue
 		}
-		v.rules = *rules
-		if len(changes) > 0 {
+		if !v.rules.sameIntent(rules) {
 			v.revision = uuid.NewString()
 			v.resetPreparationLocked()
+		} else if len(staged) > 0 || !slices.Equal(v.rules.Derived(), rules.Derived()) {
+			v.resetPreparationLocked()
 		}
+		v.rules = *rules
 		for _, sm := range staged {
 			if prev := v.workerMounts[sm.key]; prev != nil {
 				superseded = append(superseded, prev)
@@ -442,6 +472,12 @@ func (v *View) Reveal(ctx context.Context, address Address) error {
 		}
 		return v.Disclose(ctx, nil, parents...)
 	}
+	v.mu.Lock()
+	worker := v.roots[address.Root].Worker
+	v.mu.Unlock()
+	if worker != "" {
+		parents = append(parents, IntentEntry{Address: workerRowAddress(worker), Disclosure: Disclosure{Open: true}})
+	}
 	for dir := path.Dir(address.Path); ; dir = path.Dir(dir) {
 		parents = append(parents, IntentEntry{Address: Address{Root: address.Root, Path: dir}, Disclosure: Disclosure{Open: true}})
 		if dir == "." {
@@ -473,8 +509,9 @@ func (v *View) load(root sourcecatalog.Root, dir string, relist bool) {
 		if relist {
 			observe = v.catalog.Directories.RelistDirectory
 		}
-		_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		listing, err := observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
 		v.mu.Lock()
+		v.unread.note(address, listing, err)
 		if !v.closed && v.relistPending[address] {
 			delete(v.relistPending, address)
 			relist = true

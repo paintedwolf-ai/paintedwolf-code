@@ -14,8 +14,9 @@ import (
 // directory frame through the program's own path binding: scope and
 // confinement refusals stay typed, a missing entry is false.
 type framePredicates struct {
-	paths *projectpaths.ProgramPaths
-	run   *programRun
+	paths  *projectpaths.ProgramPaths
+	run    *programRun
+	review projectpaths.ReadReview
 }
 
 var _ commandprogram.PredicateFiles = framePredicates{}
@@ -31,6 +32,14 @@ func (p framePredicates) TestPath(ctx context.Context, _ toolcontract.OperationI
 		return false, err
 	}
 	bound, err := p.paths.Bind(ctx, path, false)
+	if err != nil {
+		paths, reviewErr := p.paths.Reviewed(ctx, path, err, p.review)
+		if reviewErr == nil {
+			bound, err = paths.Bind(ctx, path, false)
+		} else {
+			err = reviewErr
+		}
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil

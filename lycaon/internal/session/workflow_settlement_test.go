@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -48,9 +49,6 @@ func (q *settlementWorkerQueue) ListBySession(_ context.Context, projectID, sess
 		return nil, nil
 	}
 	return []api.WorkerTask{{ID: "waiting-worker", ProjectID: projectID, ParentSessionID: sessionID, Status: api.WorkerStatusRunning}}, nil
-}
-func (*settlementWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }
 func (q *settlementWorkerQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
@@ -112,7 +110,7 @@ func TestWorkflowCompletionSettlesAfterExecutionDrains(t *testing.T) {
 			}
 			testutil.FailErr(t, "replay completed notification", mgr.Runner.Settlement.CompleteWorkflow(ctx, sess.ID, "finished-run"))
 			assertNoSessionIdleEvent(t, eventCh)
-			if mgr.Runner.Settlement.PendingWorkflow(sess.ID) {
+			if mgr.Runner.Settlement.Pending(sess.ID) {
 				t.Fatal("completed notification retained after settlement")
 			}
 		})
@@ -135,7 +133,7 @@ func TestWorkflowCompletionDoesNotSettleAnotherActiveRun(t *testing.T) {
 	if current.Status != api.SessionStatusBusy {
 		t.Fatal("old workflow settled the active run")
 	}
-	if mgr.Runner.Settlement.PendingWorkflow(sess.ID) {
+	if mgr.Runner.Settlement.Pending(sess.ID) {
 		t.Fatal("stale notification retained")
 	}
 }
@@ -165,5 +163,97 @@ func TestWorkflowCompletionRetriesLookupFailure(t *testing.T) {
 	testutil.FailErr(t, "read recovered session", err)
 	if current.Status != api.SessionStatusIdle {
 		t.Fatalf("status=%q", current.Status)
+	}
+}
+
+type unreadableSession struct {
+	store.SessionRepository
+	id     string
+	unread atomic.Bool
+}
+
+func (s *unreadableSession) Get(ctx context.Context, id string) (*api.Session, error) {
+	if id == s.id && s.unread.Load() {
+		return nil, errors.New("store cannot be read")
+	}
+	return s.SessionRepository.Get(ctx, id)
+}
+
+type duringStop func()
+
+func (d duringStop) FenceWatches(context.Context, []string) error { d(); return nil }
+
+func (duringStop) ReconcileStoppedWatches(context.Context, []string) (int, error) { return 0, nil }
+
+// A workflow that completes without a turn, while some chat stops and its own
+// chat cannot be read, keeps its settlement. The end of that stop settles it, and
+// so does its loop at rest or a stop of its own, whichever comes first.
+func TestAHeldWorkflowCompletionSettlesOnTheNextEvent(t *testing.T) {
+	for _, event := range []string{"the other stop ends", "the loop comes to rest", "a person stops the chat"} {
+		t.Run(event, func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			sessions := &unreadableSession{SessionRepository: st.Sessions}
+			st.Sessions = sessions
+			mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+			source := &settlementWorkflowSource{}
+			mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: source, Approvals: source, Obligations: source})
+			workers := &settlementWorkerQueue{}
+			workers.idle.Store(true)
+			mgr.SetWorkerQueue(workers, nil, nil)
+			other, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create other chat", err)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create chat", err)
+			testutil.FailErr(t, "mark busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+			sessions.id = sess.ID
+
+			completeUnread := func() {
+				sessions.unread.Store(true)
+				if err := mgr.Runner.Settlement.CompleteWorkflow(ctx, sess.ID, "finished-run"); err == nil {
+					t.Fatal("completion settled without knowing whether its chat was stopping")
+				}
+				sessions.unread.Store(false)
+				held, err := st.Sessions.Get(ctx, sess.ID)
+				testutil.FailErr(t, "read held chat", err)
+				if held.Status != api.SessionStatusBusy {
+					t.Fatalf("held chat is %s before the event", held.Status)
+				}
+			}
+			if event == "the other stop ends" {
+				completed := false
+				mgr.Stops.SetWatchStop(duringStop(func() {
+					if !completed {
+						completed = true
+						completeUnread()
+					}
+				}))
+				testutil.FailErr(t, "stop the other chat", mgr.Stops.Abort(ctx, other.ID, "user stopped"))
+			} else {
+				flight, _ := mgr.Chats.Gate.Begin(other.ID)
+				defer mgr.Chats.Gate.Finish(other.ID, flight, nil)
+				completeUnread()
+				if event == "the loop comes to rest" {
+					mgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(ctx, sess.ID)()
+				} else {
+					testutil.FailErr(t, "stop the chat", mgr.Stops.Abort(ctx, sess.ID, "user stopped"))
+				}
+			}
+			settled, err := st.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "read settled chat", err)
+			if settled.Status != api.SessionStatusIdle {
+				t.Fatalf("chat is %s after the event", settled.Status)
+			}
+
+			// An idle session would hide a second settlement. Begin fresh work
+			// before replaying the wake so a stale completion would end it.
+			testutil.FailErr(t, "start another turn", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+			testutil.FailErr(t, "retry settlement", mgr.Runner.Settlement.SettlePending(ctx, sess.ID))
+			next, err := st.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "read the next turn", err)
+			if next.Status != api.SessionStatusBusy {
+				t.Fatalf("the old completion settled new work: %s", next.Status)
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package boards
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/workerrecords"
 
 	"github.com/lycaon/lycaon/internal/board"
@@ -9,11 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workermessaging"
 )
 
 // ResourceTracker registers closers for lifecycle management.
@@ -23,21 +26,23 @@ type ResourceTracker interface {
 
 // Runtime holds the board snapshot, findings, progress, visual, and research runtimes.
 type Runtime struct {
-	Snapshot       *board.SnapshotBuilder
-	Findings       *findings.SQLStore
-	WorkerRecords  *workerrecords.Store
-	Progress       *progress.SQLStore
-	Visual         visual.Store
-	Calls          *call.SQLManager
-	Grounding      *toolhost.GroundingService
-	RepoProvider   repoinfo.Provider
-	AnswerDecision *worker.AnswerDecisionService
-	BrowserPool    *browser.Pool
-	BrowserRaster  *browser.Rasterizer
-	WebWarmer      *webresearch.Warmer
-	WarmRunner     *webresearch.WarmRunner
-	WebCreds       *webresearch.CredentialStore
-	WebRuntime     webresearch.Runtime
-	WebDiscoverer  webresearch.DirectDiscovererFactory
-	deps           Dependencies
+	Snapshot        *board.SnapshotBuilder
+	Findings        *findings.SQLStore
+	WorkerRecords   *workerrecords.Store
+	WorkerMessages  *workermessaging.Delivery
+	Progress        *progress.SQLStore
+	Recall          *recall.Service
+	Visual          visual.Store
+	Calls           *call.SQLManager
+	Grounding       *toolhost.GroundingService
+	RepoProvider    repoinfo.Provider
+	DecisionAnswers *worker.DecisionAnswerRows
+	BrowserPool     *browser.Pool
+	BrowserRaster   *browser.Rasterizer
+	WebWarmer       *webresearch.Warmer
+	WarmRunner      *webresearch.WarmRunner
+	WebCreds        *webresearch.CredentialStore
+	WebRuntime      webresearch.Runtime
+	WebDiscoverer   webresearch.DirectDiscovererFactory
+	deps            Dependencies
 }

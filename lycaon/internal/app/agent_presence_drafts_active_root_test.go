@@ -70,8 +70,7 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 	writeFixtureFile(t, filepath.Join(branch, branchDirs[secondaryID]), "made.txt", "one\ntwo\n")
 
 	task := &wire.WorkerTask{ID: "job-draft-active", ProjectID: projectID,
-		WorkspaceRootID: secondaryID, WorkspacePath: primaryDir, WorkerFolders: testbaseline.Folders(t, branch),
-		WorkspaceBaselinePath: baselineRef, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
+		WorkspaceRootID: secondaryID, WorkspacePath: primaryDir, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baselineRef), Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
 	drafts := presenceDrafts{readTask: func(_ context.Context, jobID string) (*wire.WorkerTask, bool, error) {
 		if jobID != task.ID {
 			return nil, false, nil

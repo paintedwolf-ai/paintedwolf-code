@@ -16,7 +16,7 @@ func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) 
 	hints, err := LoadHintConfigStock()
 	testutil.FailErr(t, "load stock guidance for guard and banner delivery", err)
 	hints = hints.Clone()
-	banner := policycode.RepoMapEmpty
+	banner := policycode.ToolOutputTruncated
 	entry := hints.HintCodes[banner.String()]
 	entry.What = "{{ paintedwolf.job_id }}"
 	hints.HintCodes[banner.String()] = entry
@@ -35,7 +35,7 @@ func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) 
 		guards++
 		in.Facts = ToolResultFacts{}.WithCode(code)
 		out := enricher.Enrich(t.Context(), in)
-		if out.Output != body || !out.Facts.HasCode(code) || out.Facts.RenderedCode(code) || out.ToolSpecificBannerApplied {
+		if out.Body != body || out.Facts.HostNote != "" || !out.Facts.HasCode(code) || out.Facts.RenderedCode(code) || out.ToolSpecificBannerApplied {
 			t.Errorf("guard %q changed output or lost its unrendered status", id)
 		}
 	}
@@ -47,12 +47,12 @@ func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) 
 	in.Facts = ToolResultFacts{}.WithFeedback(banner, map[string]any{"job_id": jobID}, nil)
 	first := enricher.Enrich(t.Context(), in)
 	if !first.ToolSpecificBannerApplied || !first.Facts.RenderedCode(banner) ||
-		!strings.HasPrefix(first.Output, body) || !strings.Contains(first.Output, jobID) {
+		first.Body != body || !strings.Contains(first.Facts.HostNote, jobID) {
 		t.Fatal("raised banner did not extend the original result and mark its fact")
 	}
-	in.Output, in.Facts = first.Output, first.Facts
+	in.Output, in.Facts = first.Body, first.Facts
 	second := enricher.Enrich(t.Context(), in)
-	if second.Output != first.Output || second.ToolSpecificBannerApplied || !second.Facts.RenderedCode(banner) {
+	if second.Facts.HostNote != first.Facts.HostNote || second.ToolSpecificBannerApplied || !second.Facts.RenderedCode(banner) {
 		t.Fatal("re-enrichment duplicated the banner or lost its rendered state")
 	}
 }
@@ -75,8 +75,8 @@ func TestEnricher_ProgressBannerDedupHash(t *testing.T) {
 			ChecklistHash:     "h1",
 		},
 	}
-	a := e.Enrich(t.Context(), in).Output
-	b := e.Enrich(t.Context(), in).Output
+	a := e.Enrich(t.Context(), in).Facts.HostNote
+	b := e.Enrich(t.Context(), in).Facts.HostNote
 	if !strings.Contains(a, "Code: SPEC_POSTURE_PROGRESS") {
 		t.Fatalf("missing progress banner:\n%s", a)
 	}
@@ -106,7 +106,7 @@ func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 			ProgressChecklist: "[ ] Phase 1 — stub\n",
 			ChecklistHash:     "h1",
 		},
-	}).Output
+	}).Facts.HostNote
 	if strings.Contains(out, "Code: SPEC_POSTURE_PROGRESS") {
 		t.Fatalf("worker child should not get spec progress banner:\n%s", out)
 	}
@@ -114,11 +114,11 @@ func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 
 func TestEnricher_EmptyOutputNoBanners(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		policycode.RepoMapEmpty.String(): {Emit: EmitBanner, What: "repo map empty"},
-		"SPEC_POSTURE_PROGRESS":          {Message: "progress {{ paintedwolf.progress }}"},
+		policycode.ToolOutputTruncated.String(): {Emit: EmitBanner, What: "output truncated"},
+		"SPEC_POSTURE_PROGRESS":                 {Message: "progress {{ paintedwolf.progress }}"},
 	}}
 	e := NewToolOutputEnricher(hints, nil, nil)
-	facts := ToolResultFacts{}.WithCode(policycode.RepoMapEmpty)
+	facts := ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	for _, tc := range []struct {
 		name   string
 		output string
@@ -142,13 +142,13 @@ func TestEnricher_EmptyOutputNoBanners(t *testing.T) {
 				},
 			}
 			got := e.Enrich(t.Context(), in)
-			if got.Output != tc.output {
-				t.Fatalf("output = %q, want unchanged %q", got.Output, tc.output)
+			if got.Body != tc.output {
+				t.Fatalf("output = %q, want unchanged %q", got.Body, tc.output)
 			}
 			if !reflect.DeepEqual(got.Facts, facts) {
 				t.Fatalf("facts = %+v, want preserved %+v", got.Facts, facts)
 			}
-			if got.Facts.RenderedCode(policycode.RepoMapEmpty) {
+			if got.Facts.RenderedCode(policycode.ToolOutputTruncated) {
 				t.Fatal("empty/whitespace output must not mark raised banner code as rendered")
 			}
 			if got.ToolSpecificBannerApplied {
@@ -168,12 +168,12 @@ func TestEnricher_FeedbackPendingNoImperativeDup(t *testing.T) {
 		Args:      map[string]any{"_pending_feedback_line": "pending_feedback: phase `plan`"},
 		Output:    "ok",
 	}
-	out := e.Enrich(t.Context(), in).Output
+	out := e.Enrich(t.Context(), in).Facts.HostNote
 	if !strings.Contains(out, "pending_feedback: phase `plan`") {
 		t.Fatalf("missing pending feedback line:\n%s", out)
 	}
 	// Repeat should not duplicate line.
-	out2 := e.Enrich(t.Context(), in).Output
+	out2 := e.Enrich(t.Context(), in).Facts.HostNote
 	if strings.Count(out2, "pending_feedback:") != 1 {
 		t.Fatalf("expected no duplication:\n%s", out2)
 	}
@@ -198,8 +198,8 @@ func TestEnricher_ReviewLoopTaskCompletes(t *testing.T) {
 			FailedLeaves: []string{"evidence_passed:survey_challenged"}, RunActive: true,
 		},
 	})
-	if strings.Contains(got.Output, "Code: WORKFLOW_GATE_BLOCKED") {
-		t.Fatalf("unexpected WORKFLOW_GATE_BLOCKED:\n%s", got.Output)
+	if strings.Contains(got.Facts.HostNote, "Code: WORKFLOW_GATE_BLOCKED") {
+		t.Fatalf("unexpected WORKFLOW_GATE_BLOCKED:\n%s", got.Facts.HostNote)
 	}
 	if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
 		t.Fatalf("resolution = %q want completed", got.Facts.Resolution())
@@ -223,7 +223,7 @@ func TestEnricher_HostHITLToolCompletes(t *testing.T) {
 		Workflow: feedback.WorkflowEvaluationContext{
 			WorkflowID: "plan", CurrentPhase: "approve", FailedLeaves: []string{"human_approval"}, RunActive: true,
 		},
-	}).Output
+	}).Facts.HostNote
 	if strings.Contains(out, "Code: WORKFLOW_GATE_BLOCKED") {
 		t.Fatalf("unexpected WORKFLOW_GATE_BLOCKED:\n%s", out)
 	}
@@ -232,67 +232,30 @@ func TestEnricher_HostHITLToolCompletes(t *testing.T) {
 	}
 }
 
-func TestEnricher_WorkflowAdvanceBlocksOnHumanApproval(t *testing.T) {
+// What a phase still needs is said once, and again only when it has changed.
+func TestTheGateNoticeIsSaidOncePerState(t *testing.T) {
 	catalog, err := feedback.LoadGateFeedbackCatalog()
 	if err != nil {
 		t.Fatalf("LoadGateFeedbackCatalog: %v", err)
 	}
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
+	e := NewToolOutputEnricher(&HintConfig{HintCodes: map[string]HintEntry{
 		"WORKFLOW_GATE_BLOCKED": {Message: "fallback blocked at {{ paintedwolf.phase }}"},
-	}}
-	e := NewToolOutputEnricher(hints, catalog, nil)
-	got := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "s1",
-		Session:   &api.Session{ID: "s1", Posture: api.SessionPostureSpec},
-		Tool:      "workflow_advance",
-		Output:    "ok",
-		Workflow: feedback.WorkflowEvaluationContext{
-			WorkflowID: "plan", CurrentPhase: "approve", FailedLeaves: []string{"human_approval"}, RunActive: true,
-		},
-	})
-	out := got.Output
-	if !strings.Contains(out, "Progress: phase=approve; blocked=human_approval") {
-		t.Fatalf("missing workflow progress line:\n%s", out)
-	}
-	if !strings.Contains(out, "Gate blocked: human_approval") {
-		t.Fatalf("missing structured gate feedback:\n%s", out)
-	}
-	if !strings.Contains(out, "To satisfy:") {
-		t.Fatalf("missing satisfy steps:\n%s", out)
-	}
-	if !strings.Contains(out, "Code: WORKFLOW_GATE_BLOCKED") {
-		t.Fatalf("missing gate blocked banner code:\n%s", out)
-	}
-	if got.Facts.Resolution() != api.ToolResultOutcomeRejected {
-		t.Fatalf("resolution = %q want rejected", got.Facts.Resolution())
-	}
-}
-
-func TestEnricher_FanoutPlannedSurveyToolsComplete(t *testing.T) {
-	catalog, err := feedback.LoadGateFeedbackCatalog()
-	if err != nil {
-		t.Fatalf("LoadGateFeedbackCatalog: %v", err)
-	}
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"WORKFLOW_GATE_BLOCKED": {Message: "fallback blocked at {{ paintedwolf.phase }}"},
-	}}
-	e := NewToolOutputEnricher(hints, catalog, nil)
-	for _, tool := range []string{"survey_repo", "summarize", "read", "grep"} {
+	}}, catalog, nil)
+	for i, step := range []struct {
+		leaf string
+		said bool
+	}{{"fanout_planned", true}, {"fanout_planned", false}, {"worker_cycle_ready", true}, {"fanout_planned", true}} {
 		got := e.Enrich(t.Context(), EnrichInput{
-			SessionID: "s1",
-			Session:   &api.Session{ID: "s1"},
-			Tool:      tool,
-			Output:    `{"ok":true,"completeness":"complete"}`,
+			SessionID: "s1", Session: &api.Session{ID: "s1"}, Tool: "command", Output: "ok",
 			Workflow: feedback.WorkflowEvaluationContext{
-				WorkflowID: "recon-pack", CurrentPhase: "plan",
-				FailedLeaves: []string{"fanout_planned"}, RunActive: true,
+				WorkflowID: "recon-pack", CurrentPhase: "plan", FailedLeaves: []string{step.leaf}, RunActive: true,
 			},
 		})
-		if !strings.Contains(got.Output, "Code: WORKFLOW_GATE_BLOCKED") {
-			t.Fatalf("%s: missing gate banner:\n%s", tool, got.Output)
+		if got.Facts.HasCode(policycode.WorkflowGateBlocked) != step.said {
+			t.Errorf("result %d about %s: said = %v, want %v", i, step.leaf, !step.said, step.said)
 		}
 		if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
-			t.Fatalf("%s: resolution = %q want completed", tool, got.Facts.Resolution())
+			t.Errorf("result %d: resolution = %q", i, got.Facts.Resolution())
 		}
 	}
 }
@@ -315,15 +278,12 @@ func TestEnricher_WorkflowGateStructuredFeedback(t *testing.T) {
 			WorkflowID: "plan", CurrentPhase: "expand", FailedLeaves: []string{"plan_stub_valid"}, RunActive: true,
 		},
 	})
-	out := got.Output
+	out := got.Facts.HostNote
 	if !strings.Contains(out, "Progress: phase=expand; blocked=plan_stub_valid") {
 		t.Fatalf("missing workflow progress line:\n%s", out)
 	}
-	if !strings.Contains(out, "Gate blocked: plan_stub_valid") {
+	if !strings.Contains(out, "still needs `plan_stub_valid`") {
 		t.Fatalf("missing structured gate feedback:\n%s", out)
-	}
-	if !strings.Contains(out, "To satisfy:") {
-		t.Fatalf("missing satisfy steps:\n%s", out)
 	}
 	if !strings.Contains(out, "Code: WORKFLOW_GATE_BLOCKED") {
 		t.Fatalf("missing gate blocked banner code:\n%s", out)
@@ -335,7 +295,7 @@ func TestEnricher_WorkflowGateStructuredFeedback(t *testing.T) {
 
 func TestEnricher_WorkflowPhaseExitRequired(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"WORKFLOW_PHASE_EXIT_REQUIRED": {Message: "phase {{ paintedwolf.phase }} — call workflow_advance now"},
+		"WORKFLOW_PHASE_EXIT_REQUIRED": {Message: "phase {{ paintedwolf.phase }} — leave it now"},
 	}}
 	e := NewToolOutputEnricher(hints, nil, nil)
 	out := e.Enrich(t.Context(), EnrichInput{
@@ -353,9 +313,9 @@ func TestEnricher_WorkflowPhaseExitRequired(t *testing.T) {
 			CurrentGatesPassed: true,
 			PhaseExitKind:      "proof",
 		},
-	}).Output
+	}).Facts.HostNote
 	if !strings.Contains(out, "Code: WORKFLOW_PHASE_EXIT_REQUIRED") ||
-		!strings.Contains(out, "workflow_advance") {
+		!strings.Contains(out, "leave it now") {
 		t.Fatalf("missing phase-exit recovery:\n%s", out)
 	}
 }
@@ -366,7 +326,7 @@ func TestEnricherProgressChangesWithUnchangedChecklist(t *testing.T) {
 	e.Enrich(t.Context(), in)
 	in.PlanProgress.PhaseInferred = 2
 	in.PlanProgress.NextAction = "approve"
-	if out := e.Enrich(t.Context(), in); !strings.Contains(out.Output, "Code: SPEC_POSTURE_PROGRESS") {
+	if out := e.Enrich(t.Context(), in); !strings.Contains(out.Facts.HostNote, "Code: SPEC_POSTURE_PROGRESS") {
 		t.Fatalf("changed planning state suppressed: %+v", out)
 	}
 }

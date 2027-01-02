@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,11 +23,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/httpaction"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -102,6 +102,34 @@ func TestCurlBodyHeadersAndWriteOut(t *testing.T) {
 	}
 	if r := h.curl(t.Context(), "--not-a-version-1-option", server.URL); r.err == nil {
 		t.Fatal("unsupported option bound")
+	}
+}
+
+// --silent keeps a failed transfer quiet, but never a file that was not
+// written.
+func TestSilentCoversOnlyTheTransfer(t *testing.T) {
+	server := fixedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	h := newHarness(t)
+	testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(h.root, "folder"), 0o700))
+	for name, tc := range map[string]struct {
+		args  []string
+		quiet bool
+	}{
+		"failed transfer":        {[]string{"-s", "--fail", server.URL + "/missing"}, true},
+		"failed transfer, shown": {[]string{"-sS", "--fail", server.URL + "/missing"}, false},
+		"file not written":       {[]string{"-s", "-o", "folder", server.URL + "/ok"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := h.curl(t.Context(), tc.args...)
+			var quiet *commandprogram.QuietFailure
+			if r.err == nil || r.result.Status == 0 || errors.As(r.err, &quiet) != tc.quiet {
+				t.Fatalf("settled as %+v, %v, quiet %v", r.result, r.err, quiet != nil)
+			}
+		})
 	}
 }
 
@@ -248,6 +276,9 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 			_ = conn.Close()
 		case "/loop":
 			http.Redirect(w, r, "/loop", http.StatusFound)
+		case "/ftp":
+			// Its text names the limit; only the typed fact makes it one.
+			http.Redirect(w, r, "ftp://too-many-redirects.invalid/", http.StatusFound)
 		}
 	})
 	closed := closedURL(t)
@@ -263,6 +294,7 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 		{"dns failure", []string{"http://curl-fixture.invalid/"}, 6, toolcontract.EffectNone, 0},
 		{"timeout after send is unknown", []string{"--max-time", "0.3", server.URL + "/slow"}, 28, toolcontract.EffectUnknown, 1},
 		{"no reply after send is unknown", []string{server.URL + "/drop"}, 52, toolcontract.EffectUnknown, 1},
+		{"redirect elsewhere than http", []string{"-L", server.URL + "/ftp"}, 56, toolcontract.EffectCompleted, 1},
 		{"redirect loop", []string{"-L", server.URL + "/loop"}, 47, toolcontract.EffectCompleted, 11},
 	}
 	for _, c := range cases {
@@ -282,11 +314,6 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 	}
 	if r := h.curl(t.Context(), "-sS", server.URL+"/drop"); !contains(r.stderr, "curl: (52)") {
 		t.Fatalf("-sS hid the error: %q", r.stderr)
-	}
-	code, result := TransportOutcome(&httpaction.TransportFailure{Reject: &toolrejection.ToolReject{Code: policycode.HttpRequestFailed},
-		Cause: &outboundhttp.ExchangeError{Method: "POST", RequestsStarted: 1, Err: io.ErrUnexpectedEOF}})
-	if code != 52 || result.EffectCertainty != toolcontract.EffectUnknown || result.Validate() != nil {
-		t.Fatalf("transport outcome %d %+v", code, result)
 	}
 }
 
@@ -540,10 +567,20 @@ func TestCurlExchangeProvenanceReporting(t *testing.T) {
 	extBase := "http://api.external.example:" + port
 	h := newHarness(t)
 
+	var files []evidence.FileChange
 	runObserved := func(args ...string) (run, []evidence.ExchangeProvenance) {
 		var observed []evidence.ExchangeProvenance
 		ctx := evidence.WithExchangeProvenanceObserver(t.Context(), func(prov evidence.ExchangeProvenance) {
 			observed = append(observed, prov)
+		})
+		files = nil
+		ctx = evidence.WithFileChangeObserver(ctx, func(writes ...evidence.FileChange) (func(...evidence.FileChange), error) {
+			return func(done ...evidence.FileChange) {
+				if len(writes) != 1 || len(done) != 1 || writes[0].Path != done[0].Path || !writes[0].External {
+					t.Fatalf("announced %+v, published %+v", writes, done)
+				}
+				files = append(files, done...)
+			}, nil
 		})
 		res := h.curl(ctx, args...)
 		return res, observed
@@ -551,13 +588,13 @@ func TestCurlExchangeProvenanceReporting(t *testing.T) {
 
 	// 1. External stdout body reports External=true, WroteStdout=true.
 	_, obs := runObserved("-s", "--resolve", resolveArg, extBase+"/data")
-	if len(obs) != 1 || !obs[0].External || !obs[0].WroteStdout || obs[0].WroteStderr || len(obs[0].WrittenFiles) != 0 {
+	if len(obs) != 1 || !obs[0].External || !obs[0].WroteStdout || obs[0].WroteStderr || len(files) != 0 {
 		t.Fatalf("external stdout provenance = %+v", obs)
 	}
 
-	// 2. External -o file without stdout headers reports WrittenFiles=["saved.txt"] and WroteStdout=false.
+	// 2. External -o file without stdout headers reports the published file and no stdout.
 	_, obs = runObserved("-s", "--resolve", resolveArg, "-o", "saved.txt", extBase+"/data")
-	if len(obs) != 1 || !obs[0].External || obs[0].WroteStdout || obs[0].WroteStderr || len(obs[0].WrittenFiles) != 1 || obs[0].WrittenFiles[0] != "saved.txt" {
+	if len(obs) != 1 || !obs[0].External || obs[0].WroteStdout || obs[0].WroteStderr || len(files) != 1 || !files[0].External || filepath.Base(files[0].Path) != "saved.txt" {
 		t.Fatalf("external -o provenance = %+v", obs)
 	}
 

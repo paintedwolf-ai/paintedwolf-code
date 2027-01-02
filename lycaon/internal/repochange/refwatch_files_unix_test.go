@@ -16,7 +16,7 @@ func TestReferenceStateComesFromOrdinaryFilesOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "HEAD")
 	testutil.FailErr(t, "write HEAD", os.WriteFile(path, []byte("ref: refs/heads/main\n"), 0o600))
 	gittest.RequireOrdinaryFile(t, path, 0, func() string {
-		if readRefFileState(path).exists {
+		if _, err := readRefFile(path); err == nil {
 			return "present"
 		}
 		return ""

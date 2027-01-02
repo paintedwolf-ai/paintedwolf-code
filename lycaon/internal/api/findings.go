@@ -23,7 +23,11 @@ func (s *Conversation) handleSessionFindings(w http.ResponseWriter, r *http.Requ
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sess.ID)
+	root, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	rows, err := s.sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
 	if err != nil {
 		s.responses.InternalError(w, r, err)

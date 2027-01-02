@@ -22,7 +22,7 @@ func TestWorkerCoverageSurvivesDurableRoundTripAndRequiresObservedEvidence(t *te
 	if !reflect.DeepEqual(restored.CoverageReview, review) {
 		t.Fatal("coverage lost through persistence")
 	}
-	parent := restored.ParentReport()
+	parent := restored.ParentReport("")
 	if !reflect.DeepEqual(parent.CoverageReview, review) {
 		t.Fatal("presentation truncated coverage contract")
 	}

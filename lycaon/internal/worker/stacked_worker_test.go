@@ -273,10 +273,8 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		if _, err := os.Lstat(filepath.Join(fixture.source, "child.go")); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("failed promotion left child.go: %v", err)
 		}
-		for _, id := range []string{parentManifest.CheckpointID, childManifest.CheckpointID} {
-			if _, landed, err := coordinator.LoadLandingReceipt(id); err != nil || landed {
-				t.Fatalf("failed promotion left a landing for %s: landed=%v err=%v", id, landed, err)
-			}
+		if task, ok := fixture.queue.reads.Get(parent.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("failed promotion settled the parent: %+v", task)
 		}
 	}
 
@@ -311,10 +309,8 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	}
 	assertFileHolds(t, filepath.Join(fixture.source, "main.go"), "package parent\n")
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
-	for _, id := range []string{parentManifest.CheckpointID, childManifest.CheckpointID} {
-		if _, landed, err := coordinator.LoadLandingReceipt(id); err != nil || !landed {
-			t.Fatalf("no landing for %s: landed=%v err=%v", id, landed, err)
-		}
+	if task, ok := fixture.queue.reads.Get(parent.ID); !ok || task.MergeStatus != api.WorkerMergeStatusMerged {
+		t.Fatalf("the landing left the parent it carried: %+v", task)
 	}
 	claims, err := coordinator.ListClaims()
 	testutil.FailErr(t, "claims", err)
@@ -382,13 +378,11 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	if !managed {
 		t.Fatal("secondary root is not a managed view")
 	}
-	testutil.FailErr(t, "finish prepare", finish())
 	testutil.FailErr(t, "write in secondary", os.WriteFile(filepath.Join(worktree, "added.txt"), []byte("added\n"), 0o644))
+	gittest.Run(t, worktree, "add", "added.txt")
+	gittest.Run(t, worktree, "commit", "-m", "worker commit")
+	testutil.FailErr(t, "finish prepare", finish())
 	gitExec := privategit.NewGitExecutor(privateGit, privategit.SecondaryViewID(binding.ID, "s"))
-	_, err = gitExec.Run(t.Context(), ".", "add", "added.txt")
-	testutil.FailErr(t, "add", err)
-	_, err = gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit")
-	testutil.FailErr(t, "commit", err)
 	out, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	testutil.FailErr(t, "rev-parse", err)
 	commit := strings.TrimSpace(out)
@@ -427,7 +421,8 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	testutil.FailErr(t, "preview", err)
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(base, "tx"), ID: "roots"})
 	testutil.FailErr(t, "begin", err)
-	testutil.FailErr(t, "apply", session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview))
+	_, applyErr := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview)
+	testutil.FailErr(t, "apply", applyErr)
 	imported := gittest.Run(t, roots[1].Path, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/"+binding.ID)
 	if !strings.Contains(imported, commit) {
 		t.Fatalf("secondary ref not imported: %q", imported)
@@ -623,18 +618,18 @@ func TestStackedLandingEffectivePlanAndDroppedPaths(t *testing.T) {
 		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "project b\n")
 		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "child c\n")
 
-		// A later explicit landing of the parent itself is a fresh request and lands b.txt.
-		parentOut, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
+		// Landing child carried and settled parent, so parent cannot be landed a second time.
+		if got, ok := f.queue.reads.Get(parent.ID); !ok || got.MergeStatus != api.WorkerMergeStatusMerged {
+			t.Fatalf("parent after carried landing = %+v, want merged", got)
+		}
+		_, err = svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
 			Resolutions: []api.WorkerPromoteResolution{{
 				Path:   "b.txt",
 				Action: api.WorkerPromoteResolutionActionKeepTheirs,
 			}},
 		})
-		testutil.FailErr(t, "explicitly promote parent after child", err)
-		if parentOut.Status != api.WorkerMergeStatusMerged {
-			t.Fatalf("parent status = %q, want merged", parentOut.Status)
-		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "project b\n")
 	})
 
 	t.Run("parent_drops_b_and_writes_a_then_a_undone_on_trunk_reloaded_child_reapplies_only_a", func(t *testing.T) {
@@ -766,7 +761,7 @@ func TestStackedLandingRollbackAndExplicitParentOverride(t *testing.T) {
 		child2 := claimStackedChildWrite(t, f, parent.ID, "c2.txt", "child2\n")
 		child3 := claimStackedChildWrite(t, f, parent.ID, "c3.txt", "child3\n")
 
-		// Land child1 dropping parent's b.txt (creates P's LandingReceipt with b.txt dropped).
+		// Land child1 dropping parent's b.txt (P's landing is recorded with b.txt left out).
 		svc := newMergeServiceForFixture(t, f)
 		out1, err := svc.PromoteOverlay(t.Context(), "", child1.ID, api.PromoteOverlayInput{
 			Resolutions: []api.WorkerPromoteResolution{{
@@ -829,23 +824,22 @@ func TestStackedLandingRollbackAndExplicitParentOverride(t *testing.T) {
 		testutil.FailErr(t, "promote child1 dropping b.txt", err)
 		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
 
-		// Explicitly land parent itself applying b.txt.
-		parentOut, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{})
-		testutil.FailErr(t, "explicitly promote parent", err)
-		if parentOut.Status != api.WorkerMergeStatusMerged {
-			t.Fatalf("parent status = %q, want merged", parentOut.Status)
+		// Landing child1 carried and settled parent, so parent cannot be landed again.
+		if got, ok := f.queue.reads.Get(parent.ID); !ok || got.MergeStatus != api.WorkerMergeStatusMerged {
+			t.Fatalf("parent after child1 landing = %+v, want merged", got)
 		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+		_, err = svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
 
-		// Now undo b.txt on disk; reload from disk and promote child2: b.txt must be re-applied.
-		testutil.FailErr(t, "undo b.txt", os.WriteFile(filepath.Join(f.source, "b.txt"), []byte("base b\n"), 0o644))
+		// Reload from disk and promote child2: dropped b.txt stays dropped while c2.txt lands.
 		reloaded := newMergeServiceForFixture(t, f)
 		out2, err := reloaded.PromoteOverlay(t.Context(), "", child2.ID, api.PromoteOverlayInput{})
-		testutil.FailErr(t, "promote child2 after explicit parent landing and undo", err)
+		testutil.FailErr(t, "promote child2 after child1 settled parent", err)
 		if out2.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("child2 status = %q, want merged", out2.Status)
 		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
 		assertFileHolds(t, filepath.Join(f.source, "c2.txt"), "child2\n")
 	})
 }
@@ -979,18 +973,18 @@ func TestStackedOrderAdviceExcludesIncludedAncestorsButKeepsRealSiblings(t *test
 	prev, err := svc.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
 	testutil.FailErr(t, "preview child with sessions", err)
 
-	if slices.Contains(prev.OverlapJobIDs, parent.ID) {
-		t.Fatalf("included pending ancestor %s reported as competing sibling: %v", parent.ID, prev.OverlapJobIDs)
+	if slices.Contains(prev.OverlapOverlayIDs, parent.ID) {
+		t.Fatalf("included pending ancestor %s reported as competing sibling: %v", parent.ID, prev.OverlapOverlayIDs)
 	}
-	if !slices.Contains(prev.OverlapJobIDs, sibling.ID) {
-		t.Fatalf("real competing sibling %s missing from OverlapJobIDs: %v", sibling.ID, prev.OverlapJobIDs)
+	if !slices.Contains(prev.OverlapOverlayIDs, sibling.ID) {
+		t.Fatalf("real competing sibling %s missing from OverlapOverlayIDs: %v", sibling.ID, prev.OverlapOverlayIDs)
 	}
-	if !slices.Contains(prev.OverlapJobIDs, failedSibling.ID) {
-		t.Fatalf("failed sibling with pending checkpoint %s missing from OverlapJobIDs: %v", failedSibling.ID, prev.OverlapJobIDs)
+	if !slices.Contains(prev.OverlapOverlayIDs, failedSibling.ID) {
+		t.Fatalf("failed sibling with pending checkpoint %s missing from OverlapOverlayIDs: %v", failedSibling.ID, prev.OverlapOverlayIDs)
 	}
 	for _, row := range prev.PathStatus {
-		if row.Path == "a.txt" && row.PromoteOrder != "" && row.PromoteOrder != api.WorkerPromoteOrderIndependent {
-			t.Fatalf("ancestor-only path a.txt flagged with competing order: %+v", row)
+		if row.Path == "a.txt" && len(row.OverlapOverlayIDs) != 0 {
+			t.Fatalf("ancestor-only path a.txt flagged with competing changes: %+v", row)
 		}
 	}
 }

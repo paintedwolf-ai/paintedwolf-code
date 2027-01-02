@@ -768,6 +768,108 @@
           "standalone": true
         }
       ]
+    },
+    {
+      "name": "verify",
+      "aliases": [],
+      "family": "pure",
+      "owner": "processes",
+      "argv": "verify [pN] [--execution ID [--inspection-note TEXT]]",
+      "forms": [
+        {
+          "spellings": [
+            "--execution"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "verify-option-execution",
+          "consumption": "fixed",
+          "sample_values": [
+            "execution-id"
+          ]
+        },
+        {
+          "spellings": [
+            "--inspection-note"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "verify-option-inspection-note",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        }
+      ],
+      "operands": "pN names a progress row that declares a check. Without a pipe, verify runs that check, or the project check when no row is named. At the end of a pipeline it judges the stages before it and passes their output through.",
+      "encoding": "Piped bytes pass through unchanged.",
+      "statuses": {
+        "0": "The check passed.",
+        "1": "The check failed, or could not be judged. A failed checked command keeps its own status.",
+        "2": "Invalid form."
+      },
+      "effects": [
+        {
+          "requires": [
+            "child-dispatch"
+          ],
+          "mode": "always"
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "printf 'alpha\\n' | verify",
+        "stdout": "alpha\n",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Written out in the submitted command, not in eval or a sourced file. A function pipes its check to verify in its own body. When a check runs more than once, such as in a loop, every run must pass. In the condition of while or until, only the last answer counts. A checked command fails where set -e would stop, so a later success does not hide it. The result records the verdict even when the program goes on. --execution judges an earlier execution of this turn, and --inspection-note records what was seen in it.",
+      "reuse": {
+        "implementation": "lycaon/internal/commandprogram/evaluate_verify.go",
+        "tests": [
+          "lycaon/internal/commandprogram/evaluate_verify_test.go"
+        ],
+        "extension": "Evaluator pipelines and nested source units, with the host's verification records.",
+        "evidence_kind": "Behavioral evaluator fixtures"
+      },
+      "unsupported": {
+        "kind": "scalar-operand",
+        "words": [
+          "\u0000"
+        ],
+        "code": "COMMAND_OPERAND_INVALID",
+        "fallback": false
+      },
+      "fixture_ids": [
+        "verify-operands-valid",
+        "verify-rejection"
+      ]
     }
   ]
 }

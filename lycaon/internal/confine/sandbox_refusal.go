@@ -1,9 +1,12 @@
 package confine
 
 import (
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -23,10 +26,18 @@ type SandboxRefusal struct {
 	Grant string `json:"grant,omitempty"`
 	// Layer is the filesystem layer that refused a path.
 	Layer FloorLayer `json:"-"`
+	// PathRule is the person's path rule that decided, as they wrote it.
+	PathRule string `json:"-"`
+	// ProjectRule is the project's own rule that decided.
+	ProjectRule *pathrule.Rule `json:"-"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
 	CreatesDirectory bool `json:"-"`
+	// OneUseTempPath records a kernel refusal on a per-run generated temporary
+	// path or an unlinked kernel path (" (deleted)"), where approving that exact
+	// path cannot admit the next run.
+	OneUseTempPath bool `json:"-"`
 	// ProjectFolder is set when only the name was refused, as project
 	// configuration is read through it.
 	ProjectFolder *ProjectFolderRefusal `json:"-"`
@@ -63,6 +74,10 @@ const (
 	RecoverOutboundPort RefusalRecovery = "loopback_connect_or_direct_ip"
 	// RecoverHostExecution is an operation no sandbox capability admits.
 	RecoverHostExecution RefusalRecovery = "host_execution"
+	// RecoverNestedSandbox is a process attempting to initialize its own
+	// sandbox inside the host sandbox (forbidden-sandbox-reinit); no sandbox
+	// permission opens it.
+	RecoverNestedSandbox RefusalRecovery = "nested_sandbox"
 	// RecoverNone is a floor no approval opens.
 	RecoverNone RefusalRecovery = "none"
 )
@@ -137,6 +152,9 @@ func (r SandboxRefusal) identity() refusalIdentity {
 	return refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}
 }
 
+// Same reports whether both are the same refused operation on the same target.
+func (r SandboxRefusal) Same(other SandboxRefusal) bool { return r.identity() == other.identity() }
+
 // repeat counts n more reports of a refusal the ledger has, and returns nil for
 // one it does not have.
 func (l *refusalLedger) repeat(id refusalIdentity, n int) *SandboxRefusal {
@@ -153,8 +171,7 @@ func (l *refusalLedger) repeat(id refusalIdentity, n int) *SandboxRefusal {
 	return known
 }
 
-// add records r and reports whether it is newly listed.
-func (l *refusalLedger) add(r SandboxRefusal) (listed bool) {
+func (l *refusalLedger) add(r SandboxRefusal) {
 	if known := l.repeat(r.identity(), r.Count); known != nil {
 		if r.OwnSocketReferenceAvailable && !known.OwnSocketReferenceAvailable {
 			known.OwnSocketReferenceAvailable, known.OwnSocketReference = true, r.OwnSocketReference
@@ -163,22 +180,21 @@ func (l *refusalLedger) add(r SandboxRefusal) (listed bool) {
 			// Two targets can be cut to the same text.
 			l.SandboxRefusals = l.Losing(WitnessIncomplete)
 		}
-		return false
+		return
 	}
 	switch {
 	case len(l.Refusals) < maxActionRefusals:
-		l.Refusals, listed = append(l.Refusals, r), true
+		l.Refusals = append(l.Refusals, r)
 	case len(l.Omitted) < maxOmittedRefusals:
 		l.Omitted = append(l.Omitted, r)
 	default:
 		l.SandboxRefusals = l.Losing(WitnessIncomplete)
-		return false
+		return
 	}
 	if l.at == nil {
 		l.at = map[refusalIdentity]int{}
 	}
 	l.at[r.identity()] = len(l.at)
-	return listed
 }
 
 func mergeWitness(a, b RefusalWitness) RefusalWitness {
@@ -214,12 +230,15 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 		}
 		seen[r.Target] = len(out)
 		out = append(out, BoundaryPath{
-			Path:       r.Target,
-			Access:     access,
-			Layer:      r.Layer,
-			Grant:      r.Grant,
-			Folder:     r.CreatesDirectory,
-			Operations: []string{r.Operation},
+			Path:           r.Target,
+			Access:         access,
+			Layer:          r.Layer,
+			PathRule:       r.PathRule,
+			ProjectRule:    r.ProjectRule,
+			Grant:          r.Grant,
+			Folder:         r.CreatesDirectory,
+			OneUseTempPath: r.OneUseTempPath,
+			Operations:     []string{r.Operation},
 		})
 	}
 	return out
@@ -296,10 +315,21 @@ type BoundaryPath struct {
 	Path   string
 	Access FilesystemAccess
 	Layer  FloorLayer
+	// PathRule is the person's path rule that decided.
+	PathRule string
+	// ProjectRule is the project's own rule that decided.
+	ProjectRule *pathrule.Rule
 	// Grant is the path the layer's recovery asks for; empty when terminal.
-	Grant      string
-	Folder     bool
-	Operations []string
+	Grant          string
+	Folder         bool
+	OneUseTempPath bool
+	Operations     []string
+}
+
+// RouteRefusal classifies a kernel refusal against the run's applied filesystem rules.
+// Paths already allowed by the run's rules route to RecoverNone.
+func (r FilesystemRules) RouteRefusal(operation, target string) SandboxRefusal {
+	return routeRefusal(r, operation, target, false)
 }
 
 // routeRefusal derives recovery from applied rules; truncated targets get no path grant.
@@ -309,8 +339,8 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 		r.Target += truncatedReportSuffix
 		switch r.Recovery {
 		case RecoverWriteRoot, RecoverReadPath, RecoverCredentialStore, RecoverSocketPath:
-			r.Recovery, r.Grant, r.Layer, r.ControlPlaneSubject = RecoverNone, "", "", ""
-		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNone:
+			r.Recovery, r.Grant, r.Layer, r.PathRule, r.ProjectRule, r.ControlPlaneSubject = RecoverNone, "", "", "", nil, ""
+		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNestedSandbox, RecoverNone:
 			// These recoveries do not grant a path from the truncated target.
 		}
 	}
@@ -327,12 +357,18 @@ func routeOperation(rules FilesystemRules, operation, target string) SandboxRefu
 		return routeFilesystemRefusal(rules, r, access)
 	}
 	switch {
+	case operation == forbiddenSandboxReinitOp:
+		r.Recovery = RecoverNestedSandbox
 	case operation == "network-outbound" && strings.HasPrefix(target, "/") && isSessionDBusSocketTarget(target):
 		r.Recovery, r.Grant = RecoverCredentialStore, target
 	case operation == "network-outbound" && strings.HasPrefix(target, "/"):
 		r.Recovery, r.Grant = RecoverSocketPath, target
 	case operation == "network-outbound":
-		r.Recovery = RecoverOutboundPort
+		if port, ok := parseUint16Port(r.Port()); !ok || port == 0 || slices.Contains(rules.view.DeniedLoopbackPorts, port) {
+			r.Recovery = RecoverNone
+		} else {
+			r.Recovery = RecoverOutboundPort
+		}
 	case operation == "network-bind" && strings.HasPrefix(target, "/"):
 		// Pathname listeners are confined to session scratch.
 		r.Recovery = RecoverHostExecution
@@ -355,14 +391,51 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
 	}
-	r.Layer = verdict.Layer
+	r.Layer, r.PathRule, r.ProjectRule = verdict.Layer, verdict.PathRule, verdict.ProjectRule
+	if rules.staging != "" && PathAtOrUnder(r.Target, rules.staging) {
+		return r
+	}
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)
 	}
+	// On Linux, the kernel appends " (deleted)" to reported paths of unlinked
+	// files; on macOS, Foundation creates one-use TemporaryItems/NSIRD_* dirs.
+	// Neither can be admitted on a later run by approving that exact path.
+	if IsOneUseTempPath(r.Target) || strings.HasSuffix(r.Target, " (deleted)") {
+		r.OneUseTempPath = true
+		return r
+	}
 	r.Recovery = RefusalRecovery(recovery.Capability)
 	r.Grant = recovery.GrantPath(r.Target, rules.roots...)
+	if (r.Recovery == RecoverWriteRoot || r.Recovery == RecoverReadPath) && !rules.grantAdmits(access, r.Layer, r.Grant, r.Target, r.Operation) {
+		r.Recovery = RecoverNone
+		r.Grant = ""
+	}
 	return r
+}
+
+// IsOneUseTempPath reports a macOS Foundation NSItemReplacementDirectory path
+// (TemporaryItems/NSIRD_<process>_<random>) created anew for each atomic save.
+// Because macOS generates a fresh directory name on every run, approving that
+// exact path cannot admit the next run.
+func IsOneUseTempPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	slash := filepath.ToSlash(filepath.Clean(path))
+	return strings.Contains(slash, "/TemporaryItems/NSIRD_")
+}
+
+func parseUint16Port(s string) (uint16, bool) {
+	if s == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 16)
+	if err != nil {
+		return 0, false
+	}
+	return uint16(n), true
 }
 
 // Protected operations beyond exact file data access retain the denied outcome.
@@ -415,4 +488,77 @@ func operationAccess(operation string) FilesystemAccess {
 	default:
 		return ""
 	}
+}
+
+// AccessReviewAnswer is how a review of refused access stands.
+type AccessReviewAnswer string
+
+const (
+	AccessApproved AccessReviewAnswer = "approved"
+	AccessDeclined AccessReviewAnswer = "declined"
+	AccessPending  AccessReviewAnswer = "pending"
+)
+
+// AccessReview is the answer to the review of one refused path. A review that
+// ended without a decision has none.
+type AccessReview struct {
+	Access FilesystemAccess
+	// Path is the refusal's ReviewPath.
+	Path   string
+	Answer AccessReviewAnswer
+	// Guidance is direction the person attached to a declined review.
+	Guidance string
+}
+
+// ReviewPath is the path a review of the refusal names; empty when no
+// after-refusal review covers it.
+func (r SandboxRefusal) ReviewPath() string {
+	if r.Recovery != RecoverWriteRoot && r.Recovery != RecoverReadPath ||
+		!filepath.IsAbs(r.Target) || strings.HasSuffix(r.Target, " (deleted)") {
+		return ""
+	}
+	switch r.Layer {
+	case FloorReadConfigured, FloorReadKeyMaterial, FloorProtected, FloorPathRuleRead, FloorPathRuleWrite:
+		return r.Target
+	case FloorOutsideWriteRoots, FloorBaseline:
+		if r.ReviewsDirectoryCreation() {
+			return r.Target
+		}
+		return r.Layer.Recovery().GrantPath(r.Target)
+	default:
+		return ""
+	}
+}
+
+// ReviewAccess is the access a review of the refusal grants.
+func (r SandboxRefusal) ReviewAccess() FilesystemAccess {
+	if r.Recovery == RecoverReadPath {
+		return AccessRead
+	}
+	return AccessWrite
+}
+
+// Unanswered leaves out the refusals that an answered review covers.
+func (o Observation) Unanswered(refusals SandboxRefusals) SandboxRefusals {
+	if len(o.Reviews) == 0 {
+		return refusals
+	}
+	out := refusals
+	out.Refusals = slices.DeleteFunc(slices.Clone(refusals.Refusals), func(refusal SandboxRefusal) bool {
+		path := refusal.ReviewPath()
+		return path != "" && slices.ContainsFunc(o.Reviews, func(review AccessReview) bool {
+			return review.Path == path && review.Access == refusal.ReviewAccess()
+		})
+	})
+	return out
+}
+
+func mergeReviews(a, b []AccessReview) []AccessReview {
+	out := slices.Clone(a)
+	for _, review := range b {
+		if !slices.Contains(out, review) {
+			out = append(out, review)
+		}
+	}
+	return out
 }

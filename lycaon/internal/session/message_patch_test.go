@@ -283,7 +283,7 @@ func TestUpdateMessagePatchPersistsMessageKind(t *testing.T) {
 		testutil.FailErr(t, "append message failed", err)
 	}
 
-	if _, err := store.Transcript.UpdateMessage(ctx, sess.ID, msgID, wire.Message{
+	if _, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, msgID, wire.Message{
 		ID:         msgID,
 		Role:       wire.MessageRoleAssistant,
 		Content:    "The scan completed and the build baseline was collected.",
@@ -332,7 +332,7 @@ func TestTranscriptUpdateStoresReasoningAndRecoveryRestoresIt(t *testing.T) {
 	if got.ModelReasoning != nil {
 		t.Fatal("replacement retained stale reasoning")
 	}
-	execution, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: `{}`})
+	execution, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: `{}`, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin recovery fixture", err)
 	reasoning, err := json.Marshal(trace)
 	testutil.FailErr(t, "encode replay state", err)
@@ -346,7 +346,7 @@ func TestTranscriptUpdateStoresReasoningAndRecoveryRestoresIt(t *testing.T) {
 	if got.ModelReasoning == nil || got.ModelReasoning.Text != trace.Text || len(got.ToolCalls) != 1 {
 		t.Fatal("recovery lost reasoning or tool association")
 	}
-	pending, err := st.Turns.ListPendingModelOutputProjections(ctx)
+	pending, err := st.Turns.ListPendingModelOutputProjectionsForSession(ctx, sess.ID)
 	testutil.FailErr(t, "read projection acknowledgement", err)
 	if len(pending) != 0 {
 		t.Fatal("repaired output remained pending")

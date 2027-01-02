@@ -6,16 +6,18 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
-	"github.com/paintedwolf-ai/snib"
-	"gopkg.in/yaml.v3"
 )
 
 const surfaceFile = "lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml"
@@ -29,6 +31,7 @@ var Family = invariants.Family{Name: "prompt-render", Invariants: []invariants.I
 	{Name: "phase-exits-are-callable-on-their-surface", Claim: "Every manifest phase exit channel must be present in its surface plan.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ResolveSurfaceBinding")}, Check: phaseExits},
 	{Name: "coordinator-modes-have-shipped-templates", Claim: "Every mode selected by a coordinator surface must have a shipped template.", Anchors: []invariants.Anchor{invariants.File(surfaceFile)},
 		Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: surfacecatalog.NoFolderAllowlistID, Reason: "the rootless filter has no mode of its own"}}, Check: surfaceModes},
+	{Name: "packs-name-no-literal-database-namespace", Claim: "Pack templates, policies, next-steps, and tool descriptions must not hardcode literal $db outside fact-setting examples.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")}, Check: packsNoLiteralDB},
 }}
 
 func stock(r *invariants.Run) *Stock {
@@ -71,8 +74,20 @@ func rejectFields(r *invariants.Run) {
 }
 
 func phaseExits(r *invariants.Run) {
-	plans, err := surface.CompileToolPlans(1)
-	r.Must(err)
+	addressable := map[string][]string{}
+	if raw := r.Bytes(surfaceFile); len(raw) > 0 {
+		var rows map[string]surfacecatalog.Surface
+		r.Must(yaml.Unmarshal(raw, &rows))
+		for id, row := range rows {
+			addressable[id] = append(row.FloorTools(), row.LoadableTools()...)
+		}
+	} else {
+		plans, err := surface.CompileToolPlans(1)
+		r.Must(err)
+		for id, plan := range plans {
+			addressable[id] = plan.AddressableNames()
+		}
+	}
 	checked := 0
 	catalogload.EachResolvedWorkflow(r, func(site snib.InputSite, m workflowdef.Manifest) {
 		for _, phase := range m.PhaseDefs {
@@ -82,13 +97,13 @@ func phaseExits(r *invariants.Run) {
 				r.Must(err)
 				id = strings.TrimSpace(binding.CoordinatorSurface)
 			}
-			plan, ok := plans[id]
+			tools, ok := addressable[id]
 			if !ok {
 				continue
 			}
 			checked++
 			for _, channel := range phaseExitChannels(m, phase) {
-				if !slices.Contains(plan.AddressableNames(), channel.tool) {
+				if !slices.Contains(tools, channel.tool) {
 					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s phase %s needs %s (%s), which %s does not offer", site.Key, phase.ID, channel.tool, channel.why, id)
 				}
 			}
@@ -101,7 +116,6 @@ func phaseExits(r *invariants.Run) {
 func KickFixture() map[string]any {
 	return map[string]any{
 		"batch_phase":                       "integrate",
-		"worker_digest":                     "ENV report: 2 files changed, build green.",
 		"topology_output":                   "Recon pack: 3 risks surfaced.",
 		"evidence_digest":                   "## Evidence digest (curated)\n[grep#1] main.go:1 — package main\nselected/total: 1/1",
 		"options_criterion":                 "Prefer minimal long-term surface area.",
@@ -129,10 +143,12 @@ func KickFixture() map[string]any {
 		"scan_categories":                   "sast, secret",
 		"scan_findings_count":               7,
 		"failed_leaves":                     []string{"hitl_consulted:intake"},
+		"watch_handle":                      "w_fixture",
+		"watch_unread":                      2,
 		"gate_obligations": []map[string]any{{
 			"id":      "hitl_consulted:intake",
 			"purpose": "Plan intake is freeform must-consult.",
-			"satisfy": []string{"Call ask_user with task-appropriate questions when no host card is pending."},
+			"satisfy": []string{"Ask the user with task-appropriate questions when no host card is pending."},
 		}},
 	}
 }
@@ -144,9 +160,10 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 		return prompts.Reader{}, err
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  stock.Profiles,
-		RootCount: roots,
-		WebSearch: true,
+		Profiles:    sandbox.ProfilesFor(stock.Profiles, roots > 0),
+		RootCount:   roots,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,
@@ -156,7 +173,7 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 }
 
 // mutationMention matches a file-mutating command form named as a call.
-var mutationMention = regexp.MustCompile("`(?:edit|replace-lines|replace_lines|code-rewrite|code_rewrite|jq-edit|jq_edit)(?:`|\\(|\\s|$)")
+var mutationMention = regexp.MustCompile("`(?:write|tee|sed -i|yq -i)(?:`|\\(|\\s|$)")
 
 var (
 	hostPathVar      = regexp.MustCompile(`\b(?:project_dir|session_scratch_dir|worker_workspace_path|(?:r|c|root|new_primary|active_root)\.path|c\.old_path)\b`)
@@ -183,6 +200,67 @@ func templatesRenderNoHostPaths(r *invariants.Run) {
 	}
 }
 
+var literalDBRef = regexp.MustCompile(`\$db\b`)
+
+// packsNoLiteralDB enforces that no pack template, policy copy, next-step,
+// schema description, or host catalog hardcodes literal "$db" outside
+// fact-setting examples (x-paintedwolf-scenarios in policy YAML, and
+// sample_values / example blocks in command-language-v1 JSON).
+func packsNoLiteralDB(r *invariants.Run) {
+	checked := 0
+	for _, f := range r.Tree("lycaon/config/packs") {
+		var ext string
+		switch {
+		case strings.HasSuffix(f.Rel, ".md"):
+			ext = ".md"
+		case strings.HasSuffix(f.Rel, ".yaml"):
+			ext = ".yaml"
+		case strings.HasSuffix(f.Rel, ".json"):
+			ext = ".json"
+		default:
+			continue
+		}
+		checked++
+		text := f.Text()
+		lines := strings.Split(text, "\n")
+		inScenarios := false
+		inJSONExample := false
+		jsonDepth := 0
+		for i, line := range lines {
+			if ext == ".yaml" && strings.HasPrefix(line, "x-paintedwolf-scenarios:") {
+				inScenarios = true
+			}
+			if inScenarios {
+				continue
+			}
+			if ext == ".json" {
+				trimmed := strings.TrimSpace(line)
+				if !inJSONExample && (strings.HasPrefix(trimmed, `"sample_values":`) || strings.HasPrefix(trimmed, `"example":`)) {
+					inJSONExample = true
+					jsonDepth = strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
+					if jsonDepth <= 0 {
+						inJSONExample = false
+					}
+					continue
+				}
+				if inJSONExample {
+					jsonDepth += strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
+					if jsonDepth <= 0 {
+						inJSONExample = false
+					}
+					continue
+				}
+			}
+			if loc := literalDBRef.FindStringIndex(line); loc != nil {
+				rel := "config/packs/" + f.Rel
+				r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Line: i + 1, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel},
+					"%s hardcodes literal $db; take database addresses from host facts", rel)
+			}
+		}
+	}
+	r.Expect(checked, "pack files checked for literal $db")
+}
+
 type exitChannel struct{ tool, why string }
 
 func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exitChannel {
@@ -191,17 +269,17 @@ func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exi
 	}
 	var out []exitChannel
 	if workflowdef.EffectiveAdvancePolicy(m, phase) == api.AdvanceWhenGateMetCoordinator {
-		out = append(out, exitChannel{"workflow_advance", "advance.when_gate_met: coordinator"})
+		out = append(out, exitChannel{"command", "advance.when_gate_met: coordinator"})
 	}
 	if phase.ReviewLoop != nil {
-		out = append(out, exitChannel{"submit_verdict", "review_loop verdict"})
+		out = append(out, exitChannel{"command", "review_loop verdict"})
 	}
 	if slices.ContainsFunc(phase.Gates, func(g string) bool { return strings.HasPrefix(g, "hitl_consulted") }) {
-		out = append(out, exitChannel{"ask_user", "a hitl_consulted gate"})
+		out = append(out, exitChannel{"command", "a hitl_consulted gate"})
 	}
 	for _, tr := range phase.Transitions {
 		if slices.Contains(tr.Actors, workflowdef.TransitionActorCoordinator) {
-			out = append(out, exitChannel{"workflow_transition", "coordinator transition " + tr.ID})
+			out = append(out, exitChannel{"command", "coordinator transition " + tr.ID})
 		}
 	}
 	return out

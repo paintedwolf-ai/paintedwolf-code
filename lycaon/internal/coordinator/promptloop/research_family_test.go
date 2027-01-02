@@ -41,8 +41,8 @@ func TestResearchFamilyReachesCoordinatorAndWorkerCalls(t *testing.T) {
 				loop := NewPromptLoop(PromptLoopDeps{Context: ContextDeps{ContextSurfaceDeps: ContextSurfaceDeps{WebSearchEnabled: func() bool { return enabled }}}})
 				metas := []tools.ToolMeta{{Name: "web_search", Deferred: true}, {Name: "fetch_url", Deferred: true}}
 				sess := &api.Session{ID: "s"}
-				coordinator := loop.Context.compileRuntimeToolPlan(plan, api.CoordinatorRunContext{}, metas, ledger.Active("s"), tools.MCPToolPlan{}, true, sess)
-				worker, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), sess, metas, ledger.Active("s"))
+				coordinator := loop.Context.compilePlan(plan, metas, ledger.Active("s"), tools.MCPToolPlan{}, sess)
+				worker := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), sess, loop.Context.workerToolFloor(metas), ledger.Active("s"))
 				for _, current := range []toolsurface.Plan{coordinator, worker} {
 					for _, name := range []string{"web_search", "fetch_url"} {
 						if current.Immediate(name) != enabled || (!enabled && current.Addressable(name)) {

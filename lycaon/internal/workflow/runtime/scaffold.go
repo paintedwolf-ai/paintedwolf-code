@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 // ScaffoldVarsForSession returns scaffold vars for the active workflow run, if any.
@@ -13,5 +15,9 @@ func (m *SessionPolicy) ScaffoldVarsForSession(ctx context.Context, sessionID st
 	if err != nil || active == nil {
 		return nil, err
 	}
-	return m.Runs.GetScaffoldVars(ctx, active.ID)
+	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
+	if err != nil {
+		return nil, runstate.Unread("variables of run", err)
+	}
+	return vars, nil
 }

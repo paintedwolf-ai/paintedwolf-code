@@ -2,7 +2,9 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -65,7 +68,10 @@ type PromptRunResult struct {
 	LastAssistantID      string
 	LastOutputID         string
 	LastAssistantContent string
-	TurnTools            []string
+	// TurnTools are the tools that ran and the row operations they carried out.
+	TurnTools []string
+	// Parked means a wait holds the turn, which goes on later.
+	Parked bool
 	// Reach is what the final model request could call.
 	Reach                toolreach.Request
 	TasksDispatchedCount int
@@ -134,11 +140,6 @@ loop:
 		if err != nil {
 			return nil, err
 		}
-		if sentBeforeCall {
-			if err := l.retirePendingMidTurnNoteRepair(ctx, id, st); err != nil {
-				return nil, err
-			}
-		}
 		modeUpgraded := l.Context.observeModeUpgrade(sess, id, previous, authority.Mode, st.history)
 		if sentBeforeCall || !firstModelTurn || previous != authority.Mode || modeUpgraded {
 			err = l.Context.refreshCoordinatorSurface(ctx, sess, id, profileID, st)
@@ -165,7 +166,11 @@ loop:
 			return spend.Finished, nil
 		}
 		if l.Control.Deps.WorkerGracefulCancelPending != nil && sess.IsWorkerChild() {
-			if reason, pending := l.Control.Deps.WorkerGracefulCancelPending(turnCtx, sess); pending {
+			reason, pending, stopErr := l.Control.Deps.WorkerGracefulCancelPending(turnCtx, sess)
+			if stopErr != nil {
+				return nil, stopErr
+			}
+			if pending {
 				loopExit = loopExitGracefulCancel
 				closedHistory, aid, content, cerr := l.Closeout.runEarlyTurnCloseout(turnCtx, sess, id, profileID, userPrompt, st.history, maxIter, TurnCloseoutCanceled, reason, false, in, st)
 				if cerr != nil {
@@ -182,7 +187,7 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				if st.lastAssistantID != "" {
+				if stopsAnsweredTurn(st.lastAssistantID, err) {
 					loopExit = loopExitAssertRunnable
 					break
 				}
@@ -218,7 +223,7 @@ loop:
 			break
 		}
 		if l.Context.Deps.CommitTurnContext != nil {
-			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID); err != nil {
+			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID, st.takeDeliveredRequest()); err != nil {
 				return nil, err
 			}
 		}
@@ -234,7 +239,7 @@ loop:
 				usage = l.Nudges.workerContextUsage(turnCtx, sess, completion.ContextInputTokens())
 			}
 			l.Nudges.publishWorkerProgress(turnCtx, sess, st.workerJobID, st.progress().CompleteRound(completed, usage), true)
-			l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, completed)
+			st.consumptionTold = l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, st.consumptionTold, completed)
 		}
 		if sent, sendErr := l.handleInterveningUserSend(turnCtx, id, st, &userPrompt, assistantMsg.Content, true); sendErr != nil {
 			return nil, sendErr
@@ -263,6 +268,13 @@ loop:
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
 }
 
+// stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
+// run was stopped. A run that could not be read was not, and ends the turn held.
+func stopsAnsweredTurn(assistantMessageID string, err error) bool {
+	var unread *noticeerr.UnreadError
+	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
+}
+
 // handleInterveningUserSend drains any queued user send that arrived during a
 // model or tool step, retiring any pending mid-turn note repair target and
 // optionally withdrawing an uncommitted coordinator draft.
@@ -278,9 +290,6 @@ func (l *PromptLoop) handleInterveningUserSend(
 	if err != nil || !sent {
 		return sent, err
 	}
-	if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-		return false, err
-	}
 	if withdrawDraft {
 		if err := l.Nudges.withdrawCoordinatorDraft(context.WithoutCancel(ctx), sessionID, st, draftContent); err != nil {
 			return false, err
@@ -294,10 +303,25 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err != nil {
 		return false, err
 	}
+	if err := l.takeDecisions(ctx, id, st); err != nil {
+		return sent, err
+	}
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
 	return sent, l.takePhaseGuidance(ctx, id, st)
+}
+
+func (l *turnInbox) takeDecisions(ctx context.Context, sessionID string, state *promptLoopTurnState) error {
+	if l.Deps.TakeDecisions == nil {
+		return nil
+	}
+	messages, err := l.Deps.TakeDecisions(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	state.history = append(state.history, messages...)
+	return nil
 }
 
 func (l *turnInbox) takeUserSend(
@@ -353,14 +377,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {
 		return nil, err
 	}
-	history, err := l.Nudges.expireSettledRepairs(ctx, in.SessionID, in.History)
-	if err != nil {
-		return nil, err
-	}
-	setup.state.history = history
-	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
-		return nil, err
-	}
+	setup.state.markCarried(in.History)
 	if guard.IsCoordinatorProfile(setup.profileID) && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, setup.sessionID)
 		setup.state.closeoutRetry = closeoutRetryState{
@@ -369,11 +386,15 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	}
 	setup.limits = settings.DefaultSessionLimits()
 	if l.Context.Deps.Limits != nil {
-		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
+		limits, err := l.Context.Deps.Limits(ctx, setup.sess)
+		if err != nil {
+			return nil, err
+		}
+		setup.limits = limits
 	}
-	err = l.Context.refreshCoordinatorSurface(
-		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
-	if err != nil {
+	setup.state.limits = setup.limits
+	if err := l.Context.refreshCoordinatorSurface(
+		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state); err != nil {
 		return nil, err
 	}
 	setup.maxIter = surface.EffectivePromptLoopIterations(setup.limits, setup.state.turnSurfaceID)
@@ -401,6 +422,9 @@ func (l *promptContext) refreshCoordinatorSurface(
 		return nil
 	}
 	st.coordinatorFrame = inject.CoordinatorTurnFrame{}
+	if l.Deps.RequestStarts != nil {
+		l.Deps.RequestStarts(ctx, sessionID)
+	}
 	st.observePrompt = nil
 	if l.Deps.ObservePrompt != nil {
 		st.observePrompt = l.Deps.ObservePrompt(ctx, sessionID)
@@ -423,9 +447,17 @@ func (l *promptContext) refreshCoordinatorSurface(
 		}
 		st.coordinatorFrame.PostureRules = append([]string(nil), paths...)
 	}
-	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return err
+	}
+	st.coordinatorFrame.ProjectRootCount = rootCount
 	if l.Deps.OverlayRootPaths != nil {
-		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
+		paths, err := l.Deps.OverlayRootPaths(ctx, sess)
+		if err != nil {
+			return err
+		}
+		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), paths...)
 	}
 	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
 	l.pinTurnSurface(st, sessionID, profile.SurfaceID)
@@ -476,8 +508,7 @@ type MessageStreams interface {
 	CacheComposing(sessionID, messageID string, sampled int)
 	CacheLive(sessionID, messageID, content string, tokens []string, generatingTokens int)
 	CacheReplay(messageID, content string, tokens []string)
-	Project(context.Context, string, api.Message) error
-	Finish(context.Context, string)
+	Finish(sessionID string)
 }
 
 // workerRoundIterations leaves a worker round without an iteration cap: it
@@ -493,16 +524,25 @@ func (l *turnNudges) toollessResponseBound() int {
 }
 
 // maybeConsumptionNotice tells the coordinator when a worker round's model
-// calls reach the configured threshold or one of its doublings.
-func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) {
+// calls reach the configured threshold or one of its doublings. told is the
+// last threshold this run knows to be told, and the result is the new one: a
+// notice that failed leaves it, so its threshold stays due. A run that resumes
+// a round knows of none, and the recorded notice keeps it from telling twice.
+func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, told int64, modelCalls int) int64 {
 	if l.Deps.WorkerRoundConsumption == nil || strings.TrimSpace(workerJobID) == "" {
-		return
+		return told
 	}
 	base := l.Deps.WorkerRounds.ConsumptionNoticeModelCalls
 	if base <= 0 {
 		base = spawn.DefaultRoundPolicy().ConsumptionNoticeModelCalls
 	}
-	if spawn.ThresholdCrossed(int64(modelCalls-1), int64(modelCalls), int64(base)) {
-		l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls)
+	threshold := spawn.ReachedThreshold(int64(modelCalls), int64(base))
+	if threshold <= told {
+		return told
 	}
+	if err := l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls, threshold); err != nil {
+		slog.WarnContext(ctx, "raise worker consumption notice", "worker_job_id", workerJobID, "error", err)
+		return told
+	}
+	return threshold
 }

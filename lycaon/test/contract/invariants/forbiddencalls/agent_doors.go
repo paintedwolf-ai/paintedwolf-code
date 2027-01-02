@@ -82,6 +82,46 @@ var rawFilesystemTargets = []invariants.Identity{
 }
 
 var agentDoors = []invariants.Invariant{{
+	Name:  "private-git-effects",
+	Claim: "Private Git commands keep the worker launch and leave file capture to the view.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitexec", "WithHostPurpose"),
+		invariants.Func("internal/layeredfs/privategit", "prepareManagedViewOperation"),
+		invariants.Decl("internal/layeredfs", "Core"),
+	},
+	Exempt: []invariants.Exemption{{
+		Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/view_registry.go:prepareManagedViewOperation",
+		Reason: "the host opens and retains private refs and index objects before and after the separate command launch",
+	}, {
+		Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/check_repo.go:(*checkRepo).run",
+		Reason: "the host's own check of stored objects, refused under a worker launch, on a host without confinement",
+	}},
+	Check: func(r *invariants.Run) {
+		const fs = "internal/layeredfs"
+		core := r.TypedPackage(fs).Types.Scope().Lookup("Core")
+		methods := types.NewMethodSet(types.NewPointer(core.Type()))
+		var forbidden []invariants.Identity
+		for method := range methods.Len() {
+			name := methods.At(method).Obj().Name()
+			switch name {
+			case "BeginCheckpointBarrier", "EndCheckpointBarrier", "ViewID", "RegisterLowerProvider", "RegisterSeedBase":
+				continue
+			}
+			forbidden = append(forbidden, invariants.Identity{Pkg: r.Go().Module + "/" + fs, Recv: "Core", Name: name})
+		}
+		for _, f := range r.GoFiles(invariants.Production, fs+"/privategit") {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}
+				if ref.Use != invariants.RefCall || !r.Exempt(id) {
+					r.ReportAt(ref.Pos, id, "private Git commands must keep the worker launch")
+				}
+			}, invariants.Identity{Pkg: r.Go().Module + "/internal/gitexec", Name: "WithHostPurpose"})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "private Git must leave worker file capture to the view")
+			}, forbidden...)
+		}
+	},
+}, {
 	Name:  "agent-effects-through-their-doors",
 	Claim: "Agent code launches through confined launch plans, reaches the network through outboundhttp and holds credentials only through scoped services.",
 	Anchors: []invariants.Anchor{
@@ -126,7 +166,6 @@ var agentDoors = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect"), invariants.Package("internal/tools/projectpaths")},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists PATH directories for command-not-found suggestions; names only, never project content"},
-		{Call: "check", Finding: "violation", Key: "internal/tools/native/gitcmd/remove.go:(*fileMutation).pruneEmptyParents", Reason: "checks emptiness of directories inside the bound repository before the delete door removes them"},
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/sourceview/rejects.go:PathNotFound", Reason: "lists the parent of a resolved missing path for spelling suggestions"},
 	},
 	Check: func(r *invariants.Run) {
@@ -362,6 +401,7 @@ var promptReader = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/prompts/reader.go:readerProfileHeldSet", Reason: "composes the command marks in the held tool set"},
 		{Call: "check", Finding: "violation", Key: "internal/toolcontract/command_reach.go:ReachMarks", Reason: "defines the mark set shared with the prompt reader"},
+		{Call: "check", Finding: "violation", Key: "internal/toolcontract/command_effects_test.go:TestReachMarksRoundTripTheEffectSet", Reason: "checks the marks against HeldCommandEffects, the inverse that this package defines, for every effect set"},
 	},
 	Check: func(r *invariants.Run) {
 		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}

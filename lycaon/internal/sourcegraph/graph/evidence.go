@@ -3,12 +3,19 @@ package graph
 import (
 	"cmp"
 	"maps"
-	"path"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-var semantic = []string{"nodes", "definitions", "refs", "imports", packageRelation, "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
+// syntactic relations have rows from the syntax of source files.
+var syntactic = []string{"nodes", "definitions", "refs", "imports", "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges", "exports"}
+var semantic = append(slices.Clone(syntactic), "packages")
 var historical = []string{"comparison", "changes", "base_calls", "definition_pairs", "changed_values"}
+
+// diagnosticSites is the column that says how many call sites a diagnostic
+// stands for.
+const diagnosticSites = 9
 
 type scope struct{ path, relation string }
 type tally struct {
@@ -17,119 +24,90 @@ type tally struct {
 }
 
 type analysis struct {
-	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix            string
-	writes            pythonMutations
-	requirements      GoRequirements
-	goFunctions       map[goFunction][]binding
-	goDirs            map[string][]*document
-	missingModules    map[namespace]bool
-	missingPaths      map[string]bool
-	missingLangs      map[string]bool
-	missingGoDirs     map[string]bool
-	missingGoTestDirs map[string]bool
-	incomplete        bool
-	packages          map[namespace][]binding
-	omissions         []omission
-	request           demand
-	rows              rows
-	counts            map[scope]tally
-	docs              []*document
-	byPath            map[string]*document
-	modules           map[namespace][]*document
-	moduleIndex       moduleIndex
+	prefix string
+	// room is what its statement had to leave free.
+	room        int64
+	writes      pythonMutations
+	origins     origins
+	leftOut     leftOutIndex
+	goFunctions map[goFunction][]decl
+	goFiles     map[string][]goFile
+	incomplete  bool
+	// alone marks the analysis of one file for its summary, which leaves every
+	// name that other files decide as it is written.
+	alone     bool
+	packages  map[namespace][]decl
+	omissions []omission
+	request   demand
+	rows      rows
+	counts    map[scope]tally
+	docs      []*document
+	docByPath map[string]*document
+	modules   map[namespace][]*document
+	layout    sourceLayout
+	defSpans  map[string]relation.DefinitionSpan
 }
 
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{
-		request: request,
-		rows:    r,
-		counts:  map[scope]tally{},
-		byPath:  map[string]*document{},
-		goDirs:  map[string][]*document{},
-		modules: map[namespace][]*document{},
-	}
+	a := &analysis{request: request, rows: r, counts: map[scope]tally{}, docByPath: map[string]*document{}, modules: map[namespace][]*document{}}
+	a.origins = a
+	return a
 }
 
-func (a *analysis) files(files []File, partial bool, mi moduleIndex) {
+func (a *analysis) files(files []File, partial bool) {
 	if a.request["files"] {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.moduleIndex = mi
 	if a.request["files"] {
 		for _, f := range files {
-			a.rows.add("files", f.Path, f.Lang, f.Digest)
+			a.rows.add("files", f.Path, f.Lang, f.Digest, nil)
 		}
 	}
 	if partial {
 		a.incomplete = true
-		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil)
+		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil, int64(1))
 		a.omit(File{}, "inventory_partial")
 	}
 }
 
-// exclude leaves a file out of a scoped analysis. It publishes no rows, but
-// no call may resolve as if the file could not define the module it names.
-func (a *analysis) exclude(f File) {
-	if a.missingModules == nil {
-		a.missingModules = map[namespace]bool{}
-	}
-	if a.missingPaths == nil {
-		a.missingPaths = map[string]bool{}
-	}
-	if a.missingLangs == nil {
-		a.missingLangs = map[string]bool{}
-	}
-	if a.missingGoDirs == nil {
-		a.missingGoDirs = map[string]bool{}
-	}
-	if a.missingGoTestDirs == nil {
-		a.missingGoTestDirs = map[string]bool{}
-	}
-	if f.Path != "" {
-		a.missingPaths[f.Path] = true
-		if f.Lang == "go" {
-			if isGoTestFile(f.Path) {
-				a.missingGoTestDirs[path.Dir(f.Path)] = true
-			} else {
-				a.missingGoDirs[path.Dir(f.Path)] = true
-			}
-		}
-	}
-	if f.Lang != "" {
-		a.missingLangs[f.Lang] = true
-	}
-	for _, name := range a.moduleIndex.omittedModuleNames(f) {
-		a.missingModules[moduleKey(f.Lang, name)] = true
-	}
-}
-
 func (a *analysis) omit(f File, reason string) {
-	if f.Path != "" {
-		a.exclude(f)
-	}
-	a.recordOmission(f, reason)
+	a.omitWithLoss(f, reason, nil)
 }
 
-func (a *analysis) recordOmission(f File, reason string) {
-	a.omissions = append(a.omissions, omission{f, reason})
-	for _, r := range semantic {
+func (a *analysis) omitWithLoss(f File, reason string, l *loss) {
+	a.omissions = append(a.omissions, omission{file: f, reason: reason, loss: l})
+	relations := syntactic
+	if f.Path == "" {
+		relations = semantic
+	}
+	for _, r := range relations {
 		a.gap(f, r, reason, "parse", nil, nil, nil)
 	}
 }
 
+// unread records the embedded regions of a file that have no facts.
+func (a *analysis) unread(f File, gaps []SyntaxGap) {
+	for _, g := range gaps {
+		for _, rel := range syntactic {
+			a.gap(f, rel, g.Reason, "parse", int64(g.Line), int64(g.Column), nil)
+		}
+	}
+}
+
 func (a *analysis) gap(f File, rel, reason, stage string, line, col, id any) {
-	if !a.request[rel] {
+	// Project manifests can decide an import without being part of the
+	// requested prefix. Their own diagnostics belong to their own paths.
+	if !a.request[rel] || f.Path != "" && a.prefix != "" && !relation.MatchesPrefix(f.Path, a.prefix) {
 		return
 	}
 	k := scope{f.Path, rel}
 	old := a.counts[k]
 	old.partial = true
 	a.counts[k] = old
-	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil)
+	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil, int64(1))
 }
 
 // partial reports whether any of the relations is incomplete for some path.

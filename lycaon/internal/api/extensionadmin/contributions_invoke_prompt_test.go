@@ -117,3 +117,32 @@ func TestEditorPromptPathDisplayFallsBackToRawPath(t *testing.T) {
 		})
 	}
 }
+
+func TestEditorPromptPreservesEdgeWhitespaceAndQuotesDisplay(t *testing.T) {
+	rootDir := t.TempDir()
+	roots := []projectroot.RootRef{{ID: "r1", Label: "app", Path: rootDir, IsPrimary: true}}
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "trailing space", path: "src/a.go ", want: `"src/a.go "`},
+		{name: "leading space", path: " src/a.go", want: `" src/a.go"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := wire.CommandInvokeContext{Path: tc.path, RootID: "r1"}
+			vars := editorPromptVars(ctx, roots, "r1")
+			if got := vars["path"]; got != tc.path {
+				t.Fatalf("path = %q, want %q", got, tc.path)
+			}
+			if got := vars["path_display"]; got != tc.want {
+				t.Fatalf("path_display = %q, want %q", got, tc.want)
+			}
+			out, err := renderEditorPrompt(t.Context(), []byte("{{ path_display }}"), ctx, roots, "r1")
+			testutil.FailErr(t, "render", err)
+			if out != tc.want {
+				t.Fatalf("rendered path_display = %q, want %q", out, tc.want)
+			}
+		})
+	}
+}

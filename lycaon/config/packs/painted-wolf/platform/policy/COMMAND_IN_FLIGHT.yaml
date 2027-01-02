@@ -5,11 +5,12 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.handles_text, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.handles_text, paintedwolf.live_command_handles, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_IN_FLIGHT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_job
+x-paintedwolf-decided-by: outside
 message: awaited command job already in flight
 what: An awaited command job is already live for this session ({{ paintedwolf.handles_text }}).
 cause: Awaited commands use one default lane so a slow command remains controllable instead of being obscured by overlapping work.
@@ -19,7 +20,6 @@ instead: Inspect or stop the live awaited command before launching another
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      handles:
-        - command-1
-      handles_text: command-1
-      can_command_output: true
+      live_command_handles:
+        - 3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603
+      handles_text: 3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603

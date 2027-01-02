@@ -1,5 +1,5 @@
 // Package query implements jq and yq value queries and format-preserving
-// jq-edit writes. Edits publish at captured execution revisions.
+// in-place writes. Edits publish at captured execution revisions.
 package query
 
 import (
@@ -9,10 +9,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -23,12 +26,16 @@ type PinRecorder interface {
 	AppendRevisionPin(ctx context.Context, executionID string, pin toolcontract.ExecutionRevision) error
 }
 
-// Owners holds the shared operations behind jq, yq and jq-edit.
+// Owners holds the shared operations behind jq and yq.
 type Owners struct {
 	Revisions native.ExecutionRevisions
 	Pins      PinRecorder
-	// Write is the shared write door jq-edit publishes through.
+	// Write is the shared write door in-place edits publish through.
 	Write *native.WriteTool
+	// Clock supplies elapsed-budget timestamps and timers; nil uses wall time.
+	Clock commandprogram.Clock
+	// SecretMatcher knows the managed secrets a file may already hold.
+	SecretMatcher *secretmatch.Matcher
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -39,7 +46,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"jq": runJq, "yq": runYq, "jq-edit": runJqEdit}
+var utilities = map[string]utility{"jq": runJq, "yq": runYq}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, write *native.WriteTool) (*Owners, error) {
@@ -108,16 +115,19 @@ type Program struct {
 // Prepared is one bound utility invocation. InvokeOwner matches
 // toolexecution.PreparedNativeEffect: streams reach it only after admission.
 type Prepared struct {
-	Operation string
-	Mode      string
-	Argv      commandprogram.BoundArgv
-	operands  queryOperands
-	Review    commandprogram.ArgvReview
-	owners    *Owners
-	program   Program
-	request   commandprogram.OperationRequest
-	spec      toolcontract.CommandSpecification
-	run       utility
+	Operation    string
+	Mode         string
+	Argv         commandprogram.BoundArgv
+	operands     queryOperands
+	Review       commandprogram.ArgvReview
+	ManagedWrite *managedwrite.Request
+	// PlacesSecrets reports secrets in the words that the run only places.
+	PlacesSecrets bool
+	owners        *Owners
+	program       Program
+	request       commandprogram.OperationRequest
+	spec          toolcontract.CommandSpecification
+	run           utility
 }
 
 // SelectMode names the effect mode argv selects, as Prepare does.
@@ -146,19 +156,35 @@ func (o *Owners) Prepare(ctx context.Context, program Program, request commandpr
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		if command == "yq" {
+			if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+				if malformed {
+					return Prepared{}, &toolrejection.ToolReject{Code: policycode.SecretReferenceMalformed, Retryable: true, Data: map[string]any{"command": "yq"}, NoFallback: true}
+				}
+				return Prepared{}, &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"command": "yq", "secret_place": "non_sink_option"}, NoFallback: true}
+			}
+		}
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	mode := queryMode(spec, bound)
 	review := bound.Review(o.ops[command])
-	if command == "jq-edit" {
-		review.PairSinks = map[string]string{"--arg": editVarsSlot}
+	if command == "yq" {
+		if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+			mwReq, err := managedwrite.ParseYqRequest(bound, request.Argv)
+			if err != nil {
+				return Prepared{}, err
+			}
+			review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
+			return Prepared{Operation: o.ops[command], Mode: "-i", Argv: bound, Review: review, ManagedWrite: mwReq, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+		}
 	}
 	operands, err := readOperands(ctx, bound, program.Paths)
 	if err != nil {
 		return Prepared{}, err
 	}
 	review.PathTargets = queryPathTargets(bound, operands)
-	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+	places := command == "jq" && jqPlacesSecrets(request.Marked, bound, operands)
+	return Prepared{PlacesSecrets: places, Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.

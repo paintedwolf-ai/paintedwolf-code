@@ -1,13 +1,12 @@
 package packboard_test
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -363,11 +362,10 @@ func TestBoardOrientationNamesNoJob(t *testing.T) {
 	}
 	tasks = append(tasks, api.WorkerTask{ID: job(9), AgentType: "repo-researcher", Status: api.WorkerStatusRunning, Brief: "read it", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
 	workers := api.BoardWorkersSlice{
-		"tasks":         tasks,
-		"promote_paths": []api.WorkerPromoteJobPathStatus{{WorkerID: job(0), Paths: []api.WorkerPromotePathStatus{{Path: "a.go", Status: api.WorkerPromotePathOutcomeConflict, HunkCount: 1}}}},
-		"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 2, PromoteSequence: []string{"r-docs", "r-fixer"},
+		"tasks": tasks,
+		"overlay_merge_plan": &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 2,
 			SharedPaths: []api.OverlayMergeSharedPath{{Path: "a.go", OverlayIDs: []string{"r-docs", "r-fixer"}}},
-			Entries:     []api.OverlayMergePlanEntry{{OverlayID: "r-docs", Worker: "docs"}, {OverlayID: "r-fixer", Worker: "fixer"}}},
+			Entries:     []api.OverlayMergePlanEntry{{OverlayID: "r-docs", Worker: "docs"}, {OverlayID: "r-fixer", Worker: "fixer"}}}},
 	}
 	snap := api.BoardSnapshot{Workers: &workers}
 	lines := packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now})
@@ -388,73 +386,44 @@ func TestBoardOrientationNamesNoJob(t *testing.T) {
 	}
 }
 
-func TestNamedWorkerOrientationAndPulseFingerprint(t *testing.T) {
+func TestOverlayMergePlanUnreadDistinctFromEmptyPlan(t *testing.T) {
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
-	workers := []api.BoardWorker{
-		{
-			Name: "asker", AgentType: "implementer", ScopeMode: "write",
-			WorkspaceState: "retained", State: api.WorkerStateAsking,
-			Reason: "pending_decision", Question: "Which schema?",
-		},
-		{
-			Name: "fixer", AgentType: "implementer", ScopeMode: "write",
-			LatestJobID: "job-fixer", WorkspaceState: "refreshed", State: api.WorkerStateDelivered,
-			ResultHandle: "res-1", ResultDisposition: api.WorkerResultOpen,
-			ChangedPaths: []string{"pkg/a.go"}, ChangedOmitted: 1, About: "fix parser",
-		},
+	var snap api.BoardSnapshot
+	before := packboard.PulseFingerprint(snap, now)
+
+	// No plan: not unread, no Overlay plan line, fingerprint unchanged.
+	if packboard.OverlayMergePlanUnread(snap) || packboard.PulseFingerprint(snap, now) != before {
+		t.Fatalf("empty plan marked unread=%v", packboard.OverlayMergePlanUnread(snap))
 	}
-	for i := range 12 {
-		workers = append(workers, api.BoardWorker{
-			Name: fmt.Sprintf("scout-%02d", i), State: api.WorkerStateWorking, WorkspaceState: "shared",
-		})
-	}
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"workers": workers,
-			"changed_summaries": map[string]api.ChangedPathSummary{
-				"job-fixer": {
-					Files:              2,
-					Groups:             []api.ChangedPathGroup{{Segment: "pkg", Files: 1}},
-					GroupsOmitted:      1,
-					GroupsOmittedFiles: 1,
-					Sample:             []string{"pkg/a.go"},
-					Omitted:            1,
-				},
-			},
-		},
-	}
-	lines := packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now, IncludeDetail: true})
-	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"Worker: asker · implementer · asking:pending_decision · retained · ask: Which schema?", "Worker: fixer · implementer · delivered · refreshed · res-1:open · changed: 2 files [pkg:1, +1 groups] pkg/a.go (+1) · fix parser"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("orientation missing %q in:\n%s", want, joined)
+	for _, line := range packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now}) {
+		if strings.Contains(line, "Overlay plan:") {
+			t.Fatalf("empty plan emitted overlay plan line: %q", line)
 		}
 	}
-	injectLines := packboard.BuildInjectLines(snap, packboard.InjectScopeFull, packboard.OrientOpts{Now: now, IncludeDetail: true})
-	if len(injectLines) == 0 {
-		t.Fatal("inject lines empty")
-	}
-	fp1 := packboard.PulseFingerprint(snap, now)
-	workers[1].WorkspaceState = "reset"
-	fp2 := packboard.PulseFingerprint(api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{"workers": workers},
-	}, now)
-	if fp1 == fp2 || !strings.Contains(packboard.NamedWorkerPulseSig(workers), "omitted:2") {
-		t.Fatalf("pulse fingerprint did not track workspace_state or omitted count: %s vs %s", fp1, fp2)
-	}
-}
 
-func TestEnrichSnapshotOverlayPropagatesMergePlanError(t *testing.T) {
-	wantErr := errors.New("merge plan failed")
-	snap := &api.BoardSnapshot{}
-	err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", snap, nil, func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
-		return nil, wantErr
-	})
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("EnrichSnapshotOverlay err = %v, want %v", err, wantErr)
+	// Unreadable plan: marked unread, fingerprint changes, and orientation reports unavailable.
+	snap.Workers = &api.BoardWorkersSlice{
+		"overlay_merge_plan": &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{Unreadable: "unavailable"}},
 	}
-	if err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", nil, nil, nil); err != nil {
-		t.Fatalf("EnrichSnapshotOverlay(nil) err = %v, want nil", err)
+	if !packboard.OverlayMergePlanUnread(snap) || packboard.PulseFingerprint(snap, now) == before {
+		t.Fatalf("unreadable plan did not mark unread or update pulse")
+	}
+	foundUnavailable := false
+	for _, line := range packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now}) {
+		if strings.Contains(line, "unavailable") {
+			foundUnavailable = true
+		}
+	}
+	if !foundUnavailable {
+		t.Fatalf("unreadable plan missing unavailable line")
+	}
+
+	// One unreadable worker is named beside the results that could be read.
+	snap.Workers = &api.BoardWorkersSlice{
+		"overlay_merge_plan": &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{UnreadableWorkers: []string{"editor"}}},
+	}
+	if packboard.OverlayMergePlanUnread(snap) || packboard.PulseFingerprint(snap, now) == before {
+		t.Fatal("an unreadable worker hid the plan or left the pulse unchanged")
 	}
 }
 
@@ -485,21 +454,20 @@ func TestFormatScansDetailLinesIncludesLatestAttemptWithoutFindingsByKind(t *tes
 	}
 }
 
-func TestPulseFingerprintReflectsMergeCountsAndLandingOrder(t *testing.T) {
+func TestPulseFingerprintReflectsMergeCountsAndSharedPaths(t *testing.T) {
 	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
 	baseTasks := []api.WorkerTask{
 		{ID: "job-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
 		{ID: "job-2", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
 	}
-	basePlan := &api.OverlayMergePlan{
-		PendingCount:    2,
-		PromoteSequence: []string{"ov-a", "ov-b"},
+	basePlan := &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{
+		PendingCount: 2,
 		Entries: []api.OverlayMergePlanEntry{
 			{OverlayID: "ov-a", Worker: "alpha"},
 			{OverlayID: "ov-b", Worker: "beta"},
 		},
-	}
-	makeSnap := func(tasks []api.WorkerTask, plan *api.OverlayMergePlan) api.BoardSnapshot {
+	}}
+	makeSnap := func(tasks []api.WorkerTask, plan *overlayplan.Plan) api.BoardSnapshot {
 		return api.BoardSnapshot{
 			Workers: &api.BoardWorkersSlice{
 				"tasks":              tasks,
@@ -521,12 +489,12 @@ func TestPulseFingerprintReflectsMergeCountsAndLandingOrder(t *testing.T) {
 		t.Fatalf("changing ended worker merge counts did not change PulseFingerprint: %s", fp1)
 	}
 
-	reorderedPlan := &api.OverlayMergePlan{
-		PendingCount:    2,
-		PromoteSequence: []string{"ov-b", "ov-a"},
-		Entries:         basePlan.Entries,
-	}
-	if fpReordered := packboard.PulseFingerprint(makeSnap(baseTasks, reorderedPlan), now); fpReordered == fp1 {
-		t.Fatalf("changing overlay landing order did not change PulseFingerprint: %s", fp1)
+	sharedPlan := &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{
+		PendingCount: 2,
+		SharedPaths:  []api.OverlayMergeSharedPath{{Path: "main.go", OverlayIDs: []string{"ov-a", "ov-b"}}},
+		Entries:      basePlan.Entries,
+	}}
+	if fpShared := packboard.PulseFingerprint(makeSnap(baseTasks, sharedPlan), now); fpShared == fp1 {
+		t.Fatalf("a newly shared path did not change PulseFingerprint: %s", fp1)
 	}
 }

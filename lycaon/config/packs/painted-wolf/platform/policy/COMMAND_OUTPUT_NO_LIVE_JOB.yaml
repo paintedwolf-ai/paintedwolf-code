@@ -4,17 +4,18 @@ kind: schema
 on: tool.rejected
 selector:
   x-paintedwolf-tools:
-    - {family: command_job}
+    - {class: program_execution}
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_OUTPUT_NO_LIVE_JOB"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: no live command job for handle {{ paintedwolf.handle }}
-what: No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be polled or stopped.
+what: No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be waited for or stopped.
 cause: The requested handle was not found, and the session has no running command jobs. This does not establish whether the handle expired, belongs elsewhere or was never issued.
 why: ''
-fix: Inspect the intended command’s retained result and lifecycle. Use a handle only if that execution actually returned one and it is still retained. Do not restart completed work just to obtain a pollable job.
+fix: Inspect the intended command’s retained result and lifecycle. Use a handle only if that execution actually returned one and it is still retained. Do not restart completed work just to have a running job.
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
@@ -22,4 +23,11 @@ x-paintedwolf-scenarios:
       handle: command-1
       path: src/main.go
       profile: coordinator
-      tool: command_output
+      tool: command
+      none_open: true
+  - id: kill
+    vars:
+      handle: command-1
+      profile: coordinator
+      tool: command
+      none_open: true

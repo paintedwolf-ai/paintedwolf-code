@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,12 +35,6 @@ const (
 	NoticeStandingWatchPaused   = "standing_watch_paused"
 	NoticeStandingWatchDisabled = "standing_watch_disabled"
 )
-
-// Underway reports a run admitted to its session and not yet settled. A
-// pending run has not been admitted.
-func (s WatchRunStatus) Underway() bool {
-	return s.IsActive()
-}
 
 type StandingTarget struct {
 	Kind      api.StandingWatchTargetKind `json:"kind"`
@@ -308,11 +303,7 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 		rounded = rounded.Add(time.Minute)
 	}
 	out.At = rounded.Format(time.RFC3339)
-	if strings.TrimSpace(timeZone) != "" {
-		out.TimeZone = strings.TrimSpace(timeZone)
-	} else {
-		out.TimeZone = "UTC"
-	}
+	out.TimeZone = hostzone.Resolve(timeZone)
 	return out
 }
 

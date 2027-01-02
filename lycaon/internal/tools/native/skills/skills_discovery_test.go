@@ -26,7 +26,7 @@ func TestSkillDiscoveryOutageToExactRead(t *testing.T) {
 			}
 			d := &decidetest.Fake{Err: fault}
 			tool := &skilltools.SkillsReadTool{
-				Skills: func(context.Context, tools.ToolContext) []skills.Skill { return roster },
+				Skills: func(context.Context, tools.ToolContext) ([]skills.Skill, error) { return roster, nil },
 				Lookup: func(ctx context.Context, _ tools.ToolContext, need string, catalog []skills.Skill) turnload.LookupOutcome {
 					return turnload.LookupSkills(ctx, d, turnload.LookupSpec{DeadlineMS: 1000, ReadAt: 3}, need, catalog)
 				},
@@ -95,7 +95,7 @@ func TestSkillHealthyRankingHasNoDiscovery(t *testing.T) {
 			roster := []skills.Skill{{Name: "procedure", Description: "A procedure", Body: "Private instructions", Project: true}}
 			d := &decidetest.Fake{Scores: []float64{score}}
 			tool := &skilltools.SkillsReadTool{
-				Skills: func(context.Context, tools.ToolContext) []skills.Skill { return roster },
+				Skills: func(context.Context, tools.ToolContext) ([]skills.Skill, error) { return roster, nil },
 				Lookup: func(ctx context.Context, _ tools.ToolContext, need string, catalog []skills.Skill) turnload.LookupOutcome {
 					return turnload.LookupSkills(ctx, d, turnload.LookupSpec{DeadlineMS: 1000, ReadAt: 3}, need, catalog)
 				},

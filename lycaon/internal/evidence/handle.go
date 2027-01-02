@@ -4,6 +4,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // ResolveHandle returns the ledger record for handle.
@@ -41,29 +43,40 @@ func ResolveHandleTokens(ev Ledger, tokens []string) []string {
 	return out
 }
 
-// HandleForPath returns the newest handle for path limited to the given kinds.
+// HandlesForPath lists the records of a path in the order in which a citation rests on
+// them: this session's own before a worker's, and among each the last before an
+// earlier one. Every choice between records of one path starts from this order and
+// adds only what makes a record fit the citation.
+func HandlesForPath(ev Ledger, path string) []string {
+	indexed := ev.byPathOrder[path]
+	if len(indexed) == 0 {
+		indexed = ev.ByPath[path]
+	}
+	own, workers := make([]string, 0, len(indexed)), []string(nil)
+	for _, handle := range slices.Backward(indexed) {
+		if _, known := ev.Handles[handle]; !known {
+			continue
+		}
+		if IsLegNamespacedHandle(handle) {
+			workers = append(workers, handle)
+		} else {
+			own = append(own, handle)
+		}
+	}
+	return append(own, workers...)
+}
+
+// HandleForPath returns the first of HandlesForPath limited to the given kinds.
 // When kinds is empty, any kind matches.
 func HandleForPath(ev Ledger, path string, kinds ...string) (string, bool) {
 	path = NormalizeLedgerPath(path)
 	if path == "" {
 		return "", false
 	}
-	handles := ev.byPathOrder[path]
-	if len(handles) == 0 {
-		handles = ev.ByPath[path]
-	}
-	if len(handles) == 0 {
-		return "", false
-	}
 	kindSet := kindFilterSet(kinds)
-	for i := len(handles) - 1; i >= 0; i-- {
-		handle := handles[i]
-		rec, ok := ev.Handles[handle]
-		if !ok {
-			continue
-		}
+	for _, handle := range HandlesForPath(ev, path) {
 		if len(kindSet) > 0 {
-			if _, ok := kindSet[rec.Kind]; !ok {
+			if _, ok := kindSet[ev.Handles[handle].Kind]; !ok {
 				continue
 			}
 		}
@@ -117,7 +130,9 @@ func IsLegNamespacedHandle(handle string) bool {
 	return strings.Contains(strings.TrimSpace(handle), ":")
 }
 
-// NamespaceLedger prefixes every handle with legID for synthesis union merges.
+// NamespaceLedger prefixes every handle with legID for synthesis union merges. The
+// leg's own writes stay behind: they are not the writes of the session that reads it.
+// Files in the leg's own folders get keys that name no file of that session.
 func NamespaceLedger(ev Ledger, legID string) Ledger {
 	legID = strings.TrimSpace(legID)
 	if legID == "" {
@@ -130,6 +145,14 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 		prefixed := legID + ":" + handle
 		cloned := cloneRecord(rec)
 		cloned.Handle = prefixed
+		for _, p := range IndexedPathsForRecord(rec) {
+			if key := ev.legFileKey(legID, p); key != p && slices.Contains(rec.pathRootIDs(p), "") {
+				if cloned.paths.display == nil {
+					cloned.paths.display = map[PathIdentity]string{}
+				}
+				cloned.paths.display[PathIdentity{ScopeRel: p}] = key
+			}
+		}
 		if cloned.SupersededBy != "" {
 			cloned.SupersededBy = legID + ":" + cloned.SupersededBy
 		}
@@ -149,21 +172,24 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 		}
 	}
 	for path, handles := range ev.ByPath {
+		key := ev.legFileKey(legID, path)
 		for _, handle := range handles {
 			if prefixed, ok := handleMap[handle]; ok {
-				out.ByPath[path] = append(out.ByPath[path], prefixed)
+				out.ByPath[key] = append(out.ByPath[key], prefixed)
 			}
 		}
 	}
 	for path, handles := range ev.byPathOrder {
+		key := ev.legFileKey(legID, path)
 		for _, handle := range handles {
 			if prefixed, ok := handleMap[handle]; ok {
-				out.byPathOrder[path] = append(out.byPathOrder[path], prefixed)
+				out.byPathOrder[key] = append(out.byPathOrder[key], prefixed)
 			}
 		}
 	}
 	for path, tier := range ev.PathFidelity {
-		out.PathFidelity[path] = mergePathFidelity(out.PathFidelity[path], tier)
+		key := ev.legFileKey(legID, path)
+		out.PathFidelity[key] = mergePathFidelity(out.PathFidelity[key], tier)
 	}
 	if len(ev.unavailableBodies) > 0 {
 		out.unavailableBodies = make(map[string]struct{}, len(ev.unavailableBodies))
@@ -178,14 +204,22 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 	return out
 }
 
+// legFileKey is the key under which another session holds what the leg holds under key.
+func (ev Ledger) legFileKey(legID, key string) string {
+	if _, _, own := projectroot.SessionAddress(key); !own {
+		return key
+	}
+	return FileInSession(legID, key, AreaPath(ev.ownAreas, key)).identityFor("").ScopeRel
+}
+
 func cloneRecord(rec Record) Record {
 	out := rec
 	if rec.SourceDelivery != nil {
 		value := *rec.SourceDelivery
 		out.SourceDelivery = &value
 	}
-	if len(rec.pathsTouched) > 0 {
-		out.pathsTouched = append([]string(nil), rec.pathsTouched...)
+	if len(rec.paths.touched) > 0 {
+		out.paths.touched = append([]string(nil), rec.paths.touched...)
 	}
 	if len(rec.urls.touched) > 0 {
 		out.urls.touched = append([]string(nil), rec.urls.touched...)
@@ -215,18 +249,18 @@ func cloneRecord(rec Record) Record {
 			out.grepLines[path] = cloned
 		}
 	}
-	if rec.pathTiers != nil {
-		out.pathTiers = make(map[string]string, len(rec.pathTiers))
-		for path, tier := range rec.pathTiers {
-			out.pathTiers[path] = tier
+	if rec.paths.tiers != nil {
+		out.paths.tiers = make(map[string]string, len(rec.paths.tiers))
+		for path, tier := range rec.paths.tiers {
+			out.paths.tiers[path] = tier
 		}
 	}
-	if rec.rooted.owners != nil {
-		out.rooted.owners = make(map[string][]string, len(rec.rooted.owners))
-		for path, rootIDs := range rec.rooted.owners {
-			out.rooted.owners[path] = slices.Clone(rootIDs)
+	if rec.paths.owners != nil {
+		out.paths.owners = make(map[string][]string, len(rec.paths.owners))
+		for path, rootIDs := range rec.paths.owners {
+			out.paths.owners[path] = slices.Clone(rootIDs)
 		}
 	}
-	out.rooted.display = maps.Clone(rec.rooted.display)
+	out.paths.display = maps.Clone(rec.paths.display)
 	return out
 }

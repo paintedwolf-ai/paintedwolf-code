@@ -89,6 +89,7 @@
     "ApiErrorCode": {
       "values": [
         "approval_capacity_exceeded",
+        "approval_setup_failed",
         "source_view_not_found",
         "source_view_revision_changed",
         "source_view_capacity",
@@ -107,10 +108,14 @@
         "diagnostics_export_failed",
         "pricing_no_source",
         "backup_invalid",
+        "backup_storage_failed",
+        "backup_upload_incomplete",
+        "recovery_snapshot_not_found",
         "backup_incomplete",
         "backup_incompatible",
         "backup_unavailable",
         "store_incompatible",
+        "history_integrity_failed",
         "export_format_invalid",
         "checkpoint_not_found",
         "approval_grant_not_found",
@@ -143,6 +148,9 @@
         "file_briefing_not_found",
         "file_briefing_unavailable",
         "source_version_unavailable",
+        "root_without_repository",
+        "git_comparison_failed",
+        "git_movement_commit_unrecorded",
         "choice_transition_not_found",
         "choice_transition_actor_denied",
         "choice_transition_not_armed",
@@ -161,8 +169,16 @@
         "git_stash_failed",
         "worktree_not_bound",
         "worktree_already_bound",
+        "session_has_worktree",
         "worktree_branch_exists",
         "worktree_dirty",
+        "worktree_save_pending",
+        "worktree_save_conflict",
+        "worktree_unsaved_edits",
+        "worktree_unmanaged",
+        "worktree_replaced",
+        "worktree_branch_changed",
+        "worktree_damaged",
         "worktree_stale",
         "worktree_land_blocked",
         "worktree_not_found",
@@ -195,6 +211,7 @@
         "event_replay_unavailable",
         "invalid_request",
         "provider_catalog_unavailable",
+        "model_assignment_refused",
         "invalid_workflow_transition",
         "invalid_workflow_target",
         "invalid_workflow_revision",
@@ -221,12 +238,14 @@
         "overlay_format_unsupported",
         "overlay_format_invalid",
         "project_settings_need_repair",
+        "device_settings_need_repair",
         "project_limits_device_only",
         "project_spend_looser",
         "project_spend_ceiling_required",
         "project_approvals_need_repair",
         "root_not_found",
         "root_busy",
+        "local_data_in_use",
         "duplicate_root",
         "duplicate_root_label",
         "project_removal_assessment_changed",
@@ -278,9 +297,13 @@
         "editor_revision_conflict",
         "editor_replica_epoch",
         "editor_replica_identity",
+        "window_identity_mismatch",
+        "python_activity_ambiguous",
+        "python_activity_not_visible",
         "editor_root_detached",
         "source_presentation_effect_changed",
         "source_already_exists",
+        "source_has_unsaved_text",
         "source_cross_root",
         "source_not_empty",
         "source_inventory_pending",
@@ -392,6 +415,7 @@
         "workflow_not_found",
         "workflow_not_runnable",
         "workflow_version_unavailable",
+        "workflow_phase_missing",
         "workflow_run_not_found",
         "report_not_found",
         "managed_secret_revoked",
@@ -432,6 +456,8 @@
         "workflow_validation_failed",
         "managed_secret_not_found",
         "source_history_not_found",
+        "source_location_not_found",
+        "command_observation_not_found",
         "source_presentation_not_found",
         "source_pin_not_found",
         "source_effect_not_found",
@@ -515,6 +541,7 @@
           "source_write_conflict",
           "editor_revision_conflict",
           "source_already_exists",
+          "source_has_unsaved_text",
           "source_not_empty",
           "source_version_changed",
           "source_history_not_found",
@@ -540,8 +567,16 @@
           "unauthorized",
           "forbidden"
         ],
+        "no_editable_file": [
+          "source_path_denied",
+          "source_not_found",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
         "notice_rail_suppressed": [
           "source_view_not_found",
+          "source_view_revision_changed",
           "source_workspace_mismatch",
           "rate_limited"
         ],
@@ -556,6 +591,11 @@
           "provider_unreachable",
           "provider_silent"
         ],
+        "recovery_snapshot_unusable": [
+          "recovery_snapshot_not_found",
+          "backup_incompatible",
+          "recovery_snapshot_invalid"
+        ],
         "refused_before_write": [
           "unsupported_media_type",
           "method_not_allowed",
@@ -563,6 +603,7 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "device_settings_need_repair",
           "project_limits_device_only",
           "project_spend_looser",
           "project_spend_ceiling_required",
@@ -597,7 +638,7 @@
         "source_observation_missing": [
           "not_found",
           "session_not_found",
-          "source_history_not_found"
+          "command_observation_not_found"
         ],
         "source_only_document": [
           "source_read_only",
@@ -673,6 +714,7 @@
         "agent_chosen_outbound",
         "secret_exposed_outbound",
         "user_rule",
+        "unread_command",
         "outside_roots_write",
         "outside_roots_read",
         "unobserved_channel",
@@ -706,7 +748,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {
@@ -742,6 +785,13 @@
       "values": [
         "artifact",
         "recording"
+      ]
+    },
+    "AskPurpose": {
+      "values": [
+        "clarify",
+        "review",
+        "compare"
       ]
     },
     "AuthorityFormat": {
@@ -938,6 +988,22 @@
         ]
       }
     },
+    "CandidateVerdictState": {
+      "values": [
+        "absent",
+        "draft",
+        "invalid",
+        "unavailable"
+      ]
+    },
+    "CapabilityGrantState": {
+      "values": [
+        "granted",
+        "requestable",
+        "denied",
+        "unsupported"
+      ]
+    },
     "CaptureQuality": {
       "values": [
         "exact",
@@ -1095,14 +1161,6 @@
         ]
       }
     },
-    "CommandProgramProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "CommandProgramState": {
       "values": [
         "running",
@@ -1129,15 +1187,6 @@
           "interrupted"
         ]
       }
-    },
-    "CommandProgressReceiptState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
     },
     "CommitComparisonStage": {
       "values": [
@@ -1206,6 +1255,13 @@
         "direct_ip"
       ]
     },
+    "ContentApplyUncomparedReason": {
+      "values": [
+        "too_large",
+        "not_text",
+        "same_text"
+      ]
+    },
     "ContentAuthority": {
       "values": [
         "system",
@@ -1221,6 +1277,12 @@
           "user"
         ]
       }
+    },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
     },
     "ContentTrustTier": {
       "values": [
@@ -1349,6 +1411,7 @@
         "unsupported",
         "syntax",
         "unknown_object",
+        "value_count",
         "unknown_name",
         "attach_refused",
         "recovery",
@@ -1362,12 +1425,17 @@
         "source_changed",
         "interrupted",
         "budget_exceeded",
+        "filling",
         "already_published",
         "records_read_only",
         "records_filter_required",
         "records_not_available",
         "records_copy_refused",
-        "records_coded"
+        "records_coded",
+        "database_host_owned",
+        "plan_invalid",
+        "records_held",
+        "records_failed"
       ],
       "groups": {
         "recovery_safe": [
@@ -1377,13 +1445,16 @@
           "records_filter_required",
           "records_not_available",
           "records_copy_refused",
-          "records_coded"
+          "records_coded",
+          "database_host_owned",
+          "plan_invalid"
         ],
         "request": [
           "read_only",
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "unknown_name",
           "attach_refused",
           "stale",
@@ -1401,6 +1472,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "attach_refused",
           "admission",
           "execution",
@@ -1408,7 +1480,10 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling",
+          "records_held",
+          "records_failed"
         ],
         "undecided": [
           "recovery",
@@ -1416,9 +1491,17 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling"
         ]
       }
+    },
+    "DecisionTransition": {
+      "values": [
+        "opened",
+        "answered",
+        "cleared"
+      ]
     },
     "DetectionPackRejectCode": {
       "values": [
@@ -1662,6 +1745,11 @@
         "choice": [
           "single_choice",
           "multi_choice"
+        ],
+        "visible": [
+          "text",
+          "single_choice",
+          "multi_choice"
         ]
       }
     },
@@ -1784,6 +1872,59 @@
         "checkstyle"
       ]
     },
+    "GitRefKind": {
+      "values": [
+        "head",
+        "branch",
+        "remote",
+        "tag"
+      ]
+    },
+    "GitRefusalReason": {
+      "values": [
+        "branch_exists",
+        "branch_missing",
+        "branch_required",
+        "revision_required",
+        "single_upstream_required",
+        "paths_required",
+        "path_limit",
+        "path_outside_repository",
+        "path_parent_not_folder",
+        "unsupported_file_kind",
+        "operation_unsupported",
+        "operation_in_progress",
+        "nothing_in_progress",
+        "unresolved_conflicts",
+        "marks_of_another_bisect",
+        "ignored_files_in_the_way",
+        "ignored_files_not_shown",
+        "ignored_files_unreadable",
+        "ignored_files_too_large",
+        "ignored_files_not_kept",
+        "folder_holds_repository",
+        "folder_holds_many_files",
+        "repository_changed",
+        "index_entry_invalid",
+        "stash_missing",
+        "stash_invalid",
+        "stash_ambiguous",
+        "repository_too_large",
+        "copy_limit",
+        "lfs_change_unsupported",
+        "lfs_content_missing",
+        "submodule_change_unsupported",
+        "nested_repository_unavailable",
+        "sparse_checkout_unsupported",
+        "replacement_history_unsupported",
+        "repository_root_required",
+        "linked_storage_missing",
+        "storage_link_not_followed",
+        "fetch_head_malformed",
+        "git_view_unavailable",
+        "git_command_failed"
+      ]
+    },
     "GraphEdgeKind": {
       "values": [
         "value",
@@ -1889,6 +2030,13 @@
       "values": [
         "host_lookup_failed",
         "host_invariant_failed"
+      ]
+    },
+    "HostResourceStatus": {
+      "values": [
+        "available",
+        "unavailable",
+        "unknown"
       ]
     },
     "IndexWarmingSkipKind": {
@@ -2074,23 +2222,6 @@
           "waiting"
         ]
       }
-    },
-    "InvocationProgressRecordState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
-    "InvocationProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
     },
     "InvocationRecoveryPolicy": {
       "values": [
@@ -2379,7 +2510,10 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_card",
+        "worker_continuation",
         "worker_decision_answer",
+        "person_decision",
         "closeout_blocked",
         "prompt_not_restored"
       ],
@@ -2421,6 +2555,15 @@
           "retrieval"
         ]
       }
+    },
+    "MessagePartKind": {
+      "values": [
+        "text",
+        "tool_result",
+        "handle",
+        "content",
+        "tool_call"
+      ]
     },
     "MessageRole": {
       "values": [
@@ -2552,9 +2695,19 @@
       "values": [
         "preparing",
         "staged",
-        "committed"
+        "committed",
+        "abandoned"
       ],
       "groups": {
+        "unfinished": [
+          "preparing",
+          "staged",
+          "committed"
+        ],
+        "unwritten": [
+          "preparing",
+          "abandoned"
+        ],
         "written": [
           "staged",
           "committed"
@@ -2642,6 +2795,13 @@
         "cancel_send"
       ]
     },
+    "RecordQuestionState": {
+      "values": [
+        "waiting",
+        "answered",
+        "withdrawn"
+      ]
+    },
     "RecoveryStorageState": {
       "values": [
         "compact",
@@ -2675,6 +2835,15 @@
           "policy"
         ]
       }
+    },
+    "ResultChange": {
+      "values": [
+        "none",
+        "open",
+        "landed",
+        "rejected",
+        "shelved"
+      ]
     },
     "ReviewedArgumentsRepresentation": {
       "values": [
@@ -2740,6 +2909,13 @@
         ]
       }
     },
+    "ScanComparisonChangeKind": {
+      "values": [
+        "new",
+        "resolved",
+        "persisted"
+      ]
+    },
     "ScanCoverageStatus": {
       "values": [
         "complete",
@@ -2770,6 +2946,21 @@
         "running",
         "settled"
       ]
+    },
+    "ScanRequestState": {
+      "values": [
+        "requested",
+        "started",
+        "settled",
+        "failed"
+      ],
+      "groups": {
+        "stored": [
+          "requested",
+          "started",
+          "failed"
+        ]
+      }
     },
     "ScanSourceSnapshot": {
       "values": [
@@ -3104,11 +3295,6 @@
           "file_applied",
           "diverged"
         ],
-        "holds_retarget": [
-          "prepared",
-          "file_applied",
-          "committed"
-        ],
         "in_flight": [
           "prepared",
           "file_applied"
@@ -3123,6 +3309,32 @@
           "file_applied",
           "failed",
           "diverged"
+        ]
+      }
+    },
+    "SourceOperationCause": {
+      "values": [
+        "agent_tool",
+        "agent_replacement",
+        "agent_edit_held",
+        "human_edit",
+        "external_observation",
+        "open_observation",
+        "overlay_promote",
+        "version_restore",
+        "version_restore_base",
+        "git_commit_restore",
+        "session_rewind",
+        "session_rewind_rollback",
+        "filesystem_reconcile",
+        "unclaimed_command",
+        "command_window",
+        "git_operation"
+      ],
+      "groups": {
+        "agent_write": [
+          "agent_tool",
+          "agent_replacement"
         ]
       }
     },
@@ -3426,6 +3638,12 @@
         "shutdown"
       ]
     },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
+      ]
+    },
     "TurnOrigin": {
       "values": [
         "user",
@@ -3437,6 +3655,7 @@
       "groups": {
         "resumable": [
           "user",
+          "loop_wake",
           "worker"
         ]
       }
@@ -3479,6 +3698,42 @@
         ]
       }
     },
+    "UnresolvedCallReason": {
+      "values": [
+        "dynamic_receiver",
+        "dynamic_dispatch",
+        "shadowed_binding",
+        "unresolved_target",
+        "lexical_binding",
+        "conflicting_binding",
+        "wildcard_import",
+        "import_binding",
+        "ambiguous_import",
+        "ambiguous_module",
+        "origin_left_out",
+        "parse_recovery",
+        "conflicting_export",
+        "reexport_limit",
+        "unproven_submodule",
+        "incomplete_package",
+        "static_member",
+        "template_scope",
+        "constructor_call",
+        "undeclared_macro",
+        "undeclared_event",
+        "unknown_callable",
+        "ambiguous_target",
+        "candidate_overflow",
+        "candidate_budget"
+      ]
+    },
+    "VerificationArtifactKind": {
+      "values": [
+        "file",
+        "source_tree",
+        "deployment"
+      ]
+    },
     "VerificationCoverage": {
       "values": [
         "declared_objective",
@@ -3509,6 +3764,14 @@
         "failed",
         "unverifiable",
         "skipped"
+      ]
+    },
+    "VerificationPredicateKind": {
+      "values": [
+        "page_count",
+        "transition",
+        "suite",
+        "exit_status"
       ]
     },
     "VerificationRunDisposition": {
@@ -3635,11 +3898,104 @@
         ]
       }
     },
-    "WatchPresentationState": {
+    "WatchQueryEnd": {
       "values": [
-        "queued",
-        "admitted"
+        "completed",
+        "expired",
+        "canceled",
+        "authority_lost",
+        "definition_changed",
+        "relation_removed",
+        "budget",
+        "sql_error",
+        "source_ended",
+        "session_stopped",
+        "stored_state_unreadable"
       ]
+    },
+    "WatchQueryRefusal": {
+      "values": [
+        "invalid_sql",
+        "unknown_object",
+        "unknown_database",
+        "filter_required",
+        "query_fails",
+        "writes",
+        "no_change_source",
+        "relation_history",
+        "relation_feeds_delivery",
+        "relation_host_operation",
+        "relation_withheld",
+        "relation_undeclared",
+        "kind_required",
+        "kind_unread",
+        "column_not_applicable",
+        "target_unbound",
+        "snapshot_scoped_id",
+        "undeclared_function",
+        "nondeterministic",
+        "clock_dependent",
+        "time_shape",
+        "calendar_shape",
+        "never_due",
+        "occurrence_source",
+        "since_unsupported",
+        "occurrence_shape",
+        "order_sensitive",
+        "subquery_rows",
+        "unread_rows",
+        "unprovable",
+        "unstable_order",
+        "transition_key",
+        "parameters",
+        "other",
+        "budget",
+        "records_unavailable",
+        "watches_unavailable"
+      ],
+      "groups": {
+        "no_answer": [
+          "budget",
+          "records_unavailable",
+          "watches_unavailable"
+        ],
+        "unwatchable": [
+          "invalid_sql",
+          "unknown_object",
+          "unknown_database",
+          "filter_required",
+          "query_fails",
+          "writes",
+          "no_change_source",
+          "relation_history",
+          "relation_feeds_delivery",
+          "relation_host_operation",
+          "relation_withheld",
+          "relation_undeclared",
+          "kind_required",
+          "kind_unread",
+          "column_not_applicable",
+          "target_unbound",
+          "snapshot_scoped_id",
+          "undeclared_function",
+          "nondeterministic",
+          "clock_dependent",
+          "time_shape",
+          "calendar_shape",
+          "never_due",
+          "occurrence_source",
+          "since_unsupported",
+          "occurrence_shape",
+          "order_sensitive",
+          "subquery_rows",
+          "unread_rows",
+          "unprovable",
+          "unstable_order",
+          "transition_key",
+          "parameters",
+          "other"
+        ]
+      }
     },
     "WatchReservationState": {
       "values": [
@@ -3760,11 +4116,19 @@
         "canceled"
       ]
     },
+    "WorkerBlockerClass": {
+      "values": [
+        "decision",
+        "checkpoint",
+        "sandbox"
+      ]
+    },
     "WorkerDependencyState": {
       "values": [
         "ready",
         "waiting",
-        "blocked"
+        "blocked",
+        "unreadable"
       ]
     },
     "WorkerInstructOutcome": {
@@ -3784,6 +4148,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3796,13 +4164,31 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
+    },
+    "WorkerMessageReadState": {
+      "values": [
+        "read",
+        "unread",
+        "blocked"
+      ]
+    },
+    "WorkerPathKind": {
+      "values": [
+        "scope",
+        "file",
+        "read",
+        "touched",
+        "reported"
+      ]
+    },
+    "WorkerReplyState": {
+      "values": [
+        "waiting",
+        "answered",
+        "ended"
+      ]
     },
     "WorkerRosterWorkspaceState": {
       "values": [
@@ -3813,6 +4199,38 @@
         "reset",
         "recovering",
         "unreadable"
+      ]
+    },
+    "WorkerRoundNextRefused": {
+      "values": [
+        "spend_limit",
+        "workflow_stopped",
+        "approval_withdrawn",
+        "results_waiting",
+        "result_unsealed",
+        "write_overlap",
+        "coordination_profile_required",
+        "instructions_unreadable"
+      ]
+    },
+    "WorkerRoundStartedBy": {
+      "values": [
+        "dispatch",
+        "instruction",
+        "continuation"
+      ]
+    },
+    "WorkerState": {
+      "values": [
+        "planned",
+        "waiting",
+        "working",
+        "asking",
+        "delivered",
+        "idle",
+        "failed",
+        "recovering",
+        "closed"
       ]
     },
     "WorkerStatus": {
@@ -3886,13 +4304,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

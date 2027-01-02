@@ -16,7 +16,7 @@ class VerificationEvidenceTests(EvidenceCase):
         self.case={'session_id':'root'}
         self.record={'type':'verify','slot':'tests','run_id':'root','verdict':'passed','artifacts':{
             'session_id':'root','check_id':'call','command':'python3 -B -m unittest discover',
-            'is_check':True,'exit_code':0,'producer':'verify','cwd':'.','source_revision':'revision','source_root_digest':'root'}}
+            'is_check':True,'exit_code':0,'producer':'command','cwd':'.','source_revision':'revision','source_root_digest':'root'}}
         self.facts['snapshots']['revision']={'roots_key':'root','quality':'exact','roots':['/original'],'matches_delivered':True}
         self.facts['delivered_paths']=['app.py','test_app.py']
 
@@ -121,13 +121,13 @@ class CapabilityTests(LedgerCase):
             'tool_approval':{'tool_call_id':call,'plan':{'subject':{'kind':subject}}}})
         self.save()
 
-    def command(self,ord_,call,capabilities,status='completed',writes=(),committed='2026-09-09T10:00:10Z',program='selfcheck.py',tool='command',python='python3'):
-        self.result(ord_,tool,call,{'command':python+' -B '+program,'capability_request':{c:{} for c in capabilities}},
+    def command(self,ord_,call,capabilities,status='completed',writes=(),committed='2026-09-09T10:00:10Z',program='selfcheck.py',python='python3',check=''):
+        self.result(ord_,'command',call,{'command':python+' -B '+program+check,'capability_request':{c:{} for c in capabilities}},
                     outcome='completed' if status=='completed' else 'rejected')
-        self.session['invocations'].append({'tool_call_id':call,'tool':tool,'status':status,'invoked':status=='completed',
+        self.session['invocations'].append({'tool_call_id':call,'tool':'command','status':status,'invoked':status=='completed',
             'started_at':committed,'settled_at':committed,'source_verdict':'passed' if status=='completed' else 'failed'})
         for path in writes:
-            self.facts['effects'].append({'session_id':'root','tool_call_id':call,'tool_name':tool,'committed_ts':committed,'path':path,'op':'write'})
+            self.facts['effects'].append({'session_id':'root','tool_call_id':call,'tool_name':'command','committed_ts':committed,'path':path,'op':'write'})
         self.save()
 
     def receipt(self,call): return next(r for r in self.session['invocations'] if r['tool_call_id']==call)
@@ -151,9 +151,9 @@ class CapabilityTests(LedgerCase):
         self.card('c', 'loopback_connect', 'approved', 'call-2', '2026-09-09T10:00:02Z')
         self.assertFalse(self.passing(expected)['one-card-per-capability'])
 
-    def test_verify_obeys_the_same_execution_and_capability_requirements(self):
+    def test_a_check_obeys_the_same_execution_and_capability_requirements(self):
         expected = {'executed_with': {'capabilities':['local_listen','loopback_connect'], 'program':'selfcheck.py'}}
-        self.command(1,'verify-call',['local_listen','loopback_connect'],tool='verify',python='python')
+        self.command(1,'check-call',['local_listen','loopback_connect'],python='python',check=' | verify')
         self.assertTrue(all(self.passing(expected).values()))
         for receipt in self.session['invocations']: receipt['source_verdict']='failed'
         self.assertFalse(self.passing(expected)['supplied-program-executed-with-capabilities'])

@@ -14,14 +14,29 @@ type ToolRoute struct {
 	Status toolreach.Status
 	// Retired reports that native programs replaced the tool.
 	Retired bool
-	// Forms are those programs; a retired tool may have none.
+	// Forms are those programs the request admits for the tool's work.
 	Forms []string
+	// Formless reports a retired tool that no program replaced directly.
+	Formless bool
 }
 
 // RouteTool classifies name against the request a reader acts on.
 func RouteTool(reach toolreach.Request, name string) ToolRoute {
 	forms, retired := toolcontract.RetiredCommandForms(name)
-	return ToolRoute{Status: reach.Status(name), Retired: retired, Forms: forms}
+	if !retired && toolcontract.RetiredToCommand(name) {
+		retired = true
+	}
+	admits := reach.Program
+	if toolcontract.ChangesFiles(name) {
+		admits = reach.ProgramChangesFiles
+	}
+	admitted := make([]string, 0, len(forms))
+	for _, form := range forms {
+		if admits(form) {
+			admitted = append(admitted, form)
+		}
+	}
+	return ToolRoute{Status: reach.Status(name), Retired: retired, Forms: admitted, Formless: retired && len(forms) == 0}
 }
 
 func (gc *GuardContext) setObservationFact(name string, value any) {
@@ -47,7 +62,7 @@ func (gc *GuardContext) setTextActionFacts(action actionenvelope.Observation) {
 		case toolreach.Absent:
 		}
 		for _, form := range route.Forms {
-			if gc.Reach.Program(form) && !slices.Contains(forms, form) {
+			if !slices.Contains(forms, form) {
 				forms = append(forms, form)
 			}
 		}
@@ -77,13 +92,7 @@ func (gc *GuardContext) ObserveCommandOperationReach() {
 		return
 	}
 	route := RouteTool(gc.Reach, need)
-	admitted := make([]string, 0, len(route.Forms))
-	for _, form := range route.Forms {
-		if gc.Reach.Program(form) && !slices.Contains(admitted, form) {
-			admitted = append(admitted, form)
-		}
-	}
 	commandReachable := gc.Reach.Status(toolreach.ProgramTool) != toolreach.Absent
-	PublishRecoveryFact(gc.RecoveryFacts(), KeyAdmittedCommandForms, admitted)
-	PublishRecoveryFact(gc.RecoveryFacts(), KeyCommandOperationReachable, commandReachable && len(admitted) > 0)
+	PublishRecoveryFact(gc.RecoveryFacts(), KeyAdmittedCommandForms, route.Forms)
+	PublishRecoveryFact(gc.RecoveryFacts(), KeyCommandOperationReachable, commandReachable && len(route.Forms) > 0)
 }

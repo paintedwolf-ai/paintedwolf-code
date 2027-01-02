@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -81,6 +82,7 @@ func ClaimAnswers(claims []workflowpresentation.RunClaim) map[string]map[string]
 func checkReportFindings(report guidance.CoordinatorCompletionReport, facts ReportDocumentFacts) []guidance.ReportDocumentIssue {
 	adjudicated := ClaimAnswers(facts.Claims)
 	var out []guidance.ReportDocumentIssue
+findings:
 	for _, f := range report.Findings {
 		for _, claim := range facts.Claims {
 			if f.ID != claim.ID {
@@ -90,7 +92,8 @@ func checkReportFindings(report guidance.CoordinatorCompletionReport, facts Repo
 				out = append(out, invalid("finding %q is an open question; use disposition unresolved", f.ID))
 			}
 			if claim.Class != workflowdef.ClaimOpen && api.CompletionReportFindingDisposition(f.Disposition) == api.CompletionReportFindingDispositionUnresolved {
-				out = append(out, invalid("finding %q contradicts its resolved claim", f.ID))
+				out = append(out, unresolvedOverClaim(f, facts.Brief, len(claim.Answers) > 0))
+				continue findings
 			}
 		}
 		if issue := checkReportFinding(f, facts.Brief, adjudicated); !issue.Code.IsZero() {
@@ -98,6 +101,16 @@ func checkReportFindings(report guidance.CoordinatorCompletionReport, facts Repo
 		}
 	}
 	return out
+}
+
+// unresolvedOverClaim names every field that settles a finding the report leaves
+// unresolved although the review decided its claim, so one repair is enough.
+func unresolvedOverClaim(f guidance.CoordinatorFinding, brief *workflowdef.Brief, adjudicated bool) guidance.ReportDocumentIssue {
+	repair := "use disposition act, accept, or held"
+	if brief != nil && !adjudicated {
+		repair = "use disposition held, or act or accept with answers " + brief.DescribeAnswers()
+	}
+	return invalid("finding %q is unresolved, but the review settled the claim with its id; %s", f.ID, repair)
 }
 
 func checkReportFinding(f guidance.CoordinatorFinding, brief *workflowdef.Brief, adjudicated map[string]map[string]string) guidance.ReportDocumentIssue {
@@ -125,8 +138,8 @@ func checkReportFinding(f guidance.CoordinatorFinding, brief *workflowdef.Brief,
 	}
 	answers, isAdjudicated := adjudicated[strings.TrimSpace(f.ID)]
 	if isAdjudicated {
-		if len(f.Answers) > 0 {
-			return invalid("finding %s shares its id with a claim whose answers the review adjudicated; remove the finding's answers", name)
+		if len(f.Answers) > 0 && !maps.Equal(f.Answers, answers) {
+			return invalid("finding %s gives other answers than the review adjudicated for the claim with its id; leave the finding's answers out", name)
 		}
 	} else {
 		answers = f.Answers

@@ -10,7 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -76,6 +76,23 @@ func CaptureControlPlaneAccess(path string, access FilesystemAccess, scope Contr
 		Path: path, ResolvedPath: resolved, Subject: subject, Access: access,
 		ParentIdentity: parentIdentity, EntryIdentity: entryIdentity,
 	}, nil
+}
+
+// ExactReadAsksInScope reports a protected path in scope whose content a
+// person can release: a regular file that holds no credentials, read by itself
+// under its exact name.
+func ExactReadAsksInScope(path string, scope ControlPlaneAccessScope) bool {
+	if protectedpath.IsCredentialFile(path) {
+		return false
+	}
+	binding, err := CaptureControlPlaneAccess(path, AccessRead, scope)
+	return err == nil && !protectedpath.IsCredentialFile(binding.ResolvedPath)
+}
+
+// ExactReadAsks reports a protected path whose content a person can release: a
+// regular file that holds no credentials, read by itself under its exact name.
+func ExactReadAsks(path, sessionScratch, sessionOutput string) bool {
+	return ExactReadAsksInScope(path, ControlPlaneAccessScope{SessionScratch: sessionScratch, SessionOutput: sessionOutput})
 }
 
 // ReviewComplete checks the durable shape of a review. A missing regular file
@@ -150,10 +167,8 @@ func (s ControlPlaneAccessScope) classify(resolved string, access FilesystemAcce
 	if isControlPlaneRawDisk(resolved) {
 		return ControlPlaneRawDisk
 	}
-	for _, root := range s.Roots {
-		if recovery := settingsoverlay.RecoveryDir(root); recovery != "" && PathAtOrUnder(resolved, fspath.CanonicalPath(recovery)) {
-			return ControlPlaneProjectRecovery
-		}
+	if s.InRecoveryStore(resolved) {
+		return ControlPlaneProjectRecovery
 	}
 	viewAllowed := s.View.ReopenedPaths
 	if access == AccessRead {

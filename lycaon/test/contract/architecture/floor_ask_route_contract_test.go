@@ -24,18 +24,20 @@ var refusedGrantFact = map[string]string{
 	"credential_store": "paintedwolf.refused_credential_store_paths",
 }
 
-// Nothing blocks without an ask outside the control plane: every filesystem
+// Nothing blocks without an ask outside the control plane and the rules with
+// which the person themselves blocks a path: every other filesystem
 // layer the sandbox can refuse at either names a capability whose declaration
 // asks, with a stock rule that tells the agent to retry through it, or is the
-// control plane.
+// control plane. The recovery store is the host's own; a call can still ask for
+// one exact file there.
 func TestEveryFloorLayerReachesAnAskOrIsTheControlPlane(t *testing.T) {
 	t.Parallel()
 	rules := stockPostInvokeRules(t)
 	for _, layer := range declaredFloorLayers(t) {
 		recovery := layer.Recovery()
 		if recovery.Terminal() {
-			if layer != confine.FloorControlPlane && layer != confine.FloorReadControlPlane {
-				t.Errorf("%s refuses without an ask route and is not the control plane", layer)
+			if layer != confine.FloorControlPlane && layer != confine.FloorRecoveryStore && layer != confine.FloorReadControlPlane && layer != confine.FloorPathRule && layer != confine.FloorProjectRule {
+				t.Errorf("%s refuses without an ask route and is neither the control plane nor a rule of the person", layer)
 			}
 			continue
 		}

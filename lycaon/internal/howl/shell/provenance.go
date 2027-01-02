@@ -148,11 +148,11 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	if db == "main" && s.tracing != nil {
 		used := map[string]bool{}
 		for o := range plan.Reads {
-			if (o.DB == "main" || o.DB == "") && s.policy.Object(o.DB, o.Name).Kind == schema.Graph {
+			if o.DB == "main" && s.policy.Object(o.DB, o.Name).Kind == schema.Graph {
 				used[o.Name] = true
 			}
 		}
-		s.tracing.views[admit.Fold(name)] = used
+		s.tracing.views[schema.Fold(name)] = used
 	}
 	for o := range plan.Reads {
 		if o.DB == schema.CatalogSchema {
@@ -196,7 +196,7 @@ func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map
 		if err := rows.Scan(&name, &kind); err != nil {
 			return nil, err
 		}
-		if !s.policy.Reserved(name) {
+		if !s.policy.ReservedIn(db, name) {
 			objects[name] = kind
 		} else if db == "temp" && name != "howl_objects" && name != "howl_metadata" && name != "sqlite_sequence" {
 			return nil, errors.New("reserved TEMP declaration")
@@ -217,7 +217,7 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 	for _, db := range []string{"main", "temp"} {
 		written := map[string]bool{}
 		for o := range p.Writes {
-			if o.DB == db && !s.policy.Reserved(o.Name) {
+			if o.DB == db && !s.policy.ReservedIn(db, o.Name) {
 				written[o.Name] = true
 			}
 		}
@@ -229,6 +229,27 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			return err
 		}
 		if p.DDL {
+			if db == "main" {
+				for obj := range s.policy.SavedOverrides {
+					if obj.DB == "main" {
+						stillExists := false
+						for existing := range objects {
+							if admit.Fold(existing) == obj.Name {
+								stillExists = true
+								break
+							}
+						}
+						if !stillExists {
+							delete(s.policy.SavedOverrides, obj)
+						}
+					}
+				}
+			}
+			if db == "main" && s.isStaged() {
+				if err := s.recordDroppedTables(ctx); err != nil {
+					return err
+				}
+			}
 			// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
 			_, err := s.c.ExecContext(ctx, "DELETE FROM "+quote(db)+".howl_objects WHERE name NOT IN (SELECT name FROM "+quote(db)+".sqlite_schema)")
 			if err != nil {
@@ -236,7 +257,7 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			}
 		}
 		for name, kind := range objects {
-			if !written[admit.Fold(name)] {
+			if !written[schema.Fold(name)] {
 				if !p.DDL {
 					continue
 				}

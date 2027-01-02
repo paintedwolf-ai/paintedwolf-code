@@ -10,6 +10,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Message reads one stored message, or store.ErrMessageNotFound.
+func (m *Service) Message(ctx context.Context, sessionID, messageID string) (api.Message, error) {
+	return m.transcriptStore.GetMessage(ctx, sessionID, messageID)
+}
+
 func (m *Service) GetMessages(ctx context.Context, id string) ([]api.Message, error) {
 	msgs, err := m.transcriptStore.GetMessages(ctx, id)
 	if err != nil {
@@ -20,9 +25,6 @@ func (m *Service) GetMessages(ctx context.Context, id string) ([]api.Message, er
 
 // GetTranscriptPage returns one redacted transcript window.
 func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
-	if m.reconcile != nil {
-		_ = m.reconcile.ReconcileOrphanedRuns(ctx, id)
-	}
 	page, err := m.transcriptStore.GetTranscriptPage(ctx, id, q)
 	if err != nil {
 		return page, err

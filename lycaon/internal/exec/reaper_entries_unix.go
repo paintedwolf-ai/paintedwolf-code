@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,13 +17,28 @@ import (
 )
 
 type reaperOps struct {
-	processTable
-	markedProcesses func(string) ([]osprocess.Incarnation, error)
-	stopPoll        func(time.Duration)
+	sessionOps
+	markedProcesses  func(sandboxmark.Launch) ([]osprocess.Incarnation, error)
+	signalSupervisor func(osprocess.Incarnation, bool) bool
+	// supervises reports that a recorded process is a command supervisor.
+	supervises func(osprocess.Incarnation) (bool, error)
+	// everyoneListed says why a listing could leave out a process.
+	everyoneListed func() error
+	grace          time.Duration
+	drainLimit     time.Duration
 }
 
 func defaultReaperOps() reaperOps {
-	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes, stopPoll: time.Sleep}
+	platform := platformOps()
+	return reaperOps{
+		sessionOps:       platform.sessionOps,
+		markedProcesses:  sandboxmark.Processes,
+		signalSupervisor: platform.signalSupervisor,
+		supervises:       runsSupervisor,
+		everyoneListed:   osprocess.EveryoneListed,
+		grace:            TerminateGrace,
+		drainLimit:       reaperDrainTimeout,
+	}
 }
 
 type reaperEntry struct {
@@ -69,7 +85,7 @@ func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEnt
 			if entry := entries[key]; entry != nil {
 				entry.count--
 				if entry.count <= 0 {
-					entry.members = retainAliveIncarnations(entry.members, ops.incarnationAlive)
+					entry.members = slices.DeleteFunc(entry.members, func(inc osprocess.Incarnation) bool { return !ops.phase(inc).MayRun() })
 					if len(entry.members) == 0 {
 						delete(entries, key)
 					} else {
@@ -143,23 +159,12 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaper
 			}
 			inc = osprocess.Incarnation{PID: id, Start: start}
 		} else {
-			var alive bool
-			inc, alive = ops.incarnationOf(id)
-			if !alive {
-				return "", nil
+			var known bool
+			if inc, known = ops.incarnationOf(id); !known {
+				inc = osprocess.Incarnation{PID: id} // gone, or not to be identified
 			}
 		}
 		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}
 	}
 	return "", nil
-}
-
-func retainAliveIncarnations(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) []osprocess.Incarnation {
-	var kept []osprocess.Incarnation
-	for _, member := range members {
-		if alive(member) {
-			kept = append(kept, member)
-		}
-	}
-	return kept
 }

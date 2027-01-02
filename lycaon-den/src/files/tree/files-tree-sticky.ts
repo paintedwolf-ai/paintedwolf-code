@@ -97,7 +97,7 @@ function sameAncestor(left: StickyAncestor, right: StickyAncestor): boolean {
   return left.displayIndex === right.displayIndex && a.key === b.key && a.depth === b.depth &&
     a.name === b.name && a.rootLabel === b.rootLabel && a.expanded === b.expanded && a.deleted === b.deleted &&
     a.isWorkspace === b.isWorkspace && a.workspaceKey === b.workspaceKey &&
-    a.workspaceState === b.workspaceState && a.incarnation === b.incarnation &&
+    a.workspaceState === b.workspaceState && a.holdsScratch === b.holdsScratch && a.incarnation === b.incarnation &&
     a.containsChanges === b.containsChanges && a.changesUnavailable === b.changesUnavailable &&
     sameChangeSummary(a.changeSummary, b.changeSummary);
 }

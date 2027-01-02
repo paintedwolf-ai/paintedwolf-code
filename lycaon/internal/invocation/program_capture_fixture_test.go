@@ -1,7 +1,6 @@
 package invocation_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -19,13 +18,9 @@ func (f programReceiptFixture) capture(t *testing.T) invocation.ProgramInputCapt
 func (f programReceiptFixture) captureAt(t *testing.T, root string) invocation.ProgramInputCapture {
 	t.Helper()
 	quota := &inputCaptureQuota{}
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, blobstore.Store{Root: root}, f.session, quota)
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, blobstore.Store{Root: root}, f.session, "", quota)
 	testutil.FailErr(t, "admit input lifetime", err)
-	testutil.FailErr(t, "restore input lifetime", outputs.Restore(t.Context()))
 	t.Cleanup(func() {
-		_, err := f.database.ExecContext(context.Background(), `DELETE FROM invocation_programs WHERE id=?`, f.program)
-		testutil.FailErr(t, "release capture fixture references", err)
-		testutil.FailErr(t, "close capture fixture lifetime", outputs.Close(context.Background()))
 		if quota.memory != 0 || quota.disk != 0 || quota.state != 0 || quota.detector != 0 {
 			t.Fatalf("capture fixture leaked resources: %+v", quota)
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -27,6 +28,14 @@ func (q *stagingQuota) ReserveSpill(ctx context.Context, n int64) (func(), error
 	}
 	q.used += n
 	return sync.OnceFunc(func() { q.used -= n }), nil
+}
+
+func (q *stagingQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return q.ReserveSpill(ctx, n)
+}
+
+func (q *stagingQuota) NewSpillHold() tooloutput.SpillHold {
+	return testutil.NewSpillHold(q.ReserveSpill, q.ReserveFreeSpill)
 }
 
 func TestRedirectSpoolReleasesAdmissionOnSettlement(t *testing.T) {

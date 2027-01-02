@@ -26,6 +26,7 @@ const (
 	OverlayPromoteComplete        ID = "overlay.promote.complete"
 	ScanFinished                  ID = "scan.finished"
 	ScanDelta                     ID = "scan.delta"
+	WatchFired                    ID = "watch.fired"
 	ProcessFinished               ID = "process.finished"
 	ProcessRefused                ID = "process.refused"
 	WorkerRoundNotice             ID = "worker.round.notice"
@@ -64,7 +65,9 @@ const (
 	InjectTurnState               ID = "inject.turn_state"
 	InjectCommandJobs             ID = "inject.command_jobs"
 	InjectWorkerMessages          ID = "inject.worker_messages"
+	InjectWorkerCharter           ID = "inject.worker_charter"
 	InjectWorkerRound             ID = "inject.worker_round"
+	InjectWorkerContinuation      ID = "inject.worker_continuation"
 	InjectToolProcedures          ID = "inject.tool_procedures"
 	InjectSkillProcedure          ID = "inject.skill_procedure"
 	InjectSkillPointer            ID = "inject.skill_pointer"
@@ -120,9 +123,14 @@ func SameInform(kickID string, id ID) bool {
 // String returns the catalog id.
 func (id ID) String() string { return string(id) }
 
-// AboutRunningWorker reports a wake that concerns a worker job that is still
-// running: it is actionable before the job settles and resumes a wait on
-// that job without satisfying it.
+// AboutRunningWorker reports a wake about an unsettled worker job,
+// including one that cannot start until a prerequisite is met.
 func AboutRunningWorker(id ID) bool {
 	return anchorcatalog.HasLoopWake(string(id), anchorcatalog.LoopWakeRunningWorker)
+}
+
+// ActsBesideWorkers reports a wake that does not wait for the session's
+// workers to settle.
+func ActsBesideWorkers(id ID) bool {
+	return AboutRunningWorker(id) || anchorcatalog.HasLoopWake(string(id), anchorcatalog.LoopWakeBesideWorkers)
 }

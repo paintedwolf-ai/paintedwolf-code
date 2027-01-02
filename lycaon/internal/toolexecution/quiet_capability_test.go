@@ -10,6 +10,32 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// quietLive holds a live quiet for its one key.
+type quietLive struct {
+	hitl.ApprovalGate
+	key string
+}
+
+func (q quietLive) AskQuietLive(_, key string) (hitl.AskQuiet, bool) {
+	return hitl.AskQuiet{}, key == q.key
+}
+
+// A quiet for one rule answers an ask only where no other rule asks too.
+func TestAQuietedRuleDoesNotAnswerForAnother(t *testing.T) {
+	executor := NewExecutor(nil, nil, "")
+	status, push := string(api.GateUserRule)+":tool:git status", string(api.GateUserRule)+":tool:git push"
+	executor.Approvals.approvalGate = quietLive{key: status}
+	for reasons, want := range map[string]bool{status: true, status + "|" + push: false} {
+		in := toolApprovalRaise{
+			Action:   hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", ToolCallID: "call"}},
+			Decision: &gate.Decision{Primary: api.GateUserRule, ReasonKey: reasons},
+		}
+		if got := executor.Approvals.decisionQuieted("chat", in); got != want {
+			t.Errorf("quieted with %q = %v, want %v", reasons, got, want)
+		}
+	}
+}
+
 // everyQuietLive holds a live quiet for every key.
 type everyQuietLive struct{ hitl.ApprovalGate }
 

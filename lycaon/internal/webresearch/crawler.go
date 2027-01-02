@@ -16,6 +16,8 @@ type Crawler struct {
 	robots   *ttlCache[string]
 	indexes  *ttlCache[siteIndexBase]
 	sitemaps *sitemapCache
+	// converting is held while a document or large page becomes text.
+	converting chan struct{}
 }
 
 func NewCrawler(exchange Exchange) *Crawler {
@@ -23,11 +25,12 @@ func NewCrawler(exchange Exchange) *Crawler {
 		exchange = outboundhttp.Do
 	}
 	return &Crawler{
-		exchange: exchange,
-		interval: 500 * time.Millisecond,
-		gates:    make(map[string]*hostGate),
-		robots:   newTTLCache[string](siteIndexCacheTTL, politeMaxHosts),
-		indexes:  newTTLCache[siteIndexBase](siteIndexCacheTTL, siteIndexCacheMaxHosts),
-		sitemaps: newSitemapCache(siteIndexCacheTTL, siteSitemapCacheMaxEntries, siteSitemapCacheMaxTotalLinks),
+		exchange:   exchange,
+		interval:   500 * time.Millisecond,
+		gates:      make(map[string]*hostGate),
+		robots:     newTTLCache[string](siteIndexCacheTTL, politeMaxHosts),
+		indexes:    newTTLCache[siteIndexBase](siteIndexCacheTTL, siteIndexCacheMaxHosts),
+		sitemaps:   newSitemapCache(siteIndexCacheTTL, siteSitemapCacheMaxEntries, siteSitemapCacheMaxTotalLinks),
+		converting: make(chan struct{}, 1),
 	}
 }

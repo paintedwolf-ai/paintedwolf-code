@@ -18,6 +18,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -28,7 +29,7 @@ import (
 
 func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) {
 	store, clock, database, owner := openTestWatchStore(t)
-	testdbseed.InsertSession(t, database, "worker-child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "worker-child-1", "session-1")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-1', ?, 'session-1', 'worker-child-1', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
@@ -36,26 +37,15 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	testutil.FailErr(t, "seed worker job", err)
 
 	decStore := sessiondecisions.NewSQL(database)
-	decStore.SetWatchHooks(
-		func(ctx context.Context, dec api.WorkerDecisionRequest) {
-			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "fixer", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "fixer", "job-1", "closed")
-		},
-	)
+	nameWorker(t, store, "fixer", "job-1")
+	decStore.SetOnChanged(func(ctx context.Context, childSessionID string) {
+		testutil.FailErr(t, "tell the watches of the decision", store.RecordWorkerDecisions(ctx, childSessionID))
+	})
 	store.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error) {
 		var snap WorkerWatchStateSnapshot
-		if sessionID == "session-1" {
-			if dec, ok, dErr := decStore.Get(ctx, "worker-child-1"); dErr == nil && ok {
-				snap.OpenDecisions = append(snap.OpenDecisions, OpenWorkerDecisionFact{
-					WorkerHandle: "fixer",
-					JobID:        "job-1",
-					Request:      dec,
-				})
-			}
-		}
-		return snap, nil
+		var err error
+		snap.OpenDecisions, err = OpenDecisions(ctx, database, sessionID)
+		return snap, err
 	})
 
 	// 1. Open a decision before watch registration: initial registration qualifies without clearing the decision.
@@ -65,7 +55,9 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		Question:       "Use strict or lenient parser?",
 		Options:        []string{"strict", "lenient"},
 	}
-	testutil.FailErr(t, "put initial decision", decStore.Put(t.Context(), openReq))
+	if _, putErr := decStore.Put(t.Context(), openReq); putErr != nil {
+		testutil.FailErr(t, "put initial decision", putErr)
+	}
 
 	decWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -94,7 +86,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 	testutil.FailErr(t, "commit decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch1.DeliveryID))
 
-	testutil.FailErr(t, "clear decision", decStore.Clear(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "clear decision", db.New(database).DeleteWorkerDecision(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "notify decision watches", store.RecordWorkerDecisions(t.Context(), "worker-child-1"))
 	view, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect decision watch", err)
 	if view.DecisionStatus["fixer"] != "closed" {
@@ -102,20 +95,23 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 
 	// Second decision followed by closure surfaces closed status in the next collected batch.
-	testutil.FailErr(t, "put second decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decStore.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "worker-child-1",
 		WorkerID:       "job-1",
 		Question:       "Retry with fallback?",
 		Options:        []string{"yes", "no"},
-	}))
-	_ = store.RecordWorkerDecisionClosed(t.Context(), "session-1", "fixer", "job-1", "retried")
+	}); putErr != nil {
+		testutil.FailErr(t, "put second decision", putErr)
+	}
+	testutil.FailErr(t, "answer second decision", db.New(database).DeleteWorkerDecision(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "notify decision watches", store.RecordWorkerDecisions(t.Context(), "worker-child-1"))
 	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:coord:2"})
 	testutil.FailErr(t, "reserve second decision batch", err)
-	if !has2 || batch2.DecisionStatus[decWatch.Handle]["fixer"] != "retried" {
-		t.Fatalf("expected retried decision status in batch, got %+v", batch2)
+	if !has2 || batch2.DecisionStatus[decWatch.Handle]["fixer"] != "closed" {
+		t.Fatalf("expected closed decision status in batch, got %+v", batch2)
 	}
 	formatted := FormatCollectedBatch(batch2)
-	if !strings.Contains(formatted, `"fixer":"retried"`) {
+	if !strings.Contains(formatted, `"fixer":"closed"`) {
 		t.Fatalf("formatted batch missing decision_status: %s", formatted)
 	}
 	testutil.FailErr(t, "commit second decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch2.DeliveryID))
@@ -125,7 +121,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
 		wokeCh <- winner
 	})
-	parkRes, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkRes, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{failWatch.Handle},
 		AllowPark: true,
@@ -164,8 +160,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		t.Fatal("expected parked wait lease to settle on worker failure")
 	}
 
-	// Duplicate delivery of the same occurrence produces zero additional matches.
-	dupClaimed, err := store.RecordWorkerEvent(t.Context(), "session-1", WorkerWatchEvent{
+	// The same end told again adds no match.
+	repeated, err := store.RecordWorkerEvent(t.Context(), "session-1", WorkerWatchEvent{
 		Kind:         "terminal",
 		WorkerHandle: "fixer",
 		JobID:        "job-1",
@@ -174,8 +170,11 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		OccurrenceID: "worker_terminal:job-1",
 	})
 	testutil.FailErr(t, "duplicate worker failure", err)
-	if dupClaimed {
-		t.Fatal("duplicate worker occurrence should not claim again")
+	var matches int
+	testutil.FailErr(t, "count the matches", database.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM watch_matches WHERE source_occurrence_id = 'worker_terminal:job-1'`).Scan(&matches))
+	if repeated || matches != 1 {
+		t.Fatalf("the end told again: recorded = %t, matches = %d", repeated, matches)
 	}
 }
 
@@ -608,7 +607,7 @@ func TestSW06AllWorkersIdleOverlayPromoteAndScanDone(t *testing.T) {
 	}
 
 	claimedScan, err := store.RecordScanDone(t.Context(), owner.SessionID, ScanDoneFact{
-		ScanID: "scan-42", Status: "completed", Categories: "sast", FindingsCount: 0,
+		ScanID: "scan-42", Status: "completed", Categories: "sast", FindingsCount: new(0),
 	})
 	testutil.FailErr(t, "record scan done", err)
 	if !claimedScan {

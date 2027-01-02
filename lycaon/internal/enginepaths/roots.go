@@ -26,9 +26,11 @@ const (
 	SourceCatalogDirName      = "sourcecatalog"
 	SessionWorktreesDirName   = "session-worktrees"
 	SessionCheckpointsDirName = "session-checkpoints"
+	ProjectRemovalsDirName    = "pending-project-removals"
 	SSHDirName                = "ssh"
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
+	ScratchHandoverDirName    = "scratch-handover"
 	SessionOutputDirName      = "session-output"
 	SessionDatabaseDirName    = "session-databases"
 	// ProgramTempDirName is the folder inside session scratch that programs
@@ -143,6 +145,12 @@ func SessionCheckpointsRootUnder(stateRoot string) string {
 // ProjectCheckpointDir returns checkpoint storage keyed by a source root's stored path.
 func ProjectCheckpointDir(checkpointRoot, projectDir string) string {
 	return filepath.Join(strings.TrimSpace(checkpointRoot), SavedRootKey(projectDir))
+}
+
+// ProjectRemovalsRootUnder holds the folders of deleted projects until they are gone.
+// No project can have a folder in it.
+func ProjectRemovalsRootUnder(stateRoot string) string {
+	return filepath.Join(strings.TrimSpace(stateRoot), ProjectRemovalsDirName)
 }
 
 // ActionWorkRootUnder holds private staging directories for active tool invocations.

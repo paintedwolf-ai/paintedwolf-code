@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -27,28 +29,44 @@ type doomLoopState struct {
 	responseCounts
 	responseID     string
 	beforeResponse responseCounts
-	// seenEffectSeq is the session effect sequence at this bucket's last attempt.
-	seenEffectSeq    int64
-	readDocumentID   string
-	pendingProgress  bool
-	seenProgressSeq  int64
-	progressRecovery progressRecovery
+	// seen are the session's effects at this bucket's last attempt.
+	seen           sessionEffects
+	readDocumentID string
+	// outside is the outside state captured when a refusal counted as a repeat.
+	outside         string
+	outsideKnown    bool
+	outsideCaptured bool
 }
 
-// sessionEffects tracks consecutive effectful calls. Read-only calls preserve the count.
+// sessionEffects tracks consecutive effectful calls. Read-only calls preserve the count
+// for non-refusal calls and host-visible refusals, while any successful call renews
+// outside-dependent or unknown refusals.
 type sessionEffects struct {
-	// seq counts effectful invocations in this session.
-	seq int64
-	// key is the doom-loop key of the most recent effectful invocation.
-	key         string
-	progressSeq int64
+	// calls are all successful tool invocations.
+	calls effectMark
+	// runs are calls of tools that can change things.
+	runs effectMark
+	// changes are those of them that may have changed something.
+	changes effectMark
 }
+
+// effectMark counts invocations and keeps the doom-loop key of the latest.
+type effectMark struct {
+	seq int64
+	key string
+}
+
+func (m *effectMark) note(key string) { m.seq, m.key = m.seq+1, key }
+
+// passed reports whether a call other than key came after seen.
+func (m effectMark) passed(seen effectMark, key string) bool { return m.seq > seen.seq && m.key != key }
 
 // MemoryDoomLoopGuard keeps bounded per-session counters in memory.
 type MemoryDoomLoopGuard struct {
 	mu              sync.RWMutex
 	reviewIntent    func(context.Context, string) (string, error)
 	progressState   func(context.Context, string) (progress.PrerequisiteState, error)
+	outsideState    func(context.Context, string) (string, bool, error)
 	intents         scopedstore.LRU[string]
 	responseIntents scopedstore.LRU[string]
 	// pageTarget groups live handles by target; unresolved handles retain their ids.
@@ -57,7 +75,8 @@ type MemoryDoomLoopGuard struct {
 	states scopedstore.LRU[map[string]*doomLoopState]
 	// fruitless groups empty searches by question across scope changes.
 	fruitless scopedstore.LRU[map[string]int]
-	// codeRuns counts rejected responses by tool and code across argument changes.
+	// codeRuns counts rejected responses by tool and code across argument changes,
+	// since the tool last succeeded.
 	codeRuns scopedstore.LRU[map[string]rejectedResponses]
 	// effects distinguishes repetition from calls made after another mutation.
 	effects scopedstore.LRU[sessionEffects]
@@ -123,25 +142,51 @@ func (g *MemoryDoomLoopGuard) doomLoopKey(sessionID, tool string, args map[strin
 	return key.With(fmt.Sprintf("%x", sum[:8])), nil
 }
 
-// Check blocks repeated identical calls or consecutive rejects sharing a code.
+type refusedOutsideState struct {
+	value string
+	known bool
+}
+
+// Check blocks repeated identical calls or consecutive rejects sharing a code. A
+// refused call passes again once the outside state is another than at its refusal
+// or when it is unknown whether something changed.
 func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, err error) {
-	if err := ctx.Err(); err != nil {
-		return false, 0, "", err
+	allowed, count, repeatedCode, refusedIn, err := g.check(ctx, sessionID, responseID, tool, args, offered, reads)
+	if err != nil || allowed || refusedIn == nil {
+		return allowed, count, repeatedCode, err
 	}
-	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
+	if !refusedIn.known {
 		return true, 0, "", nil
 	}
-	if err := g.refreshReviewIntent(ctx, sessionID); err != nil {
+	outside, known, err := g.readOutsideState(ctx, sessionID)
+	if err != nil {
 		return false, 0, "", err
+	}
+	if !known || outside != refusedIn.value {
+		return true, 0, "", nil
+	}
+	return false, count, repeatedCode, nil
+}
+
+// check also returns the outside state of the last refusal when it blocks a refused call.
+func (g *MemoryDoomLoopGuard) check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, refusedIn *refusedOutsideState, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, 0, "", nil, err
+	}
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
+		return true, 0, "", nil, nil
+	}
+	if err := g.refreshReviewIntent(ctx, sessionID); err != nil {
+		return false, 0, "", nil, err
 	}
 	identity, err := g.doomLoopKey(sessionID, tool, args)
 	key := identity.String()
 	if err != nil {
-		return false, 0, "", err
+		return false, 0, "", nil, err
 	}
 	resolvedProgressCode, err := g.resolvedProgressPrerequisite(ctx, sessionID, key)
 	if err != nil {
-		return false, 0, "", err
+		return false, 0, "", nil, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -152,11 +197,9 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	st := sess[key]
 	if st != nil {
 		resolved := st.lastCode == policycode.ToolNotOffered.String() && offered ||
-			strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && st.progressRecovery.matches(args) ||
 			resolvedProgressCode != "" && st.lastCode == resolvedProgressCode
 		if st.lastCode == policycode.EditorDocumentReadRequired.String() && st.readDocumentID != "" {
-			basis, known := reads.Basis(st.readDocumentID)
-			resolved = known && basis.Revision > 0 && (basis.Whole || len(basis.Spans) > 0)
+			_, resolved = reads.Basis(st.readDocumentID)
 		}
 		if resolved {
 			delete(sess, key)
@@ -164,28 +207,52 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 		}
 	}
 	if st == nil {
-		return true, 0, "", nil
+		return true, 0, "", nil, nil
 	}
 	if g.supersededLocked(sessionID, key, st) {
-		return true, 0, "", nil
+		return true, 0, "", nil, nil
 	}
 	counts := st.responseCounts
 	if st.responseID == responseID {
 		counts = st.beforeResponse
 	}
-	if counts.lastCode != "" && counts.sameCodeRun >= DoomLoopMaxSameCodeRejects {
-		return false, counts.count, counts.lastCode, nil
+	if counts.lastCode != "" && st.outsideCaptured {
+		refusedIn = &refusedOutsideState{value: st.outside, known: st.outsideKnown}
 	}
-	return counts.count < DoomLoopMaxAttempts, counts.count, "", nil
+	if counts.lastCode != "" && counts.sameCodeRun >= DoomLoopMaxSameCodeRejects {
+		return false, counts.count, counts.lastCode, refusedIn, nil
+	}
+	return counts.count < DoomLoopMaxAttempts, counts.count, "", refusedIn, nil
 }
 
-// Pending progress retains its no-op history across unrelated mutations.
+// supersededLocked reports whether another call renewed the context of this one.
+// Host-visible refusals clear only on a change; outside-dependent or unknown refusals
+// clear after any other successful call; non-refused calls clear after any run.
 func (g *MemoryDoomLoopGuard) supersededLocked(sessionID, key string, st *doomLoopState) bool {
 	effects, _ := g.effects.Load(sessionID)
-	if st.pendingProgress {
-		return effects.progressSeq > st.seenProgressSeq && effects.key != key
+	if st.lastCode != "" {
+		if !hintregistry.PropertiesOf(st.lastCode).DecidedByHost() {
+			return effects.calls.passed(st.seen.calls, key)
+		}
+		return effects.changes.passed(st.seen.changes, key)
 	}
-	return effects.seq > st.seenEffectSeq && effects.key != key
+	return effects.runs.passed(st.seen.runs, key)
+}
+
+// refusalCountsAsRepeat reports whether recording rejectCode for key in responseID
+// will extend an unsuperseded same-code refusal run rather than start a fresh one.
+func (g *MemoryDoomLoopGuard) refusalCountsAsRepeat(sessionID, key, responseID, rejectCode string) bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	sess, ok := g.states.Load(sessionID)
+	if !ok || sess == nil {
+		return false
+	}
+	st := sess[key]
+	if st == nil || st.lastCode != rejectCode || st.responseID == responseID {
+		return false
+	}
+	return !g.supersededLocked(sessionID, key, st)
 }
 
 // RecordAttempt tracks responses; mutated marks an effect that renews repetition context.
@@ -196,6 +263,22 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	failure *api.InvocationFailure,
 	mutated bool,
 ) error {
+	return g.recordAttempt(ctx, sessionID, responseID, tool, args, failure, mutated, mutated)
+}
+
+// RecordUnchanged tracks a successful call of a tool that can change things, when this
+// run is known to have changed nothing.
+func (g *MemoryDoomLoopGuard) RecordUnchanged(ctx context.Context, sessionID, responseID, tool string, args map[string]any) error {
+	return g.recordAttempt(ctx, sessionID, responseID, tool, args, nil, true, false)
+}
+
+func (g *MemoryDoomLoopGuard) recordAttempt(
+	ctx context.Context,
+	sessionID, responseID, tool string,
+	args map[string]any,
+	failure *api.InvocationFailure,
+	ran, mutated bool,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -203,11 +286,14 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 		return fmt.Errorf("record tool attempt: response id required")
 	}
 	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
-		if mutated && failure == nil {
+		if failure == nil {
 			g.mu.Lock()
 			effects, _ := g.effects.Load(sessionID)
-			effects.seq++
-			effects.key = toolcontract.ToolTerminalSend
+			effects.calls.note(toolcontract.ToolTerminalSend)
+			if mutated {
+				effects.runs.note(toolcontract.ToolTerminalSend)
+				effects.changes.note(toolcontract.ToolTerminalSend)
+			}
 			g.effects.Store(sessionID, effects)
 			g.mu.Unlock()
 		}
@@ -225,6 +311,13 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	if failure != nil {
 		rejectCode = strings.TrimSpace(failure.Code)
 	}
+	outside, outsideKnown, outsideRead := "", true, false
+	if rejectCode != "" && g.refusalCountsAsRepeat(sessionID, key, responseID, rejectCode) {
+		if outside, outsideKnown, err = g.readOutsideState(ctx, sessionID); err != nil {
+			return err
+		}
+		outsideRead = true
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	// An older response cannot rebuild counters after fresh direction.
@@ -240,37 +333,39 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	}
 	st := sess[key]
 	if st == nil {
-		m, parseErr := progress.PrepareMutation(args)
-		terminal := parseErr == nil && mutationAllTerminal(m)
-		st = &doomLoopState{pendingProgress: strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && !terminal}
+		st = &doomLoopState{}
 		sess[key] = st
 	}
 	g.states.Store(sessionID, sess)
+	if failure == nil {
+		g.endCodeRunsLocked(sessionID, responseID, tool)
+	}
 	g.recordCodeRejectLocked(sessionID, responseID, tool, rejectCode)
-	if g.supersededLocked(sessionID, key, st) {
-		*st = doomLoopState{pendingProgress: st.pendingProgress}
+	answered := outsideRead && st.lastCode != "" && st.outsideCaptured && (!outsideKnown || !st.outsideKnown || st.outside != outside)
+	if answered || g.supersededLocked(sessionID, key, st) {
+		*st = doomLoopState{}
+	}
+	if outsideRead {
+		st.outside = outside
+		st.outsideKnown = outsideKnown
+		st.outsideCaptured = true
 	}
 	effects, _ := g.effects.Load(sessionID)
-	st.seenEffectSeq = effects.seq
-	st.seenProgressSeq = effects.progressSeq
-	if mutated {
-		effects.seq++
-		if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) {
-			effects.progressSeq++
-			st.seenProgressSeq = effects.progressSeq
-		}
-		effects.key = key
-		st.seenEffectSeq = effects.seq
-		g.effects.Store(sessionID, effects)
+	if failure == nil {
+		effects.calls.note(key)
 	}
+	if ran {
+		effects.runs.note(key)
+	}
+	if mutated {
+		effects.changes.note(key)
+	}
+	st.seen = effects
+	g.effects.Store(sessionID, effects)
 	ignoredSuccess := st.responseID == responseID && rejectCode == ""
 	st.recordResponse(responseID, rejectCode)
 	if ignoredSuccess {
 		return nil
-	}
-	st.progressRecovery = progressRecovery{}
-	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) {
-		st.progressRecovery = progressRecoveryFromFailure(failure)
 	}
 	st.readDocumentID = ""
 	if rejectCode == policycode.EditorDocumentReadRequired.String() && failure != nil {
@@ -304,7 +399,8 @@ func doomLoopCodeKey(tool, code string) string {
 	return strings.ToLower(strings.TrimSpace(tool)) + "\x00" + strings.TrimSpace(code)
 }
 
-// CodeRejectResponses counts rejected responses up to the escalation threshold.
+// CodeRejectResponses counts rejected responses with no success in between, up to the
+// escalation threshold.
 func (g *MemoryDoomLoopGuard) CodeRejectResponses(sessionID, tool, code string) int {
 	if g == nil || strings.TrimSpace(code) == "" {
 		return 0
@@ -316,6 +412,22 @@ func (g *MemoryDoomLoopGuard) CodeRejectResponses(sessionID, tool, code string) 
 }
 
 type rejectedResponses map[string]struct{}
+
+// endCodeRunsLocked ends the tool's runs at a success: the rejections before it were
+// worked out. Those of the same response stay, since its calls cannot react to each
+// other. Caller holds mu.
+func (g *MemoryDoomLoopGuard) endCodeRunsLocked(sessionID, responseID, tool string) {
+	totals, _ := g.codeRuns.Load(sessionID)
+	for run, responses := range totals {
+		if !strings.HasPrefix(run, doomLoopCodeKey(tool, "")) {
+			continue
+		}
+		maps.DeleteFunc(responses, func(response string, _ struct{}) bool { return response != responseID })
+		if len(responses) == 0 {
+			delete(totals, run)
+		}
+	}
+}
 
 // Each response contributes once per tool and code. Caller holds mu.
 func (g *MemoryDoomLoopGuard) recordCodeRejectLocked(sessionID, responseID, tool, code string) {

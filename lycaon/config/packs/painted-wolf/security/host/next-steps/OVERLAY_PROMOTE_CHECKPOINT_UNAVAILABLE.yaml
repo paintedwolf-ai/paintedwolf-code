@@ -1,0 +1,9 @@
+steps:
+  - record: "rejections"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}", reason: "WHY"}
+    say: "Discard the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "This result cannot be landed."
+  - record: "workers"
+    set: {name: "NAME", agent_type: "AGENT", scope: {mode: "write"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}
+    say: "If the changes are still needed, start a new worker with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "If the changes are still needed, a worker has to make them again."

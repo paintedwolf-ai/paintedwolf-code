@@ -4,12 +4,24 @@
 # which files are kept and how to write a patch again.
 
 vendors:
+  - id: fzf
+    upstream: https://github.com/junegunn/fzf
+    ref: v0.73.1
+    commit: "ce4bef75954bebd87e0886435bcf8c6904328ab0"
+    tree_sha256: "4247f389bcdde1553b352ef17ffcd097f0eee734c5f3ce1a8a3cd2caec3f500e"
+    patches: [fzf.patch]
   - id: gitleaks
     upstream: https://github.com/zricethezav/gitleaks
     ref: v8.30.1
     commit: "8d1f98c7967eb1e79cb44ac6241a124e145d2165"
     tree_sha256: "b64169f85d63e99fb09f871936574b92fc8a42c401e155cc5cc9b916475346fa"
     patches: [gitleaks.patch]
+  - id: go-enry
+    upstream: https://github.com/go-enry/go-enry
+    ref: v2.9.6
+    commit: "71719e4bdde528496011d030354a97b7f3ed4ff6"
+    tree_sha256: "f82d99aa2402c3c2b44c83235754a19ffe160513b89d4d626f65c81f40fc83bc"
+    patches: [go-enry.patch]
   - id: go-nfs
     upstream: https://github.com/willscott/go-nfs
     ref: v0.0.4
@@ -32,7 +44,7 @@ vendors:
     upstream: https://github.com/odvcencio/gotreesitter
     ref: v0.52.0
     commit: "2295871057f860598a006d6068588a6303fefb02"
-    tree_sha256: "cb81c01f473d0f5fadd4967512ab794a1d2863bba43547f058556b05538b0994"
+    tree_sha256: "a0c8aae4dc1e71840e557c4e2862ccf6c9bc4fa5bb5d4c7af565511c0435b506"
     patches: [gotreesitter.patch]
   # pin.json holds the digest of every archive and patch in this folder.
   - id: mlx

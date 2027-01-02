@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,8 +22,7 @@ import (
 type testMessageStreams struct {
 	cachelive   func(string, string, string, []string, int)
 	cachereplay func(string, string, []string)
-	project     func(context.Context, string, api.Message) error
-	finish      func(context.Context, string)
+	finish      func(string)
 }
 
 func (s *testMessageStreams) CacheComposing(string, string, int) {}
@@ -37,15 +37,9 @@ func (s *testMessageStreams) CacheReplay(messageID, content string, tokens []str
 		s.cachereplay(messageID, content, tokens)
 	}
 }
-func (s *testMessageStreams) Project(ctx context.Context, sessionID string, message api.Message) error {
-	if s.project != nil {
-		return s.project(ctx, sessionID, message)
-	}
-	return nil
-}
-func (s *testMessageStreams) Finish(ctx context.Context, sessionID string) {
+func (s *testMessageStreams) Finish(sessionID string) {
 	if s.finish != nil {
-		s.finish(ctx, sessionID)
+		s.finish(sessionID)
 	}
 }
 
@@ -60,43 +54,36 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 	return PromptLoopDeps{
 		Context: ContextDeps{
 			ResolveEffectiveMode: st.ResolveEffectiveMode,
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Projection: ProjectionDeps{
 			AppendMessages: st.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, err := storetest.ReplaceMessage(ctx, st.Transcript, sessionID, messageID, msg)
 				return err
 			},
-			Streams: &testMessageStreams{
-				project: func(ctx context.Context, sessionID string, msg api.Message) error {
-					return st.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
-				},
-			},
+			Streams:                     &testMessageStreams{},
 			AppendDraftVersion:          st.Transcript.AppendDraftVersion,
 			CountDraftVersions:          st.Transcript.CountDraftVersions,
 			SettledModelOutputIteration: st.Turns.SettledModelOutputIteration,
 		},
-		Tools: ToolsDeps{PolicyCode: stockPolicyCode},
+		Tools: ToolsDeps{PolicyCode: stockPolicyCode, SealWorkerReport: st.Deliveries.Seal},
 	}
 }
 
-func taskCallArgs(agentType, goal string) map[string]any {
-	return map[string]any{
-		"agent_type": agentType,
-		"brief":      map[string]any{"goal": goal, "done_when": []any{"Return grounded results."}},
-	}
+// startWorkerArgs are the arguments of a command that starts a worker by a row.
+func startWorkerArgs(agentType, goal string) map[string]any {
+	return map[string]any{"command": "sqlite3 \"$db/records.db\" \"INSERT INTO workers (agent_type, goal) VALUES ('" + agentType + "', '" + goal + "')\""}
 }
 
-func taskArgsWithScope(goal, path string) map[string]any {
-	args := taskCallArgs("implementer", goal)
-	args["scope"] = map[string]any{"paths": []any{path}}
-	return args
-}
+// startsWorker records what the start of a worker by a row leaves on its call.
+func startsWorker(ctx tools.ToolContext) { ctx.Effects.Out.RecordOperation("workers.insert") }
 
 // emptyEvidenceLedger satisfies closeout grounding in unit tests when no ledger is wired.
 type emptyEvidenceLedger struct{}
@@ -148,8 +135,8 @@ type registryTestPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -157,7 +144,7 @@ func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, 
 }
 
 // testHostFacts is a one-root session with the shipped profiles and web search on.
-func testHostFacts(_ context.Context, sess *api.Session) (prompts.HostFacts, error) {
+func testHostFacts(_ context.Context, sess *api.Session, _ string) (prompts.HostFacts, error) {
 	profiles, err := sandbox.LoadToolProfiles()
 	if err != nil {
 		return prompts.HostFacts{}, err

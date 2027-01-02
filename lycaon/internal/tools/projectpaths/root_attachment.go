@@ -44,13 +44,26 @@ func declinedRootReject(tctx tools.ToolContext, modelPath string, cause error) e
 	return nil
 }
 
+// staleVariableReject refuses a $name/path whose folder was removed or renamed.
+func staleVariableReject(tctx tools.ToolContext, modelPath string) error {
+	name, _, ok := projectroot.ParseVariablePrefix(modelPath)
+	if !ok {
+		return nil
+	}
+	retired, stale := tctx.Source.RootHistory.StaleVariable(tctx.Source.Roots, name)
+	if !stale {
+		return nil
+	}
+	return tools.RootNotAttachedReject(tctx, modelPath, retired)
+}
+
 // rootResolveErr maps a root resolution failure: retired and unknown labels
 // through declinedRootReject, everything else through mapResolveErr.
 func rootResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 	if reject := declinedRootReject(tctx, modelPath, err); reject != nil {
 		return reject
 	}
-	return mapResolveErr(err, modelPath)
+	return mapResolveErr(tctx, err, modelPath)
 }
 
 // currentRootReject refuses an effect under a root removed or moved after
@@ -62,18 +75,21 @@ func currentRootReject(tctx tools.ToolContext, root projectroot.RootRef, path st
 	return nil
 }
 
-// markCommandAddressReject stamps address_in_command=true on a ROOT_NOT_ATTACHED
-// refusal produced while resolving an operand from command source.
-func markCommandAddressReject(err error) error {
-	if err == nil {
-		return nil
+// commandAddressReject adds to a refused operand of command source what its text
+// depends on: the spelling a command uses, and whether naming the path asks.
+func (p *ProgramPaths) commandAddressReject(err error, operand string, write bool) error {
+	reject, amended := toolrejection.Amend(err)
+	if reject == nil {
+		return err
 	}
-	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) && reject.Code == policycode.RootNotAttached {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
-		reject.Data["address_in_command"] = true
+	switch reject.Code {
+	case policycode.RootNotAttached:
+	case policycode.SurveyPathEscape:
+		reject.Data["path"] = operand
+		reject.Data["outside_read_asks"] = !write && Reviewable(p.context, reject, p.Absolute(operand), false)
+	default:
+		return err
 	}
-	return err
+	reject.Data["address_in_command"] = true
+	return amended
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/processfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,7 +93,7 @@ func TestRunStopSettlesWorkersThroughTheSessionTranscript(t *testing.T) {
 		WorkflowRunID: run.ID, AgentType: "implementer", Status: wire.WorkerStatusPending,
 	})
 	testutil.FailErr(t, "enqueue worker", err)
-	requested, err := h.Workers.Queue.RequestCancellation(ctx, jobID)
+	requested, err := h.Workers.Queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
 	testutil.FailErr(t, "request cancellation", err)
 	if !requested {
 		t.Fatal("cancellation request rejected")

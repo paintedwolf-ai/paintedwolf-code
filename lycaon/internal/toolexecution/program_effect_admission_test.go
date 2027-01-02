@@ -28,6 +28,10 @@ func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string)
 	return ctx, p.effects, nil
 }
 
+func (programEffectPolicy) PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool) {
+	return recordrelations.Reach{}, true
+}
+
 func (programEffectPolicy) CommandOperationAllowed(context.Context, string, string, string) (bool, error) {
 	return true, nil
 }
@@ -142,12 +146,12 @@ func TestReadOnlyRemedyNeverIncludesMixedMutationArgv(t *testing.T) {
 	}
 }
 
-func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
+func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"code_rewrite", "survey_repo", "summarize", "command", "verify"} {
+	for _, name := range []string{"command", "terminal_open"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -160,7 +164,6 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), registry, "implement")
 	executor.programEntries = map[string]func(map[string]any) bool{
 		"command": nil,
-		"verify":  func(map[string]any) bool { return false },
 	}
 
 	reach := func(profile, surface string) func(string) bool {
@@ -172,30 +175,14 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, surface, program string
 		want                      bool
 	}{
-		{"implement", "", "code-rewrite", true},
-		{"implement", "", "repo-map", true},
-		{"implement", "", "summarize", true},
-		{"explore_readonly", "", "code-rewrite", false},
-		{"explore_readonly", "", "repo-map", true},
-		{"explore_readonly", "", "summarize", true},
-		{"editor_file", "", "code-rewrite", true},
-		{"editor_file", "", "repo-map", false},
-		{"editor_file", "", "summarize", true},
-		{"plan_write_only", "", "code-rewrite", false},
-		{"plan_write_only", "", "repo-map", false},
-		{"plan_write_only", "", "summarize", true},
-		{"coordinator", "implement_investigate", "code-rewrite", true},
-		{"coordinator", "implement_investigate", "repo-map", true},
-		{"coordinator", "implement_investigate", "summarize", true},
-		{"coordinator", "implement_routing", "code-rewrite", false},
-		{"coordinator", "implement_routing", "repo-map", false},
-		{"coordinator", "implement_routing", "summarize", false},
-		{"coordinator", "recon_reconcile", "code-rewrite", false},
-		{"coordinator", "recon_reconcile", "repo-map", false},
-		{"coordinator", "recon_reconcile", "summarize", true},
-		{"coordinator", "implement_synthesis", "code-rewrite", false},
-		{"coordinator", "implement_synthesis", "repo-map", true},
-		{"coordinator", "implement_synthesis", "summarize", true},
+		{"implement", "", "tee", true},
+		{"explore_readonly", "", "tee", false},
+		{"editor_file", "", "tee", true},
+		{"plan_write_only", "", "tee", true},
+		{"coordinator", "implement_investigate", "tee", true},
+		{"coordinator", "implement_routing", "tee", false},
+		{"coordinator", "recon_reconcile", "tee", false},
+		{"coordinator", "implement_synthesis", "tee", false},
 	} {
 		if got := reach(tc.profile, tc.surface)(tc.program); got != tc.want {
 			t.Errorf("ProgramReach(%s, %s)(%s) = %v, want %v", tc.profile, tc.surface, tc.program, got, tc.want)
@@ -206,10 +193,9 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, tool string
 		wantAllowed   bool
 	}{
-		{"implement", "verify", true},
-		{"explore_readonly", "verify", false},
-		{"editor_file", "verify", false},
-		{"web_research", "command", false},
+		{"implement", "command", true},
+		{"web_research", "command", true}, // It reaches the records only.
+		{"web_research", "terminal_open", false},
 	} {
 		_, err := executor.Invoke(t.Context(), tc.tool, map[string]any{"command": "true"}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess", Agent: tc.profile},
@@ -224,15 +210,23 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	profiles = append(profiles, sandbox.ToolProfile{
-		ID:             "git_without_config",
-		DenyTools:      []string{"git config"},
-		CommandEffects: readOnly,
-	}, sandbox.ToolProfile{
-		ID:             "session_records_only",
-		CommandEffects: readOnly,
-		Records:        []recordrelations.Kind{recordrelations.SessionKind},
-	})
+	profiles = append(profiles,
+		sandbox.ToolProfile{
+			ID:             "git_without_config",
+			DenyTools:      []string{"git config"},
+			CommandEffects: readOnly,
+		},
+		sandbox.ToolProfile{
+			ID:             "session_records_only",
+			CommandEffects: readOnly,
+			Records:        []recordrelations.Kind{recordrelations.SessionKind},
+		},
+		sandbox.ToolProfile{
+			ID:             "no_records",
+			Records:        []recordrelations.Kind{},
+			CommandEffects: readOnly,
+		},
+	)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "implement")
 
@@ -254,9 +248,8 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 
-	// Through the real composed policy boundary, ProgramTable binds ProfileRecordsReach:
-	// allowed record relations are offered, withheld kinds are refused, and a policy
-	// without recordsPolicy still fails closed.
+	// The real policy boundary offers the relations the profile may read and no
+	// other kind; a table without record relations offers none.
 	roTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "ProgramTable explore_readonly", err)
 	roReach := toolreach.Offered([]string{"command"}).WithProgramTable(roTable)
@@ -274,12 +267,18 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("session_records_only must refuse root-kind relation scan_findings")
 	}
 
-	unboundExec := NewExecutor(programEffectPolicy{effects: readOnly}, tools.NewDefaultRegistry(), "explore_readonly")
-	unboundTable, err := unboundExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
-	testutil.FailErr(t, "ProgramTable unbound policy", err)
-	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(unboundTable)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(roTable.WithRecordRelations(nil))
 	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
-		t.Fatal("policy without recordsPolicy must fail closed even when sqlite3 query is offered")
+		t.Fatal("a table without record relations must fail closed even when sqlite3 query is offered")
+	}
+
+	// A profile without record kinds yields a ProgramTable without records even
+	// while sqlite3 is offered.
+	noRecordsTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "no_records"})
+	testutil.FailErr(t, "ProgramTable no_records", err)
+	noRecords := toolreach.Offered([]string{"command"}).WithProgramTable(noRecordsTable)
+	if !noRecords.ProgramMode("sqlite3", "query") || noRecords.RecordRelation("messages", "", nil) {
+		t.Fatal("profile without record kinds must yield a table without records even when sqlite3 query is offered")
 	}
 }
 

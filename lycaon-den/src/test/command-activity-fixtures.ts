@@ -13,7 +13,7 @@ export function activityProgram(id: string, fields: Partial<CommandProgramReceip
   return {
     id: `program-${id}`, parent_receipt_id: `parent-${id}`, state: "completed",
     language_version: 1, catalog_digest: "catalog", source_digest: "source", source_ref: "source",
-    detail_ref: "detail", progress_state: "unchanged", started_at: "2026-01-01T00:00:00Z", ...fields,
+    detail_ref: "detail", started_at: "2026-01-01T00:00:00Z", ...fields,
   };
 }
 

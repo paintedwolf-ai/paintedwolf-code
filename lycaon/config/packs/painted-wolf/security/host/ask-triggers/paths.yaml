@@ -6,7 +6,14 @@
 # Mode selects read, write, or both. Attached roots suppress ordinary entries;
 # protected entries apply inside attached roots as well.
 # `paths` are subtree prefixes; `names` are basename globs.
+# `git_hooks` covers the folders from which Git runs hooks, read from the repository.
 # Longest path wins. Existing fallback paths match after other paths and names.
+# A read name stands for a file, never for a folder of that name.
+# A name says nothing about a file that credential-files.yaml calls a template.
+# A folder that the person's Linux desktop keeps elsewhere counts there too.
+# `closed_to_programs` keeps what these paths hold from sandboxed programs for
+# as long as reading it would ask.
+# `unless_public` passes a named file that holds only certificates or public keys.
 # Canonicalization covers symlinks, firmlinks, and case differences.
 # Hard-link creation is covered by the path-aliasing detection pack.
 # Host configuration is the control plane, which every write door denies outright.
@@ -18,22 +25,27 @@ locations:
   - id: user-documents
     title: Your Documents folder
     mode: read
+    closed_to_programs: true
     paths: ["~/Documents"]
   - id: user-desktop
     title: Your Desktop
     mode: read
+    closed_to_programs: true
     paths: ["~/Desktop"]
   - id: user-downloads
     title: Your Downloads folder
     mode: read
+    closed_to_programs: true
     paths: ["~/Downloads"]
   - id: user-media
     title: Your photos, music and movies
     mode: read
-    paths: ["~/Pictures", "~/Movies", "~/Music"]
+    closed_to_programs: true
+    paths: ["~/Pictures", "~/Library/Photos", "~/Movies", "~/Music"]
   - id: icloud-drive
     title: iCloud Drive
     mode: read
+    closed_to_programs: true
     paths: ["~/Library/Mobile Documents"]
   - id: external-volumes
     title: An external or network volume
@@ -43,6 +55,7 @@ locations:
   - id: personal-records
     title: Contacts, calendars, mail and messages
     mode: read
+    closed_to_programs: true
     paths:
       - "~/Library/Application Support/AddressBook"
       - "~/Library/Calendars"
@@ -53,10 +66,12 @@ locations:
   - id: device-backups
     title: iOS device backups
     mode: read
+    closed_to_programs: true
     paths: ["~/Library/Application Support/MobileSync"]
   - id: derived-personal-data
     title: Spotlight and Siri suggestions
     mode: read
+    closed_to_programs: true
     paths: ["~/Library/Suggestions", "~/Library/Metadata/CoreSpotlight"]
 
   # ------------------------------------------------------------ system layout
@@ -218,7 +233,7 @@ locations:
   - id: git-hooks
     title: Git hooks in another checkout
     mode: write
-    names: ["hooks"]
+    git_hooks: true
   - id: git-config
     title: Git configuration
     mode: write
@@ -274,6 +289,7 @@ locations:
     title: A private key or certificate file
     mode: read
     protected: true
+    unless_public: true
     names:
       - "id_rsa"
       - "id_dsa"

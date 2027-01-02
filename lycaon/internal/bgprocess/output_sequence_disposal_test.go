@@ -43,27 +43,35 @@ func TestLivingChatDisposalKeepsOutputSequenceAndGapHistory(t *testing.T) {
 			sessionID := "chat-" + tc.name
 
 			h1 := runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-one\n")
-			last1 := reg.Output.LastNumber(sessionID)
+			last1 := reg.jobs.lastOutput()[sessionID]
 			if last1 == 0 {
-				t.Fatalf("LastNumber(%q) after round 1 = 0, want > 0", sessionID)
+				t.Fatalf("last output of %q after round 1 = 0, want > 0", sessionID)
 			}
 
 			testutil.FailErr(t, "dispose living session ("+string(tc.reason)+")",
 				reg.Lifecycle.DisposeSession(t.Context(), sessionID, tc.reason))
 
-			// Round 1's dropped job must remain in Forgotten so readers report the gap.
-			if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
-				t.Fatalf("Forgotten(%q)[%q] after %s = %d, want %d (full=%v)", sessionID, h1, tc.reason, forgotten[h1], last1, forgotten)
+			// Round 1's dropped job must remain in the window so readers report the gap.
+			if forgotten := reg.Output.Window(sessionID, nil, reg.jobs.lastOutput()[sessionID]).Placed; forgotten[h1] != last1 {
+				t.Fatalf("Placed(%q)[%q] after %s = %d, want %d (full=%v)", sessionID, h1, tc.reason, forgotten[h1], last1, forgotten)
 			}
 
 			// A subsequent round in the same chat must continue strictly above last1.
-			_ = runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-two\n")
-			last2 := reg.Output.LastNumber(sessionID)
-			if last2 <= last1 {
-				t.Fatalf("LastNumber(%q) after round 2 = %d, want > %d (must not reset after %s)", sessionID, last2, last1, tc.reason)
+			h2 := runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-two\n")
+			last2 := reg.jobs.lastOutput()[sessionID]
+			known := map[string]bool{h2: true}
+			if prior := reg.Output.Window(sessionID, known, last2); prior.Last != 0 {
+				t.Fatalf("continued beyond invisible evicted output to %d", prior.Last)
 			}
-			if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
-				t.Fatalf("Forgotten(%q)[%q] after round 2 = %d, want %d", sessionID, h1, forgotten[h1], last1)
+			known[h1] = true
+			if current := reg.Output.Window(sessionID, known, last2); current.Last != last2 {
+				t.Fatalf("known evicted job blocked sequence at %d", current.Last)
+			}
+			if last2 <= last1 {
+				t.Fatalf("last output of %q after round 2 = %d, want > %d (must not reset after %s)", sessionID, last2, last1, tc.reason)
+			}
+			if forgotten := reg.Output.Window(sessionID, nil, reg.jobs.lastOutput()[sessionID]).Placed; forgotten[h1] != last1 {
+				t.Fatalf("Placed(%q)[%q] after round 2 = %d, want %d", sessionID, h1, forgotten[h1], last1)
 			}
 		})
 	}
@@ -103,8 +111,8 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 			testutil.FailErr(t, "start running job", err)
 			testutil.AwaitClosed(t, "initial output written", wrote)
 
-			if got := reg.Output.LastNumber(sessionID); got == 0 {
-				t.Fatalf("LastNumber(%q) while running = 0, want > 0", sessionID)
+			if got := reg.jobs.lastOutput()[sessionID]; got == 0 {
+				t.Fatalf("last output of %q while running = 0, want > 0", sessionID)
 			}
 
 			disposeDone := make(chan error, 1)
@@ -115,16 +123,20 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 
 			// While the running job has not yet ended, disposal has not completed.
 			assertDrainPending(t, disposeDone)
+			window := reg.Output.Window(sessionID, map[string]bool{}, reg.jobs.lastOutput()[sessionID])
+			if window.Last != 0 {
+				t.Errorf("read beyond unknown job in drain at sequence %d", window.Last)
+			}
 
 			// Let the running job end; disposal must finish and release the sequence.
 			close(release)
 			testutil.FailErr(t, "dispose "+tc.name, <-disposeDone)
 
-			if got := reg.Output.LastNumber(sessionID); got != 0 {
-				t.Fatalf("LastNumber(%q) after %s = %d, want 0", sessionID, tc.reason, got)
+			if got := reg.jobs.lastOutput()[sessionID]; got != 0 {
+				t.Fatalf("last output of %q after %s = %d, want 0", sessionID, tc.reason, got)
 			}
-			if forgotten := reg.Output.Forgotten(sessionID); len(forgotten) != 0 {
-				t.Fatalf("Forgotten(%q) after %s = %v, want empty", sessionID, tc.reason, forgotten)
+			if forgotten := reg.Output.Window(sessionID, nil, reg.jobs.lastOutput()[sessionID]).Placed; len(forgotten) != 0 {
+				t.Fatalf("Placed(%q) after %s = %v, want empty", sessionID, tc.reason, forgotten)
 			}
 			reg.jobs.mu.Lock()
 			_, retained := reg.jobs.sequences[sessionID]
@@ -142,9 +154,9 @@ func TestDisposeProjectPreservesOutputSequenceUntilChatDeleted(t *testing.T) {
 	sessionID := "chat-aborted-project-delete"
 
 	h1 := runCompletedProgramChunk(t, reg, sessionID, "proj-abort", "before-abort\n")
-	last1 := reg.Output.LastNumber(sessionID)
+	last1 := reg.jobs.lastOutput()[sessionID]
 	if last1 == 0 {
-		t.Fatalf("LastNumber(%q) = 0, want > 0", sessionID)
+		t.Fatalf("last number of %q = 0, want > 0", sessionID)
 	}
 
 	// Start a second job so DisposeProject actively drains the session.
@@ -164,7 +176,7 @@ func TestDisposeProjectPreservesOutputSequenceUntilChatDeleted(t *testing.T) {
 	})
 	testutil.FailErr(t, "start running job", err)
 	testutil.AwaitClosed(t, "running job started", started)
-	last2 := reg.Output.LastNumber(sessionID)
+	last2 := reg.jobs.lastOutput()[sessionID]
 	if last2 <= last1 {
 		t.Fatalf("running job left output number at %d after %d", last2, last1)
 	}
@@ -174,32 +186,32 @@ func TestDisposeProjectPreservesOutputSequenceUntilChatDeleted(t *testing.T) {
 		reg.Lifecycle.DisposeProject(t.Context(), "proj-abort", TerminationProjectDeleted))
 	testutil.AwaitClosed(t, "project stop canceled the running job", canceled)
 
-	if got := reg.Output.LastNumber(sessionID); got < last2 {
-		t.Fatalf("LastNumber(%q) after DisposeProject = %d, want >= %d (chat still alive)", sessionID, got, last2)
+	if got := reg.jobs.lastOutput()[sessionID]; got < last2 {
+		t.Fatalf("last number of %q after DisposeProject = %d, want >= %d (chat still alive)", sessionID, got, last2)
 	}
-	if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
-		t.Fatalf("Forgotten(%q)[%q] after DisposeProject = %d, want %d", sessionID, h1, forgotten[h1], last1)
+	if forgotten := reg.Output.Window(sessionID, nil, 0).Placed; forgotten[h1] != last1 {
+		t.Fatalf("position of %q in %q after DisposeProject = %d, want %d", h1, sessionID, forgotten[h1], last1)
 	}
 
 	// The project fence is released asynchronously after the physical drain.
 	testutil.WaitFor(t, "project admits commands again", func() bool {
 		reg.jobs.mu.Lock()
 		defer reg.jobs.mu.Unlock()
-		_, admitted := reg.jobs.checkAdmissionLocked("proj-abort", sessionID, sessionID, "")
+		_, admitted := reg.jobs.checkAdmissionLocked("proj-abort", sessionID, sessionID, Folder{})
 		return admitted
 	})
 	_ = runCompletedProgramChunk(t, reg, sessionID, "proj-abort", "after-abort\n")
-	if last3 := reg.Output.LastNumber(sessionID); last3 <= last2 {
-		t.Fatalf("LastNumber(%q) after subsequent run = %d, want > %d", sessionID, last3, last2)
+	if last3 := reg.jobs.lastOutput()[sessionID]; last3 <= last2 {
+		t.Fatalf("last number of %q after subsequent run = %d, want > %d", sessionID, last3, last2)
 	}
 
 	// Once the chat itself is actually deleted, its sequence and gap history are released.
 	testutil.FailErr(t, "dispose deleted chat",
 		reg.Lifecycle.DisposeSession(t.Context(), sessionID, TerminationProjectDeleted))
-	if got := reg.Output.LastNumber(sessionID); got != 0 {
-		t.Fatalf("LastNumber(%q) after chat deletion = %d, want 0", sessionID, got)
+	if got := reg.jobs.lastOutput()[sessionID]; got != 0 {
+		t.Fatalf("last number of %q after chat deletion = %d, want 0", sessionID, got)
 	}
-	if forgotten := reg.Output.Forgotten(sessionID); len(forgotten) != 0 {
-		t.Fatalf("Forgotten(%q) after chat deletion = %v, want empty", sessionID, forgotten)
+	if forgotten := reg.Output.Window(sessionID, nil, 0).Placed; len(forgotten) != 0 {
+		t.Fatalf("positions of %q after chat deletion = %v, want empty", sessionID, forgotten)
 	}
 }

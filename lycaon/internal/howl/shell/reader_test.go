@@ -277,7 +277,7 @@ func (p *pathHost) LoadPath(ctx context.Context, tables []string, path string) (
 }
 func TestProvenPathDemandIsolation(t *testing.T) {
 	h := &pathHost{testHost: graphHost(t)}
-	h.facts["files"] = [][]any{{"a", "go", "1"}, {"A", "go", "2"}}
+	h.facts["files"] = [][]any{{"a", "go", "1", nil}, {"A", "go", "2", nil}}
 	h.facts["coverage"] = [][]any{{"a", "files", int64(1), int64(1), int64(0)}, {"A", "files", int64(1), int64(1), int64(0)}}
 	r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 	testutil.FailErr(t, "open reader", err)
@@ -317,15 +317,20 @@ func TestProvenPathDemandIsolation(t *testing.T) {
 	}
 }
 
-func (p *pathHost) LoadCallee(ctx context.Context, tables []string, callee string) (relation.Snapshot, error) {
-	p.paths = append(p.paths, callee)
+func (*pathHost) TooLarge() error { return nil }
+
+func (p *pathHost) LoadQuestion(ctx context.Context, _ []string, q relation.Question) (relation.Snapshot, bool, error) {
+	if q.Callee == "" {
+		return relation.Snapshot{}, false, ctx.Err()
+	}
+	p.paths = append(p.paths, q.Callee)
 	selected := map[string][][]any{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "calls": {}}
 	for _, r := range p.facts["calls"] {
-		if r[1] == callee {
+		if r[1] == q.Callee {
 			selected["calls"] = append(selected["calls"], r)
 		}
 	}
-	return relation.Snapshot{ID: "pinned", Tables: selected}, ctx.Err()
+	return relation.Snapshot{ID: "pinned", Tables: selected}, true, ctx.Err()
 }
 
 func TestCalleeLiteralDemandIsolation(t *testing.T) {

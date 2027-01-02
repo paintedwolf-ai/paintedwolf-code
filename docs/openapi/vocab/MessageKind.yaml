@@ -101,10 +101,23 @@ values:
     comment: "tags a coordinator's brief or instruction applied to a worker round."
     model_history: included
     den_presentation: user
+  - id: worker_card
+    comment: "tags the card of a worker whose start has no card of its own. The worker's report reaches the model apart from it."
+    model_history: excluded
+    den_presentation: tool
+  - id: worker_continuation
+    comment: "tags the host's continuation entry that opens a worker round admitted at settlement."
+    model_history: included
+    den_presentation: hidden
+    host_turn_origin: worker
   - id: worker_decision_answer
-    comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
+    comment: "tags the answer to a worker's question; workflow_feedback carries the question, the answer and who gave it."
     model_history: included
     den_presentation: workflow_feedback
+  - id: person_decision
+    comment: "tags what a person answered or decided about a call whose result is already recorded; the tool row keeps its words."
+    model_history: included
+    den_presentation: hidden
   - id: closeout_blocked
     comment: "tags the host's notice that closeout waits on open requirements. HostSignalID carries the closeout code; content is that code's catalog message."
     groups: [structured_host_remedy]

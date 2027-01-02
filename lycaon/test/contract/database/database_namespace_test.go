@@ -16,12 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -201,7 +201,7 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 	n := newNamespaceFixture(t)
 	f := n.f
 	steps := observeNamespaceSteps(t)
-	visible := workspace.QuotedOperand("db", "django.db")
+	visible := recordrelations.QuotedOperand("db", "django.db")
 	private, err := n.folders.DatabasePath("abcdefghij")
 	testutil.FailErr(t, "private directory", err)
 	cases := []struct {

@@ -2,12 +2,15 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
 var (
@@ -15,6 +18,12 @@ var (
 	_ hitl.PathGrantReader      = (*DeferredGate)(nil)
 	_ hitl.PathGrantReader      = (*RuleApprovalGate)(nil)
 	_ hitl.PathGrantReader      = BypassApprovalGate{}
+	_ hitl.PathRuleReader       = (*DeferredGate)(nil)
+	_ hitl.PathRuleReader       = (*RuleApprovalGate)(nil)
+	_ hitl.PathRuleReader       = BypassApprovalGate{}
+	_ hitl.PersonalPlaceReader  = (*DeferredGate)(nil)
+	_ hitl.PersonalPlaceReader  = (*RuleApprovalGate)(nil)
+	_ hitl.PersonalPlaceReader  = BypassApprovalGate{}
 	_ hitl.PortGrantReader      = (*DeferredGate)(nil)
 	_ hitl.PortGrantReader      = (*RuleApprovalGate)(nil)
 	_ hitl.PortGrantReader      = BypassApprovalGate{}
@@ -64,19 +73,40 @@ func (d *DeferredGate) Evaluate(ctx context.Context, action hitl.ProposedAction)
 	return inner.Evaluate(ctx, action)
 }
 
-// An unsealed gate has no policy facts to support grant offers.
-func (d *DeferredGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+// ReadHolds holds every read before the gate is sealed, as Evaluate asks about
+// every action.
+func (d *DeferredGate) ReadHolds(ctx context.Context, action hitl.ProposedAction) *hitl.ReadHolds {
 	inner := d.inner()
 	if inner == nil {
-		return nil
+		return &hitl.ReadHolds{Key: "unsealed", Of: func(hitl.FoundFile) (hitl.HeldRead, bool) {
+			return hitl.HeldRead{}, true
+		}}
+	}
+	return inner.ReadHolds(ctx, action)
+}
+
+// RulesForPath delegates once sealed. Before that no rules are known.
+func (d *DeferredGate) RulesForPath(ctx context.Context, scope hitl.ActionScope, path string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	inner := d.inner()
+	if inner == nil {
+		return nil, nil, errors.New("path rules are not loaded")
+	}
+	return inner.RulesForPath(ctx, scope, path)
+}
+
+// An unsealed gate has no policy facts to support grant offers.
+func (d *DeferredGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	inner := d.inner()
+	if inner == nil {
+		return nil, nil
 	}
 	return inner.GrantOffers(action, result)
 }
 
-func (d *DeferredGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (d *DeferredGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	inner := d.inner()
 	if inner == nil {
-		return nil
+		return nil, nil
 	}
 	return inner.AbsorbedGrantOffers(action, result)
 }
@@ -144,6 +174,26 @@ func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
 		return nil
 	}
 	return reader.PathGrants(session, project)
+}
+
+// PathRules delegates to the sealed inner gate. Before the seal no action is
+// approved, so no program runs that a rule could bind.
+func (d *DeferredGate) PathRules(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule {
+	reader, ok := d.inner().(hitl.PathRuleReader)
+	if !ok {
+		return nil
+	}
+	return reader.PathRules(ctx, scope)
+}
+
+// ClosedPersonalPlaces delegates to the sealed inner gate. Before the seal no
+// action is approved, so no program runs.
+func (d *DeferredGate) ClosedPersonalPlaces(ctx context.Context, scope hitl.ActionScope) []string {
+	reader, ok := d.inner().(hitl.PersonalPlaceReader)
+	if !ok {
+		return nil
+	}
+	return reader.ClosedPersonalPlaces(ctx, scope)
 }
 
 // PortGrants delegates to the sealed inner gate and returns nothing before the seal.
@@ -264,12 +314,6 @@ func (d *DeferredGate) ConsumeOnceGrant(key string, check func(hitl.ApprovalGran
 	return store.ConsumeOnceGrant(key, check)
 }
 
-// RevokeOnceGrantByKey delegates to the sealed inner gate and returns false before the seal.
-func (d *DeferredGate) RevokeOnceGrantByKey(key string) bool {
-	store := d.capabilityStore()
-	return store != nil && store.RevokeOnceGrantByKey(key)
-}
-
 // ControlPlanePermit delegates to the sealed inner gate and returns nil before the seal.
 func (d *DeferredGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
 	store := d.capabilityStore()
@@ -326,6 +370,15 @@ func (b *GateBuilder) WithPins(src MCPToolPinSource) *GateBuilder {
 	return b.with(func(s *Sources) {
 		if src != nil {
 			s.Pins = src
+		}
+	})
+}
+
+// WithSensitiveLocations gives the gate the list of places and files that ask.
+func (b *GateBuilder) WithSensitiveLocations(list *sensitivepath.Catalog) *GateBuilder {
+	return b.with(func(s *Sources) {
+		if list != nil {
+			s.Locations = list
 		}
 	})
 }

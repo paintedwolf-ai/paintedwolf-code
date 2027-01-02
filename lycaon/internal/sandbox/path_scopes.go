@@ -3,6 +3,7 @@ package sandbox
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/config"
 )
@@ -44,12 +45,12 @@ func LoadPathScopes() (PathScopeRegistry, error) {
 		if id == "" {
 			return nil, fmt.Errorf("path scope missing id")
 		}
-		out[id] = PathScope{
-			Description: entry.Description,
-			Read:        append([]string(nil), entry.Read...),
-			Write:       append([]string(nil), entry.Write...),
-			Deny:        append([]string(nil), entry.Deny...),
+		for _, patterns := range [][]string{entry.Read, entry.Write, entry.Deny} {
+			for i := range patterns {
+				patterns[i] = strings.TrimSpace(patterns[i])
+			}
 		}
+		out[id] = PathScope(entry)
 	}
 	return out, nil
 }

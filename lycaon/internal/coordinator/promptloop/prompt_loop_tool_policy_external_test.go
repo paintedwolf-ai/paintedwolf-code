@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -70,7 +71,6 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 		Rules: richDenyRules{out: &rules.RuleOutcome{
 			Allowed:           false,
 			Code:              policycode.SpecPostureDelegationForbidden,
-			RejectCode:        policycode.SpecPostureDelegationForbidden,
 			PhaseRequired:     "1",
 			PhaseRequiredName: "Research depth (stub plan file)",
 			MinRequired:       "complete the plan workflow before delegation tools",
@@ -81,7 +81,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{ToolCalls: []api.ToolCall{{
 			ID:   "tc1",
-			Name: "task",
+			Name: "command",
 			Args: map[string]any{},
 		}}},
 		{Content: "Plan workflow continues."},
@@ -90,7 +90,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	deps := promptloop.StoreDeps(store)
 	deps.Model.LLM = client
 	deps.Context.Policy = listedEvaluatingPolicy{
-		metas:     []tools.ToolMeta{{Name: "task", ArgsSchema: map[string]any{"type": "object"}}},
+		metas:     []tools.ToolMeta{{Name: "command", ArgsSchema: map[string]any{"type": "object"}}},
 		evaluator: policy,
 	}
 	deps.Context.CoordinatorFrame = staticCoordinatorContext{run: api.CoordinatorRunContext{
@@ -117,7 +117,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	if got == "" {
 		t.Fatalf("expected paired spec posture rejection, got %+v", msgs)
 	}
-	for _, want := range []string{"Tool: task", "Blocked at: Phase 1 — Research depth (stub plan file)", "Progress:", "Code: SPEC_POSTURE_DELEGATION_FORBIDDEN"} {
+	for _, want := range []string{"Tool: command", "Blocked at: Phase 1 — Research depth (stub plan file)", "Progress:", "Code: SPEC_POSTURE_DELEGATION_FORBIDDEN"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in:\n%s", want, got)
 		}
@@ -149,12 +149,12 @@ func TestLoopDoomLoopRejectKeepsCallResultPair(t *testing.T) {
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Nudges.DoomLoop = guard
 	deps.Closeout.RejectFmt = fmttr
-	deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+	deps.Nudges.FormatDoomLoopReject = func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 		data := map[string]any{"count": count, "tool": tool}
 		if repeatedCode != "" {
 			data["code"] = repeatedCode
 		}
-		block, err := fmttr.Format("DOOM_LOOP_REPEAT", data)
+		block, err := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 		if err != nil {
 			return nil, err
 		}
@@ -200,7 +200,7 @@ func TestLoopTruncatesLargeToolResult(t *testing.T) {
 		{Pattern: ".*", Text: "done"},
 	}})
 	deps := promptloop.StoreDeps(store)
-	deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits { return limits }
+	deps.Context.Limits = func(context.Context, *api.Session) (settings.SessionLimits, error) { return limits, nil }
 	deps.Context.LoadedTools = workersLoaded
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
@@ -229,7 +229,7 @@ func TestLoopTruncatesLargeToolResult(t *testing.T) {
 			continue
 		}
 		foundToolResult = true
-		if !strings.Contains(msg.Content, "truncated") || len(msg.Content) > limits.MaxToolResultBytes {
+		if !strings.Contains(msg.Content, "Code: TOOL_OUTPUT_TRUNCATED") || len(msg.Content) > limits.MaxToolResultBytes || len(msg.Content) >= 2000 {
 			t.Fatalf("tool result not truncated within cap %d: len=%d content=%q", limits.MaxToolResultBytes, len(msg.Content), msg.Content)
 		}
 	}
@@ -242,11 +242,11 @@ func TestLoopRejectsUnofferedToolCalls(t *testing.T) {
 	for _, withRead := range []bool{false, true} {
 		t.Run(fmt.Sprint(withRead), func(t *testing.T) {
 			readCalls := 0
-			progressCalls := 0
+			searches := 0
 			client := &sequentialLLMClient{completions: []*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{
 					{ID: "tc1", Name: "read", Args: map[string]any{"path": "x.go"}},
-					{ID: "tc2", Name: "update_progress", Args: map[string]any{"replace": []any{map[string]any{"label": "x"}}}},
+					{ID: "tc2", Name: "web_search", Args: map[string]any{"query": "x"}},
 				}},
 				{Content: "done"},
 			}}
@@ -264,10 +264,10 @@ func TestLoopRejectsUnofferedToolCalls(t *testing.T) {
 				readCalls++
 				return "ok", nil
 			})
-			_ = reg.Register("update_progress", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-				progressCalls++
-				return `{"status":"updated"}`, nil
-			})
+			testutil.FailErr(t, "register web_search", reg.Register("web_search", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				searches++
+				return `{"results":[]}`, nil
+			}))
 			deps := promptloop.StoreDeps(sessionStore)
 			deps.Model.LLM = client
 			deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "read"}}}
@@ -287,8 +287,8 @@ func TestLoopRejectsUnofferedToolCalls(t *testing.T) {
 			if (readCalls == 1) != withRead {
 				t.Fatalf("read calls = %d withRead=%v", readCalls, withRead)
 			}
-			if progressCalls != 0 {
-				t.Fatalf("unoffered update_progress ran %d times", progressCalls)
+			if searches != 0 {
+				t.Fatalf("unoffered web_search ran %d times", searches)
 			}
 			if result.LastAssistantContent != "done" {
 				t.Fatalf("content = %q want done", result.LastAssistantContent)

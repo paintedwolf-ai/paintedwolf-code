@@ -6,29 +6,30 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"strconv"
+	"os"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-const fuseWriteInHeaderSize = 40
+const (
+	fuseWriteInHeaderSize = 40
+	fuseOpenNoFlush       = 1 << 5
+)
 
-// openReplyFlags keeps the serving process from waiting on itself. A child it starts replaces
-// inherited descriptors before exec while its fork holds a scheduler slot that a pending
-// collection waits for. A FLUSH sent then could never be answered, because no goroutine of the
-// server can run. The process's own opens therefore need no FLUSH: RELEASE drops their locks.
-// Opens by other processes keep it, since POSIX locks end at any close of the file.
-func openReplyFlags(callerTID uint32) uint32 {
-	if callerTID == 0 {
-		return 0
+// A child closing inherited files during exec cannot wait on the engine serving
+// the mount. Signal zero checks the calling thread's membership without sending
+// a signal. Other processes need FLUSH on every close to release POSIX locks.
+func encodeOpenOut(fh uint64, callerTID uint32) []byte {
+	out := make([]byte, 16)
+	binary.LittleEndian.PutUint64(out[0:8], fh)
+	if unix.Tgkill(os.Getpid(), int(callerTID), 0) == nil {
+		binary.LittleEndian.PutUint32(out[8:12], fuseOpenNoFlush)
 	}
-	// The caller waits inside open, so its thread still exists.
-	if err := unix.Access("/proc/self/task/"+strconv.FormatUint(uint64(callerTID), 10), unix.F_OK); err != nil {
-		return 0
-	}
-	return fopenNoFlush
+	return out
 }
 
 func (s *Server) opOpen(nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
@@ -36,7 +37,7 @@ func (s *Server) opOpen(nodeID uint64, callerTID uint32, body []byte) ([]byte, i
 		return nil, -int32(syscall.EINVAL)
 	}
 	if nodeID == pollProbeNodeID {
-		return pollProbeOpenOut(), 0
+		return encodeOpenOut(pollProbeFH, callerTID), 0
 	}
 	rel, ok := s.nodes.resolveNodeRel(nodeID)
 	if !ok {
@@ -67,10 +68,7 @@ func (s *Server) opOpen(nodeID uint64, callerTID uint32, body []byte) ([]byte, i
 		rel:      cleanFuseRel(rel),
 		writable: openFlags&(layeredfs.OpenWriteOnly|layeredfs.OpenReadWrite) != 0,
 	})
-	out := make([]byte, 16)
-	binary.LittleEndian.PutUint64(out[0:8], fh)
-	binary.LittleEndian.PutUint32(out[8:12], openReplyFlags(callerTID))
-	return out, 0
+	return encodeOpenOut(fh, callerTID), 0
 }
 
 func (s *Server) opCreate(nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
@@ -106,11 +104,7 @@ func (s *Server) opCreate(nodeID uint64, callerTID uint32, body []byte) ([]byte,
 		writable: true,
 	})
 	entryBytes := encodeEntryOut(s, fn.fuseID, fn.ino, attr)
-	out := make([]byte, len(entryBytes)+16)
-	copy(out, entryBytes)
-	binary.LittleEndian.PutUint64(out[len(entryBytes):len(entryBytes)+8], fh)
-	binary.LittleEndian.PutUint32(out[len(entryBytes)+8:len(entryBytes)+12], openReplyFlags(callerTID))
-	return out, 0
+	return append(entryBytes, encodeOpenOut(fh, callerTID)...), 0
 }
 
 // opRead and opWrite act only on the object the descriptor holds. Falling back to its path
@@ -165,6 +159,7 @@ func (s *Server) opFlush(nodeID uint64, body []byte) ([]byte, int32) {
 	if len(body) < 8 {
 		return nil, -int32(syscall.EINVAL)
 	}
+	workcount.For("fuse").Inc("flush")
 	fh := binary.LittleEndian.Uint64(body[0:8])
 	if len(body) >= 24 {
 		lockOwner := binary.LittleEndian.Uint64(body[16:24])

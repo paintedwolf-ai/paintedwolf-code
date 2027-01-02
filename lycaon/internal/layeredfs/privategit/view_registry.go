@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 type activeViewEntry struct {
@@ -33,8 +33,8 @@ func registerActiveView(mgr *Manager, view *managedView) {
 	if view.workerID != "" {
 		activeViewsByWorker[view.workerID] = entry
 	}
-	if wt := canonicalCleanPath(view.worktreeDir); wt != "" {
-		activeViewsByWorktree[wt] = entry
+	if view.canonWorktreeDir != "" {
+		activeViewsByWorktree[view.canonWorktreeDir] = entry
 	}
 	activeViewsMu.Unlock()
 }
@@ -48,10 +48,8 @@ func unregisterActiveView(view *managedView) {
 	if cur, ok := activeViewsByWorker[view.workerID]; ok && cur.view == view {
 		delete(activeViewsByWorker, view.workerID)
 	}
-	if wt := canonicalCleanPath(view.worktreeDir); wt != "" {
-		if cur, ok := activeViewsByWorktree[wt]; ok && cur.view == view {
-			delete(activeViewsByWorktree, wt)
-		}
+	if cur, ok := activeViewsByWorktree[view.canonWorktreeDir]; ok && cur.view == view {
+		delete(activeViewsByWorktree, view.canonWorktreeDir)
 	}
 	activeViewsMu.Unlock()
 }
@@ -63,8 +61,7 @@ func viewMatchesBoundary(view *managedView, cleanDir string) bool {
 	if cleanDir == "" {
 		return true
 	}
-	return canonicalCleanPath(view.worktreeDir) == cleanDir || canonicalCleanPath(view.trunkDir) == cleanDir ||
-		(view.branchDir != "" && canonicalCleanPath(view.branchDir) == cleanDir)
+	return slices.Contains([]string{view.canonWorktreeDir, view.canonTrunkDir, view.canonBranchDir}, cleanDir)
 }
 
 func lookupActiveView(rootOrBranchDir, workerID string) (*Manager, *managedView, bool, error) {
@@ -145,12 +142,12 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 	return nil, false, nil
 }
 
-// PrepareViewGitOperation ensures private Git metadata is initialized on first use for an
-// active worker view, brings private Git state up to date before a Git operation, and returns a
-// callback that settles it afterwards. The worktree itself is never written.
+// PrepareViewGitOperation opens the worker's private repository. The finish
+// callback retains Git objects. The adapter alone captures working files.
 func PrepareViewGitOperation(
 	ctx context.Context,
-	rootOrBranchDir, workerID string,
+	rootOrBranchDir string,
+	workerID string,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
 	mgr, view, ok, lErr := lookupActiveView(rootOrBranchDir, workerID)
@@ -163,11 +160,12 @@ func PrepareViewGitOperation(
 	return prepareManagedViewOperation(ctx, mgr, view)
 }
 
-// PrepareManagerViewOperation prepares a view owned by mgr (or looked up via rootOrBranchDir/workerID).
+// PrepareManagerViewOperation prepares a view owned by mgr (or looked up via rootOrBranchDir/branch).
 func PrepareManagerViewOperation(
 	ctx context.Context,
 	mgr *Manager,
-	rootOrBranchDir, workerID string,
+	rootOrBranchDir string,
+	workerID string,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
 	if mgr != nil {
@@ -231,10 +229,8 @@ func prepareManagedViewOperation(
 			return "", noop, true, err
 		}
 	}
-	if _, err := interceptViewAccess(mgr, view, layeredfs.QualifiedPath{ //nolint:contextcheck // View access checks are bounded local lookups with no context to honour.
-		RootID: view.rootID,
-		Rel:    ".git",
-	}, true); err != nil {
+	ctx = gitexec.WithHostPurpose(ctx, "private_git_retention")
+	if err := openForHost(ctx, mgr, view, "."); err != nil {
 		return "", noop, true, err
 	}
 	if err := syncViewGitOverlay(view); err != nil {

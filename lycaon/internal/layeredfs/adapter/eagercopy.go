@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,8 +26,6 @@ type eagerViewState struct {
 	denySourcePaths []string
 	gitStore        *privategit.RetainedObjectStore
 	gitLeases       []string
-	quiesceHook     func(ctx context.Context, viewID string) error
-	flushHook       func(ctx context.Context, viewID string) error
 	accessCount     atomic.Int64
 }
 
@@ -215,8 +214,6 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		denySourcePaths: outcome.denyPaths,
 		gitStore:        outcome.gitStore,
 		gitLeases:       outcome.gitLeases,
-		quiesceHook:     req.QuiesceHook,
-		flushHook:       req.FlushClientHook,
 	})
 	return view, nil
 }
@@ -309,6 +306,25 @@ func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHead
 	}
 	core.ParkBacking()
 	return &eagerViewState{view: view, capture: capture, denySourcePaths: deny}, nil
+}
+
+// Forget drops a view that was opened only to read the tree. Unlike Release it leaves the tree alone.
+func (a *EagerCopyAdapter) Forget(viewID string) {
+	if st, ok := lookupEagerViewState(viewID); ok {
+		_ = st.view.Core.ReleaseView()
+		sharedEagerViews.CompareAndDelete(viewID, st)
+	}
+}
+
+// CapturedRepositories names each .git that the view's latest walk met.
+func CapturedRepositories(viewID string) []layeredfs.QualifiedPath {
+	st, ok := lookupEagerViewState(viewID)
+	if !ok {
+		return nil
+	}
+	st.syncMu.Lock()
+	defer st.syncMu.Unlock()
+	return slices.Clone(st.capture.stats.Repositories)
 }
 
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.
@@ -404,33 +420,28 @@ func (a *EagerCopyAdapter) CommandAccess(viewID string) (CommandAccessSpec, erro
 	}, nil
 }
 
-// CheckpointBarrier quiesces writers, captures the tree by stat, and acquires the Core barrier.
-func (a *EagerCopyAdapter) CheckpointBarrier(ctx context.Context, viewID string) (BarrierReceipt, func() error, error) {
+// CheckpointBarrier captures the folder by stat and holds the Core. Nothing holds the folder itself, so a
+// program that still writes to it can leave its change half in the capture.
+func (a *EagerCopyAdapter) CheckpointBarrier(ctx context.Context, viewID string) (layeredfs.BarrierToken, func() error, error) {
 	st, ok := lookupEagerViewState(viewID)
 	if !ok {
-		return BarrierReceipt{}, nil, &AdapterError{AdapterID: AdapterEagerCopy, Op: "checkpoint_barrier", ReasonCode: ReasonViewNotFound, Diagnostic: viewID}
+		return layeredfs.BarrierToken{}, nil, &AdapterError{AdapterID: AdapterEagerCopy, Op: "checkpoint_barrier", ReasonCode: ReasonViewNotFound, Diagnostic: viewID}
 	}
 	if err := st.checkAdmission("checkpoint_barrier"); err != nil {
-		return BarrierReceipt{}, nil, err
+		return layeredfs.BarrierToken{}, nil, err
 	}
-	quiesceAndSync := func(cCtx context.Context, id string) error {
-		if st.quiesceHook != nil {
-			if err := st.quiesceHook(cCtx, id); err != nil {
-				return err
-			}
-		}
+	token, release, err := holdCopiedView(ctx, st.view.Core, func(ctx context.Context) error {
 		st.syncMu.Lock()
 		defer st.syncMu.Unlock()
 		if err := st.checkAdmission("checkpoint_barrier"); err != nil {
 			return err
 		}
-		return st.capture.capture(cCtx, st.view)
-	}
-	receipt, release, err := executeCheckpointBarrier(ctx, AdapterEagerCopy, st.view.Core, quiesceAndSync, st.flushHook)
+		return st.capture.capture(ctx, st.view)
+	})
 	if err != nil || release == nil {
-		return receipt, release, err
+		return token, release, err
 	}
-	return receipt, func() error {
+	return token, func() error {
 		err := release()
 		st.view.Core.ParkBacking()
 		return err

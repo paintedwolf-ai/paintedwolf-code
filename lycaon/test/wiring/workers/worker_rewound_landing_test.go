@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
@@ -59,15 +60,16 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	f.scripts.Push("implementer", writes("kept.go", kept), delivers("complete", "Wrote kept"))
 	f.start("keeper", "implementer", "Write kept.go", "kept.go")
 	f.drain()
+	f.account("kept.go read")
 	f.scripts.Push("implementer", writes("undone.go", undone), delivers("complete", "Wrote undone"))
 	f.start("writer", "implementer", "Write undone.go", "undone.go", "after.go")
 	f.drain()
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("keeper", 1).ResultID})
+	f.land(f.result("keeper", 1).ResultID, nil)
 	keptScan := gateScan().ID
 
 	anchor := ask("Land the second file")
 	r1 := f.result("writer", 1)
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("undone.go", undone)
 	if gateScan().ID == keptScan {
 		t.Fatal("the second landing asks for no scan of its own")
@@ -117,7 +119,9 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	if shown["keeper"] != api.WorkerResultLanded || shown["writer"] != api.WorkerResultUndone {
 		t.Errorf("roster shows %v, want keeper landed and writer undone", shown)
 	}
-	if got := workeroutcomes.ParentSessionMergedWriteChangedPaths(f.ctx, f.h.Workers.Tasks, f.sess.ProjectID, f.sess.ID); !slices.Equal(got, []string{"kept.go"}) {
+	got, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(f.ctx, f.h.Workers.Tasks, f.sess.ProjectID, f.sess.ID)
+	testutil.FailErr(t, "read promoted paths", err)
+	if !slices.Equal(got, []string{"kept.go"}) {
 		t.Errorf("promoted paths = %q, want kept.go alone", got)
 	}
 	if got := gateScan().ID; got != keptScan {
@@ -125,20 +129,27 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	}
 
 	ask("Write another file")
+	f.h.SeedProgress(t, f.ctx, f.sess.ID)
 	write := writes("after.go", after)
 	write.Args["command"] = "test ! -e undone.go && " + write.Args["command"].(string)
 	f.scripts.Push("implementer", write, delivers("complete", "Wrote after"))
-	f.run("instruct_worker", map[string]any{"worker": "writer", "instructions": "Write after.go instead."})
+	f.instruct("writer", "Write after.go instead.")
 	f.drain()
 	if got := f.lane("writer"); got.Generation == lane.Generation {
 		t.Errorf("the next round kept lane %+v, which holds the undone file", got)
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("writer", 2).ResultID})
+	f.land(f.result("writer", 2).ResultID, nil)
 	f.wantPrimary("after.go", after)
 	if _, exists := f.primary("undone.go"); exists {
 		t.Error("the next landing brought the undone file back")
 	}
 	if got := strings.Join(gateScan().TargetPaths, " "); strings.Contains(got, "undone.go") || !strings.Contains(got, "kept.go") || !strings.Contains(got, "after.go") {
 		t.Errorf("the next landing scans %q, want kept.go and after.go", got)
+	}
+
+	_, err = f.h.DB.ExecContext(f.ctx, `UPDATE worker_jobs SET merge_status = 'unknown' WHERE id = ?`, f.result("keeper", 1).JobID)
+	testutil.FailErr(t, "damage a landed job", err)
+	if got, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(f.ctx, f.h.Workers.Tasks, f.sess.ProjectID, f.sess.ID); !db.IsDamaged(err) {
+		t.Errorf("promoted paths beside a damaged job = %q, %v, want them reported as unknown", got, err)
 	}
 }

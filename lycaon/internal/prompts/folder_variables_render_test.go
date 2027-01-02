@@ -66,6 +66,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 				"has_workspace_roots":           len(tc.roots) > 0,
 				"session_scratch_dir":           tc.scratchDir,
 				"profile_has_command":           true,
+				"command_runs_programs":         true,
 				"profile_command_mutation":      true,
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,
@@ -103,8 +104,11 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 					t.Fatalf("expected $scratch in workspace-roots.md when scratch is present:\n%s", ws)
 				}
 			}
-			if omitted > 0 && !strings.Contains(ws, "omitted from this prompt view") {
-				t.Fatalf("expected omitted folders notice in workspace-roots.md:\n%s", ws)
+			if omitted > 0 {
+				prompts.SetWorkspaceRootRows(ctx, rows, 0)
+				if render(t, "partials/workspace-roots.md", ctx) == ws {
+					t.Fatalf("omitted folders are not mentioned in workspace-roots.md:\n%s", ws)
+				}
 			}
 		})
 	}

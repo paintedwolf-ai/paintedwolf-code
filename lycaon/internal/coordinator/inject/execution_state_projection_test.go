@@ -15,7 +15,8 @@ type receiptSpec struct {
 	batch, call, tool, digest, code, verdict, revision, root string
 	status                                                   api.InvocationStatus
 	args                                                     map[string]any
-	running                                                  bool
+	running, changed                                         bool
+	edited                                                   string
 	startedAt, settledAt                                     time.Time
 }
 
@@ -28,7 +29,7 @@ func receiptMessage(spec receiptSpec) api.Message {
 		}
 	}
 	receipt := &api.InvocationReceipt{ID: "receipt-" + spec.call, Tool: spec.tool, ToolCallID: spec.call, ArgsDigest: spec.digest, Status: status,
-		Invoked: status == api.InvocationStatusCompleted, SourceVerdict: spec.verdict, SourceRevision: spec.revision, SourceRootDigest: spec.root,
+		Invoked: new(status == api.InvocationStatusCompleted), SourceVerdict: spec.verdict, SourceRevision: spec.revision, SourceRootDigest: spec.root,
 		StartedAt: spec.startedAt}
 	if !spec.settledAt.IsZero() {
 		settled := spec.settledAt
@@ -37,7 +38,10 @@ func receiptMessage(spec receiptSpec) api.Message {
 	if spec.code != "" {
 		receipt.Failure = &api.InvocationFailure{Code: spec.code}
 	}
-	result := &api.ToolResult{Tool: spec.tool, ToolCallID: spec.call, AssistantMessageID: spec.batch, Invocation: receipt, ToolArgs: spec.args}
+	result := &api.ToolResult{Tool: spec.tool, ToolCallID: spec.call, AssistantMessageID: spec.batch, Invocation: receipt, ToolArgs: spec.args, FilesChanged: new(spec.changed || spec.edited != "")}
+	if spec.edited != "" {
+		result.FileEdits = []api.FileEditSnapshot{{Path: spec.edited, After: "changed"}}
+	}
 	if spec.running {
 		result.Process = &api.ToolProcessHandle{Handle: "job", Running: true}
 	}
@@ -55,7 +59,7 @@ func settledBatches(prefix string, n int) []api.Message {
 }
 
 func rejectedWrite(call, path string) api.Message {
-	return receiptMessage(receiptSpec{batch: "batch-" + call, call: call, tool: "write", digest: "digest-" + call, code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": path}})
+	return receiptMessage(receiptSpec{batch: "batch-" + call, call: call, tool: "write", digest: "digest-" + call, code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": path}})
 }
 
 func rowCalls(rows []executionStateRow) []string {
@@ -93,12 +97,12 @@ func TestReminderAgesAndExpiry_ACEXEC03(t *testing.T) {
 		t.Run(fmt.Sprintf("age %d", age), func(t *testing.T) {
 			history := append([]api.Message{rejectedWrite("failed", "a.go")}, settledBatches("later", age)...)
 			before, _ := json.Marshal(history)
-			got := projectExecutionState(history, "")
+			got := projectExecutionState(t.Context(), history, ExecutionStateScope{})
 			if age < MaxRejectedOperationStepAge {
 				if !sameCalls(got.Operations, "failed") || got.Operations[0].Age != age {
 					t.Fatalf("live row at age %d: %+v", age, got.Operations)
 				}
-				if vars := executionStateVars(history, ""); vars == nil {
+				if vars := executionStateVars(t.Context(), history, ExecutionStateScope{}); vars == nil {
 					t.Fatal("live reminder produced no block")
 				}
 			} else {
@@ -108,7 +112,7 @@ func TestReminderAgesAndExpiry_ACEXEC03(t *testing.T) {
 				if state, ok := retiredState(got, "failed"); !ok || state != reminderExpired {
 					t.Fatalf("expiry not recorded as expired: %+v", got.Retired)
 				}
-				if vars := executionStateVars(history, ""); vars != nil {
+				if vars := executionStateVars(t.Context(), history, ExecutionStateScope{}); vars != nil {
 					t.Fatalf("expired reminder still rendered: %#v", vars)
 				}
 			}
@@ -123,7 +127,7 @@ func TestReminderAgesAndExpiry_ACEXEC03(t *testing.T) {
 func TestFailedExecutionAgesLikeRejectedOperation_ACEXEC03(t *testing.T) {
 	failed := receiptMessage(receiptSpec{batch: "start", call: "failed", tool: "command", digest: "commit", verdict: api.SourceVerdictFailed})
 	for age := range MaxRejectedOperationStepAge + 1 {
-		got := projectExecutionState(append([]api.Message{failed}, settledBatches("later", age)...), "")
+		got := projectExecutionState(t.Context(), append([]api.Message{failed}, settledBatches("later", age)...), ExecutionStateScope{})
 		if live := age < MaxRejectedOperationStepAge; got.Recovery != live || (len(got.Executions) == 1) != live {
 			t.Fatalf("age %d: recovery=%v rows=%v", age, got.Recovery, rowCalls(got.Executions))
 		}
@@ -150,19 +154,16 @@ func TestBatchCountsOnceAndPollsDoNotAge_ACEXEC03(t *testing.T) {
 	}{
 		{"parallel mixed batch counts once", parallel, 1},
 		{"rejected batch still counts", []api.Message{rejectedWrite("other", "b.go")}, 1},
-		{"command output", []api.Message{poll("p1", "command_output")}, 0},
 		{"terminal read", []api.Message{poll("p2", "terminal_read")}, 0},
 		{"terminal snapshot", []api.Message{poll("p3", "terminal_snapshot")}, 0},
-		{"held result", []api.Message{poll("p4", "held_result")}, 0},
-		{"wait", []api.Message{poll("p5", "wait")}, 0},
-		{"poll plus action counts", []api.Message{poll("p6", "command_output"), poll("p6", "read")}, 1},
+		{"poll plus action counts", []api.Message{poll("p6", "terminal_read"), poll("p6", "read")}, 1},
 		{"returned while running", []api.Message{receiptMessage(receiptSpec{batch: "live", call: "live", tool: "command", digest: "live", running: true})}, 0},
 		{"unsettled receipt", []api.Message{receiptMessage(receiptSpec{batch: "open", call: "open", tool: "read", digest: "open", status: api.InvocationStatusRunning})}, 0},
-		{"many polls between batches", append(append(settledBatches("x", 1), poll("p7", "command_output"), poll("p8", "command_output")), settledBatches("y", 1)...), 2},
+		{"many polls between batches", append(append(settledBatches("x", 1), poll("p7", "terminal_read"), poll("p8", "terminal_read")), settledBatches("y", 1)...), 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := projectExecutionState(append([]api.Message{failed}, tc.later...), "")
+			got := projectExecutionState(t.Context(), append([]api.Message{failed}, tc.later...), ExecutionStateScope{})
 			if len(got.Operations) == 0 || got.Operations[0].CallID != "failed" || got.Operations[0].Age != tc.age {
 				t.Fatalf("want age %d: %+v", tc.age, got.Operations)
 			}
@@ -171,19 +172,19 @@ func TestBatchCountsOnceAndPollsDoNotAge_ACEXEC03(t *testing.T) {
 }
 
 func TestRepeatedRejectionRefreshesItsOwnReminder_ACEXEC03(t *testing.T) {
-	first := receiptMessage(receiptSpec{batch: "one", call: "first", tool: "write", digest: "same", code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": "a.go"}})
-	repeat := receiptMessage(receiptSpec{batch: "four", call: "repeat", tool: "write", digest: "same", code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": "a.go"}})
-	older := receiptMessage(receiptSpec{batch: "one", call: "older", tool: "write", digest: "other", code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": "b.go"}})
+	first := receiptMessage(receiptSpec{batch: "one", call: "first", tool: "write", digest: "same", code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": "a.go"}})
+	repeat := receiptMessage(receiptSpec{batch: "four", call: "repeat", tool: "write", digest: "same", code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": "a.go"}})
+	older := receiptMessage(receiptSpec{batch: "one", call: "older", tool: "write", digest: "other", code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": "b.go"}})
 	history := append([]api.Message{older, first}, settledBatches("mid", 2)...)
 	history = append(history, repeat)
-	got := projectExecutionState(history, "")
+	got := projectExecutionState(t.Context(), history, ExecutionStateScope{})
 	if !sameCalls(got.Operations, "older", "repeat") || got.Operations[1].Age != 0 || got.Operations[0].Age != 3 {
 		t.Fatalf("repeat did not refresh only its own row: %+v", got.Operations)
 	}
 	if first.ToolResult.Invocation.Status != api.InvocationStatusRejected {
 		t.Fatal("refresh altered the original outcome")
 	}
-	got = projectExecutionState(append(history, settledBatches("end", 1)...), "")
+	got = projectExecutionState(t.Context(), append(history, settledBatches("end", 1)...), ExecutionStateScope{})
 	if !sameCalls(got.Operations, "repeat") {
 		t.Fatalf("continued activity did not age the older reminder: %+v", got.Operations)
 	}
@@ -194,9 +195,9 @@ func TestOmittedCountsLiveRowsOnly_PS06(t *testing.T) {
 	history = append(history, rejectedWrite("expired", "0.go"))
 	history = append(history, settledBatches("gap", 3)...)
 	for i := 1; i <= 5; i++ {
-		history = append(history, receiptMessage(receiptSpec{batch: "burst", call: fmt.Sprintf("live-%d", i), tool: "write", digest: fmt.Sprint(i), code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": fmt.Sprintf("%d.go", i)}}))
+		history = append(history, receiptMessage(receiptSpec{batch: "burst", call: fmt.Sprintf("live-%d", i), tool: "write", digest: fmt.Sprint(i), code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": fmt.Sprintf("%d.go", i)}}))
 	}
-	got := projectExecutionState(history, "")
+	got := projectExecutionState(t.Context(), history, ExecutionStateScope{})
 	if !sameCalls(got.Operations, "live-3", "live-4", "live-5") || got.OperationsOmitted != 2 {
 		t.Fatalf("rows=%v omitted=%d", rowCalls(got.Operations), got.OperationsOmitted)
 	}
@@ -207,8 +208,8 @@ func TestOmittedCountsLiveRowsOnly_PS06(t *testing.T) {
 
 func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 	first, second := rejectedWrite("first", "a.go"), rejectedWrite("second", "b.go")
-	changed := receiptMessage(receiptSpec{batch: "fix", call: "fix", tool: "edit", digest: "different", args: map[string]any{"path": "a.go"}})
-	got := projectExecutionState([]api.Message{first, second, changed}, "")
+	changed := receiptMessage(receiptSpec{batch: "fix", call: "fix", tool: "restore_version", digest: "different", edited: "a.go"})
+	got := projectExecutionState(t.Context(), []api.Message{first, second, changed}, ExecutionStateScope{})
 	if !sameCalls(got.Operations, "second") {
 		t.Fatalf("changed arguments on the linked path should resolve only that row: %v", rowCalls(got.Operations))
 	}
@@ -237,23 +238,36 @@ func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 	}{
 		{"same check root started after failure settled", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 3, 4)}, true},
 		{"same check after a settled file change", []api.Message{
-			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(3), settledAt: at(4)}),
+			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", changed: true, revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(3), settledAt: at(4)}),
 			checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass2", "root", "project-check", ".", 5, 6),
 		}, true},
 		{"different command", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "other-check", ".", 3, 4)}, false},
 		{"different cwd", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", "sub", 3, 4)}, false},
 		{"different root", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "elsewhere", "project-check", ".", 3, 4)}, false},
 		{"pass started before file change settled", []api.Message{
-			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(3), settledAt: at(6)}),
+			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", changed: true, revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(3), settledAt: at(6)}),
+			checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 5, 7),
+		}, false},
+		{"pass started before a command's landed change, whose later stage was refused", []api.Message{
+			receiptMessage(receiptSpec{batch: "c", call: "c", tool: "command", digest: "c", changed: true, code: "COMMAND_NOT_FOUND", args: map[string]any{"command": "mv a.go b.go && missing"}, startedAt: at(3), settledAt: at(6)}),
 			checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 5, 7),
 		}, false},
 		{"missing start time does not clear", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", -1, 4)}, false},
 		{"failed again", []api.Message{checkAt("pass", "", "", api.SourceVerdictFailed, "sha256:fail2", "root", "project-check", ".", 3, 4)}, false},
 		{"plain command with a passing verdict", []api.Message{receiptMessage(receiptSpec{batch: "c", call: "c", tool: "command", digest: "c", verdict: api.SourceVerdictPassed, revision: "sha256:pass", root: "root", args: map[string]any{"command": "project-check", "cwd": "."}, startedAt: at(3), settledAt: at(4)})}, false},
 	}
+	lost := receiptMessage(receiptSpec{batch: "l", call: "l", tool: "command", digest: "l", args: map[string]any{"command": "mv a.go b.go"}, startedAt: at(3), settledAt: at(6)})
+	lost.ToolResult.FilesChanged, lost.ToolResult.FilesChangedUnknown = nil, true
+	cases = append(cases, struct {
+		name     string
+		later    []api.Message
+		resolved bool
+	}{"pass started before a call ended whose changes are not known", []api.Message{
+		lost, checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 5, 7),
+	}, false})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := projectExecutionState(append([]api.Message{failing}, tc.later...), "project-check")
+			got := projectExecutionState(t.Context(), append([]api.Message{failing}, tc.later...), ExecutionStateScope{Check: "project-check"})
 			state, ok := retiredState(got, "failing")
 			if resolved := ok && state == reminderResolved; resolved != tc.resolved {
 				t.Fatalf("resolved=%v want %v: %+v", resolved, tc.resolved, got)
@@ -266,15 +280,15 @@ func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 
 	t.Run("declared check runs through an empty verify command", func(t *testing.T) {
 		pass := checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "", ".", 3, 4)
-		got := projectExecutionState([]api.Message{failing, pass}, "project-check")
+		got := projectExecutionState(t.Context(), []api.Message{failing, pass}, ExecutionStateScope{Check: "project-check"})
 		if got.Recovery {
 			t.Fatalf("declared check did not link: %+v", got)
 		}
 	})
 	t.Run("later change and restart do not bring a resolved row back", func(t *testing.T) {
 		pass := checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 3, 4)
-		restarted := receiptMessage(receiptSpec{batch: "after", call: "after", tool: "write", digest: "after", revision: "other-boot:1", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(5), settledAt: at(6)})
-		got := projectExecutionState([]api.Message{failing, pass, restarted}, "project-check")
+		restarted := receiptMessage(receiptSpec{batch: "after", call: "after", tool: "write", digest: "after", changed: true, revision: "other-boot:1", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(5), settledAt: at(6)})
+		got := projectExecutionState(t.Context(), []api.Message{failing, pass, restarted}, ExecutionStateScope{Check: "project-check"})
 		if got.Recovery {
 			t.Fatalf("resolved reminder returned: %+v", got)
 		}
@@ -282,7 +296,7 @@ func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 	t.Run("identical retry resolves", func(t *testing.T) {
 		rejected := receiptMessage(receiptSpec{batch: "a", call: "a", tool: "command", digest: "same", code: "COMMAND_NOT_FOUND"})
 		retry := receiptMessage(receiptSpec{batch: "b", call: "b", tool: "command", digest: "same", verdict: api.SourceVerdictPassed})
-		if got := projectExecutionState([]api.Message{rejected, retry}, ""); got.Recovery {
+		if got := projectExecutionState(t.Context(), []api.Message{rejected, retry}, ExecutionStateScope{}); got.Recovery {
 			t.Fatalf("identical retry left the reminder: %+v", got)
 		}
 	})
@@ -305,7 +319,7 @@ func TestUnrelatedSuccessNeverProvesRecovery_ACEXEC02(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			history := []api.Message{cmd("failed", "f", api.SourceVerdictFailed, tc.failed, "."), cmd("ok", "o", api.SourceVerdictPassed, tc.succeeded, ".")}
 			for age := 1; age <= MaxRejectedOperationStepAge; age++ {
-				got := projectExecutionState(history, "")
+				got := projectExecutionState(t.Context(), history, ExecutionStateScope{})
 				live := age < MaxRejectedOperationStepAge
 				if got.Recovery != live {
 					t.Fatalf("age %d: recovery=%v", age, got.Recovery)
@@ -323,7 +337,7 @@ func TestUnrelatedSuccessNeverProvesRecovery_ACEXEC02(t *testing.T) {
 	t.Run("unrelated successful change keeps a pathless rejection", func(t *testing.T) {
 		pathless := receiptMessage(receiptSpec{batch: "a", call: "a", tool: "write", digest: "a", code: "TOOL_ARGS_INVALID"})
 		other := receiptMessage(receiptSpec{batch: "b", call: "b", tool: "write", digest: "b", args: map[string]any{"path": "other.go"}})
-		if got := projectExecutionState([]api.Message{pathless, other}, ""); !sameCalls(got.Operations, "a") {
+		if got := projectExecutionState(t.Context(), []api.Message{pathless, other}, ExecutionStateScope{}); !sameCalls(got.Operations, "a") {
 			t.Fatalf("unrelated change resolved a pathless rejection: %+v", got.Operations)
 		}
 	})
@@ -335,7 +349,7 @@ func TestExecutionRowCapKeepsLiveFailures_ACEXEC02(t *testing.T) {
 		id := fmt.Sprintf("ok-%d", i)
 		history = append(history, receiptMessage(receiptSpec{batch: id, call: id, tool: "command", digest: id, verdict: api.SourceVerdictPassed}))
 	}
-	got := projectExecutionState(history, "")
+	got := projectExecutionState(t.Context(), history, ExecutionStateScope{})
 	if !sameCalls(got.Executions, "failed", "ok-1", "ok-2") || got.ExecutionsOmitted != 1 || !got.Recovery {
 		t.Fatalf("cap hid a live failure: %v omitted=%d", rowCalls(got.Executions), got.ExecutionsOmitted)
 	}
@@ -343,17 +357,17 @@ func TestExecutionRowCapKeepsLiveFailures_ACEXEC02(t *testing.T) {
 
 func TestPollVerdictsSayNothingWithoutOne(t *testing.T) {
 	rejected := receiptMessage(receiptSpec{batch: "a", call: "a", tool: "command", digest: "a", code: "COMMAND_NOT_FOUND"})
-	silent := receiptMessage(receiptSpec{batch: "p", call: "p", tool: "command_output", digest: "p", code: "NOT_FOUND"})
-	got := projectExecutionState([]api.Message{silent}, "")
+	silent := receiptMessage(receiptSpec{batch: "p", call: "p", tool: "terminal_read", digest: "p", code: "NOT_FOUND"})
+	got := projectExecutionState(t.Context(), []api.Message{silent}, ExecutionStateScope{})
 	if got.Recovery {
 		t.Fatalf("poll without a verdict raised a reminder: %+v", got)
 	}
-	passed := receiptMessage(receiptSpec{batch: "q", call: "q", tool: "command_output", digest: "q", verdict: api.SourceVerdictPassed})
-	if got := projectExecutionState([]api.Message{rejected, passed}, ""); !got.Recovery {
+	passed := receiptMessage(receiptSpec{batch: "q", call: "q", tool: "terminal_read", digest: "q", verdict: api.SourceVerdictPassed})
+	if got := projectExecutionState(t.Context(), []api.Message{rejected, passed}, ExecutionStateScope{}); !got.Recovery {
 		t.Fatalf("unlinked poll verdict resolved a failure: %+v", got)
 	}
-	failedPoll := receiptMessage(receiptSpec{batch: "r", call: "r", tool: "command_output", digest: "r", verdict: api.SourceVerdictFailed})
-	if got := projectExecutionState([]api.Message{failedPoll}, ""); !got.Recovery {
+	failedPoll := receiptMessage(receiptSpec{batch: "r", call: "r", tool: "terminal_read", digest: "r", verdict: api.SourceVerdictFailed})
+	if got := projectExecutionState(t.Context(), []api.Message{failedPoll}, ExecutionStateScope{}); !got.Recovery {
 		t.Fatalf("failed poll verdict was ignored: %+v", got)
 	}
 }
@@ -370,7 +384,7 @@ func TestRejectedCommandRepairedByCompletedExecutionResolves(t *testing.T) {
 		code: "COMMAND_NOT_ARGV",
 		args: map[string]any{"command": rawCmd, "terminal_capture": map[string]any{}},
 	})
-	mid := projectExecutionState([]api.Message{firstReject, secondReject}, "")
+	mid := projectExecutionState(t.Context(), []api.Message{firstReject, secondReject}, ExecutionStateScope{})
 	if !sameCalls(mid.Executions, "b") || !mid.Recovery {
 		t.Fatalf("repeated command rejection was not refreshed: %+v", mid.Executions)
 	}
@@ -382,7 +396,7 @@ func TestRejectedCommandRepairedByCompletedExecutionResolves(t *testing.T) {
 			verdict: api.SourceVerdictPassed,
 			args:    map[string]any{"command": later},
 		})
-		got := projectExecutionState([]api.Message{firstReject, secondReject, repaired}, "")
+		got := projectExecutionState(t.Context(), []api.Message{firstReject, secondReject, repaired}, ExecutionStateScope{})
 		resolves := later == rawCmd
 		if got.Recovery == resolves {
 			t.Fatalf("later %q: recovery %v (%+v)", later, got.Recovery, got)
@@ -409,24 +423,25 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 		StopCode:        "PROGRESS_MISSING",
 	}
 
-	got := projectExecutionState([]api.Message{rejectedCmd}, "")
-	if !got.Recovery || len(got.Operations) != 1 || got.Operations[0].Status != string(api.InvocationStatusRejected) || got.Operations[0].Code != "PROGRESS_MISSING" || got.Operations[0].Invoked || got.Operations[0].Command != `"mkdir -p tic-tac-toe"` {
+	got := projectExecutionState(t.Context(), []api.Message{rejectedCmd}, ExecutionStateScope{})
+	if !got.Recovery || len(got.Operations) != 1 || got.Operations[0].Status != string(api.InvocationStatusRejected) || got.Operations[0].Code != "PROGRESS_MISSING" || got.Operations[0].wasInvoked() || got.Operations[0].Command != `"mkdir -p tic-tac-toe"` {
 		t.Fatalf("expected pre-execution rejected command program in operations and recovery: %+v", got)
 	}
-	if len(got.Executions) != 1 || got.Executions[0].Status != string(api.InvocationStatusRejected) || got.Executions[0].Code != "PROGRESS_MISSING" || got.Executions[0].Invoked {
+	if len(got.Executions) != 1 || got.Executions[0].Status != string(api.InvocationStatusRejected) || got.Executions[0].Code != "PROGRESS_MISSING" || got.Executions[0].wasInvoked() {
 		t.Fatalf("expected pre-execution rejected command program in executions: %+v", got.Executions)
 	}
 
 	progressDone := receiptMessage(receiptSpec{
 		batch:  "b2",
 		call:   "prog-call",
-		tool:   "update_progress",
+		tool:   "command",
 		digest: "plan-1",
 		status: api.InvocationStatusCompleted,
 	})
-	gotAfterProgress := projectExecutionState([]api.Message{rejectedCmd, progressDone}, "")
-	if len(gotAfterProgress.Operations) != 1 || !gotAfterProgress.Operations[0].ChecklistAfter {
-		t.Fatalf("expected ChecklistAfter=true after update_progress: %+v", gotAfterProgress.Operations)
+	progressDone.ToolResult.RecordsChanged = []string{"plan"}
+	gotAfterProgress := projectExecutionState(t.Context(), []api.Message{rejectedCmd, progressDone}, ExecutionStateScope{})
+	if len(gotAfterProgress.Operations) != 1 || !gotAfterProgress.Operations[0].RecordAfter {
+		t.Fatalf("expected RecordAfter=true after a change of the plan: %+v", gotAfterProgress.Operations)
 	}
 
 	retryCmd := receiptMessage(receiptSpec{
@@ -438,7 +453,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 		verdict: api.SourceVerdictPassed,
 		args:    map[string]any{"command": "mkdir -p tic-tac-toe"},
 	})
-	gotAfterRetry := projectExecutionState([]api.Message{rejectedCmd, progressDone, retryCmd}, "")
+	gotAfterRetry := projectExecutionState(t.Context(), []api.Message{rejectedCmd, progressDone, retryCmd}, ExecutionStateScope{})
 	if len(gotAfterRetry.Operations) != 0 || gotAfterRetry.Recovery {
 		t.Fatalf("expected identical command retry to resolve rejected command program: %+v", gotAfterRetry)
 	}
@@ -461,9 +476,9 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 			Subject: "cat <<EOF ... > run_game_capture.py",
 		}},
 	}
-	gotOversize := projectExecutionState([]api.Message{oversizeReject}, "")
+	gotOversize := projectExecutionState(t.Context(), []api.Message{oversizeReject}, ExecutionStateScope{})
 	wantSubject := quotedExecutionValue("cat <<EOF ... > run_game_capture.py")
-	if len(gotOversize.Operations) != 1 || gotOversize.Operations[0].Command != wantSubject || gotOversize.Operations[0].Invoked {
+	if len(gotOversize.Operations) != 1 || gotOversize.Operations[0].Command != wantSubject || gotOversize.Operations[0].wasInvoked() {
 		t.Fatalf("expected activity subject fallback on oversize rejected command: %+v", gotOversize.Operations)
 	}
 	oversizeRetry := receiptMessage(receiptSpec{
@@ -484,7 +499,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 			CompletedEffects: 1,
 		}},
 	}
-	gotAfterOversizeRetry := projectExecutionState([]api.Message{oversizeReject, progressDone, oversizeRetry}, "")
+	gotAfterOversizeRetry := projectExecutionState(t.Context(), []api.Message{oversizeReject, progressDone, oversizeRetry}, ExecutionStateScope{})
 	if len(gotAfterOversizeRetry.Operations) != 0 || gotAfterOversizeRetry.Recovery {
 		t.Fatalf("expected matching activity subject retry to resolve oversize rejected command: %+v", gotAfterOversizeRetry)
 	}
@@ -494,12 +509,12 @@ func TestRejectedProgramKeepsReceiptInvocationFact(t *testing.T) {
 	for _, invoked := range []bool{true, false} {
 		result := &api.ToolResult{
 			Tool: "command",
-			Invocation: &api.InvocationReceipt{ID: "bound", Tool: "command", Status: api.InvocationStatusRejected, Invoked: invoked,
+			Invocation: &api.InvocationReceipt{ID: "bound", Tool: "command", Status: api.InvocationStatusRejected, Invoked: new(invoked),
 				Failure: &api.InvocationFailure{Code: "COMMAND_OPTION_UNSUPPORTED"}},
 			CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "bound", State: "rejected", StopCode: "COMMAND_OPTION_UNSUPPORTED"},
 		}
-		row := newExecutionStateRow(result, 0, "")
-		if row.Invoked != invoked || row.Status != string(api.InvocationStatusRejected) || row.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		row := newExecutionStateRow(t.Context(), result, 0, ExecutionStateScope{})
+		if row.wasInvoked() != invoked || row.Status != string(api.InvocationStatusRejected) || row.Code != "COMMAND_OPTION_UNSUPPORTED" {
 			t.Fatalf("execution reminder changed the invocation fact: %+v", row)
 		}
 	}
@@ -529,7 +544,7 @@ func TestPythonRetryWithDifferentPurposeClearsEarlierFailure(t *testing.T) {
 		code:   "PROGRESS_MISSING",
 		args:   argsA,
 	})
-	before := projectExecutionState([]api.Message{failed}, "")
+	before := projectExecutionState(t.Context(), []api.Message{failed}, ExecutionStateScope{})
 	if !sameCalls(before.Operations, "py-fail") {
 		t.Fatalf("expected live failure reminder before retry, got %+v", before)
 	}
@@ -542,7 +557,7 @@ func TestPythonRetryWithDifferentPurposeClearsEarlierFailure(t *testing.T) {
 		status: api.InvocationStatusCompleted,
 		args:   argsB,
 	})
-	after := projectExecutionState([]api.Message{failed, succeeded}, "")
+	after := projectExecutionState(t.Context(), []api.Message{failed, succeeded}, ExecutionStateScope{})
 	if len(after.Operations) != 0 || after.Recovery {
 		t.Fatalf("expected successful retry under different purpose to clear earlier failure, got %+v", after)
 	}
@@ -552,7 +567,7 @@ func TestPythonRetryWithDifferentPurposeClearsEarlierFailure(t *testing.T) {
 }
 
 func TestPassStartedBeforeFailureSettledDoesNotResolveCheckWithSameArgsDigest(t *testing.T) {
-	args := map[string]any{"command": "go test ./...", "cwd": "repo", "verification": true}
+	args := map[string]any{"command": "go test ./... | verify", "cwd": "repo"}
 	digest, err := invocation.ToolArgsDigest("command", args)
 	if err != nil {
 		t.Fatalf("ToolArgsDigest: %v", err)
@@ -587,7 +602,7 @@ func TestPassStartedBeforeFailureSettledDoesNotResolveCheckWithSameArgsDigest(t 
 		settledAt: at(6),
 	})
 
-	afterEarly := projectExecutionState([]api.Message{failed, earlyPass}, "")
+	afterEarly := projectExecutionState(t.Context(), []api.Message{failed, earlyPass}, ExecutionStateScope{})
 	if !afterEarly.Recovery {
 		t.Fatalf("pass started before failure settled cleared failed check: %+v", afterEarly)
 	}
@@ -608,7 +623,7 @@ func TestPassStartedBeforeFailureSettledDoesNotResolveCheckWithSameArgsDigest(t 
 		startedAt: at(6),
 		settledAt: at(7),
 	})
-	afterWrongRoot := projectExecutionState([]api.Message{failed, wrongRootPass}, "")
+	afterWrongRoot := projectExecutionState(t.Context(), []api.Message{failed, wrongRootPass}, ExecutionStateScope{})
 	if !afterWrongRoot.Recovery {
 		t.Fatalf("different-root pass cleared failed check: %+v", afterWrongRoot)
 	}
@@ -626,7 +641,7 @@ func TestPassStartedBeforeFailureSettledDoesNotResolveCheckWithSameArgsDigest(t 
 		startedAt: at(6),
 		settledAt: at(7),
 	})
-	afterMatch := projectExecutionState([]api.Message{failed, matchingPass}, "")
+	afterMatch := projectExecutionState(t.Context(), []api.Message{failed, matchingPass}, ExecutionStateScope{})
 	if afterMatch.Recovery {
 		t.Fatalf("pass started after failure settled on same root did not clear failed check: %+v", afterMatch)
 	}
@@ -685,7 +700,7 @@ func TestDifferentLongScriptsWithSameFirstActivityDoNotRetireEachOther(t *testin
 		Activities:      []api.CommandActivity{{Subject: "cat <<EOF ... > run_capture.py", CompletedEffects: 1}},
 	}
 
-	got := projectExecutionState([]api.Message{rejectedA, completedB}, "")
+	got := projectExecutionState(t.Context(), []api.Message{rejectedA, completedB}, ExecutionStateScope{})
 	if !sameCalls(got.Operations, "script-a-reject") {
 		t.Fatalf("different long script sharing first activity retired earlier rejection: ops=%+v retired=%+v", got.Operations, got.Retired)
 	}

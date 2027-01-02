@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -17,6 +18,8 @@ var controlledMu sync.Mutex
 type streamControl struct {
 	users   int
 	barrier repochange.SettleStatus
+	// stalled streams keep their promise of delivery but settle no more.
+	stalled bool
 }
 
 var controlledRoots = make(map[string]streamControl)
@@ -25,11 +28,15 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	control, active := controlledRoots[key]
+	if !active && filepath.Base(key) == ".git" {
+		control, active = controlledRoots[filepath.Dir(key)]
+	}
 	controlledMu.Unlock()
 	if !active {
 		return nil
 	}
 	return &controlledStream{
+		root:    key,
 		barrier: control.barrier,
 		watched: map[string]struct{}{},
 		events:  make(chan fsnotify.Event),
@@ -39,6 +46,7 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 }
 
 type controlledStream struct {
+	root    string
 	barrier repochange.SettleStatus
 	mu      sync.Mutex
 	closed  bool
@@ -99,6 +107,10 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
+// Recursive keeps registration passes, which announce openings of their own,
+// out of a stream whose events the test alone decides.
+func (*controlledStream) Recursive() bool { return true }
+
 // DeliveryProven reports whether the test lets this stream prove its delivery.
 func (s *controlledStream) DeliveryProven() bool { return s.barrier == repochange.SettleQuiet }
 
@@ -106,7 +118,10 @@ func (s *controlledStream) DeliveryProven() bool { return s.barrier == repochang
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	controlledMu.Lock()
+	stalled := controlledRoots[s.root].stalled
+	controlledMu.Unlock()
+	if s.closed || stalled {
 		return repochange.SettleUnsettled
 	}
 	return s.barrier

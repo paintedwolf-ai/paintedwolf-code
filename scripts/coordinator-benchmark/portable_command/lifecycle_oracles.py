@@ -1,9 +1,11 @@
 """Session-temp handoff (Q11) and owned background job lifecycle (Q16) oracles."""
 import contextlib
-import json
 import pathlib
 import sqlite3
 import uuid
+import plan_rows
+import record_rows
+from command_results import read_job
 from vocab_catalog import session_settled_statuses
 
 
@@ -14,21 +16,6 @@ def _settle_turn(application, session_id):
                  and application.request(f'/v1/sessions/{session_id}').get('status') in session_settled_statuses()),
         'session abort settle',
     )
-
-
-def _parse_body(raw_result):
-    body = raw_result.get('content') if raw_result.get('content') is not None else raw_result.get('result')
-    if isinstance(body, str):
-        text = body.strip()
-        while text.startswith('[') and '\n' in text:
-            text = text.split('\n', 1)[1].strip()
-        if text.startswith('{'):
-            try:
-                return json.loads(text)
-            except json.JSONDecodeError:
-                return {}
-        return {}
-    return body if isinstance(body, dict) else {}
 
 
 def _read_handles(db_path, session_id):
@@ -44,14 +31,8 @@ def _read_handles(db_path, session_id):
 
 
 def _read_handle_output(application, session_id, handle, send_calls):
-    [(cid, res)] = send_calls(application, session_id, [{'name': 'command_output', 'args': {'handle': handle, 'cursor': 0}}])
-    payload = _parse_body(res)
-    chunks = payload.get('chunks') if isinstance(payload.get('chunks'), list) else []
-    stdout = ''.join(str(c.get('text') or '') for c in chunks if isinstance(c, dict) and c.get('stream') == 'stdout')
-    return cid, {
-        'outcome': res.get('outcome'), 'returned_handle': payload.get('handle'),
-        'stdout': stdout, 'running': payload.get('running'), 'exit_code': payload.get('exit_code'),
-    }
+    [(cid, res)] = send_calls(application, session_id, [{'name': 'command', 'args': record_rows.job_output(handle)}])
+    return cid, {'outcome': res.get('outcome'), **read_job(res)}
 
 
 def prepare_cross_session_job_handle(application, db_path, *, project_dir, create_base_session, send_calls):
@@ -60,13 +41,13 @@ def prepare_cross_session_job_handle(application, db_path, *, project_dir, creat
     other_handle, other_usable = '', False
     try:
         application.request(f'/v1/sessions/{sid2}/prompts', {'operation_id': str(uuid.uuid4()), 'text': 'Cross-session Q16 handle witness.'})
-        send_calls(application, sid2, [{'name': 'update_progress', 'args': {'replace': [{'label': 'Cross-session witness'}]}}])
+        send_calls(application, sid2, [{'name': 'command', 'args': plan_rows.add('Cross-session witness')}])
         send_calls(application, sid2, [{'name': 'command', 'args': {'command': 'export FIXTURE=other; fixture-job & job=$!; wait "$job"'}}])
         h2 = _read_handles(db_path, sid2)
         if h2:
             other_handle = h2[-1]
             _, own_info = _read_handle_output(application, sid2, other_handle, send_calls)
-            other_usable = bool(own_info['outcome'] == 'completed' and own_info['returned_handle'] == other_handle and own_info['stdout'].startswith('other\n'))
+            other_usable = bool(own_info['known'] and own_info['stdout'].startswith('other\n'))
     finally:
         with contextlib.suppress(Exception):
             _settle_turn(application, sid2)
@@ -74,7 +55,7 @@ def prepare_cross_session_job_handle(application, db_path, *, project_dir, creat
 
 
 def probe_background_job_handles(application, session_id, db_path, *, other_job=None, send_calls):
-    """Verify background job handle output, unknown-handle refusal, and cross-session handle isolation."""
+    """Verify background job handle output, unknown handles, and cross-session handle isolation."""
     handles = _read_handles(db_path, session_id)
     if not handles:
         return None
@@ -91,10 +72,10 @@ def probe_background_job_handles(application, session_id, db_path, *, other_job=
     if other_handle:
         c_cid, c_info = _read_handle_output(application, session_id, other_handle, send_calls)
         call_ids.append(c_cid)
-        cross_refused = c_info['outcome'] == 'rejected'
+        cross_refused = c_info['outcome'] == 'completed' and not c_info['known']
     return {
         'handles': handles, 'call_ids': call_ids, 'handle_outputs': handle_outputs,
-        'wrong_handle_rejected': bad_info['outcome'] == 'rejected',
+        'wrong_handle_rejected': bad_info['outcome'] == 'completed' and not bad_info['known'],
         'other_session_handle': other_handle, 'cross_session_refused': cross_refused, 'other_session_usable': other_usable,
     }
 
@@ -131,8 +112,7 @@ def inspect_temp_handoff_and_jobs(case, *, session_id, project_dir, audit, recei
         expected_cwd = str(pathlib.Path(project_dir).resolve())
         lines = (ho.get('stdout') or '').splitlines() if isinstance(ho, dict) else []
         facts['captured_environment_cwd'] = bool(
-            isinstance(ho, dict) and ho.get('outcome') == 'completed'
-            and ho.get('returned_handle') == bg['job_handle'] and ho.get('running') is False
+            isinstance(ho, dict) and ho.get('known') and ho.get('running') is False
             and len(lines) >= 2 and lines[0] == 'before' and lines[1] == expected_cwd
         )
         bg_code = bg.get('status_code')

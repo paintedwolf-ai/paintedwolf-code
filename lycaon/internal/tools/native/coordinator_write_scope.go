@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -41,7 +40,7 @@ func assertResolvedProfileWriteGlobs(ctx context.Context, boundary *sandbox.Boun
 	}
 	projectDir, scopeRel := workerWriteScopeDir(tctx, resolved)
 	profile := tctx.ProfileID()
-	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
+	if profile == coordinatorProfileID && toolcontract.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
 				Code: policycode.CoordinatorProgressShadowBoard,
@@ -51,7 +50,7 @@ func assertResolvedProfileWriteGlobs(ctx context.Context, boundary *sandbox.Boun
 				},
 			}
 		}
-		return boundary.AssertNamedWriteGlobs(scopeRel, toolcontract.CoordinatorProductWriteScope)
+		return boundary.AssertNamedWriteGlobs(ctx, scopeRel, toolcontract.CoordinatorProductWriteScope)
 	}
 	return boundary.AssertWriteGlobs(ctx, projectDir, scopeRel, profile)
 }
@@ -60,7 +59,7 @@ func assertResolvedProfileWriteGlobs(ctx context.Context, boundary *sandbox.Boun
 // profile and surface, including the coordinator's protected progress paths.
 func AssertToolWriteScope(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, projectDir, scopeRel, path, tool string) error {
 	profile := tctx.ProfileID()
-	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
+	if profile == coordinatorProfileID && toolcontract.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
 				Code: policycode.CoordinatorProgressShadowBoard,

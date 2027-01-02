@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -98,7 +98,7 @@ func TestProgramProjectProgressAndScratchMove(t *testing.T) {
 	if _, err := os.Stat(scratchFile); err != nil {
 		t.Fatalf("rejected move removed scratch source: %v", err)
 	}
-	testutil.FailErr(t, "record checklist", f.ReplaceProgress(progress.RowSpec{Label: "Publish config.json"}))
+	testutil.FailErr(t, "record checklist", f.ReplaceProgress(progresstest.Item{Label: "Publish config.json"}))
 	raw, err = f.Call(t, t.Context(), `mv "$TMPDIR/temporary.txt" config.json`)
 	testutil.FailErr(t, "move scratch with progress", err)
 	if outcome := decodeMutationOutcome(t, raw); outcome.Refusal != nil || outcome.Status != 0 {
@@ -116,7 +116,7 @@ func TestProgramProjectProgressAndScratchMove(t *testing.T) {
 // mode.
 func TestProgramMktempMoveKeepsPrivateMode(t *testing.T) {
 	f := mutationProgramFixture(t)
-	testutil.FailErr(t, "record checklist", f.ReplaceProgress(progress.RowSpec{Label: "Save saved.txt"}))
+	testutil.FailErr(t, "record checklist", f.ReplaceProgress(progresstest.Item{Label: "Save saved.txt"}))
 	raw, err := f.Call(t, t.Context(), `p=$(mktemp) && printf 'saved\n' > "$p" && mv "$p" saved.txt`)
 	testutil.FailErr(t, "run mktemp and move", err)
 	if outcome := decodeMutationOutcome(t, raw); outcome.Refusal != nil || outcome.Status != 0 {
@@ -174,4 +174,34 @@ func TestFailedProducerPreservesDestinationAndRetainsDiagnostic(t *testing.T) {
 		}
 	}
 	t.Fatal("failed producer absent from durable receipt")
+}
+
+// A command whose redirect fails to open lists that failure once, not twice
+// (once at the redirect and once at the command that never ran).
+func TestReceiptListsAFailedRedirectOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   int
+	}{
+		{"output redirect into missing folder", "echo hi > missing/sub/out.txt", 1},
+		{"heredoc redirect into missing folder", "cat <<'EOF' > missing/sub/app.txt\nhello\nEOF", 1},
+		{"input redirect from missing file", "cat < missing/in.txt", 1},
+		{"two failed redirects in one program", "echo a > missing/a.txt; echo b > missing/b.txt", 2},
+		{"bad fd redirect", "echo hi >&9", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := mutationProgramFixture(t)
+			raw, err := f.Call(t, t.Context(), tc.source)
+			testutil.FailErr(t, "run failed redirect", err)
+			outcome := decodeMutationOutcome(t, raw)
+			if outcome.Status == 0 {
+				t.Fatalf("status = 0, want nonzero for %q", tc.source)
+			}
+			if len(outcome.NonzeroExecutions) != tc.want || outcome.OmittedNonzeroExecutions != 0 {
+				t.Fatalf("nonzero_executions = %d (omitted=%d), want %d: %+v",
+					len(outcome.NonzeroExecutions), outcome.OmittedNonzeroExecutions, tc.want, outcome.NonzeroExecutions)
+			}
+		})
+	}
 }

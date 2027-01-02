@@ -3,8 +3,9 @@ package page
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/progress"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/progress"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
@@ -31,7 +32,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 		if err != nil {
 			return "", err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		if live != nil {
 			live.PublishDriving(ctx, tctx.Identity.SessionID, in.ID, true)
 			defer live.PublishDriving(ctx, tctx.Identity.SessionID, in.ID, false)
@@ -56,7 +57,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 				Coverage: rec.Coverage, Timeline: rec.Report(),
 			}
 			if err != nil {
-				return "", recordedFailure(tctx, recorded, err)
+				return "", recordedFailure(ctx, tctx, recorded, err)
 			}
 			attachPageVisual(tctx, recorded)
 			result.ActionResults, result.PageEvidence, result.RoutesActive = rec.Results, rec.Evidence, rec.RoutesActive
@@ -70,6 +71,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 			}
 			result.ActionResults, result.PageEvidence, result.RoutesActive = report.Results, report.Evidence, report.RoutesActive
 		}
+		notePendingNavigation(tctx, result.PageEvidence)
 		if objective != nil {
 			result.Verification, err = objective.finish(ctx)
 			if err != nil {
@@ -96,12 +98,13 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 		if err != nil {
 			return "", err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		out, err := entry.Held.Snapshot(ctx, browser.SnapshotOpts{Selector: in.Selector, Caption: in.Caption})
 		if err != nil {
 			return "", mapBrowserReject(err)
 		}
 		attachPageVisual(tctx, out)
+		notePendingNavigation(tctx, out.PageEvidence)
 		result := universalResult(in.ID, out, in.Caption)
 		result.LivePages = pages.List(tctx.Identity.SessionID)
 		payload, _ := literaljson.Marshal(result)
@@ -123,7 +126,7 @@ func CloseHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandl
 		if err != nil {
 			return "", err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		result := pageUniversalResult{ID: in.ID}
 		if in.Snapshot {
 			out, serr := entry.Held.Snapshot(ctx, browser.SnapshotOpts{Selector: in.Selector, Caption: in.Caption})
@@ -134,7 +137,7 @@ func CloseHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandl
 			result = universalResult(in.ID, out, in.Caption)
 		}
 		if err := pages.ClosePage(ctx, tctx.Identity.SessionID, in.ID); err != nil {
-			return "", mapPageLifecycleReject(err, in.ID)
+			return "", mapPageLifecycleReject(err, in.ID, pages.List(tctx.Identity.SessionID))
 		}
 		result.Closed = true
 		result.LivePages = pages.List(tctx.Identity.SessionID)

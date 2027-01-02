@@ -126,7 +126,7 @@ func TestDestroyReportsLostWritesWhileCompletingRelease(t *testing.T) {
 	_, err = coord.LoadWorkerJournal(binding.ID)
 	testutil.FailErr(t, "load live worker journal", err)
 	references := 0
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+	binding.ReleaseReference = func(_ workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
 			return false, errors.New("missing proof for the worker's backing storage")
 		}
@@ -224,7 +224,7 @@ func TestDestroyRetainsWriteLossWhenForgetReleasedViewFails(t *testing.T) {
 		t.Fatal("worker did not acquire a mounted view")
 	}
 	references := 0
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+	binding.ReleaseReference = func(_ workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
 			return false, errors.New("missing proof for the worker's backing storage")
 		}
@@ -385,11 +385,65 @@ func TestDestroyTreatsAViewTheAdapterNoLongerHoldsAsReleased(t *testing.T) {
 	branches := t.TempDir()
 	root := filepath.Join(branches, "project", "job-gone")
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
-	binding := &workspace.Binding{ID: "job-gone", Root: root, Adapter: refusingAdapter{
+	binding := &workspace.Binding{Root: root, Adapter: refusingAdapter{
 		err: &adapter.AdapterError{AdapterID: adapter.AdapterEagerCopy, Op: "release", ReasonCode: adapter.ReasonViewNotFound},
 	}, View: &adapter.PreparedView{ViewID: "view-gone"}}
 	testutil.FailErr(t, "destroy", workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).DestroyWorkerWorkspace(t.Context(), binding))
 	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("branch remains: %v", err)
+	}
+}
+
+func TestRoundStartSealingInheritedEditsPreservesLaneLineage(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := t.TempDir()
+	branches := enginepaths.WorkerBranchesRootUnder(stateRoot)
+	privateGit, err := workspace.OpenPrivateGit(branches)
+	testutil.FailErr(t, "open private Git", err)
+	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit)
+	roots := singleRoot(t)
+	binding, _, err := manager.CreateWorkerBranch(ctx, roots, "primary", "lane-seal")
+	testutil.FailErr(t, "create workspace", err)
+	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(ctx, binding) })
+
+	// Round 1 edits and publishes a settled checkpoint.
+	testutil.FailErr(t, "write round 1", os.WriteFile(filepath.Join(binding.Root, "r1.txt"), []byte("round-1\n"), 0o644))
+	settled := map[string]bool{}
+	isSettled := func(id string) bool { return settled[id] }
+	cp1, err := workspace.PublishBranchCheckpoint(ctx, stateRoot, binding.Root, isSettled)
+	testutil.FailErr(t, "publish round 1", err)
+	if cp1 == "" {
+		t.Fatal("round 1 checkpoint is empty")
+	}
+	settled[cp1] = true
+
+	// Surviving edit before round 2 binds is sealed by RoundStart; it is not a settled result.
+	testutil.FailErr(t, "write surviving edit", os.WriteFile(filepath.Join(binding.Root, "surviving.txt"), []byte("between rounds\n"), 0o644))
+	sealID, err := workspace.RoundStart(ctx, stateRoot, binding.Root)
+	testutil.FailErr(t, "RoundStart seal", err)
+	if sealID == "" || sealID == cp1 {
+		t.Fatalf("RoundStart = %q, want distinct seal checkpoint (cp1=%q)", sealID, cp1)
+	}
+
+	// BranchStartsFrom must walk through the unsettled seal checkpoint back to settled cp1.
+	starts, err := workspace.BranchStartsFrom(binding.Root, isSettled)
+	testutil.FailErr(t, "BranchStartsFrom after seal", err)
+	if len(starts) != 1 || starts[0] != cp1 {
+		t.Fatalf("BranchStartsFrom = %v, want [%s]", starts, cp1)
+	}
+
+	// Round 2 edits and publishes; its parent chain must reach cp1.
+	testutil.FailErr(t, "write round 2", os.WriteFile(filepath.Join(binding.Root, "r2.txt"), []byte("round-2\n"), 0o644))
+	cp2, err := workspace.PublishBranchCheckpoint(ctx, stateRoot, binding.Root, isSettled)
+	testutil.FailErr(t, "publish round 2", err)
+	if cp2 == "" || cp2 == cp1 || cp2 == sealID {
+		t.Fatalf("round 2 checkpoint = %q (cp1=%q seal=%q)", cp2, cp1, sealID)
+	}
+	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(binding.Root))
+	testutil.FailErr(t, "load job meta", err)
+	_, manifest, err := meta.OpenPublication(stateRoot, cp2)
+	testutil.FailErr(t, "open round 2 manifest", err)
+	if len(manifest.ParentCheckpoints) != 1 || manifest.ParentCheckpoints[0] != cp1 {
+		t.Fatalf("round 2 ParentCheckpoints = %v, want [%s]", manifest.ParentCheckpoints, cp1)
 	}
 }

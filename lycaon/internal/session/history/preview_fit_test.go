@@ -70,7 +70,7 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 		transcriptStore: sessionStore.Transcript,
 		compactionStore: sessionStore.Compaction,
 		Compactor:       compaction.NewSimpleCompactor(cfg, nil),
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
 
 	// Seed a valid newer compaction view (generation 1) and a staged pending enrichment
@@ -125,7 +125,7 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if err := svc.PreviewFitRequest(t.Context(), sess, rows, req, tightBudgets); err != nil {
 		t.Fatalf("PreviewFitRequest(tight) = %v, want nil", err)
 	}
-	key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), svc.requestView(t.Context(), sess))
+	key := svc.cutoffKey(t.Context(), sess, requireHistoryBudget(t, svc, sess), svc.requestView(t.Context(), sess))
 	if held, bodies := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord != 0 || bodies != 0 {
 		t.Fatalf("PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held.ord, bodies)
 	}
@@ -166,7 +166,9 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	}
 	fitted, err := svc.FitRequest(t.Context(), sess, rows, req, tightBudgets, nil)
 	testutil.FailErr(t, "FitRequest(tight)", err)
-	fitKey := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), svc.requestView(t.Context(), sess))
+	compCfg, err := svc.compactionConfig(t.Context(), sess)
+	testutil.FailErr(t, "compactionConfig", err)
+	fitKey := svc.cutoffKey(t.Context(), sess, compCfg, svc.requestView(t.Context(), sess))
 	if held, _ := svc.cutoffs.peekHeldFitMark(fitKey, sess.ID, rows); held.ord == 0 {
 		t.Fatal("FitRequest did not record expected fit cut for tight window")
 	}

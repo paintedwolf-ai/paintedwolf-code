@@ -4,39 +4,33 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // LimitsStore loads bundled session defaults and optional global/project overlays.
 type LimitsStore struct {
-	mu         sync.RWMutex
-	globalPath string
-	bundled    SessionLimits
-	global     *SessionLimits
+	bundled SessionLimits
+	global  *settingsoverlay.DeviceFile[SessionLimits]
 }
 
 // NewLimitsStoreAt loads the global overlay at globalPath.
 func NewLimitsStoreAt(globalPath string) (*LimitsStore, error) {
-	s := &LimitsStore{
-		globalPath: globalPath,
-		bundled:    DefaultSessionLimits(),
-	}
-	if data, err := os.ReadFile(globalPath); err == nil {
+	global, err := settingsoverlay.OpenDeviceFile(globalPath, func(data []byte) (SessionLimits, error) {
 		var lim SessionLimits
 		if err := yaml.Unmarshal(data, &lim); err != nil {
-			return nil, fmt.Errorf("parse global limits: %w", err)
+			return lim, fmt.Errorf("parse global limits: %w", err)
 		}
-		lim = NormalizeSessionLimits(lim)
-		s.global = &lim
-	} else if !os.IsNotExist(err) {
+		return NormalizeSessionLimits(lim), nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return s, nil
+	return &LimitsStore{bundled: DefaultSessionLimits(), global: global}, nil
 }
 
 // NewLimitsStore loads bundled session.yaml defaults and optional global overlay.
@@ -52,21 +46,23 @@ func (s *LimitsStore) readProject(projectDir string) (projectLimitsFile, bool, *
 	if projectDir == "" {
 		return projectLimitsFile{}, false, nil
 	}
-	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadProjectLimitsFile)
+	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, decodeProjectLimits)
 	if ok {
 		rejected = file.rejection()
 	}
 	return file, ok, rejected
 }
 
+func (s *LimitsStore) device(global *SessionLimits) SessionLimits {
+	if global == nil {
+		return s.bundled
+	}
+	return MergeSessionLimits(s.bundled, *global)
+}
+
 // Get returns effective limits for scope.
 func (s *LimitsStore) Get(scope llm.SettingsScope, projectDir string) SessionLimits {
-	s.mu.RLock()
-	lim := s.bundled
-	if s.global != nil {
-		lim = MergeSessionLimits(lim, *s.global)
-	}
-	s.mu.RUnlock()
+	lim := s.device(s.global.Load())
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		if file, ok, _ := s.readProject(projectDir); ok {
 			lim = MergeSessionLimits(lim, file.layer)
@@ -98,12 +94,10 @@ func (a ProjectLimitsAdapter) SessionLimits(projectDir string) SessionLimits {
 
 // MergedFrom reports which layers contributed.
 func (s *LimitsStore) MergedFrom(scope llm.SettingsScope, projectDir string) []string {
-	s.mu.RLock()
 	layers := []string{"bundled"}
-	if s.global != nil {
+	if s.global.Load() != nil {
 		layers = append(layers, "global")
 	}
-	s.mu.RUnlock()
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		if _, ok, _ := s.readProject(projectDir); ok {
 			layers = append(layers, "project")
@@ -114,19 +108,16 @@ func (s *LimitsStore) MergedFrom(scope llm.SettingsScope, projectDir string) []s
 
 // PutGlobal persists global user limits overlay.
 func (s *LimitsStore) PutGlobal(lim SessionLimits) error {
-	lim = NormalizeSessionLimits(lim)
-	data, err := yaml.Marshal(lim)
-	if err != nil {
-		return err
-	}
-	if err := writeSettingsFile(s.globalPath, data); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	n := lim
-	s.global = &n
-	s.mu.Unlock()
-	return nil
+	return s.UpdateGlobal(func(SessionLimits) SessionLimits { return lim })
+}
+
+// UpdateGlobal saves what change makes of the device's present limits. It may
+// run again when another program saves them meanwhile.
+func (s *LimitsStore) UpdateGlobal(change func(current SessionLimits) SessionLimits) error {
+	return s.global.Update(func(global *SessionLimits) (*SessionLimits, error) {
+		lim := NormalizeSessionLimits(change(s.device(global)))
+		return &lim, nil
+	})
 }
 
 // PutProject persists the limits a project may hold at <overlay>/limits.yaml.

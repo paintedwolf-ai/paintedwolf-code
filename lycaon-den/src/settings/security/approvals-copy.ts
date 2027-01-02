@@ -1,4 +1,4 @@
-import type { ApprovalSecretDestinationKind, ApprovalSubjectKind, ElevatedAccessEffect } from "../../api/types.ts";
+import type { ApprovalSecretDestinationKind, ApprovalSubjectKind, ContentApplyUncomparedReason, ElevatedAccessEffect } from "../../api/types.ts";
 
 const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   direct_network: "direct network access",
@@ -68,6 +68,7 @@ export const APPROVALS_COPY = {
         process: "Programs this chat runs can keep or forward it.",
         service: "This service receives it.",
         model_provider: "The AI provider receives it.",
+        comparison: "Nobody receives it. The command learns whether it matches.",
       },
     },
     elevated: {
@@ -84,9 +85,12 @@ export const APPROVALS_COPY = {
       runCommand: "Run command",
       useTool: (tool: string) => `Use ${tool}`,
       applyChanges: "Apply changes",
+      restoreVersion: "Restore an earlier version",
       /** A checkpoint kind this version cannot show. */
       unknown: "Review a request",
     },
+    /** Names the workflow whose review asks. */
+    requiredBy: (workflow: string) => `Required by ${workflow}`,
     unknownKind: "This version of Painted Wolf Code can't show this request. Update the app to decide it.",
     /** Primary verbs: Allow for permissions, Apply for bytes; kind-specific only
      * when the verb is the meaning. */
@@ -107,6 +111,13 @@ export const APPROVALS_COPY = {
     noArmed: "No — send instruction",
     noAssurance: "No stops this action. Give a new instruction to review it again.",
     viewDiff: "View diff",
+    /** Why a content change is decided without a comparison. */
+    uncompared: {
+      too_large: "This file is too large to show as a comparison.",
+      not_text: "This content isn't plain text, so there is no comparison to show.",
+      same_text: "The text stays the same. Only its encoding or line endings change.",
+    } as const satisfies Record<ContentApplyUncomparedReason, string>,
+    sizeChange: (before: string | undefined, after: string) => before ? `${before} → ${after}` : `New file, ${after}`,
     secretShapeLabel: "Looks like",
     protectedValuesLabel: "Protected values",
     /** Destination kind labels. */
@@ -115,6 +126,7 @@ export const APPROVALS_COPY = {
       service: "service",
       process: "destinations not observed",
       file: "file",
+      comparison: "only the answer leaves",
     } as const satisfies Record<ApprovalSecretDestinationKind, string>,
     /** Host presentation.command when the subject is a path/host/secret, not the argv. */
     causedByLabel: "From",
@@ -133,7 +145,7 @@ export const APPROVALS_COPY = {
       skipDay: "For 1 day",
       skipDayMeta: "this path",
       skipAlways: "Always",
-      skipAlwaysMeta: "review setting",
+      skipAlwaysMeta: "this path",
     },
     /** Coverage and expiry of the face option, under the action row. */
     faceMeta: (coverage: string, expiresWhen: string) =>
@@ -209,6 +221,7 @@ export const APPROVALS_COPY = {
       alsoLabel: "Also",
       /** Verbatim host evidence. */
       observedLabel: "Observed",
+      unheldPathRuleLabel: "Path rule that won’t apply",
       declaredDestinationsLabel: "Declared destinations",
       directIPVisibilityLabel: "Visibility",
       directIPUnobserved:
@@ -262,6 +275,13 @@ export const APPROVALS_COPY = {
         expired: "Edit timed out",
         canceled: "Edit canceled by stop",
         pending: "Edit review",
+      },
+      version_restore: {
+        approved: "Restore approved",
+        rejected: "Restore rejected",
+        expired: "Restore timed out",
+        canceled: "Restore canceled by stop",
+        pending: "Needs approval",
       },
       fallback: {
         approved: "Approved",

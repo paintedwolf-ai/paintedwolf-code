@@ -1,22 +1,21 @@
-# ProgressState is derived from update_progress markers. Optional markers do
+# ProgressState is derived from the states of plan items. Optional items do
 # not reach the wire; only these three states can be emitted.
 name: ProgressState
 go_const_prefix: ProgressState
 description: >-
-  State of one checklist row. Derived by the host from the coordinator's markdown
-  markers; the coordinator never writes these strings directly.
+  State of one checklist row, derived by the host from the item's state in the
+  coordinator's plan.
 groups:
   terminal: The checklist row has reached a final state.
 values:
   - id: pending
     comment: >-
-      fires for `- [ ]` — authored and not yet checked off. Rows are ordered by the
-      coordinator's document, which is a plan, not a claim about what is executing:
-      the first pending row is not necessarily the one being worked.
+      authored and not yet done. Rows are in the coordinator's order, which is a
+      plan, not a claim about what is executing: the first pending row is not
+      necessarily the one being worked.
   - id: done
-    comment: fires for `- [x]` — checked off.
+    comment: declared done.
     groups: [terminal]
   - id: na
-    comment: >-
-      fires for `- [~]` or `- [-]` — dropped from the run without being done.
+    comment: dropped from the run without being done.
     groups: [terminal]

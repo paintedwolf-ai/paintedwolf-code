@@ -2,4 +2,5 @@ spec_version: "1.0"
 id: WORKFLOW_REVIEW_CAP_REACHED
 kind: hint
 x-paintedwolf-category: policy
-message: At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then submit a terminal verdict with `submit_verdict`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules.
+x-paintedwolf-decided-by: host
+message: At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then record a terminal verdict in `verdicts`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules.

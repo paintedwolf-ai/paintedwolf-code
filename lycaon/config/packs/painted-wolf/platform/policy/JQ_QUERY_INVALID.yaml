@@ -8,12 +8,12 @@ when: paintedwolf.rejection_code == "JQ_QUERY_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: host
 message: jq program is invalid
 what: 'jq could not compile the program: {{ paintedwolf.detail }}.'
 cause: The query must be a valid jq program.
-why: Structured rejects let agents branch without parsing free-form compile errors.
 fix: Correct the jq program. For jq, omitting query selects the identity program, but the host may return a bounded structural view rather than the entire document; inspect coverage before relying on the result.
-instead: Branch on Code; fix the jq program before retrying
+instead: Fix the jq program before retrying
 x-paintedwolf-scenarios:
   - id: default
     vars:

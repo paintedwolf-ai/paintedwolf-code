@@ -1,5 +1,6 @@
 // Package records backs the host scan record relations in each root database
-// and the session-level scan_status relation in records.db from internal/scan.
+// and the session-level scan_status and scan_details relations in records.db from
+// internal/scan.
 package records
 
 import (
@@ -34,6 +35,8 @@ type RootScope struct {
 	// Readable is required: findings, warnings and paths it hides are dropped
 	// before anything is counted, and answers say only that some are withheld.
 	Readable Readable
+	// CurrentFile returns the served text and digest of the file's original bytes.
+	CurrentFile func(context.Context, string) (string, string, error)
 }
 
 func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, error) {
@@ -48,23 +51,30 @@ func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, 
 	}, nil
 }
 
-// SessionSummaryScope authorizes session-level scan_status summary reads
-// independently of whether project roots are mounted in the session. Summary
-// rows expose only aggregate pass status and open/reopened counts by closed
-// severity, never finding details, paths, or rules, and never serve as
-// recipient workflow gate proofs.
+// SessionSummaryScope authorizes session-level scan_status and scan_details reads
+// even when the session has no folder. Summary rows expose only aggregate pass
+// status and open/reopened counts by closed severity, never finding details,
+// paths, or rules, and never serve as recipient workflow gate proofs.
 type SessionSummaryScope struct {
 	ProjectID  string
 	SessionID  string
 	Authorized bool
-	// Folders are the project's folders, each with what the reader may see of
-	// it. Findings of any other folder are withheld from the counts.
+	// Folders are the folders whose files the reader may read, each with its
+	// path rules. Findings of any other folder are withheld from the counts.
 	Folders []scanfindings.InventoryScope
 }
 
 type scopedScan struct {
 	scan   api.CodeScan
 	counts scanfindings.ScanCounts
+}
+
+// filtersPaths reports whether the reader may see only some paths of a folder,
+// so that a count needs the findings themselves.
+func (s SessionSummaryScope) filtersPaths(canonicalPath string) bool {
+	return slices.ContainsFunc(s.Folders, func(folder scanfindings.InventoryScope) bool {
+		return folder.RootPath == canonicalPath && folder.Readable != nil
+	})
 }
 
 // narrow keeps what the reader may see of a pass's scans, preserving each
@@ -92,8 +102,9 @@ type PassReadSession interface {
 	PassesForProject(ctx context.Context, projectID string, opts scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error)
 	ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	ScanByID(ctx context.Context, scanID string) (*api.CodeScan, error)
+	SessionScans(ctx context.Context, sessionID, scanID string, withFindings func(canonicalPath string) bool) ([]api.CodeScan, error)
 	ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
-	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
+	PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassGap, error)
 }
 
 type readViewOpener interface {
@@ -110,7 +121,7 @@ type PassStore interface {
 	ListPassesWithScansForProject(ctx context.Context, projectID string, opts scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error)
 	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
-	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
+	PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassGap, error)
 }
 
 // AccountingRow is one group's read-only accounting preview row.
@@ -128,10 +139,14 @@ type AccountingRow struct {
 type AccountingPreview struct {
 	InventoryRevision string
 	WorkflowRevision  string
-	ScopeComplete     bool
-	Withheld          bool
-	IsSubtotal        bool
-	Rows              []AccountingRow
+	// RevisionMoved reports that InventoryRevision is not the one asked about.
+	RevisionMoved bool
+	ScopeComplete bool
+	Withheld      bool
+	IsSubtotal    bool
+	// CandidateState is the state of a submitted verdict that was not accepted.
+	CandidateState string
+	Rows           []AccountingRow
 	// Scans are the run's ended scans of the root, as the reader sees them.
 	Scans []api.CodeScan
 }
@@ -144,7 +159,7 @@ type RunInventory struct {
 }
 
 // AccountingPreviewer reads a session's active workflow run without recording
-// any state. RunInventory's revision is the one PreviewAccounting accepts for
+// any state. RunInventory's revision is the one PreviewAccounting compares for
 // the same scope.
 type AccountingPreviewer interface {
 	RunInventory(ctx context.Context, sessionID string, scope scanfindings.InventoryScope) (RunInventory, error)
@@ -160,9 +175,10 @@ type Provider struct {
 	// Selected names the scanners a new pass of a folder would use.
 	Selected func(ctx context.Context, canonicalPath string) ([]string, error)
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
-	// held it, or "" when that content can no longer be identified. It is never
-	// the file's digest today: a finding joins current facts only when equal.
-	ScannedDigest func(ctx context.Context, revision, rootPath, path string) string
+	// held it, ("", nil) when those historical bytes are unavailable, or an error
+	// when the lookup itself failed. It is never the file's digest today: a
+	// finding joins current facts only when equal.
+	ScannedDigest func(ctx context.Context, revision, rootPath, path string) (string, error)
 	// ScopedScanLimit caps the number of authorized scans returned by one
 	// unfiltered root scan listing before marking incomplete evidence. Zero
 	// defaults to 500.
@@ -239,7 +255,7 @@ func (p *Provider) inView(ctx context.Context, fn func(PassReadSession) error) e
 	return fn(view)
 }
 
-// BindRoot attaches all 11 per-root scan relation readers scoped to scope,
+// BindRoot attaches the per-root scan relation readers scoped to scope,
 // sharing one pinned read snapshot per SQL statement.
 func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
 	if readers == nil || p == nil || scope.Readable == nil {
@@ -251,8 +267,22 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 		return p.readScanRuns(ctx, scope, req)
 	}
+	artifacts := &artifactViews{read: scope.CurrentFile}
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
-		return p.readScanFindings(ctx, scope, req)
+		rows, gaps, err := p.readScanFindings(ctx, scope, req)
+		if err == nil && req.Reads("artifact_current") {
+			gaps = append(gaps, artifacts.view(ctx).markCurrent(ctx, rows)...)
+		}
+		return rows, gaps, err
+	}
+	readers.FindingRequirements = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.FindingRequirementsRow, []recordrelations.Incomplete, error) {
+		files := artifacts.view(ctx)
+		findings, gaps, err := p.readScanFindings(ctx, scope, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, gaps := files.requirements(ctx, findings, gaps)
+		return rows, gaps, nil
 	}
 	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
 		return p.readScanGroups(ctx, scope, sessionID, req)
@@ -280,22 +310,59 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 }
 
-// BindSession attaches the session-level scan_status reader for records.db
-// authorized by session and project scope independently of root mounting.
+// BindUnreadRoot attaches every per-root scan reader failing with err, for a
+// root whose scope could not be read.
+func (p *Provider) BindUnreadRoot(readers *recordrelations.Readers, err error) {
+	readers.ScanPasses = unread[recordrelations.ScanPassesRow](err)
+	readers.ScanRuns = unread[recordrelations.ScanRunsRow](err)
+	readers.ScanFindings = unread[recordrelations.ScanFindingsRow](err)
+	readers.FindingRequirements = unread[recordrelations.FindingRequirementsRow](err)
+	readers.ScanGroups = unread[recordrelations.ScanGroupsRow](err)
+	readers.ScanCoverage = unread[recordrelations.ScanCoverageRow](err)
+	readers.ScanTotals = unread[recordrelations.ScanTotalsRow](err)
+	readers.ScanTotalsForPass = unread[recordrelations.ScanTotalsForPassRow](err)
+	readers.ScanComparison = unread[recordrelations.ScanComparisonRow](err)
+	readers.ScanCurrentAssessment = unread[recordrelations.ScanCurrentAssessmentRow](err)
+	readers.ScanLatestAttempt = unread[recordrelations.ScanLatestAttemptRow](err)
+	readers.ScanAccounting = unread[recordrelations.ScanAccountingRow](err)
+}
+
+func unread[R any](err error) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		return nil, nil, err
+	}
+}
+
+// BindSession attaches the session-level scan readers for records.db authorized
+// by session and project scope independently of root mounting.
 func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(context.Context) (SessionSummaryScope, error)) {
 	if readers == nil || p == nil || readScope == nil {
 		return
 	}
-	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
+	readers.ScanStatus = admitted(readScope, recordrelations.ScanStatus, p.readScanStatus)
+	readers.ScanDetails = admitted(readScope, recordrelations.ScanDetails, p.readScanDetails)
+}
+
+// admitted runs a session-level reader only for a session that may read the
+// summary. Any other answer is withheld, because no rows would mean no scans.
+func admitted[R any](
+	readScope func(context.Context) (SessionSummaryScope, error),
+	rel recordrelations.Name,
+	read func(context.Context, SessionSummaryScope, recordrelations.Request) ([]R, []recordrelations.Incomplete, error),
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		scope, err := readScope(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		return p.readScanStatus(ctx, scope, req)
+		if !scope.Authorized || scope.ProjectID == "" {
+			return nil, withheldGap(string(rel), true), nil
+		}
+		return read(ctx, scope, req)
 	}
 }
 
-func stringPtr(s string) *string {
+func stringPtr[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}
@@ -303,11 +370,11 @@ func stringPtr(s string) *string {
 	return &v
 }
 
-func textOrEmpty(s *string) string {
+func textOrEmpty[T ~string](s *T) string {
 	if s == nil {
 		return ""
 	}
-	return *s
+	return string(*s)
 }
 
 func int64Ptr(n int) *int64 {
@@ -337,38 +404,8 @@ func marshalJSONPtr(v any) *string {
 	return &s
 }
 
-func normalizeSeverity(level api.FindingLevel) string {
-	switch strings.ToLower(strings.TrimSpace(string(level))) {
-	case "critical":
-		return "critical"
-	case "high", "error":
-		return "high"
-	case "medium", "warning":
-		return "medium"
-	case "low", "note":
-		return "low"
-	case "info":
-		return "info"
-	default:
-		return "unknown"
-	}
-}
-
-func severityRank(sev string) int64 {
-	switch sev {
-	case "critical":
-		return 0
-	case "high":
-		return 1
-	case "medium":
-		return 2
-	case "low":
-		return 3
-	case "info":
-		return 4
-	default:
-		return 5
-	}
+func normalizeSeverity(level api.FindingLevel) api.FindingLevel {
+	return scanfindings.NormalizeVendorSeverity(string(level))
 }
 
 func reqString(req recordrelations.Request, key string) string {

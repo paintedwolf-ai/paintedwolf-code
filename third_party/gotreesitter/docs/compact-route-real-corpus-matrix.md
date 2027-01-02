@@ -472,33 +472,8 @@ production, fresh compact, and incremental compact routes. The controls are
 `018cecb4cb76ff3c7bbecb40546c1832fdfcaa644debd1c489c634a762b91c84`.
 These controls do not establish parity for the optional-binding witness.
 
-The Swift detector boundaries are narrow:
-
-- `swiftIfStatementSwallowedThenBlockKeywordEnd` requires a first child of
-  type `if`. It accepts only an `ERROR` child whose first child is `else`.
-- `swiftFindElseIfKeywordEnd` skips trivia. It accepts only word-boundaried
-  `else` followed by `if`.
-- `swiftFindOptionalBindingRHSEnd` stops at the first depth-zero comma. It
-  ignores commas inside parentheses or brackets, comments, and strings.
-- `swiftFindConditionBodyBrace` finds the first depth-zero `{`. It skips
-  comments and strings and rejects a depth-zero `}` or `;`.
-
-Direct no-cache Canopy queries traced this ownership path:
-
-- `normalizeResultCompatibility` in `parser_result_compat.go:28` calls
-  `applyResultCompatibility` at line 41.
-- `applyResultCompatibility` calls `runLanguageResultCompatibility` at line
-  103.
-- `runLanguageResultCompatibility` calls `dispatcherArmSubpassCensus` at line
-  408 for `dispatch.swift`.
-- The Swift arm calls `normalizeSwiftCompatibilityWithCensus` at
-  `parser_result_swift.go:22`.
-- That path calls `normalizeSwiftRecoveredTrailingClosureConditions` at
-  `parser_result_swift_conditions.go:40`.
-- The condition helper calls `swiftCollectConditionParenInserts` at line 114,
-  then `parseSwiftCleanFullSourceRecovery` at `parser_result_swift.go:62`.
-- Recovery calls `parseForRecoveryWithMode` at `parser_api.go:568`, then
-  `Parse` at line 1064.
+In this copy the Swift table reads such a condition itself, so the detectors
+and the whole-source recovery that this investigation traced are gone.
 
 No safe generic parser-core correction remains. The generic swallowed-error
 hook returns unchanged when the returned root has an error. The compact error

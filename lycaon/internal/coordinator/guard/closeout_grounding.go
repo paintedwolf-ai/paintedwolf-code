@@ -154,7 +154,7 @@ func FormatCloseoutGroundingReject(
 		if rejectFmt == nil {
 			return "", fmt.Errorf("reject formatter required")
 		}
-		reject, err = rejectFmt.Format(decision.Code.String(), decision.Data)
+		reject, err = rejectFmt.Format(ctx, decision.Code.String(), decision.Data)
 	}
 	data := decision.Data
 	if err != nil {
@@ -166,7 +166,7 @@ func FormatCloseoutGroundingReject(
 	}
 	templateData["attempt"] = attempt
 	templateData["max_attempts"] = maxAttempts
-	templateData["drafted_synthesis"] = boundedDraftedSynthesis(draftedSynthesis)
+	templateData["drafted_synthesis"], templateData["retained_answer_cut"] = boundedDraftedSynthesis(draftedSynthesis)
 	templateData["pinned_body_chars"] = len(strings.TrimSpace(draftedSynthesis))
 	header := renderHostKickHeader(renderHostKick, kickID, templateData)
 	if header == "" {
@@ -175,14 +175,15 @@ func FormatCloseoutGroundingReject(
 	return header + "\n\n" + reject, nil
 }
 
-// boundedDraftedSynthesis trims and length-bounds the rejected synthesis for the kick.
-func boundedDraftedSynthesis(synthesis string) string {
+// boundedDraftedSynthesis trims and length-bounds the rejected synthesis for the kick,
+// and reports whether that cut it.
+func boundedDraftedSynthesis(synthesis string) (string, bool) {
 	s := strings.TrimSpace(synthesis)
 	if len(s) <= maxKickDraftedSynthesisChars {
-		return s
+		return s, false
 	}
 	// The cap is a byte offset, so it can land mid-rune.
-	return strings.TrimSpace(strings.ToValidUTF8(s[:maxKickDraftedSynthesisChars], "")) + "\n…"
+	return strings.TrimSpace(strings.ToValidUTF8(s[:maxKickDraftedSynthesisChars], "")) + "\n…", true
 }
 
 // HostKickRenderer renders host kick templates from config/packs/painted-wolf/platform/guidance/.

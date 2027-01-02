@@ -138,7 +138,7 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 		if !ok || view.Continuation.RenderTokens == 0 {
 			t.Fatal("the accepted projection did not keep its display budget")
 		}
-		rendered, err := compaction.RenderContinuation(t.Context(), view.Continuation, info.RecallAvailable, 0)
+		rendered, err := compaction.RenderContinuation(t.Context(), view.Continuation, 0)
 		testutil.FailErr(t, "rerender accepted continuation", err)
 		if rendered != view.Messages[0].Content {
 			t.Fatal("rerendering changed the accepted projection")
@@ -153,8 +153,9 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 
 func synthesisTestBaseline(last api.Message, record *messageview.Continuation, state string) store.CompactionView {
 	text := strings.Repeat("Prior continuation content. ", 125)
+	record.RenderTokens = 900
 	if state == "no growth allowed" || state == "unchanged source" {
-		text = "short"
+		record.RenderTokens = 1
 	}
 	view := store.CompactionView{Generation: 1, CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq,
 		Continuation: record, Messages: []api.Message{{ID: "record", Role: api.MessageRoleAssistant, Content: text,
@@ -174,7 +175,7 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 		switch state {
 		case "stale after first call":
 			first.Content = "Corrected first observation"
-			_, err := mem.Transcript.UpdateMessage(t.Context(), sessionID, first.ID, first)
+			_, err := storetest.ReplaceMessage(t.Context(), mem.Transcript, sessionID, first.ID, first)
 			testutil.FailErr(t, "make source stale between pages", err)
 		case "provider error":
 			return "", errors.New("fixture provider error")

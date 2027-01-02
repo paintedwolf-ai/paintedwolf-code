@@ -493,7 +493,6 @@ silently widening HTML admission.
 | `blade` | fallback (uncertified) |
 | `c_sharp` | fallback (uncertified) |
 | `caddy` | fallback (uncertified) |
-| `cairo` | fallback (uncertified) |
 | `cmake` | certified reuse |
 | `cobol` | fallback (uncertified) |
 | `comment` | certified reuse |

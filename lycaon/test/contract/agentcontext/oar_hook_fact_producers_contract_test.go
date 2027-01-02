@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
@@ -133,16 +134,16 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 	}
 
 	postOut, postFacts := h.policy.AfterTool(ctx, cell.sess, "command", map[string]any{"command": "touch /opt/x"}, "ok", 1, guidance.ToolResultFacts{
-		Confine: confine.Observation{
+		Confine: confinetest.Judged(confine.Observation{
 			Applied:      true,
 			FailedStages: []string{"touch /opt/x"},
 			Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 				Operation: "file-write-create", Target: "/opt/x", Process: "touch", Count: 1,
 				Recovery: confine.RecoverWriteRoot, Grant: "/opt", Layer: confine.FloorOutsideWriteRoots,
 			}}},
-		},
+		}),
 	})
-	if !postFacts.HasCode(policycode.SandboxTryWriteRoot) || postOut == "ok" {
+	if !postFacts.HasCode(policycode.SandboxTryWriteRoot) || postOut != "ok" || postFacts.HostNote == "" {
 		t.Fatalf("tool.post_invoke positive witness facts=%+v out=%q", postFacts, postOut)
 	}
 	for _, stream := range []string{"stdout", "stderr"} {
@@ -184,22 +185,26 @@ func verifyWorkerReportHooks(t *testing.T, h *hookProducerHarness, cell roleCell
 		ChildSessionID: cell.sess.ID,
 		Pipeline:       h.pipeline,
 		Reach:          cell.auth.Reach,
-		Report:         workercompletion.WorkerCompletionReport{Brief: "Edited target.", LegStatus: "complete"},
+		Report: workercompletion.WorkerCompletionReport{
+			Brief:     "Edited target.",
+			LegStatus: "complete",
+			Findings:  []workercompletion.WorkerFinding{{Path: "missing.go", Line: 1, Excerpt: "missing"}},
+		},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary positive", evalErr)
-	if posEval.HintCode != policycode.WorkerSummaryNoArtifact {
-		t.Fatalf("worker.report_check EvaluateWorkerSummary = %+v, want WORKER_SUMMARY_NO_ARTIFACT", posEval)
+	if posEval.HintCode != policycode.WorkerEvidenceHandleUnknown {
+		t.Fatalf("worker.report_check EvaluateWorkerSummary = %+v, want WORKER_EVIDENCE_HANDLE_UNKNOWN", posEval)
 	}
 	negEval, negEvalErr := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      "implementer",
 		ChildSessionID: cell.sess.ID,
 		Pipeline:       h.pipeline,
 		Reach:          cell.auth.Reach,
-		Report:         workercompletion.WorkerCompletionReport{Brief: "Blocked on upstream.", LegStatus: "partial"},
+		Report:         workercompletion.WorkerCompletionReport{Brief: "Inspected target; no change needed.", LegStatus: "complete"},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary negative", negEvalErr)
 	if !negEval.HintCode.IsZero() {
-		t.Fatalf("worker.report_check partial negative fired %q", negEval.HintCode)
+		t.Fatalf("worker.report_check complete without file changes fired %q", negEval.HintCode)
 	}
 }
 

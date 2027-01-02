@@ -5,6 +5,9 @@ import { type DetailRow } from "./ApprovalShell.tsx";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { APPROVAL_RULE_SCOPE } from "../../api/vocab.generated.ts";
 
+// A path rule that denies, which a program outside the sandbox is not held to.
+const UNHELD_PATH_RULE = "boundary.unheld_path_rule";
+
 export function approvalEvidenceRows(plan: ToolApprovalPayload["plan"] | undefined, declared: string[] | undefined, sockets: string[]): DetailRow[] {
     const copy = APPROVALS_COPY.card;
     const rows: DetailRow[] = [];
@@ -53,6 +56,10 @@ export function approvalEvidenceRows(plan: ToolApprovalPayload["plan"] | undefin
       rows.push({ label: copy.details.alsoLabel, value: gateLabel(reason) });
     }
     for (const fact of p?.cited ?? []) {
+      if (fact.key === UNHELD_PATH_RULE) {
+        rows.push({ label: copy.details.unheldPathRuleLabel, value: fact.value });
+        continue;
+      }
       rows.push({
         label: fact.gate
           ? `${copy.details.observedLabel} · ${gateLabel(fact.gate)}`

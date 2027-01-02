@@ -3,6 +3,7 @@ package workerworkspace
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -36,6 +37,7 @@ func (m *Service) Reservations(ctx context.Context, sessionID string) ([]api.Boa
 			continue
 		}
 		out = append(out, api.BoardReservationEntry{
+			RootID:   row.RootID,
 			Path:     path,
 			JobID:    jobID,
 			LegLabel: m.legLabel(jobID),
@@ -82,11 +84,7 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) (
 		if ownWorker != "" && worker == ownWorker {
 			continue
 		}
-		folder, err := m.taskRoot(ctx, hold.JobID)
-		if err != nil {
-			return nil, fmt.Errorf("folder of the holding task: %w", err)
-		}
-		if !projectroot.WorkerPathInReach(roots, attached, folder, hold.Path) {
+		if !attached[hold.RootID] {
 			continue
 		}
 		out = append(out, inject.ReservedPath{Path: hold.Path, Worker: worker, LegLabel: hold.LegLabel})
@@ -94,16 +92,37 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) (
 	return out, nil
 }
 
-// taskRoot names the folder of a task, and is empty when none is recorded.
-func (m *Service) taskRoot(ctx context.Context, jobID string) (string, error) {
-	if m.tasks == nil {
-		return "", nil
+// OtherWorkers reports whether a worker's chat has other workers that have not
+// ended. A worker's own other rounds are not others, also while one waits
+// without a chat of its own.
+func (m *Service) OtherWorkers(ctx context.Context, childSessionID string) (inject.OtherWorkers, error) {
+	if m == nil || m.siblings == nil || m.store == nil {
+		return inject.OtherWorkersNone, nil
 	}
-	task, found, err := m.tasks.ReadTask(ctx, jobID)
-	if err != nil || !found || task == nil {
-		return "", err
+	child, err := m.store.Get(ctx, strings.TrimSpace(childSessionID))
+	if err != nil {
+		return inject.OtherWorkersUnread, fmt.Errorf("worker session: %w", err)
 	}
-	return task.WorkspaceRootID, nil
+	if child == nil || strings.TrimSpace(child.ParentSessionID) == "" {
+		return inject.OtherWorkersNone, nil
+	}
+	jobs, err := m.siblings.ListBySession(ctx, child.ProjectID, child.ParentSessionID)
+	if err != nil {
+		return inject.OtherWorkersUnread, fmt.Errorf("workers of the chat: %w", err)
+	}
+	own := func(job api.WorkerTask) bool {
+		return job.ID == workercontext.Job(ctx) || job.ChildSessionID == child.ID
+	}
+	worker := ""
+	if i := slices.IndexFunc(jobs, own); i >= 0 {
+		worker = jobs[i].WorkerRecordID
+	}
+	for _, job := range jobs {
+		if !job.Status.IsTerminal() && !own(job) && (worker == "" || job.WorkerRecordID != worker) {
+			return inject.OtherWorkersOpen, nil
+		}
+	}
+	return inject.OtherWorkersNone, nil
 }
 
 func (m *Service) legLabel(jobID string) string {

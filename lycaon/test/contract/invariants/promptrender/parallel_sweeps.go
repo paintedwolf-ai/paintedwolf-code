@@ -2,10 +2,12 @@ package promptrender
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"sync"
 
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
 type templateSweep func(context.Context, *CartesianSummary) error
@@ -65,11 +67,11 @@ func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, 
 	err := runOrderedSweeps(sweeps, func(sweep templateSweep) (recordedTemplateSweep, error) {
 		taskCtx, fork := tracker.ForkTemplateRecording(ctx)
 		result := recordedTemplateSweep{
-			summary: CartesianSummary{setCase: fork.SetCase},
+			summary: CartesianSummary{setCase: fork.SetCase, tracker: fork},
 			fork:    fork,
 		}
 		err := sweep(fork.RuleRecordingContext(taskCtx), &result.summary)
-		result.summary.setCase = nil
+		result.summary.setCase, result.summary.tracker = nil, nil
 		return result, err
 	}, func(result recordedTemplateSweep) {
 		tracker.MergeTemplateRecording(result.fork)
@@ -79,7 +81,34 @@ func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, 
 	return summaries, err
 }
 
-func mergeInjectSummaries(dst *CartesianSummary, parts []CartesianSummary) {
+// runCellSweeps runs one sweep per recipient cell and folds the summaries and
+// observations into sum in cell order.
+func runCellSweeps(
+	ctx context.Context,
+	cells []oarproducers.AuthCell,
+	sum *CartesianSummary,
+	run func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error,
+) error {
+	tracker := sum.tracker
+	if tracker == nil {
+		tracker = hoststate.NewCoverageTracker()
+	}
+	sweeps := make([]templateSweep, len(cells))
+	// The harness keeps session state per label, so two cells must not share one.
+	labels := make(map[string]bool, len(cells))
+	for i, cell := range cells {
+		if labels[cell.Label] {
+			return fmt.Errorf("two cells are labelled %q", cell.Label)
+		}
+		labels[cell.Label] = true
+		sweeps[i] = func(ctx context.Context, part *CartesianSummary) error { return run(ctx, i, cell, part) }
+	}
+	parts, err := runTemplateSweeps(ctx, tracker, sweeps)
+	mergeSummaries(sum, parts)
+	return err
+}
+
+func mergeSummaries(dst *CartesianSummary, parts []CartesianSummary) {
 	for i := range parts {
 		dst.mergeAccumulated(&parts[i])
 	}

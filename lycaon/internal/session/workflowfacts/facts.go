@@ -21,6 +21,14 @@ type PendingObligations struct {
 	Phase string
 	Kinds []string
 }
+
+// ParallelTaskLimits are the worker limits a phase declares; zero leaves a
+// limit to the host.
+type ParallelTaskLimits struct {
+	Total int
+	Read  int
+	Write int
+}
 type WorkflowCloseoutGateState struct {
 	Gated      bool
 	Phase      string

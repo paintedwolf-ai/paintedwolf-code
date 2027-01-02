@@ -4,33 +4,49 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestRequirementCheckerStockEnabled(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	c := scan.RequirementChecker{ModuleRoot: root, HomeDir: t.TempDir()}
-	if !c.ScannerEnabled(context.Background(), "", "lycaon-sca") {
-		t.Fatal("stock lycaon-sca should be enabled+runnable on device catalog")
-	}
-	if c.ScannerEnabled(context.Background(), "", "definitely-missing-scanner") {
-		t.Fatal("unknown scanner must be unmet")
-	}
-}
-
-func TestRequirementCheckerHonorsUserDisable(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	home := t.TempDir()
-	body := "scanners:\n  - id: lycaon-sca\n    enabled: false\n"
-	if err := os.WriteFile(filepath.Join(home, "scanners.yaml"), []byte(body), 0o644); err != nil {
-		testutil.FailErr(t, "write user scanners", err)
-	}
-	c := scan.RequirementChecker{ModuleRoot: root, HomeDir: home}
-	if c.ScannerEnabled(context.Background(), "", "lycaon-sca") {
-		t.Fatal("disabled stock scanner must be unmet")
+// An extension's scanner requirement follows the same selection as a scan.
+func TestRequirementCheckerFollowsTheSelection(t *testing.T) {
+	const off = "scanners:\n  - id: lycaon-sca\n    enabled: false\n"
+	const broken = "scanners:\n\t- id: lycaon-sca\n"
+	for name, tc := range map[string]struct {
+		device, project string
+		withheld        bool
+		scanner         string
+		met             bool
+		fault           string
+	}{
+		"stock":                     {scanner: "lycaon-sca", met: true},
+		"undefined":                 {scanner: "definitely-missing-scanner"},
+		"off on the device":         {device: off, scanner: "lycaon-sca"},
+		"off in the project":        {project: off, scanner: "lycaon-sca"},
+		"project file not trusted":  {project: off, withheld: true, scanner: "lycaon-sca", met: true},
+		"project file broken":       {project: broken, scanner: "lycaon-sca", fault: scancatalog.ProjectScannersRelPath()},
+		"broken file not consulted": {project: broken, withheld: true, scanner: "lycaon-sca", met: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, projectDir := t.TempDir(), t.TempDir()
+			for path, body := range map[string]string{scancatalog.UserScannersPath(home): tc.device, scancatalog.ProjectScannersPath(projectDir): tc.project} {
+				if body == "" {
+					continue
+				}
+				testutil.FailErr(t, "create settings folder", os.MkdirAll(filepath.Dir(path), 0o755))
+				testutil.FailErr(t, "write scanner settings", os.WriteFile(path, []byte(body), 0o600))
+			}
+			checker := scan.RequirementChecker{ModuleRoot: configlayout.FindModuleRoot(), HomeDir: home,
+				ProjectApplies: func(context.Context, string) (bool, error) { return !tc.withheld, nil }}
+			reason := checker.UnmetScanner(t.Context(), projectDir, tc.scanner)
+			if (reason == "") != tc.met || !strings.Contains(reason, tc.fault) {
+				t.Fatalf("reason = %q, want met %t and the fault %q", reason, tc.met, tc.fault)
+			}
+		})
 	}
 }

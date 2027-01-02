@@ -217,6 +217,9 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 	if s == nil || strings.TrimSpace(operationID) == "" {
 		return nil, fmt.Errorf("source mutation operation id required")
 	}
+	if err := s.settleStoppedMoves(ctx, projectID); err != nil {
+		return nil, err
+	}
 	s.History.policyMu.RLock()
 	defer s.History.policyMu.RUnlock()
 	unlock, err := s.operationLocks.Acquire(ctx, operationID)
@@ -255,6 +258,12 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 		return append(json.RawMessage(nil), row.Response...), nil
 	}
 	defer release()
+	if row.Status == SourceMutationPrepared {
+		if err := s.admitMove(ctx, row); err != nil {
+			row.Status, row.Error = SourceMutationFailed, err.Error()
+			return nil, errors.Join(err, s.Journal.update(context.WithoutCancel(ctx), row))
+		}
+	}
 	return s.resume(ctx, row)
 }
 
@@ -308,7 +317,7 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 }
 
 func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationRow) (json.RawMessage, error) {
-	appliedNow := false
+	appliedNow := row.Status == SourceMutationPrepared
 	if row.Status == SourceMutationPrepared {
 		if err := s.Effects.prepareSourceContents(ctx, row); err != nil {
 			err = s.finishSourcePreparationFailure(ctx, row, err)
@@ -365,7 +374,14 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 			_ = s.Journal.update(context.WithoutCancel(ctx), row)
 			return nil, err
 		}
-		appliedNow = true
+	}
+	response, err := s.completeApplied(ctx, row, appliedNow)
+	return response, fseffect.WithOutcome(fseffect.Made, err)
+}
+
+// completeApplied verifies and records a change that has been made.
+func (s *SourceMutationService) completeApplied(ctx context.Context, row *sourceMutationRow, appliedNow bool) (json.RawMessage, error) {
+	if appliedNow {
 		row.Status, row.Error = SourceMutationFileApplied, ""
 		if err := s.Journal.update(ctx, row); err != nil {
 			return nil, err

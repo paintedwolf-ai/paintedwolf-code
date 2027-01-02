@@ -152,7 +152,7 @@ func TestEvaluateBlockObservedPostureRefusal(t *testing.T) {
 	p.EnableAnchor(AnchorToolRejected)
 
 	gc := NewGuardContext()
-	gc.Invocation.Tool = "state_start"
+	gc.Invocation.Tool = "workflow_proposals.insert"
 	gc.Session.SessionPosture = "spec"
 	gc.ObservedRejectCode = policycode.SpecPostureStateForbidden
 	res, err := p.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
@@ -259,12 +259,12 @@ func TestRetiredRiskFactRequiresExplicitToolCategories(t *testing.T) {
 	if err := checkWhenAgainstSpec("paintedwolf.high_risk_tool", nil); err == nil || !strings.Contains(err.Error(), "paintedwolf.high_risk_tool") {
 		t.Fatalf("retired fact load error = %v", err)
 	}
-	const condition = `(paintedwolf.tool_is_state || paintedwolf.tool_is_delegation || paintedwolf.tool_is_handoff || paintedwolf.tool_is_task)`
+	const condition = `(paintedwolf.tool_is_state || paintedwolf.tool_is_delegation || paintedwolf.tool_is_task)`
 	for _, tc := range []struct {
 		tool string
 		want bool
 	}{
-		{"state_start", true}, {"plan_from_blueprint", true}, {"handoff_release", true}, {"task", true}, {"read", false}, {"command", false},
+		{"workflow_proposals.insert", true}, {"blueprint_plans.insert", true}, {"task", true}, {"read", false}, {"command", false},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			t.Parallel()

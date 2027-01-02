@@ -3,8 +3,6 @@ package native
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -75,24 +73,11 @@ func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, turn t
 		"path":           path,
 		"tool":           tool,
 		"profile":        profileID,
-		"patterns_list":  formatGlobsMarkdown(globs),
+		"patterns_list":  toolrejection.PatternsList(globs),
 		"patterns_count": len(globs),
 	}
 	return &toolrejection.ToolReject{
 		Code: policycode.WriteScopeDenied,
 		Data: data,
 	}
-}
-
-// formatGlobsMarkdown renders write-scope globs as a markdown bullet list.
-func formatGlobsMarkdown(globs []string) string {
-	var b strings.Builder
-	for _, g := range globs {
-		g = strings.TrimSpace(g)
-		if g == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "- `%s`\n", g)
-	}
-	return strings.TrimRight(b.String(), "\n")
 }

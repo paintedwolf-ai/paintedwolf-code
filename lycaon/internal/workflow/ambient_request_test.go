@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,7 +24,7 @@ func TestFollowUpRepairsPersistedWorkflowGap(t *testing.T) {
 	original.Status = api.WorkflowRunStatusComplete
 	completedAt := time.Now().UTC()
 	original.CompletedAt = &completedAt
-	testutil.FailErr(t, "persist completed workflow", mgr.Store.State.Update(t.Context(), original))
+	testutil.FailErr(t, "persist completed workflow", runstatetest.Save(t.Context(), mgr.Store, original))
 	// The new manager reads only persisted workflow state.
 	recovered := NewManager(mgr.Store, sessions, mgr.Resolver.Overlay, nil)
 	if !recovered.Requests.AcceptsEmptyRequest(t.Context(), "sess-1") {
@@ -202,5 +203,21 @@ func TestAChatWithAnUnusableRunStillTakesMessages(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Nobody chose the ambient run, so one its workflow does not describe makes way.
+func TestAnAmbientRunInAMissingPhaseMakesWay(t *testing.T) {
+	mgr, sessions, _, _ := testManagerWithRegistry(t)
+	stray, err := mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
+	testutil.FailErr(t, "start ambient run", err)
+	stray.CurrentPhase = "gone"
+	_, err = sessions.DB().ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = 'gone' WHERE id = ?`, stray.ID)
+	testutil.FailErr(t, "put the run into another phase", err)
+	next, err := mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
+	testutil.FailErr(t, "write in the chat", err)
+	testutil.FailErr(t, "run the chat's turn", mgr.Policy.AssertSessionRunnable(t.Context(), "sess-1"))
+	if next.ID == stray.ID || !runstate.IsAmbientRun(next) {
+		t.Fatalf("active run = %+v, want a new ambient run", next)
 	}
 }

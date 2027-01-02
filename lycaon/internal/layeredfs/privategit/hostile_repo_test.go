@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +48,7 @@ func newHostileRepo(t *testing.T) *hostileRepo {
 	h.mgr = newTestManager(t, tmp)
 	h.mount(h.trunk)
 	testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
+	waitForKeepers(t, h.mgr, h.viewID)
 	h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
 	h.head = h.commit("worker's own", h.run("rev-parse", "HEAD"))
 	h.run("update-ref", "HEAD", h.head)
@@ -59,7 +61,7 @@ func (h *hostileRepo) mount(trunk string, authorized ...string) {
 	newMountedViewWithManager(h.t, h.mgr, h.viewID, trunk, authorized...)
 	view, err := getManagedView(h.mgr, h.viewID)
 	testutil.FailErr(h.t, "find view", err)
-	view.kernelMounted = true
+	showProject(h.t, view)
 }
 
 func (h *hostileRepo) operation(ctx context.Context) error {
@@ -204,6 +206,7 @@ func TestAWorkerContinuesAPersonsBorrowingClone(t *testing.T) {
 			h := &hostileRepo{t: t, mgr: newTestManager(t, tmp), viewID: "view-borrowing", trunk: trunk}
 			h.mount(trunk, base)
 			testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
+			waitForKeepers(t, h.mgr, h.viewID)
 			h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
 			borrowed := h.run("rev-parse", "HEAD")
 			h.head = h.commit("worker's own", borrowed)
@@ -245,14 +248,54 @@ func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	testutil.FailErr(t, "read tips", err)
 	testutil.FailErr(t, "move repository away", os.Rename(h.git, h.git+".old"))
 	testutil.FailErr(t, "put another in its place", os.CopyFS(h.git, os.DirFS(filepath.Join(h.secret, ".git"))))
-	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	if _, _, err := opened.retain(t.Context(), h.mgr.store, retainRequest{tips: tips}); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository after a command: %v", err)
 	}
-	if _, _, err := opened.checkpointState(t.Context(), h.mgr.store); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	_, named, err := opened.checkpointState()
+	testutil.FailErr(t, "read the opened repository", err)
+	tips, err = named.tips(t.Context(), h.mgr.store.ObjectsDir())
+	testutil.FailErr(t, "read its tips", err)
+	if _, _, err := opened.retain(t.Context(), h.mgr.store, retainRequest{tips: tips}); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository at a checkpoint: %v", err)
 	}
 	if storeHasObjectOnDisk(h.mgr.store, h.secretHead) {
 		t.Fatal("the store took an object of the repository put in its place")
+	}
+}
+
+// Writes wait while a checkpoint reads the repositories, so Git lists their staged files only afterwards.
+func TestRepositoriesOfAHeldViewAreReadWithoutGit(t *testing.T) {
+	h := newHostileRepo(t)
+	file := filepath.Join(t.TempDir(), "staged")
+	testutil.FailErr(t, "write file", os.WriteFile(file, []byte("staged only\n"), 0o644))
+	staged := h.run("hash-object", "-w", file)
+	h.run("update-index", "--add", "--cacheinfo", "100644,"+staged+",staged")
+	own := t.TempDir()
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(own, "file"), []byte("own\n"), 0o644))
+	gittest.InitCommit(t, own, "own")
+	testutil.FailErr(t, "stage file", os.WriteFile(filepath.Join(own, "staged"), []byte("staged only\n"), 0o644))
+	gittest.Run(t, own, "add", "staged")
+	var opened []string
+	source := gitFolderSource(t, own, &opened)
+
+	// Git refuses to start here.
+	held := gitexec.WithAgentLaunch(t.Context(), gitexec.AgentLaunch{Plan: exec.HostLaunch("git")})
+	project, err := h.mgr.ReadCheckpointGitState(held, h.viewID, ".", "checkpoint")
+	testutil.FailErr(t, "read the project's repository", err)
+	defer project.Close()
+	made, err := h.mgr.MadeRepositories(held, h.viewID, source, false)
+	testutil.FailErr(t, "read the worker's repository", err)
+	if len(made) != 1 {
+		t.Fatalf("found %d repositories of the worker", len(made))
+	}
+	defer made[0].Close()
+
+	state, err := project.Retain(t.Context())
+	testutil.FailErr(t, "keep the project's repository", err)
+	kept, err := made[0].Retain(t.Context(), h.mgr, "checkpoint")
+	testutil.FailErr(t, "keep the worker's repository", err)
+	if !slices.Contains(state.Artifact.ReachableOIDs, staged) || !slices.Contains(kept, staged) {
+		t.Fatalf("a staged file is not kept: %v, %v", state.Artifact.ReachableOIDs, kept)
 	}
 }
 

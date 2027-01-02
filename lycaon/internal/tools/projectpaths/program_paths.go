@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // PathError carries a catalog diagnostic without deriving control from its text.
@@ -68,9 +69,13 @@ type BoundPath struct {
 	rootInfo      os.FileInfo
 	exactRelative string
 	admitRead     func(string) error
+	// reviewRead asks the person's rules about a file held open at these paths.
+	reviewRead    func(...string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
 	protectLink   func(func(os.FileInfo) bool) error
+	// leftOut are the files a listing passes over.
+	leftOut sandbox.LeftOutFiles
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
 }
@@ -228,9 +233,8 @@ func (p *ProgramPaths) adoptDirectories(from *ProgramPaths) {
 // ToolContext returns the path authority bound to this program frame.
 func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 
-// FolderVariables returns the unexported shell variables seeded for this
-// program frame and its forks.
-func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
+// Boundary returns the profile boundary this program frame resolves against.
+func (p *ProgramPaths) Boundary() *sandbox.Boundary { return p.boundary }
 
 // LookupOperand reports the entry at a name before a command selects a write
 // target. Only absence during a confined walk permits a fallback name.
@@ -241,9 +245,6 @@ func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseff
 	}
 	if bound.Null {
 		return fseffect.EntryStat{Mode: os.ModeDevice}, true, nil
-	}
-	if bound.Resolved.External {
-		return fseffect.EntryStat{}, false, surveyPathEscapeReject(operand)
 	}
 	return bound.Lookup(true)
 }
@@ -287,6 +288,12 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	var resolved Resolved
 	var err error
 	modelPath := p.rootAddress(addressed)
+	// A read binds without rules, which admitRead applies to the file that opens.
+	// A version's file is written when it binds, so its rules apply here.
+	var rules *sandbox.Boundary
+	if _, version := sourcerelations.StoredVersionRel(p.context.Host.SessionOutputDir, modelPath); version {
+		rules = p.boundary
+	}
 	if write {
 		resolved, err = resolveMutationScope(ctx, p.boundary, p.context, modelPath)
 	} else if observeEntry != nil {
@@ -294,15 +301,24 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 			return BoundPath{}, reject
 		}
 		observeEntry(addressed, modelPath)
-		resolved, err = resolveUnderAdmittedRoots(ctx, nil, p.context, modelPath, sandbox.PathOpRead)
+		resolved, err = resolveUnderAdmittedRoots(ctx, rules, p.context, modelPath, sandbox.PathOpRead)
 	} else {
-		resolved, err = ResolveRead(ctx, nil, p.context, modelPath)
+		resolved, err = ResolveRead(ctx, rules, p.context, modelPath)
 	}
 	if err != nil {
 		if inCommand {
-			err = markCommandAddressReject(err)
+			err = p.commandAddressReject(err, operand, write)
 		}
 		return BoundPath{}, err
+	}
+	// A read follows a project link to the file outside that a grant opens. A
+	// link that is looked at as an entry stays itself.
+	if !write && !resolved.External && (observeEntry == nil || strings.HasSuffix(filepath.ToSlash(operand), "/")) {
+		if granted, ok, err := resolveBeyondLink(p.context, resolved.Abs, sandbox.PathOpRead); err != nil {
+			return BoundPath{}, err
+		} else if ok {
+			resolved = granted
+		}
 	}
 	return p.bindResolved(ctx, resolved, addressed, write)
 }
@@ -341,10 +357,11 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
+	bound.leftOut = sandbox.LeftOutFilesFrom(ctx)
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
 	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
-		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
+		return p.commandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs), resolved.Abs, write)
 	}
 	bound.admitRead = func(actual string) error {
 		if err := ctx.Err(); err != nil {
@@ -357,9 +374,12 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
 			return DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
 		}
-		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
-		return err
+		if _, err := ResolveRead(ctx, p.boundary, p.context, authority); err != nil {
+			return err
+		}
+		return AdmitAskedRead(p.context, actual)
 	}
+	bound.reviewRead = func(paths ...string) error { return p.context.ReviewFileReads(ctx, paths...) }
 	// Entry metadata is admitted at the entry's own address: the held walk
 	// enforces containment, so only read scope applies and a link is never
 	// followed to decide whether its own metadata may be read.
@@ -499,7 +519,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 		return "", invalidOperand(operand, OperandNullDevice)
 	}
 	if bound.Resolved.Root.ID == hostDataRootID {
-		if err := holdConvertedSpill(p.context.Host.HostDataDir, bound); err != nil {
+		if err := p.holdConvertedSpill(bound); err != nil {
 			return "", err
 		}
 	}

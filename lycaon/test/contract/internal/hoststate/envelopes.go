@@ -7,8 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/config"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 )
 
 // AnchorVarSpec describes one variable declared under an anchor's envelope.vars.
@@ -238,7 +239,7 @@ func pluralThresholdForVar(name string) int {
 
 func sampleStringForVar(name string) string {
 	switch name {
-	case "tool", "held_call_tool", "trigger_tool":
+	case "tool", "trigger_tool":
 		return "command"
 	case "profile":
 		return "coordinator"
@@ -274,7 +275,7 @@ func sampleStringForVar(name string) string {
 func sampleListItemsForVar(name string) (string, string) {
 	switch name {
 	case "tools", "offered_tools":
-		return "recall", "command"
+		return "grep", "command"
 	case "promoted_paths", "diffs":
 		return "internal/app/a.go", "internal/app/b.go"
 	case "failed_leaves":
@@ -300,8 +301,11 @@ func sampleObjectForVar(name string, index int) map[string]any {
 	case "files":
 		return map[string]any{
 			"path": "src/file" + suffix + ".go", "actor": "user", "detail": "edited",
-			"op": "modify", "at": "1m ago", "effects": 1,
-			"working_set": index == 0, "during_your_command": false, "handle": "source_change#" + suffix,
+			"op": "modify", "at": "1m ago", "effects": 1, "handle": "source_change#" + suffix,
+		}
+	case "command_files":
+		return map[string]any{
+			"path": "gen/file" + suffix + ".go", "op": "create", "at": "1m ago", "effects": index + 1, "handle": "source_change#1" + suffix,
 		}
 	case "git":
 		return map[string]any{"op": "commit", "detail": "HEAD -> abc" + suffix, "at": "1m ago"}

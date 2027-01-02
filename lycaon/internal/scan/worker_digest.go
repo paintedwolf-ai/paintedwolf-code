@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -28,52 +26,32 @@ type WorkerScanLister interface {
 }
 
 // WorkerScanDigest builds bounded ambient scan context.
-func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string, now time.Time) []string {
+func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string) ([]string, error) {
 	if list == nil || strings.TrimSpace(projectDir) == "" {
-		return nil
+		return nil, nil
 	}
 	scans, err := list.List(ctx, []string{projectDir}, 1)
 	if err != nil || len(scans) == 0 {
-		return nil
+		return nil, err
 	}
 	s := scans[0]
-	summary := &api.BoardScanSummary{
-		Status:         s.Status,
-		CoverageStatus: s.CoverageStatus,
-		WarningSummary: s.WarningSummary,
-		Categories:     s.Categories,
-		FindingsCount:  s.FindingsCount,
-		Error:          strings.TrimSpace(s.Error),
-		Trigger:        s.Trigger,
-		CreatedAt:      s.CreatedAt,
-		CompletedAt:    s.CompletedAt,
-		StartedAt:      s.StartedAt,
-		LongRunning:    s.LongRunning,
+	summary := buildScanSummary(s.AssessmentID, scans[:1])
+	locations := summary.TopLocations
+	summary.TopLocations = nil
+	digest := struct {
+		Summary *api.BoardScanSummary `json:"summary"`
+		IDs     []string              `json:"scan_ids,omitempty"`
+		Paths   []string              `json:"sample_paths,omitempty"`
+	}{Summary: summary}
+	if QueryableStatus(s.Status) {
+		digest.IDs = []string{s.ID}
+		digest.Paths = uniqueScanPaths(locations, workerScanDigestMaxPaths)
 	}
-	ApplyBoardRollup(summary, &s)
-	if now.IsZero() {
-		now = time.Now().UTC()
+	data, err := literaljson.Marshal(digest)
+	if err != nil {
+		return nil, fmt.Errorf("encode scan evidence: %w", err)
 	}
-	lines := []string{
-		"## Scan evidence (host)",
-		packboard.FormatScansLine(summary, nil, "", now),
-	}
-	if s.Status != api.CodeScanStatusComplete {
-		lines = append(lines, "Start with scan_summary when the scan completes — do not repo-wide grep for findings.")
-		return capLines(lines, workerScanDigestMaxLines)
-	}
-	lines = append(lines,
-		fmt.Sprintf("scan_id: %s", strings.TrimSpace(s.ID)),
-		"Drill down with scan_summary and scan_query — not manual repo-wide audit.",
-	)
-	paths := uniqueScanPaths(s.TopLocations, workerScanDigestMaxPaths)
-	if len(paths) > 0 {
-		lines = append(lines, "Sample flagged paths:")
-		for _, p := range paths {
-			lines = append(lines, "- "+p)
-		}
-	}
-	return capLines(lines, workerScanDigestMaxLines)
+	return []string{string(data)}, nil
 }
 
 // WorkflowWorkerScanDigest builds bounded run-bound scan context.
@@ -86,43 +64,40 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 	if err != nil {
 		return nil, fmt.Errorf("list scans for workflow run %s: %w", workflowRunID, err)
 	}
-	if len(scans) == 0 {
-		return []string{
-			"## Workflow scan evidence (host)",
-			"No scans are bound to this workflow run. Treat scan coverage as unavailable.",
-		}, nil
+	type row struct {
+		ID              string                 `json:"scan_id"`
+		Status          api.CodeScanStatus     `json:"execution_status"`
+		Coverage        api.ScanCoverageStatus `json:"coverage_status"`
+		ResultAvailable bool                   `json:"result_available"`
+		Findings        int                    `json:"findings_count"`
 	}
-	ids := make([]string, 0, len(scans))
-	lines := []string{
-		"## Workflow scan evidence (host)",
-		"These scans are bound to this workflow run. Do not substitute project-ambient scans.",
+	digest := struct {
+		WorkflowRunID string   `json:"workflow_run_id"`
+		Bound         []string `json:"bound_scan_ids"`
+		Queryable     []string `json:"scan_ids,omitempty"`
+		Scans         []row    `json:"scans,omitempty"`
+		Omitted       int      `json:"omitted_scans,omitempty"`
+	}{
+		WorkflowRunID: workflowRunID,
+		Bound:         make([]string, 0, len(scans)),
 	}
-	allTerminal := true
-	rowLimit := workerScanDigestMaxLines - 5
-	for i := range scans {
-		s := scans[i]
-		ids = append(ids, strings.TrimSpace(s.ID))
-		if i < rowLimit {
-			lines = append(lines, fmt.Sprintf("- `%s` · execution_status=%s; coverage_status=%s; result_available=%t; findings_count=%d", s.ID, s.Status, s.CoverageStatus, s.Status == api.CodeScanStatusComplete || (s.FindingsStored != nil && *s.FindingsStored > 0) || s.FindingsCount > 0, s.FindingsCount))
+	for _, scan := range scans {
+		digest.Bound = append(digest.Bound, scan.ID)
+		available := QueryableStatus(scan.Status)
+		if available {
+			digest.Queryable = append(digest.Queryable, scan.ID)
 		}
-		if !StatusTerminal(s.Status) {
-			allTerminal = false
+		if len(digest.Scans) < workerScanDigestMaxLines {
+			digest.Scans = append(digest.Scans, row{scan.ID, scan.Status, scan.CoverageStatus, available, scan.FindingsCount})
+		} else {
+			digest.Omitted++
 		}
 	}
-	if omitted := len(scans) - rowLimit; omitted > 0 {
-		lines = append(lines, fmt.Sprintf("- %d additional bound scan(s); all ids follow", omitted))
-	}
-	rawIDs, err := literaljson.Marshal(ids)
+	data, err := literaljson.Marshal(digest)
 	if err != nil {
-		return nil, fmt.Errorf("encode workflow scan ids: %w", err)
+		return nil, fmt.Errorf("encode workflow scan evidence: %w", err)
 	}
-	lines = append(lines, "scan_ids: "+string(rawIDs))
-	if allTerminal {
-		lines = append(lines, "Use this exact scan_ids array with scan_summary or scan_query; do not call scan_list to rediscover it.")
-	} else {
-		lines = append(lines, "The bound set is not terminal; do not chase a different scan from scan_list.")
-	}
-	return capLines(lines, workerScanDigestMaxLines), nil
+	return []string{string(data)}, nil
 }
 
 func uniqueScanPaths(locations []api.BoardScanTopLocation, max int) []string {
@@ -133,7 +108,7 @@ func uniqueScanPaths(locations []api.BoardScanTopLocation, max int) []string {
 	out := make([]string, 0, max)
 	for _, location := range locations {
 		p := location.URI
-		if strings.TrimSpace(p) == "" {
+		if p == "" {
 			continue
 		}
 		if _, ok := seen[p]; ok {
@@ -146,11 +121,4 @@ func uniqueScanPaths(locations []api.BoardScanTopLocation, max int) []string {
 		}
 	}
 	return out
-}
-
-func capLines(lines []string, max int) []string {
-	if max <= 0 || len(lines) <= max {
-		return lines
-	}
-	return lines[:max]
 }

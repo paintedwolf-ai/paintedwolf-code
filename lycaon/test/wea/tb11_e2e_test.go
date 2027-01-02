@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
@@ -35,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -65,6 +67,10 @@ func (s *stubMergeQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	return &cp, true
 }
 
+func (s *stubMergeQueue) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	return resultlineage.New([]resultlineage.Result{{JobID: s.task.ID, Status: s.task.MergeStatus}}, nil), nil
+}
+
 func (s *stubMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	task, ok := s.Get(jobID)
 	if !ok {
@@ -89,19 +95,23 @@ func (s *stubMergeStore) ReleaseMergeApply(context.Context, string, string) erro
 func (s *stubMergeStore) ReclaimExpiredMergeApply(context.Context, string) (string, bool, error) {
 	return "claim-1", true, nil
 }
+func (s *stubMergeStore) MergeApplyLapsed(context.Context, string) (bool, error) { return true, nil }
+
 func (s *stubMergeStore) ListMergeApplying(context.Context) ([]string, error) { return nil, nil }
-func (s *stubMergeStore) SetMergeStatus(context.Context, string, api.WorkerMergeStatus) error {
-	return nil
-}
 func (s *stubMergeStore) SetMergeStatuses(context.Context, []worker.MergeStatusUpdate) error {
 	return nil
 }
-func (s *stubMergeStore) LaterRounds(context.Context, string) ([]string, bool, error) {
-	return nil, false, nil
+func (s *stubMergeStore) DiscardUnreadable(context.Context, string) error { return nil }
+func (s *stubMergeStore) WorkerBusy(context.Context, string) (bool, error) {
+	return false, nil
 }
 func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker.PromotionCommit) error {
 	s.commits++
 	return nil
+}
+func (s *stubMergeStore) ExpireMergeApply(context.Context, string, string) error { return nil }
+func (s *stubMergeStore) ReadableJob(context.Context, string) (*api.WorkerTask, error) {
+	return nil, sql.ErrNoRows
 }
 func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	return nil
@@ -112,23 +122,29 @@ func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.W
 // post-execution lifecycle is exercised end-to-end.
 type tb11ApprovalGate struct{}
 
+func (tb11ApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (tb11ApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
+
 func (tb11ApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{
 		Decision: &gate.Decision{
 			Primary: api.GateAuthorityMisuse,
 			Cited:   []gate.Fact{{Gate: api.GateAuthorityMisuse, Key: "detection.rule", Value: "tb11 authority check", Source: "detection_pack"}},
 		},
-		DetectionCitation: &hitl.DetectionMatch{
+		Detections: []hitl.DetectionMatch{{
 			PackID: "tb11-pack", RuleID: "tb11-rule", RuleTitle: "tb11 authority check", Level: "critical",
 			External: true, Unrecoverable: true, Tagged: true,
-		},
+		}},
 	}, nil
 }
-func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
-func (tb11ApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (tb11ApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (tb11ApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
 func (tb11ApprovalGate) GrantCovers(hitl.ProposedAction) bool                { return false }
@@ -265,19 +281,18 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 
 		scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{fileName}}
 		task := &api.WorkerTask{
-			ID:                    jobID,
-			ParentSessionID:       sessionID,
-			ProjectID:             testdbseed.DefaultProjectID,
-			WorkerName:            "worker-e2e",
-			ResultHandle:          "res-" + jobID,
-			WorkspacePath:         primaryDir,
-			WorkerFolders:         testbaseline.Folders(t, branchDir),
-			MergeStatus:           api.WorkerMergeStatusPending,
-			AgentType:             "implementer",
-			Scope:                 &scope,
-			TouchedPaths:          touchedPaths,
-			WorkspaceBaselinePath: testbaseline.Capture(t, "root", primaryDir),
-			Status:                api.WorkerStatusComplete,
+			ID:              jobID,
+			ParentSessionID: sessionID,
+			ProjectID:       testdbseed.DefaultProjectID,
+			WorkerName:      "worker-e2e",
+			ResultHandle:    "res-" + jobID,
+			WorkspacePath:   primaryDir,
+			WorkerFolders:   testbaseline.BranchWithBaseline(t, branchDir, testbaseline.Capture(t, "root", primaryDir)),
+			MergeStatus:     api.WorkerMergeStatusPending,
+			AgentType:       "implementer",
+			Scope:           &scope,
+			TouchedPaths:    touchedPaths,
+			Status:          api.WorkerStatusComplete,
 		}
 		store := &stubMergeStore{}
 		queue := &stubMergeQueue{task: task}
@@ -357,14 +372,15 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	recordEdit("app.go", resEdit, "line1\nline2-edited\n")
 
 	if injectContradictions {
-		// Wired contradiction #2 (RuleWEAEditStaleReadBasis): partial span read only.
+		// Wired contradiction #2 (RuleWEAEditStaleReadBasis): part of the text read only.
 		testutil.FailErr(t, "seed partial.go", os.WriteFile(filepath.Join(editRoot, "partial.go"), []byte("a\nb\nc\n"), 0o644))
 		docPartial, ok, err := editSvc.OpenText(ctx, projectID, sourcebranch.Trunk, rootID, "partial.go")
 		testutil.FailErr(t, "OpenText partial.go", err)
 		if !ok {
 			t.Fatal("expected partial.go open")
 		}
-		editSvc.RememberAgentReadSpans(projectID, sessionID, docPartial.ID, docPartial.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
+		editSvc.RememberAgentReadBytes(projectID, sessionID, docPartial.ID, docPartial.Revision,
+			documentcore.ReadSource{ID: "partial.go", SHA256: "original", Representation: "utf8", Bytes: 6}, 0, 2)
 		resPartial, err := editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
 			ProjectID: projectID, DocumentID: docPartial.ID, ExpectedRevision: docPartial.Revision,
 			Content: "a\nb-edited\nc\n", OperationID: uuid.NewString(),

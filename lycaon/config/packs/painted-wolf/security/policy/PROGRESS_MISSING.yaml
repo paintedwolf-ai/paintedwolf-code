@@ -8,18 +8,19 @@ when: paintedwolf.progress_gated_tool && paintedwolf.progress_missing && !painte
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-prerequisite-tool: update_progress
-message: Progress-gated tools require progress rows first
-what: '**`{{ tool }}`** did not run: the current request has no active progress rows.'
-cause: 'Edits and delegated work start only after the deliverables are seeded in progress. A plan completed for an earlier request does not cover a new request.'
-why: A progress update does not run the rejected call.
-fix: '{{ paintedwolf.next_steps }} Replace the labels with the requested deliverables; use `state: "optional"` for trailing report-only notes. After it succeeds, retry the rejected **`{{ tool }}`** call with its original arguments. A different edit or dispatch tool has the same prerequisite.'
-instead: 'Seed the progress rows, then retry the same rejected call.'
+x-paintedwolf-decided-by: host
+x-paintedwolf-prerequisite-record: plan
+message: The plan needs an open item first
+what: '**`{{ tool }}`** did not run: the plan has no open item for the current request.'
+cause: 'Edits and delegated work start only after the plan names the deliverables. A plan completed for an earlier request does not cover a new request.'
+why: Adding items to the plan does not run the rejected call.
+fix: '{{ paintedwolf.next_steps }} Put the requested deliverables in place of the labels; items for notes that only go into the report come last, with the state `optional`. After it succeeds, retry the rejected **`{{ tool }}`** call with its original arguments. A different edit or dispatch tool has the same prerequisite.'
+instead: 'Add the items, then retry the same rejected call.'
 x-paintedwolf-scenarios:
   - id: missing_checklist_task
     vars:
       session_posture: build
-      tool: task
+      tool: command
   - id: missing_checklist_write
     vars:
       session_posture: build

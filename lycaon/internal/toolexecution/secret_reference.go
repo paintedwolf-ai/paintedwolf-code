@@ -127,7 +127,7 @@ func (e *Secrets) resolveSecretReferences(
 	return e.secretResolver(ctx, args, secretcap.ResolveContext{
 		ProjectID: strings.TrimSpace(tc.Identity.ProjectID), ChatSessionID: tc.ChatSessionID(),
 		SessionID: strings.TrimSpace(tc.Identity.SessionID), ToolName: strings.TrimSpace(tool), ToolCallID: tc.Identity.ToolCallID,
-		Slots: tc.Invocation.Contract.SecretReferenceArgs,
+		Slots: tc.Invocation.Contract.SecretReferenceArgs, Derived: tc.Effects.DerivedTexts,
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -63,8 +64,8 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 	recovering := o.Phase == PhaseApplying
 	if o.Phase == PhasePrepared {
 		// Validate the whole plan once more before the first mutation.
-		for _, f := range o.Files {
-			if err := f.step(false).require(fseffect.StepUntouched); err != nil {
+		for i, f := range o.Files {
+			if err := errors.Join(f.step(false).require(fseffect.StepUntouched), o.checkFolders(i)); err != nil {
 				return err
 			}
 		}
@@ -104,7 +105,7 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 		}
 		if stand.state == fseffect.StepDone {
 			o.Applied++
-		} else if err := o.Files[o.Applied].step(false).takeBack(stand.state); err != nil {
+		} else if err := errors.Join(o.Files[o.Applied].step(false).takeBack(stand.state), o.Files[o.Applied].ensureFolders(o.Files[o.Applied].Expected)); err != nil {
 			return err
 		}
 		o.Pending = false
@@ -181,7 +182,7 @@ func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (so
 			Op: op, Origin: api.SourceChangeOriginUser, PersonID: o.PersonID, OperationID: operationID,
 			BatchID: o.AttemptID, Cause: cause, ChangeClass: changeClass, Before: before.Content, After: after.Content,
 			BeforeSHA256: before.SHA256, AfterSHA256: after.SHA256},
-		Change: sourcefeed.Change{ProjectID: o.ProjectID, WorkspaceID: o.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject,
+		Change: sourcefeed.Change{ProjectID: o.ProjectID, WorkspaceID: o.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject, BranchID: after.BranchID,
 			RootID: after.RootID, Path: after.Path, Op: op, Origin: api.SourceChangeOriginUser,
 			AfterSHA256: after.SHA256, AbsPath: filepath.Join(f.RootPath, filepath.FromSlash(after.Path))}, Target: loc,
 		BeforeEntryKind: beforeKind,
@@ -260,7 +261,7 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 			return err
 		}
 		if stand.state == fseffect.StepDone {
-			return nil
+			return o.Files[index].ensureFolders(o.Files[index].step(reverse).after)
 		}
 		from = stand.state
 		if stand.attemptUsed {
@@ -274,13 +275,22 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	if err != nil {
 		return err
 	}
+	if err := o.clearFolders(index, reverse); err != nil {
+		return err
+	}
 	pending, err := s.Mutations.PrepareEffect(ctx, effect)
 	if err != nil {
 		return err
 	}
 	pub, applyErr := o.Files[index].step(reverse).run(from)
 	finishErr := pending.Finish(ctx, &pub, applyErr)
+	if applyErr == nil && finishErr == nil {
+		return o.Files[index].ensureFolders(o.Files[index].step(reverse).after)
+	}
 	if !reverse && pub == fseffect.PublicationNotCommitted {
+		if err := o.Files[index].ensureFolders(o.Files[index].step(reverse).before); err != nil {
+			return errors.Join(applyErr, finishErr, err)
+		}
 		o.Pending = false
 		o.StepAttempt = 0
 		finishErr = errors.Join(finishErr, save())

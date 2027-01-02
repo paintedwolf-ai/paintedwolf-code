@@ -7,12 +7,13 @@ import (
 
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,8 +39,10 @@ type Sources struct {
 
 // Resolver derives prompts.HostFacts for a live session.
 type Resolver struct {
-	src             Sources
-	PythonServices  func() toolcontract.PythonServices
+	src            Sources
+	PythonServices func() toolcontract.PythonServices
+	// RecordServices names the bound services that apply record writes.
+	RecordServices  func() []string
 	webSearch       func() bool
 	allowedAgentsFn func(ctx context.Context, sess *api.Session) ([]string, error)
 }
@@ -70,6 +74,13 @@ type Observation struct {
 	PythonServices        toolcontract.PythonServices
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
+	ClosedPersonalPlaces  []string
+	RecordsUnreadable     bool
+	ReviewAssignments     map[string]bool
+	RecordsDatabase       string
+	FolderDatabase        bool
+	FolderDatabases       []string
+	RecordServices        []string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
@@ -103,11 +114,19 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		HasGit:                hasGit,
 		HasAnyGitRoot:         hasAnyGit,
 		OnWorkerBranch:        obs.OnWorkerBranch,
+		WorkerLeg:             sess.IsWorkerChild(),
 		PythonSession:         toolcontract.SessionPythonSource(sess, obs.PythonSource),
 		WebSearch:             obs.WebSearch,
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
+		ClosedPersonalPlaces:  obs.ClosedPersonalPlaces,
+		RecordsUnreadable:     obs.RecordsUnreadable,
+		ReviewAssignments:     obs.ReviewAssignments,
+		RecordsDatabase:       obs.RecordsDatabase,
+		FolderDatabase:        obs.FolderDatabase,
+		FolderDatabases:       obs.FolderDatabases,
+		RecordServices:        obs.RecordServices,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
 	if !sess.IsWorkerChild() {
@@ -119,18 +138,19 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 	return facts, nil
 }
 
-// HostFacts resolves sess's host facts, or an error naming the fact that could
-// not be established.
-func (r *Resolver) HostFacts(ctx context.Context, sess *api.Session) (prompts.HostFacts, error) {
-	obs, err := r.Observe(ctx, sess)
+// HostFacts resolves sess's host facts for a reader under profileID, or an error
+// naming the fact that could not be established.
+func (r *Resolver) HostFacts(ctx context.Context, sess *api.Session, profileID string) (prompts.HostFacts, error) {
+	obs, err := r.Observe(ctx, sess, profileID)
 	if err != nil {
 		return prompts.HostFacts{}, err
 	}
 	return Derive(obs)
 }
 
-// Observe gathers sess's observation from the session services.
-func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation, error) {
+// Observe gathers sess's observation from the session services. The databases
+// are those that profileID may open.
+func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID string) (Observation, error) {
 	if r == nil || sess == nil {
 		return Observation{}, errors.New("reader facts: no session")
 	}
@@ -161,7 +181,23 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
-	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
+	task, err := src.Workspaces.PromptJob(ctx, sess)
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
+	}
+	// Databases that cannot be read stop no turn: their folder rows say so, and
+	// a query of them reports it.
+	databases, frameErr := src.Workspace.PromptDatabaseFrame(ctx, sess, profileID)
+	unreadable := frameErr != nil && !errors.Is(frameErr, workspace.ErrUnavailable)
+	if unreadable {
+		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", frameErr)
+	}
+	recordsDatabase, folderDatabase, folderDatabases := databases.RecordsOperand(), databases.ListsFolder(), databases.FolderOperands()
+	branchRoot, source := workerworkspace.PromptSource(sess, task)
+	topology, err := src.Workspaces.RecordTopology(ctx, sess)
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: %w", err)
+	}
 	obs := Observation{
 		Session:               sess,
 		Catalog:               catalog,
@@ -169,15 +205,24 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		Schemas:               schemas,
 		Roots:                 roots,
 		BranchRoot:            branchRoot,
-		OnWorkerBranch:        onBranch,
-		PythonSource:          src.Workspaces.PythonSource(ctx, sess),
+		OnWorkerBranch:        source.OnBranch,
+		PythonSource:          source,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
-		IsRepo:                isRepo,
+		ClosedPersonalPlaces:  src.Profiles.ClosedPersonalPlaces(ctx, sess),
+		RecordsUnreadable:     unreadable,
+		ReviewAssignments:     topology.ReviewAssignments,
+		RecordsDatabase:       recordsDatabase,
+		FolderDatabase:        folderDatabase,
+		FolderDatabases:       folderDatabases,
+		IsRepo:                gitrepo.MayHold,
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()
+	}
+	if r.RecordServices != nil {
+		obs.RecordServices = r.RecordServices()
 	}
 	// A child the spawn has not created yet has no scratch folder.
 	if !sess.IsWorkerChild() || strings.TrimSpace(sess.ID) != "" {
@@ -227,13 +272,4 @@ func gitFacts(roots []projectroot.RootRef, sess *api.Session, branchRoot string,
 		hasAnyGit = probe(root.Path)
 	}
 	return hasGit, hasAnyGit
-}
-
-func isRepo(path string) bool {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return false
-	}
-	_, ok := gitrepo.Discover(path)
-	return ok
 }

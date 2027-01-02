@@ -21,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -28,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -49,6 +52,12 @@ type pipelineCheckpointMgr struct {
 	writeRootRT *approvalstate.SandboxPathGrantRuntime
 	readPathRT  *approvalstate.SandboxPathGrantRuntime
 	decline     bool
+	// once answers for the shown action alone, without a grant for the chat.
+	once bool
+	// answer picks how far the yes to one card reaches.
+	answer func(plan *hitl.ApprovalPlan) hitl.ApprovalOptionRung
+	// whileOpen runs between a card's request and its answer.
+	whileOpen func()
 }
 
 func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -70,6 +79,13 @@ func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.Ch
 
 func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
+	whileOpen := m.whileOpen
+	m.whileOpen = nil
+	m.mu.Unlock()
+	if whileOpen != nil {
+		whileOpen()
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.decline {
 		return &hitl.CheckpointResponse{
@@ -84,8 +100,12 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	req := m.requests[idx]
 	var chosen hitl.ApprovalOption
 	found := false
+	rung := hitl.ApprovalRungChat
+	if m.answer != nil {
+		rung = m.answer(plan)
+	}
 	for _, opt := range plan.Options {
-		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
+		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == rung {
 			chosen, found = opt, true
 			break
 		}
@@ -103,7 +123,9 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	}
 	for _, delta := range chosen.Authority {
 		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
-			_, _ = m.gate.ApplyGrant(*delta.Grant)
+			grant := *delta.Grant
+			grant.GrantedByPersonID = "person"
+			_, _ = m.gate.ApplyGrant(grant)
 		}
 	}
 	_ = req
@@ -150,13 +172,14 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 	allowedTools := map[string]bool{
-		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
+		"command": true, "read": true, "write": true, "http_request": true,
 	}
 	for _, tool := range extraTools {
 		allowedTools[tool] = true
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
-		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects(),
+		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
+		RecordWriteOperations: recordcommitstest.Operations(),
 	}})
 	af.Boundary, af.Runtime.Boundary = boundary, boundary
 	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -200,6 +223,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	exec.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
 
 	writeBroker := &session.WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr,
 		Runtime:     writeRootRT,
 		ReadRuntime: readPathRT,
@@ -546,7 +570,13 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	allowReached := stubNativeOwners(allowAF, d.prog)
 	allowOperand := filepath.Join(allowAF.Dir, fmt.Sprintf("operand-%d", d.index))
 	testutil.FailErr(t, "seed allowed operand", os.WriteFile(allowOperand, []byte("ok\n"), 0o600))
-	allowLine := fmt.Sprintf(d.form, d.prog.Command+" "+allowOperand)
+	commandInvocation := func(operand string) string {
+		if d.prog.Command == "fzf" {
+			return d.prog.Command + " -f ok"
+		}
+		return d.prog.Command + " " + operand
+	}
+	allowLine := fmt.Sprintf(d.form, commandInvocation(allowOperand))
 	_, allowErr := allowAF.Invoke(t, t.Context(), "command", map[string]any{"command": allowLine}, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
 		return allowAF.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
 	})
@@ -566,7 +596,7 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	// runs is decided by the frame that resolves it, on its own path card.
 	operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", d.index))
 	testutil.FailErr(t, "seed policy operand", os.WriteFile(operand, []byte("ok\n"), 0o600))
-	line := fmt.Sprintf(d.form, d.prog.Command+" "+operand)
+	line := fmt.Sprintf(d.form, commandInvocation(operand))
 	args := map[string]any{"command": line}
 	if d.directIP {
 		args["capability_request"] = map[string]any{"direct_ip": map[string]any{}}
@@ -717,4 +747,344 @@ func stubNativeOwners(af *askComposedFixture, prog commandprogramtest.NativeProg
 		return owners, nil
 	}
 	return reached
+}
+
+// A card covers the stages it showed. One whose words only the run decides is
+// asked about when reached, once for the same action.
+func TestCardCoversOnlyTheStagesItShowed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line  string
+		cards int
+	}{
+		"all known":           {"cat a.txt; cat 'b.txt'; eval 'cat a.txt'", 1},
+		"pattern":             {"cat a.txt; cat *.txt", 2},
+		"variable":            {"cat a.txt; F=b.txt; cat $F", 2},
+		"same action again":   {"for i in 1 2 3; do F=b.txt; cat $F; done", 1},
+		"variable shown once": {"cat b.txt; F=b.txt; cat $F", 1},
+		"built by eval":       {`cat a.txt; F=b.txt; eval "cat $F"`, 2},
+
+		// A stage belongs to the directory its text gives.
+		"written directory":         {"cat a.txt; cd sub; cat a.txt; cd ..; cat a.txt", 1},
+		"subshell directory":        {"(cd sub; cat a.txt); D=$(cd sub && pwd); cat a.txt | cat -n; cat a.txt", 1},
+		"pipeline sides":            {"cd sub | cat a.txt; cat a.txt | cd sub; cat a.txt", 1},
+		"background directory":      {"cd sub & wait; cat a.txt", 1},
+		"words from a directory":    {"for i in $(cd sub; pwd); do cat a.txt; done", 1},
+		"function not yet called":   {"f() { cd sub; }; cat a.txt", 1},
+		"back to the last one":      {"cd sub; cat a.txt; cd -; cat a.txt", 1},
+		"directory from a variable": {`cat a.txt; D=sub; cd "$D"; cat a.txt`, 2},
+		"directory after a loop":    {"for i in 1 2; do cat a.txt; cd sub; done; cat a.txt", 1},
+		"directory of a function":   {"f() { cat a.txt; }; f; cd sub; f", 2},
+		"written directory missing": {"cd none; cat a.txt", 2},
+
+		// One answer covers the program's further stages.
+		"loop over files":     {`for f in *.txt; do cat "$f"; done`, 1},
+		"loop and written":    {`cat a.txt; for f in *.txt; do cat "$f"; done; cat $f`, 2},
+		"loop, other program": {`sleep 60 & for f in *.txt; do cat "$f"; kill %${f:+1}; done; true`, 2},
+		"stops":               {"sleep 60 & sleep 61 & for j in 1 2; do kill %$j; done", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: "cat", Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: "kill", Effect: settings.ApprovalEffectAsk},
+			}, nil)
+			mgr.once = true
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/a.txt"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+tc.line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 {
+				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// reviewChanges has program put its change of its last operand through the review
+// of file changes, as the owner of a real change does, and leaves the file.
+func reviewChanges(af *askComposedFixture, program string, removes bool) {
+	inner := af.Runtime.Owners
+	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := inner(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		op := owners.Natives[program]
+		prepare := op.Prepare
+		op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := prepare(ctx, p, d, req)
+			prepared.Invoke = func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				path := filepath.Join(p.Directory(), req.Argv[len(req.Argv)-1].Value)
+				if err := tc.ReviewFileChanges(ctx, tools.FileChange{Path: path, Removes: removes}); err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+				}
+				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+			}
+			return prepared, err
+		}
+		owners.Natives[program] = op
+		return owners, nil
+	}
+}
+
+// An answer about the whole command holds for the files its stages change. A
+// rule about the change itself asks for each change, wherever it happens.
+func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
+	ask := func(names ...string) (rules []settings.ApprovalRule) {
+		for _, name := range names {
+			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: name, Effect: settings.ApprovalEffectAsk})
+		}
+		return rules
+	}
+	for name, tc := range map[string]struct {
+		rules []settings.ApprovalRule
+		line  string
+		cards int
+	}{
+		"whole command":                {ask("command"), "cat a.txt; rm b.txt", 1},
+		"every tool":                   {ask("*"), "cat a*; rm b.txt", 1},
+		"whole command and change":     {ask("command", "rm"), "cat a.txt; rm b.txt", 2},
+		"whole command and later read": {ask("command", "cat"), "cat a*; rm b.txt", 2},
+		"nothing but changes":          {ask("command"), "rm a.txt && rm b.txt", 1},
+		"a change in a loop":           {ask("command"), "for f in a.txt b.txt; do rm $f; done", 1},
+		"a single change":              {ask("command", "rm"), "rm b.txt", 1},
+		"a rule about each change":     {ask("command", "rm"), "rm a.txt && rm b.txt", 2},
+		"changes in two directories":   {ask("rm"), `rm b.txt; D=sub; cd "$D"; rm b.txt`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixtureWith(t, tc.rules, []string{"delete"})
+			mgr.once = true
+			reviewChanges(af, "rm", true)
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+tc.line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 {
+				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// A rule on a command's name holds whichever program of that name runs: the
+// host's own, or the installed one for a form the host's own does not support.
+func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"rg", "git"} {
+		testutil.FailErr(t, "write the installed "+name, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho installed\n"), 0o755))
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for line, rule := range map[string]string{
+		"rg text a.txt":                                     "rg",
+		"rg --not-a-version-1-option text a.txt":            "rg",
+		"external -- rg text a.txt":                         "rg",
+		"git -P commit -m text":                             "git commit",
+		"external -- git --git-dir=.git push":               "git push",
+		"env rg --not-a-version-1-option text a.txt":        "rg",
+		"external -- env rg text a.txt":                     "rg",
+		"timeout 60 rg --not-a-version-1-option text a.txt": "rg",
+		"nohup git -P commit -m text":                       "git commit",
+	} {
+		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+			t.Run(string(effect)+" "+line, func(t *testing.T) {
+				af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: rule, Effect: effect}}, nil)
+				mgr.once = true
+				testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(af.Dir, "a.txt"), []byte("text\n"), 0o600))
+				out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+					return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+				})
+				var got command.ProgramOutcome
+				if err == nil {
+					got = decodeOutcome(t, out)
+				}
+				if effect == settings.ApprovalEffectAsk {
+					if err != nil || got.Status != 0 || mgr.cardCount() != 1 {
+						t.Fatalf("%d cards, want 1: %+v, %v", mgr.cardCount(), got, err)
+					}
+					return
+				}
+				reject := toolrejection.AsToolReject(err)
+				denied := reject != nil && reject.Code == policycode.ApprovalRuleDenied ||
+					got.Refusal != nil && got.Refusal.Code == policycode.ApprovalRuleDenied.String()
+				if !denied || got.Stdout != "" {
+					t.Fatalf("ran under a deny: %+v, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
+// The answer to one command covers the program's further stages only where they
+// can run nothing another rule asks about.
+func TestAnAnswerDoesNotCoverACommandAnotherRuleAsksAbout(t *testing.T) {
+	bin := t.TempDir()
+	testutil.FailErr(t, "write the installed git", os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho installed\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const known, further, undecided = `git -P status; git -P push`, `S=status; git -P "$S"; git -P "$S" -s`, `S=status; P=push; git -P "$S"; git --new-option "$P"`
+	for _, tc := range []struct {
+		line  string
+		rules []string
+		cards int
+	}{
+		{known, []string{"git status", "git push"}, 2},
+		{known, []string{"git status", "git *"}, 1},
+		{known, []string{"git status", "command"}, 1},
+		{further, []string{"git status", "git push"}, 1},
+		{further, []string{"git status", "git *"}, 1},
+		{further, []string{"git status", "command"}, 1},
+		{undecided, []string{"git status", "git push"}, 2},
+		{undecided, []string{"git *"}, 1},
+	} {
+		line, cards := tc.line, tc.cards
+		t.Run(strings.Join(tc.rules, ",")+"/"+line, func(t *testing.T) {
+			var rules []settings.ApprovalRule
+			for _, pattern := range tc.rules {
+				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
+			}
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, nil)
+			mgr.once = true
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 || mgr.cardCount() != cards {
+				t.Fatalf("%d cards, want %d: %+v, %s", mgr.cardCount(), cards, got, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// An answer about the whole command holds for the records its stages write. A
+// rule about the record's own tool asks for the write.
+func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules []string
+		cards int
+	}{
+		"whole command":           {[]string{"command"}, 1},
+		"every tool":              {[]string{"*"}, 1},
+		"write":                   {[]string{"task"}, 1},
+		"whole command and write": {[]string{"command", "task"}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var rules []settings.ApprovalRule
+			for _, pattern := range tc.rules {
+				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
+			}
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, nil)
+			mgr.once = true
+			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+				ID: "fixture", Tools: map[string]bool{"command": true, "read": true}, CommandEffects: toolcontract.AllCommandEffects(),
+				RecordWriteOperations: recordcommitstest.Operations(),
+			}})
+			bench := recordcommitstest.New(t, af.Session)
+			bench.Open()
+			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
+				Store: bench.Store, Profiles: boundary,
+				Relations: recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+					op := &specs[recordrelations.SharedFindings].Operations[0]
+					op.ReleasedTools = []string{"task"}
+					op.Approval = recordrelations.RowApproval{Tier: recordrelations.TierReversible, Title: "Save a finding", Text: "{summary}"}
+				}),
+				Rules:   recordcommitstest.NoRules,
+				Current: func(_ context.Context, call tools.ToolContext) (tools.ToolContext, error) { return call, nil },
+			})
+			inner := af.Runtime.Owners
+			af.Runtime.Owners = func(call tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				owners, err := inner(call, paths, mem, spill)
+				if err != nil {
+					return owners, err
+				}
+				op := owners.Natives["cat"]
+				prepare := op.Prepare
+				op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+					prepared, err := prepare(ctx, p, d, req)
+					prepared.Invoke = func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+						// The program's own context writes, as its database commands do.
+						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
+						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
+							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
+						}}, call.Host.RecordRequests.Admission())
+						if err == nil {
+							_, err = writes.Commit(ctx, proposal)
+						}
+						if err != nil {
+							t.Logf("write the row: %v", err)
+							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+						}
+						return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+					}
+					return prepared, err
+				}
+				owners.Natives["cat"] = op
+				return owners, nil
+			}
+			testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(af.Dir, "a.txt"), []byte("text\n"), 0o600))
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": "cat a.txt"}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run the command", err)
+			if got := decodeOutcome(t, out); got.Status != 0 || len(bench.Effects(recordcommitstest.Findings, "row")) != 1 {
+				t.Fatalf("the row was not written: %+v", got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// Allowing a command once to run outside the sandbox covers the files its
+// stages change in that call. The next call asks again. sed runs with what the
+// call was allowed; rm never does and cannot show this.
+func TestOneTimeExecutionAnswerHoldsForFileChanges(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line  string
+		cards int
+	}{
+		"one change":      {"sed -i s/t/u/ b.txt", 1},
+		"several changes": {"sed -i s/t/u/ a.txt; sed -i s/t/u/ b.txt; cd sub; sed -i s/t/u/ b.txt", 1},
+		"found by a loop": {`for f in *.txt; do sed -i s/t/u/ "$f"; done`, 1},
+		"policy file":     {"sed -i s/t/u/ b.txt; sed -i s/t/u/ AGENTS.md", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixture(t)
+			mgr.once = true
+			reviewChanges(af, "sed", false)
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt", "AGENTS.md"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			for call := 1; call <= 2; call++ {
+				args := map[string]any{"command": tc.line, "capability_request": map[string]any{"host_execution": true}}
+				out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+					return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+				})
+				testutil.FailErr(t, "run "+tc.line, err)
+				if got := decodeOutcome(t, out); got.Status != 0 {
+					t.Fatalf("%s = %+v", tc.line, got)
+				}
+				if got := mgr.cardCount(); got != call*tc.cards {
+					t.Fatalf("call %d: cards = %d, want %d: %s", call, got, call*tc.cards, cardTitles(mgr))
+				}
+				if kind := mgr.plans[len(mgr.plans)-1].Subject.Kind; (kind == hitl.ApprovalSubjectHostExecution) != (tc.cards == 1) {
+					t.Fatalf("call %d: the last card asks about %s: %s", call, kind, cardTitles(mgr))
+				}
+			}
+		})
+	}
 }

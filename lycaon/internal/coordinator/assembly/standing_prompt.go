@@ -36,7 +36,6 @@ type standingPromptInputs struct {
 	ExecutionMode     string                `json:"execution_mode,omitempty"`
 	VerifyCommand     string                `json:"verify_command,omitempty"`
 	DirectWorkReturns bool                  `json:"direct_work_returns,omitempty"`
-	SiblingsInFlight  int                   `json:"siblings_in_flight,omitempty"`
 	ReaderFingerprint string                `json:"reader_fingerprint"`
 	CustomTemplates   bool                  `json:"custom_templates,omitempty"`
 
@@ -95,17 +94,47 @@ func stockStandingPromptVars(vars map[string]any) map[string]any {
 	return clean
 }
 
-func (in standingPromptInputs) cacheKey() (string, error) {
+func (in standingPromptInputs) keyed() ([]byte, error) {
 	keyed := in
 	if !in.CustomTemplates {
 		keyed.Vars = stockStandingPromptVars(in.Vars)
 	}
 	b, err := json.Marshal(keyed)
 	if err != nil {
-		return "", fmt.Errorf("marshal standing prompt inputs: %w", err)
+		return nil, fmt.Errorf("marshal standing prompt inputs: %w", err)
+	}
+	return b, nil
+}
+
+func (in standingPromptInputs) cacheKey() (string, error) {
+	b, err := in.keyed()
+	if err != nil {
+		return "", err
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// inputDigests digests each input of the cache key under its own name.
+func (in standingPromptInputs) inputDigests() (map[string]string, error) {
+	b, err := in.keyed()
+	if err != nil {
+		return nil, err
+	}
+	return digestFields(b)
+}
+
+// digestFields digests each field of a JSON object.
+func digestFields(object []byte) (map[string]string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(object, &fields); err != nil {
+		return nil, fmt.Errorf("read prompt inputs: %w", err)
+	}
+	digests := make(map[string]string, len(fields))
+	for name, value := range fields {
+		digests[name] = hashString(string(value))
+	}
+	return digests, nil
 }
 
 func renderStandingPrompt(ctx context.Context, pe prompts.PromptTemplateEngine, in standingPromptInputs) (string, error) {
@@ -123,7 +152,6 @@ func renderStandingPrompt(ctx context.Context, pe prompts.PromptTemplateEngine, 
 		in.Profile.SurfaceID,
 		prompts.ExecutionModePromptTransition{
 			DirectWorkReturns: in.DirectWorkReturns,
-			SiblingsInFlight:  in.SiblingsInFlight,
 		},
 		in.VerifyCommand,
 		occ,
@@ -219,8 +247,8 @@ func skillsByNameForEngine(pe prompts.PromptTemplateEngine) map[string]skills.Sk
 	return byName
 }
 
-// filterOccurrenceSkillsForReader narrows agent_skills to procedures whose
-// required tools and operations the turn reader actually offers.
+// filterOccurrenceSkillsForReader narrows agent_skills to the procedures that
+// skills_read would give the turn reader.
 func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader prompts.Reader, occ map[string]any) {
 	if !reader.Valid() || occ == nil {
 		return
@@ -230,16 +258,16 @@ func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader pro
 		return
 	}
 	known := skillsByNameForEngine(pe)
-	keepSkill := func(name, desc string) bool {
-		name = strings.TrimSpace(name)
+	keepSkill := func(row prompts.AgentSkillView) bool {
+		name, desc := strings.TrimSpace(row.Name), strings.TrimSpace(row.Description)
 		if name == "" {
 			return false
 		}
 		sk, ok := known[name]
-		if !ok {
-			sk = skills.Skill{Name: name, Description: strings.TrimSpace(desc)}
-		} else if trimmed := strings.TrimSpace(desc); trimmed != "" {
-			sk.Description = trimmed
+		if !ok || row.UserProvided {
+			sk = skills.Skill{Name: name, Description: desc, UserProvided: row.UserProvided, Metadata: row.Metadata}
+		} else if desc != "" {
+			sk.Description = desc
 		}
 		return toolvocab.SkillToolsOfferedForReader(sk, reader)
 	}
@@ -247,9 +275,12 @@ func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader pro
 	case []map[string]any:
 		kept := make([]map[string]any, 0, len(rows))
 		for _, row := range rows {
-			name, _ := row["name"].(string)
-			desc, _ := row["description"].(string)
-			if keepSkill(name, desc) {
+			var view prompts.AgentSkillView
+			view.Name, _ = row["name"].(string)
+			view.Description, _ = row["description"].(string)
+			view.UserProvided, _ = row["user_provided"].(bool)
+			view.Metadata, _ = row["metadata"].(map[string]string)
+			if keepSkill(view) {
 				kept = append(kept, row)
 			}
 		}
@@ -261,7 +292,7 @@ func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader pro
 	case []prompts.AgentSkillView:
 		kept := make([]prompts.AgentSkillView, 0, len(rows))
 		for _, row := range rows {
-			if keepSkill(row.Name, row.Description) {
+			if keepSkill(row) {
 				kept = append(kept, row)
 			}
 		}

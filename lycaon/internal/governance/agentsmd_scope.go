@@ -1,6 +1,7 @@
 package governance
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
@@ -25,16 +27,17 @@ func ResolveScopes(ctx context.Context, scopes []agentpolicy.Scope, maxBodyBytes
 	seen := map[agentpolicy.Revision]bool{}
 	failedReads := map[agentpolicy.Revision]error{}
 	var failures []error
+	chains := chainResolver{}
 	for _, scope := range scopes {
 		if err := ctx.Err(); err != nil {
 			return files, err
 		}
-		root, path, err := policyLocation(scope)
+		root, path, err := chains.location(scope)
 		if err != nil {
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: err})
 			continue
 		}
-		chain, err := ResolveChainMetadata(root, path)
+		chain, err := chains.resolve(root, path)
 		if err != nil {
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: err})
 			continue
@@ -61,14 +64,14 @@ func ResolveScopes(ctx context.Context, scopes []agentpolicy.Scope, maxBodyBytes
 	return files, errors.Join(failures...)
 }
 
-func policyLocation(scope agentpolicy.Scope) (string, string, error) {
+func (c *chainResolver) location(scope agentpolicy.Scope) (string, string, error) {
 	if strings.TrimSpace(scope.RootID) == "" {
 		return "", "", fmt.Errorf("policy root identity required")
 	}
 	if !filepath.IsAbs(scope.RootPath) {
 		return "", "", fmt.Errorf("policy workspace must be absolute")
 	}
-	root, err := canonicalRoot(scope.RootPath)
+	root, err := c.root(scope.RootPath)
 	if err != nil {
 		return "", "", err
 	}
@@ -82,15 +85,21 @@ func policyLocation(scope agentpolicy.Scope) (string, string, error) {
 	return root, path, nil
 }
 
-// BuildScopedInject labels a policy with its own jurisdiction, not the last tool path.
-func BuildScopedInject(ctx context.Context, renderer *prompts.InjectRenderer, sessionID, label string, file ScopedAgentsMD) (AgentsMDInject, error) {
+// BuildScopedInject heads a policy with its own jurisdiction, not the last tool
+// path. The heading addresses root by variable, which commands and path fields
+// both resolve and a change of session folder leaves true.
+func BuildScopedInject(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, root projectroot.RootRef, file ScopedAgentsMD) (AgentsMDInject, error) {
 	if renderer == nil {
 		return AgentsMDInject{}, fmt.Errorf("inject renderer not configured")
 	}
-	path := "@" + label + "/" + file.Revision.Path
-	jurisdiction := "@" + label + "/" + filepath.ToSlash(filepath.Dir(file.Revision.Path))
+	folder := "$" + root.Variable
+	if root.Variable == "" {
+		folder = "@" + cmp.Or(root.Label, root.ID)
+	}
+	path := folder + "/" + file.Revision.Path
+	jurisdiction := folder + "/" + filepath.ToSlash(filepath.Dir(file.Revision.Path))
 	if file.Revision.Path == settingsoverlay.Rel("AGENTS.md") {
-		jurisdiction = "@" + label + "/."
+		jurisdiction = folder + "/."
 	}
 	block, err := anchor.RenderInform(ctx, anchor.InjectAgentsMD, anchor.MatchContext{Surface: "coordinator", SessionID: sessionID}, renderer, map[string]any{
 		"mode": "chain", "target_path": jurisdiction,

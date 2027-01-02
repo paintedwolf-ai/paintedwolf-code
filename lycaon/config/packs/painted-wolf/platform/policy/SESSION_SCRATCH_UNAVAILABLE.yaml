@@ -8,12 +8,13 @@ when: paintedwolf.rejection_code == "SESSION_SCRATCH_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: Session scratch is unavailable in this chat
 what: 'Session scratch is unavailable in this chat, so {{ paintedwolf.path }} has no folder to resolve against.'
 cause: The host could not prepare this chat's scratch folder; the cause is in the host log.
 why: Scratch is a folder outside the project, so a scratch path cannot fall back to another location.
 fix: Keep intermediate output in the tool result.
-instead: Branch on Code; never re-create scratch files inside an attached folder
+instead: Never re-create scratch files inside an attached folder
 x-paintedwolf-scenarios:
   - id: default
     vars:

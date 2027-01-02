@@ -38,6 +38,15 @@ func evictTree(ctx context.Context, stateRoot, branchRoot string, prepare func(f
 		return err
 	}
 	return withExclusiveProject(stateRoot, branchRoot, func(project *os.Root) error {
+		held, leave, err := tryHoldFolder(branchRoot, soleUse)
+		if err != nil {
+			return err
+		}
+		defer leave()
+		// Its programs are ended before anyone else has to wait for the folder.
+		if err := endBranchWriters(ctx, branchRoot); err != nil {
+			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
+		}
 		file, err := openBranchLock(project, BranchName(branchRoot)+provisionLockSuffix)
 		if err != nil {
 			return err
@@ -61,7 +70,7 @@ func evictTree(ctx context.Context, stateRoot, branchRoot string, prepare func(f
 				return err
 			}
 			evidence.StateRoot = stateRoot
-			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
+			changes, err := InspectHeldBranch(ctx, held, ReleaseSavedBranch, evidence)
 			if err != nil {
 				return err
 			}
@@ -94,8 +103,16 @@ func withExclusiveProject(stateRoot, branchRoot string, fn func(*os.Root) error)
 
 // RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
+	release, present, err := m.holdRebuild(ctx, branchRoot)
+	if err != nil {
+		return SandboxLayout{}, err
+	}
+	defer release()
+	if present {
+		return LoadBranchLayout(branchRoot)
+	}
 	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore, func(branchRoot string) error {
-		project, err := openBranchProject(m.stateRoot, branchRoot, false)
+		project, err := openBranchProject(m.placement.stateRoot, branchRoot, false)
 		if err != nil {
 			return err
 		}
@@ -109,7 +126,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	if err := BranchVolumeAvailable(m.stateRoot, branchRoot); err != nil {
+	if err := BranchVolumeAvailable(m.placement.stateRoot, branchRoot); err != nil {
 		return SandboxLayout{}, err
 	}
 	releasePrep, err := AcquireBranchPreparation(ctx, BranchName(branchRoot))
@@ -117,7 +134,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	defer releasePrep()
-	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.placement.stateRoot, branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
@@ -140,8 +157,8 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	}
 	if meta.Release != nil && coord != nil {
 		if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
-			if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, func(evidence BranchEvidence) error {
-				return removeVerifiedTree(m.stateRoot, project, verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage, true)
+			if err := storageForBranch(m.placement.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, func(evidence BranchEvidence) error {
+				return removeVerifiedTree(m.placement.stateRoot, project, verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage, true)
 			}); err != nil {
 				return SandboxLayout{}, err
 			}
@@ -178,7 +195,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		if kind != adapter.PreparationMaterialized || binding.preparing == "" {
 			return SandboxLayout{}, err
 		}
-		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project))
+		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx), m.placement.stateRoot, project))
 	}
 	if err := finish(binding.Root); err != nil {
 		if kind != adapter.PreparationMaterialized || binding.preparing == "" {
@@ -186,15 +203,15 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		}
 		cleanup := context.WithoutCancel(ctx)
 		var losses releaseLosses
-		_, releaseErr := m.releaseBranchViews(cleanup, binding.Root, &losses)
+		_, releaseErr := m.views.release(cleanup, binding.Root, m.services, &losses)
 		if releaseErr == nil {
-			releaseErr = binding.discardFailedCopy(cleanup, m.stateRoot, project)
+			releaseErr = binding.discardFailedCopy(cleanup, m.placement.stateRoot, project)
 		}
 		losses.finish(&releaseErr)
 		return SandboxLayout{}, errors.Join(err, releaseErr)
 	}
 	m.advanceIncarnation(binding.Root)
-	TouchBranchUse(m.stateRoot, binding.Root)
+	TouchBranchUse(m.placement.stateRoot, binding.Root)
 	return layout, nil
 }
 
@@ -236,5 +253,5 @@ func (b *Binding) discardFailedCopy(ctx context.Context, stateRoot string, proje
 	if err := WriteJobMeta(dir, meta); err != nil {
 		return err
 	}
-	return removeReleasedTree(ctx, stateRoot, project, b.Root, nil, nil)
+	return removeReleasedTree(ctx, stateRoot, project, b.Root, nil, nil, false)
 }

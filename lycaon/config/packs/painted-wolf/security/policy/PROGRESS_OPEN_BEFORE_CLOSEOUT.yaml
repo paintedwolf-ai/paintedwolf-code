@@ -3,17 +3,18 @@ id: PROGRESS_OPEN_BEFORE_CLOSEOUT
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.progress_has_one_open_item, paintedwolf.progress_open_items, paintedwolf.workers_idle]
+requires_facts: [paintedwolf.next_steps, paintedwolf.progress_failed_checks, paintedwolf.progress_has_one_open_item, paintedwolf.progress_open_items, paintedwolf.progress_open_labels, paintedwolf.progress_open_omitted, paintedwolf.workers_idle]
 when: paintedwolf.workers_idle && paintedwolf.progress_open_items > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Continue unfinished work or record completed results before answering
-what: "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending."
-cause: Work remains unfinished, or completed work has not been recorded.
-why: The final response and checklist must agree with observed results.
-fix: 'If work remains, continue with tools and keep its rows `"pending"`. {{ paintedwolf.next_steps }} Answer without tool calls only once remaining work is settled. Assistant text beside a tool call reaches the user when its citations are valid.'
-instead: 'Repeating unchanged pending rows does not resolve this rejection. Do not mark unfinished rows `"done"` to clear it. For a concrete blocker or authorized scope change, update only the work you will not pursue to `state: "na"` and report the limitation.'
+what: "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} plan {% if paintedwolf.progress_has_one_open_item %}item{% else %}items{% endif %} still pending{% if paintedwolf.progress_open_labels %}: {{ paintedwolf.progress_open_labels }}{% if paintedwolf.progress_open_omitted %} and {{ paintedwolf.progress_open_omitted }} more{% endif %}{% endif %}."
+cause: 'Work remains unfinished, or completed work has not been recorded.{% if paintedwolf.progress_failed_checks %} Pending items whose check failed: {{ paintedwolf.progress_failed_checks }}.{% endif %}'
+why: The final response and the plan must agree with observed results.
+fix: 'If work remains, continue with tools and keep its items `pending`. {{ paintedwolf.next_steps }} Answer without tool calls only once remaining work is settled. Assistant text beside a tool call reaches the user when its citations are valid.'
+instead: 'Writing the same pending items again does not resolve this rejection. Do not mark unfinished items `done` to clear it. For a concrete blocker or authorized scope change, set only the work you will not pursue to `na` and report the limitation.'
 x-paintedwolf-scenarios:
   - id: open_steps
     vars:
@@ -22,3 +23,10 @@ x-paintedwolf-scenarios:
     vars:
       progress_open_items: 1
       progress_has_one_open_item: true
+      progress_open_labels: ['"Verify rollout"']
+  - id: failed_check
+    vars:
+      progress_open_items: 5
+      progress_open_labels: ['"Repair parser"', '"Verify rollout"', '"Update guide"']
+      progress_open_omitted: 2
+      progress_failed_checks: 1

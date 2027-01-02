@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 func TestNewWorktreeWatcherAndDirWatchedBoundaries(t *testing.T) {
@@ -13,7 +14,7 @@ func TestNewWorktreeWatcherAndDirWatchedBoundaries(t *testing.T) {
 	sub := filepath.Join(root, "sub")
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
 
-	w, err := newWorktreeWatcher(root, 64, nil)
+	w, err := newWorktreeWatcher(root, 64, nil, newRepositoryWatches(64, nil, &workscope.Group{}))
 	testutil.FailErr(t, "newWorktreeWatcher", err)
 	defer func() { _ = w.watcher.Close() }()
 

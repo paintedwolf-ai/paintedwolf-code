@@ -27,12 +27,13 @@ func coordinatorTestReader(t *testing.T, surfaceID string, rootCount int) prompt
 	plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 	contractcheck.FailErr(t, "compile surface plan", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:       profiles,
+		Profiles:       sandbox.ProfilesFor(profiles, rootCount > 0),
 		RootCount:      rootCount,
 		HasGit:         rootCount > 0,
 		HasAnyGitRoot:  rootCount > 0,
 		WebSearch:      true,
 		SpawnAllowlist: spawn.AmbientAllowedAgents(),
+		SessionMode:    "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,
@@ -200,6 +201,9 @@ func mergeWidestUnitBlocks(t *testing.T, engine prompts.PromptTemplateEngine, su
 	}
 	if vars["profile_command_network_egress"] == true {
 		held[toolcontract.ReachCommandNetworkEgress] = true
+	}
+	if vars["token_session_owned_process_control"] == true {
+		held[toolcontract.ReachCommandTokenPrefix+string(toolcontract.TokenSessionProcessControl)] = true
 	}
 	sel := promptunit.Selection{Host: promptunit.HostCoordinator, Mode: surfacecatalog.ExecutionMode(surfaceID), Held: held}
 	blocks, err := prompts.RenderUnitSlots(context.Background(), prompts.UnitRendererFor(engine), catalog, sel, vars)

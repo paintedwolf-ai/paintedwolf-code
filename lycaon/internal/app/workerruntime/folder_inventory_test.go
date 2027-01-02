@@ -34,8 +34,8 @@ type stopAfterRelease struct{ *workspace.Manager }
 
 func (m stopAfterRelease) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	release := binding.ReleaseReference
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
-		last, err := release(proof)
+	binding.ReleaseReference = func(held workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
+		last, err := release(held, proof)
 		if err != nil || !last {
 			return last, err
 		}
@@ -454,6 +454,7 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 			f := newEngineFixture(t)
 			const job = "initial"
 			root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, job)
+			testutil.FailErr(t, "record the folder no worker took", f.engine.Records.ReserveFolder(ctx, job))
 			testutil.FailErr(t, "make mounted folder", os.MkdirAll(root, 0o750))
 			identity, err := fspath.EntryIdentity(root)
 			testutil.FailErr(t, "identify preparation", err)
@@ -512,6 +513,7 @@ func TestReleasedInterruptedCopySettlesOnlyAtStartup(t *testing.T) {
 	ctx := t.Context()
 	f := newEngineFixture(t)
 	root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, "old-copy")
+	testutil.FailErr(t, "record the folder no worker took", f.engine.Records.ReserveFolder(ctx, "old-copy"))
 	dir := enginepaths.MetaDirForBranchRoot(root)
 	for _, path := range []string{root, dir} {
 		testutil.FailErr(t, "create interrupted copy", os.MkdirAll(path, 0o750))
@@ -529,7 +531,7 @@ func TestReleasedInterruptedCopySettlesOnlyAtStartup(t *testing.T) {
 	for range 2 {
 		testutil.FailErr(t, "settle copy at startup", f.boot().RecoverWorkerViews(ctx))
 		meta, err := workspace.LoadJobMeta(dir)
-		if err != nil || !meta.Settled || meta.SnapshotComplete || meta.PreparationKind != "" || workspace.BranchTreePresent(root) {
+		if present, readErr := workspace.BranchTreePresent(root); readErr != nil || err != nil || !meta.Settled || meta.SnapshotComplete || meta.PreparationKind != "" || present {
 			t.Fatalf("unfinished copy after settlement: %+v err=%v", meta, err)
 		}
 	}

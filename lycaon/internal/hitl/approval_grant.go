@@ -2,9 +2,10 @@ package hitl
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/socketref"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/socketref"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -83,6 +84,8 @@ type ApprovalGrantWitness struct {
 	FSJailed    bool   `json:"fs_jailed"`
 	Egress      string `json:"egress"`
 	RootsDigest string `json:"roots_digest"`
+	// UnheldPathRules are the path rules the card named as not holding.
+	UnheldPathRules []string `json:"unheld_path_rules,omitzero"`
 }
 
 // ApprovalGrant is reusable authority minted by the host from one pending checkpoint.
@@ -257,7 +260,7 @@ func DayRung(base ApprovalGrantOffer) ApprovalGrantOffer {
 	offer.Rung = ApprovalRungDay
 	offer.TTLSeconds = DayRungTTLSeconds
 	offer.Grant.TTLSeconds = DayRungTTLSeconds
-	offer.Title = TitleAllowFor1Day
+	offer.Title = base.Grant.Predicate.DayTitle()
 	offer.Grant.Title = offer.Title
 	if base.Scope == ApprovalGrantScopeChat {
 		offer.ExpiresWhen = ExpiresIn1DayOrChatDeleted

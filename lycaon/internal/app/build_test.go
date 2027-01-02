@@ -54,6 +54,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -160,7 +161,7 @@ func TestBuildSucceedsWithoutMockOrProviders(t *testing.T) {
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build failed", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 }
 
 func TestBuildWithSeparateStoreDirectorySupportsWorkers(t *testing.T) {
@@ -171,7 +172,7 @@ func TestBuildWithSeparateStoreDirectorySupportsWorkers(t *testing.T) {
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build failed", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	if app.Server == nil || app.DB == nil || app.Sessions == nil || app.Workflows == nil {
 		t.Fatalf("ServeApp = %+v", app)
@@ -208,14 +209,14 @@ func TestBuildPreservesExplicitSessionLimits(t *testing.T) {
 	cfg.TestSessionLimits = &limits
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build with explicit session limits", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session with explicit limits", err)
-	allowed, reason, err := app.CoordinatorRuntime.CoordinatorLoop().Admission.ShouldLoopWake(t.Context(), sess.ID, anchor.PhaseAdvanced)
-	testutil.FailErr(t, "evaluate workflow phase wake", err)
-	if allowed || reason != "feature_disabled" {
-		t.Fatalf("workflow wake allowed=%v reason=%q; explicit disabled loop was replaced by live settings", allowed, reason)
+	wake, err := app.CoordinatorRuntime.CoordinatorLoop().Nudges.Nudge(t.Context(), sess.ID, anchor.LegFinished, anchor.LegFinished, "leg", anchor.Envelope{}).Await(t.Context())
+	testutil.FailErr(t, "await leg wake", err)
+	if wake.State != wire.WakeStateDenied || wake.Reason != wire.WakeReasonLoopDisabled {
+		t.Fatalf("leg wake = %+v; explicit disabled loop was replaced by live settings", wake)
 	}
 }
 
@@ -351,7 +352,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	store, ok := app.DB.(*db.Store)
 	if !ok {
@@ -371,15 +372,9 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	quietBuilder := &serveBuilder{
-		storage:       persistence.Runtime{Database: store},
-		workerRuntime: app.Workers,
-		sessions:      app.Sessions,
-		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
-	}
-	quiet := quietBuilder.quietRounds()
-	blocked := quietBuilder.blockedPrerequisites()
-	blockedList, err := blocked.List(t.Context())
+	quiet := newQuietRounds(store, app.Workers.Tasks, app.Sessions, worker.DefaultWorkersConfig())
+	blocked := newBlockedPrerequisites(store, app.Sessions)
+	blockedList, err := blocked.List(t.Context(), "")
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
 		t.Fatalf("blocked prerequisites = %+v, want empty", blockedList)
@@ -390,7 +385,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].ID != jobID {
 		t.Fatalf("quiet jobs = %+v, want %s", jobs, jobID)
 	}
-	if quiet.Waiting(t.Context(), &jobs[0]) {
+	if !wire.PrerequisitesReady(&jobs[0]) {
 		t.Fatal("expected unblocked job not to report waiting")
 	}
 	if !quiet.PauseEnded(t.Context(), "run-none").IsZero() {
@@ -452,8 +447,9 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	var notifiedParents []string
 	quiet.Now = func() time.Time { return now }
 	quiet.After = 2 * time.Minute
-	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) {
+	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) error {
 		notifiedParents = append(notifiedParents, parentID)
+		return nil
 	}
 	quiet.Check(t.Context()) // prime start window
 	now = now.Add(3 * time.Minute)
@@ -482,7 +478,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "create worker record", err)
 	rendered, err := composeWorkerTaskAssignment(
 		t.Context(),
-		persistence.Runtime{Database: store, Sessions: sessionstore.NewSQL(store)},
+		&persistence.Runtime{Database: store, Sessions: sessionstore.NewSQL(store)},
 		app.Workflows,
 		nil,
 		app.Boards,
@@ -493,13 +489,62 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 			Source:   tools.InvocationSource{ActiveRootID: "r1", Roots: []projectroot.RootRef{{ID: "r1", Path: projectDir, IsPrimary: true}}},
 		},
 		"implementer",
-		wire.WorkerTaskCharter{Goal: "Fix auth"},
 		&wire.WorkerTask{ID: jobID, ChildSessionID: workerChild.ID, Prompt: "check middleware", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}},
+		nil,
 	)
 	testutil.FailErr(t, "compose worker assignment", err)
 	if !strings.Contains(rendered, "auth-fixer") || !strings.Contains(rendered, "check middleware") {
 		t.Fatalf("rendered assignment missing worker or prompt: %s", rendered)
 	}
+}
+
+// A pending worker is not reported as quiet while nobody can say whether it waits for another one.
+func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
+	store := testdbfixture.Open(t, "quiet.db")
+	database := &testdbfixture.FailOnce{Handle: store}
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	services := worker.NewSQLServices(database, 0)
+	queue := services.Queue
+	job := wire.WorkerTask{
+		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer",
+		Prompt: "fixture", Brief: "fixture", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	}
+	producer, err := queue.Enqueue(t.Context(), job)
+	testutil.FailErr(t, "enqueue the producer", err)
+	consumer := job
+	consumer.AfterWorkers = []string{producer}
+
+	id, err := queue.Enqueue(t.Context(), consumer)
+	testutil.FailErr(t, "enqueue consumer", err)
+	waiting := func(task *wire.WorkerTask) bool { return !wire.PrerequisitesReady(task) }
+	read := func() *wire.WorkerTask {
+		task, found, err := services.Tasks.ReadTask(t.Context(), id)
+		if err != nil || !found {
+			t.Fatalf("consumer found=%v error=%v", found, err)
+		}
+		return task
+	}
+	initial := read()
+	if !waiting(initial) {
+		t.Fatal("a worker whose producer has not finished is not waiting")
+	}
+	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim the producer", err)
+	_, err = queue.Complete(t.Context(), claimed, wire.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "finish the producer", err)
+	if !waiting(initial) || waiting(read()) {
+		t.Fatal("waiting must follow the observed producer round")
+	}
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json='[]' WHERE id=?`, producer)
+	testutil.FailErr(t, "damage producer", err)
+	if !waiting(read()) {
+		t.Fatal("a damaged producer was treated as ready")
+	}
+	database.During("FROM worker_jobs", 1, func() {
+		if _, _, err := services.Tasks.ReadTask(t.Context(), id); !testdbfixture.IsArmedFailure(err) {
+			t.Fatalf("failed consumer lookup = %v", err)
+		}
+	})
 }
 
 func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {
@@ -580,10 +625,10 @@ type mutableTestLimits struct {
 	lim settings.SessionLimits
 }
 
-func (m *mutableTestLimits) Effective(context.Context, *wire.Session) settings.SessionLimits {
+func (m *mutableTestLimits) Effective(context.Context, *wire.Session) (settings.SessionLimits, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.lim
+	return m.lim, nil
 }
 
 func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
@@ -798,15 +843,10 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		s.Model = "claude-sonnet-4-6"
 	}))
 	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-tx-edit", req, &refreshSends, "transcript edit while parked", func() {
-		_, uErr := st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
+		_, uErr := storetest.ReplaceMessage(t.Context(), st.Transcript, sess.ID, "msg-1", wire.Message{
 			ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
 		})
 		testutil.FailErr(t, "edit transcript message", uErr)
-	})
-	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-patch-live", req, &refreshSends, "PatchLiveProjection while parked (no compaction view)", func() {
-		testutil.FailErr(t, "patch live projection with no compaction view", st.Transcript.PatchLiveProjection(
-			t.Context(), sess.ID, "msg-1", "PATCHED live projection while parked", nil,
-		))
 	})
 	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-compaction", req, &refreshSends, "compaction generation change while parked", func() {
 		testutil.FailErr(t, "bump compaction generation", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
@@ -1071,8 +1111,10 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		},
 	}, tools.ProgramPark{
 		ProgramID: "prog-e2e", Reason: "running long test suite",
-		Claim:     func() bool { return true },
-		Interrupt: func(context.Context) string { return "interrupted" },
+		Claim: func() bool { return true },
+		Interrupt: func(context.Context) tools.ProgramReceipt {
+			return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
+		},
 	})
 	testutil.FailErr(t, "park program", err)
 	if !svc.CacheRefresh.HasActivePark(sess.ID, "coordinator") {
@@ -1107,7 +1149,7 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	}
 
 	clk.Advance(3 * time.Minute)
-	parked.Settle(t.Context(), "done", nil)
+	parked.Settle(t.Context(), "done", nil, nil)
 
 	req2 := req1
 	req2.Messages = []wire.Message{
@@ -1371,7 +1413,9 @@ func setupCoordParkedHost(
 	testutil.FailErr(t, "register contracted command tool", toolReg.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
 			ProgramID: "prog-slow-build", Reason: "running build suite",
-			Claim: func() bool { return true }, Interrupt: func(context.Context) string { return "interrupted" },
+			Claim: func() bool { return true }, Interrupt: func(context.Context) tools.ProgramReceipt {
+				return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
+			},
 		})
 		if parkErr != nil {
 			return "", parkErr
@@ -1566,7 +1610,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	})
 
 	clk.Advance(3 * time.Minute)
-	parked.Settle(t.Context(), "build passed: 42 tests green", nil)
+	parked.Settle(t.Context(), "build passed: 42 tests green", nil, nil)
 	select {
 	case <-simState.turn3Done:
 	case <-time.After(10 * time.Second):

@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,17 +15,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PreserveAcceptedPrompt retains user input when execution stops before
-// appending a turn. It does not resolve feedback or advance workflow state.
-func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
-	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
+// KeepUserMessage records a person's input without resolving feedback or
+// advancing a workflow. settle, if there is one, runs in the same transaction.
+func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) error {
+	if in.IsHostTurn() || (strings.TrimSpace(in.Text) == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0) {
 		return nil
 	}
 	author, err := m.PromptAuthor(ctx, in)
 	if err != nil {
 		return err
 	}
-	return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+	if settle == nil {
+		return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+	}
+	err = m.AppendWith(ctx, sessionID, settle, acceptedPrompt(in, author))
+	if errors.Is(err, store.ErrDuplicateMessageID) {
+		// The chat has the message, and refusing it again undid settle.
+		err = m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) { return nil, settle(tx) })
+	}
+	if err != nil {
+		return fmt.Errorf("retain accepted prompt: %w", err)
+	}
+	return nil
 }
 
 // PreserveStoppedPrompt stores what is left of a stopped message in its place:

@@ -4,9 +4,29 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
+
+	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 
 	"github.com/lycaon/lycaon/config"
 )
+
+var generatedDirectories = sync.OnceValues(func() ([]gitignore.Pattern, error) {
+	priority, err := loadDirectoryPriority()
+	return patternsAtAnyDepth(priority.Collapsed), err
+})
+
+// GeneratedDirs returns a test for folders that, by their name, hold installed dependencies, caches or
+// build output. A vendor folder can be source and is none of them.
+func GeneratedDirs() (func(rel string) bool, error) {
+	patterns, err := generatedDirectories()
+	if err != nil {
+		return nil, err
+	}
+	return func(rel string) bool {
+		return matchAny(patterns, strings.Split(cleanRel(rel), "/"), true) == gitignore.Exclude
+	}, nil
+}
 
 type directoryPriorityCatalog struct {
 	Version int                      `yaml:"version"`

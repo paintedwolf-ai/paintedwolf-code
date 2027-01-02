@@ -44,7 +44,7 @@ describe("command window coverage", () => {
       boundaries: [{ path: "node_modules", reason: "scope" }, { path: "logs", reason: "walk_budget" }],
       omitted_boundaries: 2,
     }]), () => "app");
-    expect(notice!.text).toBe("Not every folder in app was compared. Changes in these folders are unknown:");
+    expect(notice!.text).toBe("Not everything in app was compared. Changes here are unknown:");
     expect(notice!.skipped).toEqual([
       { path: "node_modules", reason: "outside the source scope" },
       { path: "logs", reason: "the entry limit was reached" },

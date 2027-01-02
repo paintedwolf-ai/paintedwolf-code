@@ -21,5 +21,5 @@ Use targeted Python help (`python(module="portablepython.help", args=["<query>"]
   - per-page headings, key metrics, and the final expected paragraph,
   - embedded images and fonts where required, and
   - link annotations (`/Annots` URIs) on the exact pages where each claim appears.
-- **Visual inspection:** render dense pages and image-bearing pages to raster images when a rasterizer is available{% if profile_has_view_image %} and inspect them with `view_image`{% endif %}. If no rasterizer is available on the device, state explicitly which checks ran (parsed page count, extracted text, link destinations) and which visual checks did not run.
+- **Layout:** look at the pages as step 3 of the skill says. A page that is mostly empty, a split word or a clipped cell is a fault to repair, not to report.
 - **Revision loop:** edit the retained source, regenerate the PDF, and re-verify link annotations on the pages where claims appear after repagination.

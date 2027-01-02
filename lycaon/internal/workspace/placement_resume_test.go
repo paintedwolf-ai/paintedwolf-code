@@ -27,7 +27,7 @@ func TestPlacementResumesBeforeFirstWorkerFile(t *testing.T) {
 	before := newPlacementFixture(t, filesystem)
 	roots := []projectroot.RootRef{{ID: projectroot.SingleRootID, Label: "source", Path: project, IsPrimary: true}}
 	logical := before.mgr.jobRoot(project, "interrupted")
-	placement, err := before.mgr.decidePlacement(t.Context(), logical, roots, roots)
+	placement, err := before.mgr.placement.decidePlacement(t.Context(), logical, roots, roots)
 	testutil.FailErr(t, "reserve before interruption", err)
 	if placement.Folder == nil {
 		t.Fatal("expected a second volume placement")
@@ -88,7 +88,7 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	}
 	// The second disk may even have a tree and metadata at the old job's address.
 	testutil.FailErr(t, "unrelated tree", os.Mkdir(old.Root, 0o700))
-	trees, err := ListJobTrees(t.Context(), f.mgr.branchRoot)
+	trees, err := ListJobTrees(t.Context(), f.mgr.placement.branchRoot)
 	testutil.FailErr(t, "list both disks", err)
 	if len(trees) != 2 || trees[0].Root != old.Root || trees[0].Presence != VolumeUnavailable || trees[1].Root != next.Root || trees[1].Presence != TreePresent {
 		t.Errorf("wrong placement inventory: %+v", trees)
@@ -96,9 +96,9 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	testutil.FailErr(t, "remove unrelated tree", os.Remove(old.Root))
 	meta := enginepaths.MetaDirForBranchRoot(old.Root)
 	writeTree(t, meta, map[string]string{"foreign": "kept"})
-	removed, err := ReconcileStaleSandboxes(t.Context(), f.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), f.mgr.placement.branchRoot, project, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"second": {}}, nil
-	})
+	}))
 	foreign := filepath.Join(meta, "foreign")
 	body, readErr := os.ReadFile(foreign)
 	if err != nil || removed != 0 || readErr != nil || string(body) != "kept" {
@@ -167,9 +167,9 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 		load := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 		var removed int
 		if replaceProject {
-			removed, err = ReconcileSandboxRoots(t.Context(), f.mgr.branchRoot, nil, settle, load)
+			removed, err = ReconcileSandboxRoots(t.Context(), f.mgr.placement.branchRoot, nil, settle, testutil.AllBut(load))
 		} else {
-			removed, err = ReconcileStaleSandboxes(t.Context(), f.mgr.branchRoot, project, settle, load)
+			removed, err = ReconcileStaleSandboxes(t.Context(), f.mgr.placement.branchRoot, project, settle, testutil.AllBut(load))
 		}
 		data, readErr := os.ReadFile(filepath.Join(binding.Root, "foreign"))
 		if !swapped || !errors.Is(err, ErrBranchVolumeUnavailable) || removed != 0 || readErr != nil || string(data) != "untouched" {

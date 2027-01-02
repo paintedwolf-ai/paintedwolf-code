@@ -1,11 +1,12 @@
-import type { ProjectRoot, SourceTreeFrame, SourceTreeRow } from "../../api/types.ts";
+import type { ProjectRoot, SourceChatLocation, SourceTreeFrame, SourceTreeRow } from "../../api/types.ts";
 import { SOURCE_TREE_SECTION_KIND, WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import type { DisplayRow, DisplayRowModel } from "./files-tree-display-model.ts";
 import type { FlatTreeRow } from "./project-files-tree-flat.ts";
 import type { StickyAncestor } from "./files-tree-sticky.ts";
 import type { NewEntryKind } from "../commands/project-files-create.ts";
 
-type TreeRoot = Pick<ProjectRoot, "id" | "label">;
+/** A root with a workspace key is shown inside that worker's row. */
+type TreeRoot = Pick<ProjectRoot, "id" | "label"> & Pick<SourceChatLocation, "workspace_key">;
 
 export type TreeDraft = { rootId: string; dir: string; naming: NewEntryKind | null; createError: string | null };
 export type PagedTreeModel = DisplayRowModel & {
@@ -30,9 +31,10 @@ function addressKey(address: { workspace_key?: string; root_id: string; path: st
     : `${address.root_id}\0${address.path}`;
 }
 
-function treeEntry(row: SourceTreeRow, labels: Map<string, string>): FlatTreeRow {
+function treeEntry(row: SourceTreeRow, labels: Map<string, string>, rootWorkers: Map<string, string>): FlatTreeRow {
   const workspaceKey = row.address.workspace_key || row.workspace_key || undefined;
   const isWorkspace = row.kind === "workspace";
+  const holdsScratch = isWorkspace && [...rootWorkers.values()].includes(workspaceKey ?? "");
   return {
     key: addressKey({ workspace_key: workspaceKey, root_id: row.address.root_id, path: row.address.path }),
     rootId: row.address.root_id,
@@ -40,12 +42,13 @@ function treeEntry(row: SourceTreeRow, labels: Map<string, string>): FlatTreeRow
     path: row.address.path,
     name: row.name,
     depth: row.depth,
-    isDir: row.kind === "directory" || (isWorkspace && row.workspace_state === WORKER_WORKSPACE_STATE.READY),
+    isDir: row.kind === "directory" || (isWorkspace && (holdsScratch || row.workspace_state === WORKER_WORKSPACE_STATE.READY)),
     isRoot: !isWorkspace && row.address.path === ".",
     expanded: row.expanded,
     deleted: row.deleted,
     ...(workspaceKey ? { workspaceKey } : {}),
     ...(isWorkspace ? { isWorkspace: true } : {}),
+    ...(holdsScratch ? { holdsScratch } : {}),
     ...(row.workspace_state ? { workspaceState: row.workspace_state } : {}),
     ...(row.incarnation ? { incarnation: row.incarnation } : {}),
     ...(row.change_summary ? { changeSummary: row.change_summary } : {}),
@@ -98,6 +101,8 @@ function isNavigableRow(row: SourceTreeRow): boolean {
 function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: Map<number, SourceTreeRow>,
   ends: Map<number, number>, drafts: readonly TreeDraft[], outsideStart?: number, workersStart?: number, workersUnavailable = false): PagedTreeModel {
   const labels = new Map(roots.map(root => [root.id, root.label]));
+  const rootWorkers = new Map(roots.flatMap(root => root.workspace_key ? [[root.id, root.workspace_key] as const] : []));
+  const workerOf = (rootId: string, workspaceKey?: string) => workspaceKey || rootWorkers.get(rootId);
   const addresses = new Map<string, number>();
   for (const [index, row] of source) {
     if (isNavigableRow(row)) addresses.set(addressKey(row.address), index);
@@ -109,7 +114,7 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     const parentRow = source.get(parent);
     // No drafts may be created inside the Workers section.
     if (!parentRow || parentRow.address.workspace_key || parentRow.kind === "workspace") continue;
-    const entry = treeEntry(parentRow, labels);
+    const entry = treeEntry(parentRow, labels, rootWorkers);
     const rows: DisplayRow[] = [];
     if (draft.naming) rows.push({ kind: "naming", key: `${entry.key}:naming`, rootId: draft.rootId,
       rootLabel: entry.rootLabel, dir: draft.dir, depth: entry.depth, entryKind: draft.naming });
@@ -149,8 +154,8 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     if (row.kind === "loading") continue;
     const key = addressKey(row.address);
     rows.set(displayIndex(index), row.kind === "directory" || row.kind === "file" || row.kind === "workspace"
-      ? { kind: "entry", key, entry: treeEntry(row, labels) }
-      : row.kind === "error" ? { kind: "error", key: `${key}:error`, depth: row.depth, message: row.error ?? "Could not list files." }
+      ? { kind: "entry", key, entry: treeEntry(row, labels, rootWorkers) }
+      : row.kind === "unavailable" ? { kind: "unavailable", key: `${key}:unavailable`, depth: row.depth }
       : { kind: "empty", key: `${key}:empty`, depth: row.depth });
   }
   let added = 0;
@@ -170,7 +175,7 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     if (!entry) continue;
     while (stack.length) {
       const previous = stack[stack.length - 1];
-      const sameWorkspace = (previous?.entry.workspaceKey ?? "") === (entry.workspaceKey ?? "");
+      const sameWorkspace = previous != null && workerOf(previous.entry.rootId, previous.entry.workspaceKey) === workerOf(entry.rootId, entry.workspaceKey);
       const sameRootOrWorkspaceParent = previous != null && (previous.entry.isWorkspace || previous.entry.rootId === entry.rootId);
       if (!previous || (sameWorkspace && sameRootOrWorkspaceParent && previous.entry.depth < entry.depth)) break;
       stack.pop();
@@ -208,8 +213,9 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     }
     if (sourceRow.kind === "workspace") return [];
     const wsKey = sourceRow.address.workspace_key;
+    const worker = workerOf(sourceRow.address.root_id, wsKey);
     const path = sourceRow.address.path;
-    if (!wsKey && path === "." && (sourceRow.kind === "directory" || sourceRow.kind === "file")) return [];
+    if (!worker && path === "." && (sourceRow.kind === "directory" || sourceRow.kind === "file")) return [];
     const slash = path.lastIndexOf("/");
     const parent = sourceRow.kind === "directory" || sourceRow.kind === "file"
       ? (path === "." ? null : slash < 0 ? "." : path.slice(0, slash)) : path;
@@ -218,8 +224,8 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     const cached = chains.get(key);
     if (cached) return cached;
     const chain: StickyAncestor[] = [];
-    if (wsKey) {
-      const wsIndex = addresses.get(addressKey({ workspace_key: wsKey, root_id: wsKey, path: "." }));
+    if (worker) {
+      const wsIndex = addresses.get(addressKey({ workspace_key: worker, root_id: worker, path: "." }));
       const wsHandle = wsIndex === undefined ? null : ancestorAt(displayIndex(wsIndex));
       if (wsHandle) chain.push(wsHandle);
     }

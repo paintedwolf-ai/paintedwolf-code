@@ -243,7 +243,7 @@ func (b *structuralBuilder) item(ctx context.Context, node indexNode) (pagedview
 		kind = "directory"
 	}
 	boundary := node.isDir && b.policy.boundaryDir(node.path) != ""
-	baseline := TreeRowFingerprint(node.path, kind, node.isSymlink, boundary, "")
+	baseline := TreeRowFingerprint(node.path, kind, node.isSymlink, boundary)
 	item := pagedview.RangeItem[TreeItem]{Key: DirectoryOrder(node.name, node.isDir), Value: TreeItem{Path: node.path, Symlink: node.isSymlink},
 		Weight: 1, Fingerprint: baseline, BaselineFingerprint: baseline}
 	if !node.isDir || node.isSymlink || boundary {
@@ -266,7 +266,7 @@ func (b *structuralBuilder) item(ctx context.Context, node indexNode) (pagedview
 	if err != nil {
 		return item, err
 	}
-	item.Fingerprint = TreeRowFingerprint(node.path, kind, false, true, "").Combine(body)
+	item.Fingerprint = TreeRowFingerprint(node.path, kind, false, true).Combine(body)
 	item.Weight += directoryBodyRows(state, size)
 	item.Unresolved, err = directoryUnresolved(ctx, index, state)
 	return item, err

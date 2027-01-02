@@ -202,7 +202,7 @@ func (f *attemptFixture) seedRejectablePage(t *testing.T) {
 	for range 8 {
 		prior.Summary.Facts = append(prior.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("earlier clue ", 12), StartOrd: 1, EndOrd: 1})
 	}
-	text, err := compaction.RenderContinuation(t.Context(), prior, false, 0)
+	text, err := compaction.RenderContinuation(t.Context(), prior, 0)
 	testutil.FailErr(t, "render continuation", err)
 	summary := api.Message{ID: "previous", Role: api.MessageRoleAssistant, Content: text,
 		ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: text}}}
@@ -234,7 +234,7 @@ func (f *attemptFixture) awaitProvider(t *testing.T) {
 	ctx := t.Context()
 	go func() { drained <- f.svc.Runner.WaitContext(ctx) }()
 	if err := testutil.WaitForStart(t, "synthesis provider", f.provider.entered, drained); err != nil {
-		cfg := f.svc.compactionConfig(t.Context(), f.sess)
+		cfg := requireHistoryBudget(t, f.svc, f.sess)
 		t.Fatalf("%v (window=%d trigger=%d target=%d calls=%d)", err, cfg.ModelContextWindow, cfg.CompactionTriggerTokens(), cfg.TargetTokens, f.provider.count())
 	}
 }
@@ -246,7 +246,9 @@ func (f *attemptFixture) settle(t *testing.T) {
 
 func (f *attemptFixture) drain(ctx context.Context) error {
 	for range 3 {
-		f.svc.Runner.Wait()
+		if err := f.svc.Runner.work.Wait(ctx); err != nil {
+			return err
+		}
 		if err := f.svc.Runner.Synthesis.WaitContext(ctx); err != nil {
 			return err
 		}
@@ -259,7 +261,7 @@ func (f *attemptFixture) budget(t *testing.T) string {
 	t.Helper()
 	sess, err := f.sqlStore.Sessions.Get(t.Context(), f.sess.ID)
 	testutil.FailErr(t, "read session", err)
-	cfg := f.svc.compactionConfig(t.Context(), sess)
+	cfg := requireHistoryBudget(t, f.svc, sess)
 	return fmt.Sprintf("window %d, trigger %d, hard ceiling %d, target %d, unobserved reserve %d, provider calls %d",
 		cfg.ModelContextWindow, cfg.CompactionTriggerTokens(), cfg.HardCeilingTokens, cfg.TargetTokens,
 		f.svc.BudgetTokens(t.Context(), sess, 0), f.provider.count())

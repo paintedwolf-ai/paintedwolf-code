@@ -3,11 +3,9 @@ package loopwake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -18,7 +16,7 @@ type AdmissionDeps struct {
 	GetSession           func(ctx context.Context, sessionID string) (*api.Session, error)
 	IsCoordinatorSession func(ctx context.Context, sess *api.Session) bool
 	IsEscalated          func(sessionID string) bool
-	Limits               func(context.Context, *api.Session) settings.SessionLimits
+	Limits               func(context.Context, *api.Session) (settings.SessionLimits, error)
 }
 type Admission struct {
 	depsMu          sync.RWMutex
@@ -28,6 +26,7 @@ type Admission struct {
 	Turns           *HostTurns
 	Nudges          *Nudges
 	Facts           *SessionFacts
+	Owed            *OwedTurns
 	Waits           *Waits
 }
 
@@ -57,7 +56,9 @@ func (l *Admission) BeginPromptExecution(ctx context.Context, sessionID string) 
 		if !l.promptExecution.CompareAndDelete(sessionID, token) {
 			return
 		}
-		l.Nudges.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
+		ctx := context.WithoutCancel(ctx)
+		l.Owed.Ask(ctx, sessionID)
+		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 	}
 }
 func (l *Admission) PromptExecutionActive(sessionID string) bool {
@@ -66,35 +67,6 @@ func (l *Admission) PromptExecutionActive(sessionID string) bool {
 	}
 	_, ok := l.promptExecution.Load(strings.TrimSpace(sessionID))
 	return ok
-}
-
-func (l *Admission) ShouldLoopWake(ctx context.Context, sessionID string, wake anchor.ID) (bool, string, error) {
-	_, reason, err := l.decision(ctx, sessionID, dispatchWake)
-	switch reason {
-	case "":
-		return true, "", err
-	case api.WakeReasonTurnBlocked:
-		return false, "execution_failed", err
-	case api.WakeReasonPromptActive:
-		return false, "session_busy", err
-	case api.WakeReasonLoopDisabled:
-		return false, "feature_disabled", err
-	case api.WakeReasonWorkerCycle, api.WakeReasonHumanApprovalAwaiting, api.WakeReasonHostObligationHeld,
-		api.WakeReasonPendingUserInput, api.WakeReasonActiveHold, api.WakeReasonWorkflowTerminal,
-		api.WakeReasonNonActionable, api.WakeReasonBatchClosed, api.WakeReasonTurnRearm,
-		api.WakeReasonNoRequest, api.WakeReasonWrongSessionRole, api.WakeReasonEscalated,
-		api.WakeReasonPolicyDenied, api.WakeReasonStaleBatch, api.WakeReasonPrecedenceBusy,
-		api.WakeReasonJobTerminal, api.WakeReasonBudgetExhausted, api.WakeReasonSessionClosed,
-		api.WakeReasonSessionMissing, api.WakeReasonNoActiveRun, api.WakeReasonLookupFailed,
-		api.WakeReasonPromptInterrupted, api.WakeReasonUserStopped, api.WakeReasonRewound,
-		api.WakeReasonDuplicate, api.WakeReasonTurnSettled, api.WakeReasonDefect:
-		return false, string(reason), err
-	default:
-		if err != nil {
-			return false, string(reason), err
-		}
-		return false, string(reason), fmt.Errorf("loopwake: unknown wake reason %q", reason)
-	}
 }
 
 type admissionPurpose uint8
@@ -106,8 +78,12 @@ const (
 )
 
 func (l *Admission) decision(ctx context.Context, sessionID string, purpose admissionPurpose) (api.WakeState, api.WakeReason, error) {
-	if purpose == dispatchWake && l.Turns.hostTurnBlocked(ctx, sessionID) {
-		return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
+	if purpose == dispatchWake {
+		if blocked, err := l.Turns.hostTurnBlockedStatus(ctx, sessionID); err != nil {
+			return api.WakeStateDropped, api.WakeReasonLookupFailed, err
+		} else if blocked {
+			return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
+		}
 	}
 	deps := l.loopDeps()
 	if deps.GetSession == nil {
@@ -123,7 +99,11 @@ func (l *Admission) decision(ctx context.Context, sessionID string, purpose admi
 	if sess == nil {
 		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil
 	}
-	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() {
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		return api.WakeStateDropped, api.WakeReasonLookupFailed, err
+	}
+	if !limits.CoordinatorLoopEnabled() {
 		return api.WakeStateDenied, api.WakeReasonLoopDisabled, nil
 	}
 	if deps.IsCoordinatorSession != nil && !deps.IsCoordinatorSession(ctx, sess) {
@@ -202,7 +182,11 @@ func (l *Admission) ConsumeBudget(ctx context.Context, sessionID, runID string) 
 	if sess == nil {
 		return api.WakeReasonSessionMissing
 	}
-	max := deps.Limits(ctx, sess).EffectiveMaxCoordinatorLoopCycles()
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		return api.WakeReasonLookupFailed
+	}
+	max := limits.EffectiveMaxCoordinatorLoopCycles()
 	key := loopBudgetKey{sessionID: sessionID, runID: runID}
 	for {
 		value, _ := l.budget.LoadOrStore(key, 0)
@@ -234,14 +218,21 @@ func (l *Admission) AdmitAmbientWatchWake(ctx context.Context, sessionID string)
 	if deps.IsEscalated != nil && deps.IsEscalated(sessionID) {
 		return false, false
 	}
-	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) || l.Facts.sessionHostObligationHeld(ctx, sessionID) {
+	if hold, err := l.Waits.activeGenuineHoldKind(ctx, sessionID); err != nil || hold == SleepHoldHumanApproval || hold == SleepHoldHostObligation {
 		return false, false
 	}
-	run, vars, ok := l.Facts.activeRunAndVars(ctx, sessionID)
-	if !ok || run == nil {
+	run, vars, err := l.Facts.activeRunAndVarsStrict(ctx, sessionID)
+	if err != nil {
+		return false, false
+	}
+	if run == nil {
 		return true, false
 	}
-	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() || run.Status != api.WorkflowRunStatusRunning {
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		return false, false
+	}
+	if !limits.CoordinatorLoopEnabled() || run.Status != api.WorkflowRunStatusRunning {
 		return false, true
 	}
 	if scaffoldvars.HasPendingUserInput(vars) {

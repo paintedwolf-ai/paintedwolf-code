@@ -477,7 +477,7 @@ func TestPacedProviderSeedChannelSoftSkips(t *testing.T) {
 	if err := gate.acquire(context.Background(), false); err != nil {
 		testutil.FailErr(t, "prime gate", err)
 	}
-	out := p.Search(context.Background(), Settings{}, "query", 5)
+	out := p.Search(withSearchDeadline(context.Background(), now.Add(time.Second)), Settings{}, "query", 5)
 	if out.ok {
 		t.Fatal("expected paced skip")
 	}

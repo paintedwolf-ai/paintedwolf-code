@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -32,12 +33,20 @@ func wireViewExtent(extent pagedview.Extent) wire.SourceViewExtent {
 }
 
 func (view *sourceView) snapshot(ctx context.Context) (wire.SourceView, error) {
+	return view.snapshotMode(ctx, false)
+}
+
+func (view *sourceView) observeSnapshot(ctx context.Context) (wire.SourceView, error) {
+	return view.snapshotMode(ctx, true)
+}
+
+func (view *sourceView) snapshotMode(ctx context.Context, observe bool) (wire.SourceView, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return wire.SourceView{}, err
 		}
 		read, release := view.read()
-		state, err := read.snapshot(ctx)
+		state, err := read.snapshotMode(ctx, observe)
 		if err == nil {
 			err = read.validate()
 		}
@@ -49,6 +58,10 @@ func (view *sourceView) snapshot(ctx context.Context) (wire.SourceView, error) {
 }
 
 func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, error) {
+	return view.snapshotMode(ctx, false)
+}
+
+func (view *sourceViewRead) snapshotMode(ctx context.Context, observe bool) (wire.SourceView, error) {
 	intentRevision := view.intentRevision
 	if view.navigation.tree == nil {
 		extent := wire.SourceViewExtent{Complete: view.state == wire.SourceViewStateReady}
@@ -70,13 +83,15 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 	if !view.reviewing.reviewPreparing {
 		if view.presentation != nil {
 			revision, extent = view.presentation.Revision()
+		} else if observe {
+			revision, extent, err = view.navigation.tree.ObserveRevision(ctx)
 		} else {
 			revision, extent, err = view.navigation.tree.Revision(ctx)
 		}
 		var preparation *sourcetree.PreparationError
 		if errors.As(err, &preparation) {
 			view.state = wire.SourceViewStateFailed
-			view.failure = sourcePreparationFailure(preparation, "The file tree could not be prepared.")
+			view.failure = sourcePreparationFailure(view.responses, preparation, "The file tree could not be prepared.")
 			err = nil
 		}
 		if errors.Is(err, pagedview.ErrPreparing) {
@@ -120,13 +135,14 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 	return wire.SourceView{Tree: &wire.SourceTreeView{Kind: "tree", ID: view.id,
 		IntentRevision: intentRevision, ProjectionRevision: revision.Projection,
 		State: view.state, Extent: wireViewExtent(extent), ExpiresAt: view.expires, Failure: view.failure,
-		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), WorkerWorkspaces: workerWorkspaces, WorkersUnavailable: view.navigation.workersUnavailable, LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
+		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), WorkerWorkspaces: workerWorkspaces, WorkersUnavailable: view.navigation.workersUnavailable(), LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
 }
 
-// sourceViewPublication identifies what a client can observe; renewing the lease is not a change.
+// Lease renewals and pending reads can change while the same tree still serves frames.
 func sourceViewPublication(snapshot wire.SourceView) ([sha256.Size]byte, error) {
 	if tree := snapshot.Tree; tree != nil {
 		observed := *tree
+		observed.LoadingDirectories = 0
 		observed.ExpiresAt = time.Time{}
 		snapshot = wire.SourceView{Tree: &observed}
 	} else if comparison := snapshot.Comparison; comparison != nil {
@@ -146,7 +162,7 @@ func (s *Views) publishSourceView(view *sourceView) {
 	if s.Events == nil || view.ctx.Err() != nil {
 		return
 	}
-	snapshot, err := view.snapshot(view.ctx)
+	snapshot, err := view.observeSnapshot(view.ctx)
 	if err != nil {
 		return
 	}
@@ -196,9 +212,10 @@ const sourceStorageFullMessage = "There is not enough disk space to prepare the 
 const sourceViewCapacityMessage = "Source presentation capacity is busy. Close an unused view and try again."
 const sourceConfinementUnavailableMessage = "This presentation requires process confinement, which is not available on this host right now."
 
-func sourcePreparationFailure(err error, message string) *wire.SourceViewFailure {
+func sourcePreparationFailure(responses *httpio.Responder, err error, message string) *wire.SourceViewFailure {
 	code := wire.SourceViewFailureCodePreparationFailed
 	var failure *comparisonFailure
+	var refused *refusedComparison
 	switch {
 	case errors.Is(err, confine.ErrNotConfined):
 		code, message = wire.SourceViewFailureCodeConfinementUnavailable, sourceConfinementUnavailableMessage
@@ -212,6 +229,8 @@ func sourcePreparationFailure(err error, message string) *wire.SourceViewFailure
 		code, message = wire.SourceViewFailureCodeUnavailable, "This chat no longer exists."
 	case errors.Is(err, sourcetree.ErrUnknownRoot):
 		code, message = wire.SourceViewFailureCodeUnavailable, "That folder is not attached to this project."
+	case errors.As(err, &refused):
+		code, message = wire.SourceViewFailureCodeUnavailable, responses.Explain(refused.refused)
 	case errors.As(err, &failure):
 		code, message = wire.SourceViewFailureCodeUnavailable, failure.message
 	}

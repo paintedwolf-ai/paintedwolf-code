@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -15,6 +16,135 @@ import (
 
 type claimBook struct {
 	c *Service
+}
+
+type rootDispatchPlan struct {
+	ready   []*scanbase.SeriesRow
+	checkAt time.Time
+}
+
+func (p *rootDispatchPlan) wantAt(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	if p.checkAt.IsZero() || at.Before(p.checkAt) {
+		p.checkAt = at
+	}
+}
+
+// evaluateRootLocked is the single decision for whether a root's scheduled rows
+// can start now and, if held back, when the cadence should look again.
+func (b claimBook) evaluateRootLocked(ctx context.Context, canonical string, rows []scanbase.SeriesRow, now time.Time, mutate bool) (rootDispatchPlan, error) {
+	if b.c.roots.isRetired(canonical) || len(rows) == 0 {
+		return rootDispatchPlan{}, nil
+	}
+	selection := scanbase.SelectedScanners(ctx, b.c.Registry, canonical)
+	open, err := b.c.reads.OpenScansForPath(ctx, canonical)
+	if err != nil {
+		return rootDispatchPlan{}, err
+	}
+	openByScanner := make(map[string]api.CodeScan, len(open))
+	for _, scan := range open {
+		if scan.ScannerID != "" {
+			openByScanner[scan.ScannerID] = scan
+		}
+	}
+	planner := seriesPlanner(b)
+	retryAt := now.Add(cadenceCfg(b.c).WriteBurstSettle())
+	var plan rootDispatchPlan
+	candidates := make([]*scanbase.SeriesRow, 0, len(rows))
+	owed := make(map[string]int)
+	free := make(map[string]int)
+	for i := range rows {
+		row := &rows[i]
+		switch selection.State(row.ScannerID) {
+		case scanbase.ScannerNotSelected:
+			if mutate {
+				if err := planner.retireLocked(ctx, *row); err != nil {
+					return rootDispatchPlan{}, err
+				}
+			}
+			continue
+		case scanbase.SelectionNotKnown:
+			// Its full pass waits for it; retry after the settle delay.
+			if row.DesiredPassID != "" {
+				owed[row.DesiredPassID]++
+			}
+			if !row.DueAt.IsZero() {
+				if row.DueAt.After(now) {
+					plan.wantAt(row.DueAt)
+				} else {
+					plan.wantAt(retryAt)
+				}
+			} else if row.DispatchToken != "" {
+				if leaseEnd := row.ClaimHeartbeatAt.Add(scanbase.DispatchClaimTTL); leaseEnd.After(now) {
+					plan.wantAt(leaseEnd)
+				} else {
+					plan.wantAt(retryAt)
+				}
+			}
+			continue
+		case scanbase.ScannerSelected:
+		}
+		if mutate {
+			if err := refreshAvailabilityLocked(ctx, b.c, row); err != nil {
+				return rootDispatchPlan{}, err
+			}
+		}
+		if row.Unavailable() {
+			continue
+		}
+		if row.DispatchToken != "" {
+			leaseEnd := row.ClaimHeartbeatAt.Add(scanbase.DispatchClaimTTL)
+			if now.Before(leaseEnd) {
+				if row.DesiredPassID != "" {
+					owed[row.DesiredPassID]++
+				}
+				plan.wantAt(leaseEnd)
+				continue
+			}
+			if !mutate {
+				plan.ready = append(plan.ready, row)
+				continue
+			}
+			slog.WarnContext(ctx, "scan dispatch claim recovered", "component", "scan_cadence",
+				"path", canonical, "scanner_id", row.ScannerID, "last_heartbeat_at", row.ClaimHeartbeatAt)
+			restoreFrozenDispatch(row, now)
+			if err := planner.storeLocked(ctx, row); err != nil {
+				return rootDispatchPlan{}, err
+			}
+		}
+		if row.DesiredPassID != "" {
+			owed[row.DesiredPassID]++
+		}
+		if row.DueAt.IsZero() {
+			continue
+		}
+		if active, found := openByScanner[row.ScannerID]; found {
+			if mutate && row.ActiveScanID == "" && scanbase.ProactiveTrigger(active.Trigger) {
+				row.ActiveScanID = active.ID
+				if err := planner.storeLocked(ctx, row); err != nil {
+					return rootDispatchPlan{}, err
+				}
+			}
+			continue
+		}
+		if row.DueAt.After(now) {
+			plan.wantAt(row.DueAt)
+			continue
+		}
+		if row.DesiredPassID != "" {
+			free[row.DesiredPassID]++
+		}
+		candidates = append(candidates, row)
+	}
+	for _, row := range candidates {
+		if row.DesiredPassID != "" && free[row.DesiredPassID] < owed[row.DesiredPassID] {
+			continue
+		}
+		plan.ready = append(plan.ready, row)
+	}
+	return plan, nil
 }
 
 // Claim all full-pass members together so they read one generation.
@@ -28,68 +158,22 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	if err != nil {
 		return nil, err
 	}
-	selected := scanbase.ListSelectedScanners(ctx, b.c.Registry, canonical)
-	selectedIDs := make(map[string]struct{}, len(selected))
-	for _, scanner := range selected {
-		selectedIDs[scanner.ID] = struct{}{}
-	}
-	open, err := b.c.reads.OpenScansForPath(ctx, canonical)
+	now := nowUTC(b.c)
+	plan, err := b.evaluateRootLocked(ctx, canonical, rows, now, true)
 	if err != nil {
 		return nil, err
 	}
-	openByScanner := make(map[string]api.CodeScan, len(open))
-	for _, scan := range open {
-		if scan.ScannerID != "" {
-			openByScanner[scan.ScannerID] = scan
-		}
-	}
-	now := nowUTC(b.c)
 	planner := seriesPlanner(b)
 	byScanner := make(map[string]*scanbase.SeriesRow, len(rows))
-	freeByScanner := make(map[string]*scanbase.SeriesRow, len(rows))
-	var deltaCandidates []*scanbase.SeriesRow
+	freeByScanner := make(map[string]*scanbase.SeriesRow, len(plan.ready))
 	for i := range rows {
 		row := &rows[i]
-		if _, ok := selectedIDs[row.ScannerID]; !ok {
-			if err := planner.retireLocked(ctx, row, now); err != nil {
-				return nil, err
-			}
-			continue
+		if !row.Unavailable() {
+			byScanner[row.ScannerID] = row
 		}
-		if _, err := refreshAvailabilityLocked(ctx, b.c, row); err != nil {
-			return nil, err
-		}
-		if row.Unavailable() {
-			continue
-		}
-		if row.DispatchToken != "" && now.Sub(row.ClaimHeartbeatAt) >= scanbase.DispatchClaimTTL {
-			slog.WarnContext(ctx, "scan dispatch claim recovered", "component", "scan_cadence",
-				"path", canonical, "scanner_id", row.ScannerID, "last_heartbeat_at", row.ClaimHeartbeatAt)
-			restoreFrozenDispatch(row, now)
-			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
-				return nil, err
-			}
-		}
-		byScanner[row.ScannerID] = row
-		if row.DispatchToken != "" {
-			continue
-		}
-		if active, found := openByScanner[row.ScannerID]; found {
-			if row.ActiveScanID == "" && scanbase.ProactiveTrigger(active.Trigger) {
-				row.ActiveScanID = active.ID
-				row.UpdatedAt = now
-				if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
-					return nil, err
-				}
-			}
-			continue
-		}
-		if row.DueAt.IsZero() || !row.DueAt.After(now) {
-			freeByScanner[row.ScannerID] = row
-			if !row.DueAt.IsZero() {
-				deltaCandidates = append(deltaCandidates, row)
-			}
-		}
+	}
+	for _, row := range plan.ready {
+		freeByScanner[row.ScannerID] = row
 	}
 	var owedPasses []scanbase.OwedFullPass
 	if b.c.fullPasses != nil {
@@ -119,23 +203,21 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		}
 		if queue := owedByScanner[id]; len(queue) > 0 && row.DesiredPassID != queue[0].ID {
 			row.DesiredPassID = queue[0].ID
-			row.DesiredPaths = nil
 			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, queue[0].Trigger)
 			planner.arm(row, now, 0)
-			row.UpdatedAt = now
-			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+			if err := planner.storeLocked(ctx, row); err != nil {
 				return claimed, err
 			}
 		}
 	}
-	for _, row := range deltaCandidates {
+	for _, row := range plan.ready {
 		if claimedScanners[row.ScannerID] || reservedScanners[row.ScannerID] || row.DesiredPassID != "" || row.DueAt.IsZero() {
 			continue
 		}
 		row.DispatchToken = uuid.NewString()
 		row.ClaimHeartbeatAt = now
 		row.DispatchPassID = ""
-		row.DispatchPaths = append([]string(nil), row.DesiredPaths...)
+		row.DispatchPaths = unionOwedPaths(row.DispatchPaths, row.DesiredPaths)
 		row.DispatchTrigger = row.DesiredTrigger
 		row.DesiredPassID = ""
 		row.DesiredPaths = nil
@@ -143,8 +225,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		row.DirtySinceAt = time.Time{}
 		row.DueAt = time.Time{}
 		row.MaxDueAt = time.Time{}
-		row.UpdatedAt = now
-		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+		if err := planner.storeLocked(ctx, row); err != nil {
 			return claimed, err
 		}
 		claimed = append(claimed, *row)
@@ -253,7 +334,7 @@ func (b claimBook) claimOwedPassesLocked(
 			row.DispatchToken = uuid.NewString()
 			row.ClaimHeartbeatAt = now
 			row.DispatchPassID = pass.ID
-			row.DispatchPaths = nil
+			row.DispatchPaths = unionOwedPaths(row.DispatchPaths, row.DesiredPaths)
 			row.DispatchTrigger = pass.Trigger
 			if next, hasNext := nextOwedPass(owedByScanner[row.ScannerID], pass.ID); hasNext {
 				row.DesiredPassID = next.ID
@@ -320,12 +401,16 @@ func (b claimBook) heartbeatClaims(ctx context.Context, claimed []scanbase.Serie
 	}
 }
 
-func releaseClaim(row *scanbase.SeriesRow) {
+func releaseClaimKeepingPaths(row *scanbase.SeriesRow) {
 	row.DispatchToken = ""
 	row.ClaimHeartbeatAt = time.Time{}
 	row.DispatchPassID = ""
-	row.DispatchPaths = nil
 	row.DispatchTrigger = ""
+}
+
+func releaseClaim(row *scanbase.SeriesRow) {
+	releaseClaimKeepingPaths(row)
+	row.DispatchPaths = nil
 }
 
 // holdDispatchedDesire restores released claim work; a dispatched pass is older
@@ -334,21 +419,29 @@ func holdDispatchedDesire(row *scanbase.SeriesRow) {
 	if row.DispatchPassID != "" {
 		row.DesiredPassID = row.DispatchPassID
 	}
-	if row.DesiredPassID == "" {
-		row.DesiredPaths = unionSorted(row.DesiredPaths, row.DispatchPaths)
-	}
+	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, row.DispatchTrigger)
+}
+
+// abandonClaimLocked gives up a dispatch claim and hands any owed paths back
+// to the row. When keepDesire is true, the claim's pass and trigger are also
+// restored.
+func abandonClaimLocked(row *scanbase.SeriesRow, keepDesire bool) {
+	if keepDesire {
+		holdDispatchedDesire(row)
+	} else {
+		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
+	}
+	releaseClaim(row)
 }
 
 // restoreFrozenDispatch returns an expired claim to pending work, due immediately.
 func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
-	holdDispatchedDesire(row)
-	releaseClaim(row)
+	abandonClaimLocked(row, true)
 	if row.DirtySinceAt.IsZero() {
 		row.DirtySinceAt = now
 	}
 	row.DueAt = now
-	row.UpdatedAt = now
 }
 
 func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRow, record *api.CodeScan) error {
@@ -367,20 +460,18 @@ func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRo
 		return fmt.Errorf("scanner %s dispatch token changed", claimed.ScannerID)
 	}
 	now := nowUTC(b.c)
-	releaseClaim(row)
-	row.ConsecutiveFailures = 0
+	releaseClaimKeepingPaths(row)
 	row.ClearUnavailable()
 	row.LastStartedAt = now
 	row.ActiveScanID = record.ID
 	planner.rearmHeldDesireLocked(row)
-	row.UpdatedAt = now
-	err = b.c.series.UpsertSeries(ctx, *row)
+	err = planner.storeLocked(ctx, row)
 	b.c.mu.Unlock()
 	if err != nil {
 		return err
 	}
 
-	latest, err := b.c.reads.Get(ctx, record.ID)
+	latest, err := b.c.reads.State(ctx, record.ID)
 	if err != nil {
 		return err
 	}
@@ -436,17 +527,9 @@ func (b claimBook) requeueDispatch(ctx context.Context, claimed scanbase.SeriesR
 	}
 	now := nowUTC(b.c)
 	cfg := cadenceCfg(b.c)
-	holdDispatchedDesire(row)
-	releaseClaim(row)
-	row.ConsecutiveFailures++
-	delay := dispatchBackoff(cfg, row.ConsecutiveFailures)
-	if row.DirtySinceAt.IsZero() {
-		row.DirtySinceAt = now
-	}
-	row.DueAt = now.Add(delay)
-	row.MaxDueAt = maxTime(row.DirtySinceAt.Add(cfg.MaxDefer()), row.DueAt)
-	row.UpdatedAt = now
-	if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+	abandonClaimLocked(row, true)
+	armBackoff(row, cfg, now)
+	if err := seriesPlanner(b).storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "requeue scan series dispatch", "scanner_id", row.ScannerID, "error", err)
 	}
 }
@@ -459,10 +542,10 @@ func (b claimBook) leavePass(ctx context.Context, claimed scanbase.SeriesRow) {
 	if err != nil || row == nil || row.DispatchToken != claimed.DispatchToken {
 		return
 	}
-	releaseClaim(row)
-	seriesPlanner(b).rearmHeldDesireLocked(row)
-	row.UpdatedAt = nowUTC(b.c)
-	if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+	abandonClaimLocked(row, false)
+	planner := seriesPlanner(b)
+	planner.rearmHeldDesireLocked(row)
+	if err := planner.storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "release full pass member", "scanner_id", row.ScannerID, "error", err)
 	}
 }

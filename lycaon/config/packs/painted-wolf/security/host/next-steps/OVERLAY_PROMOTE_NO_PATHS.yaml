@@ -1,17 +1,18 @@
 steps:
   - when: "size(paintedwolf.remaining_overlay_paths) > 0"
-    tool: "preview_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} for the current paths and resolve the remaining changes before retrying promotion; inspect its scope and change report if no paths qualify."
+    record: "result_changes"
+    where: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to see what is left before you land again."
   - when: "size(paintedwolf.remaining_overlay_paths) == 0"
-    tool: "reject_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} only when this empty overlay is no longer needed."
+    record: "rejections"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}", reason: "WHY"}
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} only when this empty result is no longer needed."
   - when: "size(paintedwolf.remaining_overlay_paths) == 0"
-    tool: "update_progress"
-    say: "Then use {% if load %}{{ load }}, then {% endif %}{{ call }} (`acknowledge_results` and row `update` as supported by evidence) to account for the settled result."
+    record: "result_acknowledgements"
+    set: {result_ref: "RESULT"}
+    say: "Then acknowledge the settled result with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."
   - when: "size(paintedwolf.remaining_overlay_paths) == 0"
-    tool: "task"
-    say: "{% if load %}Call {{ load }}, then dispatch{% else %}Dispatch{% endif %} a fresh {{ call }} with a corrected brief only if work remains."
+    record: "workers"
+    set: {name: "NAME", agent_type: "AGENT", scope: {mode: "write"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}
+    say: "Only if work remains, start a new worker with a corrected brief: {% if load %}{{ load }}, then {% endif %}{{ call }}."

@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -24,37 +25,52 @@ type gitAwareLowerProvider struct {
 	trunkDir string
 }
 
-func (p *gitAwareLowerProvider) resolveBackingRootAndRel(rel string) (string, string, bool, error) {
+// lowerPath is a path of the view in the folder that has it.
+type lowerPath struct {
+	root *os.Root
+	rel  string
+	// git is a path in a private .git, and dotGit that folder itself.
+	git, dotGit bool
+}
+
+func (p *gitAwareLowerProvider) openLower(rel string) (lowerPath, error) {
 	rel = cleanSlashRel(rel)
 	if !filepath.IsLocal(filepath.FromSlash(rel)) {
-		return "", "", false, layeredfs.ErrSymlinkEscape
+		return lowerPath{}, layeredfs.ErrSymlinkEscape
 	}
+	at := lowerPath{rel: filepath.FromSlash(rel)}
+	dir := p.trunkDir
 	if repoRel, subRel, isGit := splitGitRelPath(rel); isGit {
-		gitDir, err := readyPrivateGitDir(p.mgr, p.viewID, repoRel)
+		gitDir, err := readyPrivateGitDir(context.Background(), p.mgr, p.viewID, repoRel)
+		if errors.Is(err, ErrNoSourceRepository) {
+			err = fs.ErrNotExist
+		}
 		if err != nil {
-			if errors.Is(err, ErrNoSourceRepository) {
-				return "", "", true, fs.ErrNotExist
+			return lowerPath{}, err
+		}
+		at = lowerPath{rel: filepath.FromSlash(subRel), git: true, dotGit: subRel == "."}
+		dir = gitDir
+		if inProjectObjects(subRel) && subRel != projectObjectsName {
+			view, err := getManagedView(p.mgr, p.viewID)
+			if err == nil {
+				at.root, at.rel, err = openBehind(view.projectObjects(cleanSlashRel(repoRel)), subRel)
 			}
-			return "", "", true, err
+			at.rel = filepath.FromSlash(at.rel)
+			return at, err
 		}
-		if subRel == "" {
-			subRel = "."
-		}
-		return gitDir, filepath.FromSlash(subRel), true, nil
 	}
-	if rel == "" {
-		rel = "."
-	}
-	return p.trunkDir, filepath.FromSlash(rel), false, nil
+	var err error
+	at.root, err = os.OpenRoot(dir)
+	return at, err
 }
 
 func (p *gitAwareLowerProvider) ResolveMutableGitTarget(rel string) (string, bool, bool, error) {
 	rel = cleanSlashRel(rel)
 	repoRel, subRel, isGit := splitGitRelPath(rel)
-	if !isGit {
+	if !isGit || inProjectObjects(subRel) {
 		return "", false, false, nil
 	}
-	gitDir, err := readyPrivateGitDir(p.mgr, p.viewID, repoRel)
+	gitDir, err := readyPrivateGitDir(context.Background(), p.mgr, p.viewID, repoRel)
 	if err != nil {
 		if errors.Is(err, ErrNoSourceRepository) {
 			return "", false, false, nil
@@ -67,15 +83,20 @@ func (p *gitAwareLowerProvider) ResolveMutableGitTarget(rel string) (string, boo
 	return filepath.Join(gitDir, filepath.FromSlash(subRel)), false, true, nil
 }
 
+func gitFolderEntry(entry layeredfs.LowerEntry) layeredfs.LowerEntry {
+	entry.Kind, entry.Mode, entry.Ino = layeredfs.EntryDirectory, fs.ModeDir|0o755, layeredfs.GitFolderIno
+	return entry
+}
+
 func (p *gitAwareLowerProvider) Lstat(rel string) (layeredfs.LowerEntry, error) {
-	rootDir, subRel, _, err := p.resolveBackingRootAndRel(rel)
+	if entry, unprepared := p.mgr.UnpreparedRepository(p.viewID, layeredfs.QualifiedPath{RootID: p.rootID, Rel: cleanSlashRel(rel)}); unprepared {
+		return entry, nil
+	}
+	at, err := p.openLower(rel)
 	if err != nil {
 		return layeredfs.LowerEntry{}, err
 	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return layeredfs.LowerEntry{}, err
-	}
+	root, subRel := at.root, at.rel
 	defer func() { _ = root.Close() }()
 	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
 		return layeredfs.LowerEntry{}, err
@@ -86,6 +107,9 @@ func (p *gitAwareLowerProvider) Lstat(rel string) (layeredfs.LowerEntry, error) 
 		return layeredfs.LowerEntry{}, rootAccessError(root, subRel, false, err, layeredfs.ErrSymlinkEscape)
 	}
 	entry := fileInfoToLowerEntry(info)
+	if at.dotGit {
+		entry = gitFolderEntry(entry)
+	}
 	if entry.Kind == layeredfs.EntrySymlink {
 		link, lErr := root.Readlink(subRel)
 		if lErr != nil {
@@ -97,14 +121,11 @@ func (p *gitAwareLowerProvider) Lstat(rel string) (layeredfs.LowerEntry, error) 
 }
 
 func (p *gitAwareLowerProvider) ReadDir(rel string) ([]layeredfs.LowerDirEntry, error) {
-	rootDir, subRel, isGit, err := p.resolveBackingRootAndRel(rel)
+	at, err := p.openLower(rel)
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return nil, err
-	}
+	root, subRel := at.root, at.rel
 	defer func() { _ = root.Close() }()
 	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
 		return nil, err
@@ -138,14 +159,16 @@ func (p *gitAwareLowerProvider) ReadDir(rel string) ([]layeredfs.LowerDirEntry, 
 	}
 	out := make([]layeredfs.LowerDirEntry, 0, len(entries))
 	for _, de := range entries {
+		if at.dotGit && de.Name() == projectObjectsName {
+			continue
+		}
 		info, iErr := de.Info()
 		if iErr != nil {
 			continue
 		}
 		le := fileInfoToLowerEntry(info)
-		if !isGit && de.Name() == ".git" {
-			le.Kind = layeredfs.EntryDirectory
-			le.Mode = fs.ModeDir | 0o755
+		if !at.git && de.Name() == ".git" {
+			le = gitFolderEntry(le)
 		}
 		out = append(out, layeredfs.LowerDirEntry{
 			Name: de.Name(),
@@ -158,14 +181,11 @@ func (p *gitAwareLowerProvider) ReadDir(rel string) ([]layeredfs.LowerDirEntry, 
 }
 
 func (p *gitAwareLowerProvider) OpenRead(rel string) (layeredfs.ReadSeekCloser, layeredfs.LowerEntry, error) {
-	rootDir, subRel, _, err := p.resolveBackingRootAndRel(rel)
+	at, err := p.openLower(rel)
 	if err != nil {
 		return nil, layeredfs.LowerEntry{}, err
 	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return nil, layeredfs.LowerEntry{}, err
-	}
+	root, subRel := at.root, at.rel
 	defer func() { _ = root.Close() }()
 	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
 		return nil, layeredfs.LowerEntry{}, err
@@ -201,14 +221,11 @@ func (p *gitAwareLowerProvider) OpenRead(rel string) (layeredfs.ReadSeekCloser, 
 }
 
 func (p *gitAwareLowerProvider) Readlink(rel string) (string, error) {
-	rootDir, subRel, _, err := p.resolveBackingRootAndRel(rel)
+	at, err := p.openLower(rel)
 	if err != nil {
 		return "", err
 	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return "", err
-	}
+	root, subRel := at.root, at.rel
 	defer func() { _ = root.Close() }()
 	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
 		return "", err

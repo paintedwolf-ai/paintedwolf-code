@@ -1,6 +1,8 @@
 steps:
-  - tool: complete_leg
-    say: 'Submit {% if load %}{{ load }}, then {% endif %}{{ call }} with observed evidence and complete, partial, or blocked status when ready to deliver.'
+  - record: "deliveries"
+    set: {leg_status: "complete", summary: "THE RESULT ITSELF"}
+    say: 'When ready to deliver, write {% if load %}{{ load }}, then {% endif %}{{ call }} with the actual status (complete, partial or blocked) and the observed evidence in `findings`. The coordinator receives the row, not the text of your replies, so `summary` repeats the result itself, whole, and does not describe it.'
     otherwise: 'Retain the observations and report what remains incomplete.'
-  - tool: request_decision
+  - record: "decision_requests"
+    set: {question: "WHAT YOU NEED DECIDED"}
     say: 'If you cannot proceed without an answer, ask with {% if load %}{{ load }}, then {% endif %}{{ call }}.'

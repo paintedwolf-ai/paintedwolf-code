@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 
 	"gopkg.in/yaml.v3"
 
@@ -62,7 +61,7 @@ func projectApprovalsRel() string {
 // cannot be applied fails closed: an unreadable file or posture reads as
 // Strict with approvals on. Every refusal is reported.
 func readProjectApprovals(projectDir string) ProjectApprovals {
-	data, err := os.ReadFile(projectApprovalsPath(projectDir)) // #nosec G304 -- project overlay under the caller's project dir
+	data, err := settingsoverlay.ReadProjectFile(projectDir, settingsoverlay.BasenameApprovals)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ProjectApprovals{}
 	}

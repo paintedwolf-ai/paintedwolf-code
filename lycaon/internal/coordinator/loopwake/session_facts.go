@@ -14,8 +14,8 @@ import (
 
 type SessionFactsDeps struct {
 	GetSession              func(ctx context.Context, sessionID string) (*api.Session, error)
-	Limits                  func(context.Context, *api.Session) settings.SessionLimits
-	WorkflowObligationsOpen func(ctx context.Context, sessionID string) bool
+	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
+	WorkflowObligationsOpen func(ctx context.Context, sessionID string) (bool, error)
 	WorkflowSource          *WorkflowDomains
 }
 type SessionFacts struct {
@@ -36,13 +36,13 @@ func (l *SessionFacts) loopDeps() SessionFactsDeps {
 	defer l.depsMu.RUnlock()
 	return l.deps
 }
-func (l *SessionFacts) workflowObligationsOpen(ctx context.Context, sessionID string) bool {
+func (l *SessionFacts) workflowObligationsOpen(ctx context.Context, sessionID string) (bool, error) {
 	if l == nil {
-		return false
+		return false, nil
 	}
 	deps := l.loopDeps()
 	if deps.WorkflowObligationsOpen == nil {
-		return false
+		return false, nil
 	}
 	return deps.WorkflowObligationsOpen(ctx, sessionID)
 }
@@ -108,7 +108,13 @@ func (l *SessionFacts) sessionLimits(ctx context.Context, sessionID string) sett
 	if err != nil || sess == nil {
 		return settings.DefaultSessionLimits()
 	}
-	return deps.Limits(ctx, sess)
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		// Bound an existing wait even when policy is unreadable. Admission
+		// checks the limits again before starting any work.
+		return settings.DefaultSessionLimits()
+	}
+	return limits
 }
 func (l *SessionFacts) activeRunAndVars(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, bool) {
 	deps := l.loopDeps()
@@ -159,7 +165,4 @@ func (l *SessionFacts) sessionHasPendingUserInput(ctx context.Context, sessionID
 		return false
 	}
 	return scaffoldvars.HasPendingUserInput(vars)
-}
-func (l *SessionFacts) pendingUserInputWaitDeadline(ctx context.Context, sessionID string) time.Time {
-	return time.Now().UTC().Add(l.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
 }

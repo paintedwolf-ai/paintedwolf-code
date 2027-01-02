@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -34,6 +35,7 @@ func (e *WordExpander) EvaluateArithmeticNode(ctx context.Context, scope Expansi
 }
 
 func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, bool) {
+
 	if indexed, ok := scope.(interface {
 		VariableElement(string, int64) (string, bool)
 	}); ok {
@@ -56,6 +58,7 @@ func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, 
 }
 
 func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
+
 	if indexed, ok := scope.(interface {
 		VariableElements(string) ([]string, bool)
 	}); ok {
@@ -68,6 +71,21 @@ func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
 		return []string{val}, true
 	}
 	return nil, false
+}
+
+func (r *expansionRun) elementJoiner(subscript string) string {
+	if subscript != "*" {
+		return " "
+	}
+	return ifsJoiner(r.assembly.ifs)
+}
+
+func ifsJoiner(ifs string) string {
+	if ifs == "" {
+		return ""
+	}
+	_, width := utf8.DecodeRuneInString(ifs)
+	return ifs[:width]
 }
 
 func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart, recordFolder bool) (string, error) {
@@ -94,10 +112,10 @@ func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart, 
 	return parameterValue(r.scope, part)
 }
 
-func (r *expansionRun) emitElements(elems, folders []string, subscript string, quoted bool, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan) error {
+func (r *expansionRun) emitElements(elems []string, keys []int64, folders []string, subscript string, quoted bool, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan) error {
 	var err error
 	if slice != nil {
-		elems, err = r.sliceElements(elems, slice, positional, span, &folders)
+		elems, err = r.sliceElements(elems, keys, slice, positional, span, &folders)
 		if err != nil {
 			return err
 		}
@@ -120,6 +138,24 @@ func (r *expansionRun) emitElements(elems, folders []string, subscript string, q
 		}
 		return nil
 	}
+	if !quoted && r.mode == modeFields {
+		for i, value := range elems {
+			if i > 0 && r.assembly.present {
+				if err := r.assembly.push(); err != nil {
+					return err
+				}
+			}
+			if len(folders) > i && folders[i] != "" {
+				if err := r.assembly.recordUnset(folders[i], span); err != nil {
+					return err
+				}
+			}
+			if err := r.emit(r.ctx, value, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for _, folder := range folders {
 		if folder != "" {
 			if err := r.assembly.recordUnset(folder, span); err != nil {
@@ -127,14 +163,18 @@ func (r *expansionRun) emitElements(elems, folders []string, subscript string, q
 			}
 		}
 	}
+	sep := r.elementJoiner(subscript)
 	joined := 0
-	for _, value := range elems {
-		joined += len(value) + 1
+	for i, value := range elems {
+		joined += len(value)
+		if i > 0 {
+			joined += len(sep)
+		}
 	}
 	if err := r.charge(r.ctx, int64(joined)); err != nil {
 		return err
 	}
-	return r.emit(r.ctx, strings.Join(elems, " "), quoted)
+	return r.emit(r.ctx, strings.Join(elems, sep), quoted)
 }
 
 func (r *expansionRun) sliceString(value string, slice *commandsurface.ParameterSlice, span toolcontract.SourceSpan) (string, error) {
@@ -182,7 +222,7 @@ func (r *expansionRun) sliceString(value string, slice *commandsurface.Parameter
 	return string(runes[offset:end]), nil
 }
 
-func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan, folders *[]string) ([]string, error) {
+func (r *expansionRun) sliceElements(elems []string, keys []int64, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan, folders *[]string) ([]string, error) {
 	var offset int64
 	var err error
 	if slice.Offset != nil {
@@ -204,6 +244,24 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 			elems = nil
 		} else {
 			elems = all[offset:]
+		}
+	} else if len(elems) == 0 {
+		*folders = nil
+		return nil, nil
+	} else if len(keys) == len(elems) {
+		target := offset
+		if offset < 0 {
+			// maxIndex + 1 + offset without overflowing int64 at math.MaxInt64.
+			target = keys[len(keys)-1] + (offset + 1)
+			if target < 0 {
+				*folders = nil
+				return nil, nil
+			}
+		}
+		start, _ := slices.BinarySearch(keys, target)
+		elems = elems[start:]
+		if len(*folders) > 0 {
+			*folders = (*folders)[start:]
 		}
 	} else {
 		n := int64(len(elems))

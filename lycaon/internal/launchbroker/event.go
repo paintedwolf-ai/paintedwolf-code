@@ -29,4 +29,6 @@ type Event struct {
 	ErrorCode string          `json:"error_code,omitempty"`
 	Peer      *PeerMatch      `json:"peer,omitempty"`
 	GitHelper *GitHelperMatch `json:"git_helper,omitempty"`
+
+	Executable *bool `json:"executable,omitempty"`
 }

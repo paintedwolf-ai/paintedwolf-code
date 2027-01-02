@@ -1,49 +1,32 @@
 id: coordinator
-description: Coordinator that restores files, reaches the network read-only and previews worker results; it never lands, instructs, dispatches, runs checks or opens terminals
+description: Coordinator that restores files, reaches the network read-only and reads the changes of worker results; it never lands, instructs, dispatches, runs checks or opens terminals
 command_effects: [read_only, network_egress]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
+record_write_operations:
+  - workers.stop
+  - rejections.insert
+  - shelvings.insert
+  - plan.insert
+  - plan.update
+  - plan.remove
+  - plan_checks.insert
+  - result_acknowledgements.insert
+  - decision_answers.insert
+  - user_questions.insert
+  - user_questions.insert_secret
+  - fanout_legs.insert
+  - phase_exits.insert
+  - verdicts.insert
+  - verdicts.repair
+  - workflow_compositions.insert
+  - workflow_saves.insert
+  - workflow_proposals.insert
+  - blueprint_plans.insert
 tools:
-  code_rewrite: true
-  survey_repo: sticky
-  summarize: sticky
-  inspect_source: sticky
-  recall: sticky
-  pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
-  plan_from_blueprint: sticky
-  update_progress: sticky
-  worker_cancel: sticky
-  answer_decision: sticky
-  worker_history: sticky
-  reject_overlay: sticky
-  preview_overlay: sticky
-  shelve_overlay: sticky
-  workflow_compose: sticky
-  workflow_compose_from_template: sticky
-  workflow_catalog_summaries: sticky
-  workflow_persist: sticky
-  workflow_user_feedback: sticky
-  ask_user: sticky
-  workflow_advance: sticky
-  workflow_transition: sticky
-  fanout_plan: sticky
-  submit_verdict: sticky
-  state_start: sticky
-  source_history: sticky
   restore_version: true
-  scan_pack: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
-  wait: sticky
   web_search: sticky
   fetch_url: sticky
   command: sticky
-  command_output: true
-  command_stop: true
-  held_result: true
-  held_stop: true
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky
@@ -61,4 +44,3 @@ tools:
 deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
-wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, http_ready, port_ready]

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -157,8 +159,13 @@ func TestPromptWithToolCall(t *testing.T) {
 	if final.Role != api.MessageRoleAssistant || len(final.ToolCalls) != 0 {
 		t.Fatalf("expected prose-only final assistant on its own row, got %+v", final)
 	}
-	if final.Grounding == nil || !final.Grounding.HostAssembled || len(final.Grounding.CitedEvidence) != 0 {
-		t.Fatalf("uncited fixture should finish without invented citations: %+v", final.Grounding)
+	if final.Grounding == nil || !final.Grounding.HostAssembled {
+		t.Fatalf("uncited fixture should finish with the host's grounding: %+v", final.Grounding)
+	}
+	for _, cited := range final.Grounding.CitedEvidence {
+		if !slices.Contains(msgs[2].EvidenceHandles, cited.Handle) {
+			t.Fatalf("attached %+v, which the tool result %v did not record", cited, msgs[2].EvidenceHandles)
+		}
 	}
 }
 
@@ -168,7 +175,7 @@ func TestMaxIterationCap(t *testing.T) {
 	if hintCfg, err := guidance.LoadHintConfig(extpacks.Bundled(config.PlatformPolicy)); err == nil {
 		mgr.SetWorkflowHints(hintCfg, nil)
 	}
-	mgr.Limits.SetMaxIterations(3)
+	mgr.Limits.SetProvider(limitstest.Iterations(3))
 	ctx := context.Background()
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{

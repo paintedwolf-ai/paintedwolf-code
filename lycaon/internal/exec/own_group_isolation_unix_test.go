@@ -47,8 +47,8 @@ func TestOwnedCancellationPreservesAnUnrelatedProcess(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal("owned process exited before cancellation")
 	}
-	if got := osprocess.StateOf(unrelatedInc); got != osprocess.StateRunning {
-		t.Fatalf("unrelated fixture state after cancellation = %v, want StateRunning", got)
+	if got := unrelatedInc.Phase(); got != osprocess.PhaseRunning {
+		t.Fatalf("unrelated fixture phase after cancellation = %v, want it running", got)
 	}
 	const probe = "still-responsive\n"
 	_, err = io.WriteString(stdin, probe)

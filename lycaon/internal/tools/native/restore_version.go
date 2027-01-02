@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -41,12 +44,6 @@ func restoreBranch(tctx tools.ToolContext, rootID string) sourcebranch.ID {
 }
 
 func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	var overrideErr error
-	ctx, overrideErr = tools.WithSyntaxOverride(ctx, args)
-	if overrideErr != nil {
-		return "", overrideErr
-	}
-
 	path, _ := args["path"].(string)
 	versionID, _ := args["version_id"].(string)
 	baseVersionID, _ := args["base_version_id"].(string)
@@ -61,9 +58,6 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 
 	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, "restore_version"); err != nil {
 		return "", writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "restore_version", err)
-	}
-	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
-		return "", err
 	}
 
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tctx, path)
@@ -91,8 +85,8 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		ctx, ledger, tctx.Identity.ProjectID, branch, rootID, rel, path, versionID, baseVersionID,
 	)
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-			reject.Data["source_history_offered"] = tools.OffersSourceHistory(tctx)
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			reject.History = &toolrejection.RecordedFile{RootID: rootID, Path: rel}
 		}
 		return "", err
 	}
@@ -106,13 +100,18 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return "", &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
-				"path":       path,
-				"version_id": targetVersionID,
-				"detail":     fmt.Sprintf("exact content for version %s is unavailable", targetVersionID),
+				"path":           path,
+				"version_id":     targetVersionID,
+				"version_binary": errors.Is(err, textfile.ErrBinary),
+				"detail":         fmt.Sprintf("exact content for version %s is unavailable", targetVersionID),
 			},
 		}
 	}
-	return t.restoreContent(ctx, tctx, resolved, targetContent, targetVersionID)
+	review, err := prepareContentReview(ctx, t.ContentApply, "restore_version", resolved, tctx)
+	if err != nil {
+		return "", err
+	}
+	return t.restoreContent(ctx, tctx, resolved, targetContent, targetVersionID, review)
 }
 
 func resolveRestorableVersion(
@@ -228,13 +227,31 @@ func restoreAbsentVersion(
 	targetVersionID string,
 ) (string, error) {
 	path := resolved.DisplayPath
-	var before *string
-	st, _, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+	var (
+		before    *string
+		beforeSHA string
+	)
+	st, err := loadReplacedText(ctx, "restore_version", tctx, resolved)
 	if err == nil {
 		beforeText := st.Content
 		before = &beforeText
+		beforeSHA = st.SHA256()
 	} else if os.IsNotExist(err) {
 		return fmt.Sprintf("File %s is already absent (matches version %s)", path, targetVersionID), nil
+	} else if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ReadBinaryDenied {
+		f, readErr := resolved.OpenForHost()
+		if os.IsNotExist(readErr) {
+			return fmt.Sprintf("File %s is already absent (matches version %s)", path, targetVersionID), nil
+		}
+		if readErr != nil {
+			return "", fmt.Errorf("read failed: %w", readErr)
+		}
+		raw, readErr := io.ReadAll(f)
+		_ = f.Close()
+		if readErr != nil {
+			return "", fmt.Errorf("read failed: %w", readErr)
+		}
+		beforeSHA = textfile.SHA256(raw)
 	} else {
 		return "", fmt.Errorf("read failed: %w", err)
 	}
@@ -247,9 +264,15 @@ func restoreAbsentVersion(
 	if err != nil {
 		return "", err
 	}
-	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), fseffect.RemoveFile, st.SHA256(), memory, nil); err != nil {
+	target := resolvedMutationTarget(resolved)
+	checked, err := checkTaken(ctx, tctx, memory, taking{removes: true, savesDrafts: true}, target)
+	if err != nil {
+		return "", err
+	}
+	if err := removeAgentPath(ctx, tctx, checked, target, fseffect.RemoveFile, beforeSHA, memory, nil); err != nil {
 		return "", fmt.Errorf("restore absent state for %s: %w", path, err)
 	}
+	checked.Report(ctx, tctx)
 	captureFileEdit(tctx, resolved, textEdit{before: before, deleted: true})
 	afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	return fmt.Sprintf("Restored %s to absent state (removed file to match version %s)", path, targetVersionID), nil
@@ -261,11 +284,12 @@ func (t *RestoreVersionTool) restoreContent(
 	resolved projectpaths.Resolved,
 	targetContent string,
 	targetVersionID string,
+	review ContentReview,
 ) (string, error) {
 	path := resolved.DisplayPath
 	return retryEditorOperation(ctx, path, func() (string, error) {
 		var before *string
-		st, _, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+		st, err := loadReplacedText(ctx, "restore_version", tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText
@@ -273,11 +297,16 @@ func (t *RestoreVersionTool) restoreContent(
 			return "", fmt.Errorf("read failed: %w", err)
 		}
 
+		checked, err := checkReplacedText(ctx, tctx, resolved, st, before != nil)
+		if err != nil {
+			return "", err
+		}
+
 		finalContent := targetContent
 		reportTextIntent(tctx, resolved, st, before != nil, finalContent)
-		if t.ContentApply != nil {
+		if review != nil {
 			var err error
-			finalContent, err = t.ContentApply.GateApply(ctx, "restore_version", path, before, targetContent, tctx)
+			finalContent, err = review.ApproveText(ctx, before, targetContent, tctx)
 			if err != nil {
 				return "", err
 			}
@@ -286,11 +315,13 @@ func (t *RestoreVersionTool) restoreContent(
 			}
 		}
 
-		landed, err := landEditedText(ctx, tctx, "restore_version", resolved, st, editorTextProposal{Authored: targetContent, Reviewed: finalContent})
+		landed, err := landEditedText(ctx, tctx, checked, "restore_version", resolved, st, editorTextProposal{Authored: targetContent, Reviewed: finalContent, Replaces: true})
 		if err != nil {
 			return "", err
 		}
+		checked.Report(ctx, tctx)
 		captureFileEdit(tctx, resolved, textEdit{before: before, after: finalContent})
+		tctx.WroteText(ctx, resolved.Abs, syntaxhealth.BeforeText(before), finalContent)
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 		receipt := fmt.Sprintf("Restored %s to version %s (%d bytes)", path, targetVersionID, len(finalContent))
 		if note := landed.note(); note != "" {

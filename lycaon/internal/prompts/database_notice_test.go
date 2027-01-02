@@ -119,7 +119,7 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 				schemas[tool] = map[string]any{"type": "object", "properties": map[string]any{field: map[string]any{"type": "string"}}}
 			}
 		}
-		reader, err := prompts.NewReader(prompts.HostFacts{RootCount: 2, Profiles: []sandbox.ToolProfile{profile}, PythonServices: toolcontract.PythonServices{Runtime: audience != "no-runtime"}}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: offered, ProjectedSchemas: schemas})
+		reader, err := prompts.NewReader(prompts.HostFacts{RootCount: 2, Profiles: []sandbox.ToolProfile{profile}, PythonServices: toolcontract.PythonServices{Runtime: audience != "no-runtime"}, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: offered, ProjectedSchemas: schemas})
 		testutil.FailErr(t, "recipient", err)
 		for _, kick := range []bool{false, true} {
 			for _, mutation := range []string{"", "profile", "id", "label", "variable", "location", "restricted", "all"} {
@@ -190,7 +190,7 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 	}
 }
 
-func TestDatabaseClaimAskModeAndRecordsOperand(t *testing.T) {
+func TestDatabaseClaimAskMode(t *testing.T) {
 	refs := []projectroot.RootRef{
 		{ID: "a", Label: "one", Variable: "one", Path: "/one", IsPrimary: true},
 	}
@@ -246,20 +246,6 @@ func TestDatabaseClaimAskModeAndRecordsOperand(t *testing.T) {
 			if !ok || got != want {
 				t.Fatalf("mode=%s database claim = %+v (ok=%t), want %+v", tc.mode, got, ok, want)
 			}
-
-			gotRecords := prompts.RecordsOperand(reader.WithWorkspaceRoots(makeRows()))
-			if gotRecords != recordsOperand || gotRecords == folderOperand {
-				t.Fatalf("mode=%s RecordsOperand() = %q, want %q (distinct from folder %q)", tc.mode, gotRecords, recordsOperand, folderOperand)
-			}
 		})
-	}
-
-	noCommandReader, err := prompts.NewReader(
-		prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: "agent"},
-		prompts.TurnProjection{ProfileID: profile.ID, Plan: toolsurface.Compile([]string{"recall"}, nil), Offered: []string{"recall"}},
-	)
-	testutil.FailErr(t, "NewReader without command", err)
-	if got := prompts.RecordsOperand(noCommandReader.WithWorkspaceRoots(makeRows())); got != "" {
-		t.Fatalf("RecordsOperand() without command = %q, want empty", got)
 	}
 }

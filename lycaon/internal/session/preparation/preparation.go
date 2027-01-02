@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type workspaceNoticeDrainer interface {
@@ -80,14 +81,20 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 	surfaceID := m.Surface(ctx, sess, profileID, m.History.ApplyView(ctx, sess, history))
 	// Fitting may omit the message that owns this turn.
 	source := history
-	history, _, err = m.History.Fit(ctx, sess, source, surfaceID)
+	history, _, err = m.History.Fit(ctx, sess, source)
 	if err != nil {
 		return zero, err
 	}
 	m.SourceBriefs.Record(ctx, sess, openingMessageID)
 	// Select turn additions before constructing their tool context.
-	decision := m.Loading.Begin(ctx, sess, in, source, history, surfaceID, profileID, openingMessageID)
-	machine := m.Profiles.CompileMachine(ctx, sess, profileID)
+	decision, err := m.Loading.Begin(ctx, sess, in, source, history, surfaceID, profileID, openingMessageID)
+	if err != nil {
+		return zero, err
+	}
+	machine, err := m.Profiles.CompileMachine(ctx, sess, profileID)
+	if err != nil {
+		return zero, err
+	}
 	tctx, err := m.ToolContext.Build(ctx, sess, profileID, machine)
 	if err != nil {
 		return zero, err
@@ -101,8 +108,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 		return zero, err
 	}
 	// Preload rendering resolves coordinator surface vars from the live
-	// surface; the prompt loop sets this later for tool calls.
+	// surface and the reader that chose the skill; the prompt loop refreshes
+	// the reader for each model request.
 	tctx.Turn.TurnSurfaceID = surfaceID
+	if decision != nil && decision.Reader().Valid() {
+		tctx.Turn.Reader = decision.Reader()
+	}
 	history = m.ViewContexts.Record(ctx, sess, viewcontext.Scope{Roots: tctx.Source.Roots, Outside: tctx.Source.OutsideRoot, ActiveRootID: tctx.Source.ActiveRootID, Branch: tctx.Source.ProjectSourceBranch}, openingMessageID, history)
 	m.Loading.Finish(ctx, sess, id, tctx, decision)
 	var trunkNotice *observation.TrunkChangedNotice
@@ -116,10 +127,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 			trunkNotice = notice
 			notices = append(notices, formatted)
 			history = append(history, api.Message{
-				Role:       api.MessageRoleSystem,
-				Origin:     api.MessageOriginHost,
-				Visibility: api.MessageVisibilityInternal,
-				Content:    formatted,
+				ID:              "host-trunk-changed",
+				RequestAssembly: requestframe.State{Role: requestframe.RequestNotice},
+				Role:            api.MessageRoleSystem,
+				Origin:          api.MessageOriginHost,
+				Visibility:      api.MessageVisibilityInternal,
+				Content:         formatted,
 			})
 		}
 	}

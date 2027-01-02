@@ -40,20 +40,20 @@ func TestResolveRootGitDirsPreventsCrossRootAndPrefixWidening(t *testing.T) {
 	testutil.FailErr(t, "BeginTransaction", err)
 
 	// 1. Exact match for root-a succeeds.
-	gotGit, gotCommon, err := txn.resolveRootGitDirs("root-a", wtA)
+	gotGit, gotCommon, err := txn.resolveRootGitDirs(gitRefTarget{repoRoot: wtA, rootDir: wtA, rootPath: ".", targetKey: "root-a"})
 	testutil.FailErr(t, "resolveRootGitDirs root-a", err)
 	if !sameCanonicalPath(gotGit, adminA) || !sameCanonicalPath(gotCommon, commonDir) {
 		t.Fatalf("got (%s, %s), want (%s, %s)", gotGit, gotCommon, adminA, commonDir)
 	}
 
 	// 2. Cross-root: root-b pointing to root-a's admin dir is refused.
-	if _, _, err := txn.resolveRootGitDirs("root-b", impostor); !errors.Is(err, ErrUnauthorizedGitDir) {
+	if _, _, err := txn.resolveRootGitDirs(gitRefTarget{repoRoot: impostor, rootDir: impostor, rootPath: ".", targetKey: "root-b"}); !errors.Is(err, ErrUnauthorizedGitDir) {
 		t.Fatalf("cross-root impostor err = %v, want ErrUnauthorizedGitDir", err)
 	}
 
 	// 3. Prefix widening: root-a pointing to sibling worktree under the same commonDir is refused.
 	testutil.FailErr(t, "repoint wt-a to adminB", os.WriteFile(filepath.Join(wtA, ".git"), []byte("gitdir: "+adminB+"\n"), 0o644))
-	if _, _, err := txn.resolveRootGitDirs("root-a", wtA); !errors.Is(err, ErrUnauthorizedGitDir) {
+	if _, _, err := txn.resolveRootGitDirs(gitRefTarget{repoRoot: wtA, rootDir: wtA, rootPath: ".", targetKey: "root-a"}); !errors.Is(err, ErrUnauthorizedGitDir) {
 		t.Fatalf("prefix-widened sibling worktree err = %v, want ErrUnauthorizedGitDir", err)
 	}
 }

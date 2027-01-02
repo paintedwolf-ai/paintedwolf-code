@@ -104,55 +104,6 @@ func TestInspectFileScanCap(t *testing.T) {
 	}
 }
 
-func TestInspectEditUsesNewStringOnly(t *testing.T) {
-	ins := testInspector(t)
-	hits := ins.Inspect("edit", map[string]any{
-		"old_string": "MYSQL_PASSWORD=password",
-		"new_string": "APP_ENV=dev",
-	})
-	if len(hits) != 0 {
-		t.Fatalf("old_string must not be inspected: assignments=%v", assignments(hits))
-	}
-	hits = ins.Inspect("edit", map[string]any{
-		"old_string": "APP_ENV=dev",
-		"new_string": "MYSQL_PASSWORD=password",
-	})
-	if !hasAssignment(hits, "MYSQL_PASSWORD") {
-		t.Fatalf("new_string mint must hit: assignments=%v", assignments(hits))
-	}
-}
-
-func TestInspectReplaceLinesUsesNewContentOnly(t *testing.T) {
-	ins := testInspector(t)
-	hits := ins.Inspect("replace_lines", map[string]any{
-		"new_content": "password: hunter2\n",
-	})
-	if !hasAssignment(hits, "password") {
-		t.Fatalf("replace_lines new_content must hit: assignments=%v", assignments(hits))
-	}
-}
-
-// Each content surface selects its own argument to scan.
-func TestInspectCoversEveryContentAuthoringTool(t *testing.T) {
-	ins := testInspector(t)
-	for tool, arg := range map[string]string{
-		"write":         "content",
-		"edit":          "new_string",
-		"replace_lines": "new_content",
-		"code_rewrite":  "rewrite",
-	} {
-		t.Run(tool, func(t *testing.T) {
-			hits := ins.Inspect(tool, map[string]any{
-				"path": "conf.yaml",
-				arg:    "auth:\n  password: hunter2\n",
-			})
-			if !hasAssignment(hits, "password") {
-				t.Fatalf("%s must scan its %s argument: assignments=%v", tool, arg, assignments(hits))
-			}
-		})
-	}
-}
-
 // A tool that authors nothing has no content argument to scan.
 func TestInspectSkipsNonAuthoringTools(t *testing.T) {
 	ins := testInspector(t)

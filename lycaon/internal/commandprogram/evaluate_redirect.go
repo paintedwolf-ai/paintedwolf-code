@@ -50,7 +50,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if err != nil {
 		result := ownerResult(err)
 		if report := o.frame.e.ports.Refusals; report != nil {
-			report(o.errorStream, RefusalReport{Operation: o.operator, Operand: o.target, Code: result.StopCode, Span: o.run.inv.Span, Cause: err})
+			report(ctx, o.errorStream, RefusalReport{Operation: o.operator, Operand: o.target, Code: result.StopCode, Span: o.run.inv.Span, Cause: err})
 		}
 		return o.frame.settle(ctx, o.run, CallOutcome{Producer: result}, err)
 	}
@@ -106,12 +106,12 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 				return nil, false, g.state.latch.withRecordingError(nil)
 			}
 		}
-		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Redirect: r, Target: field})
+		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Statement: s.statementID, Redirect: r, Target: field, Reader: s.reader, ReaderStreams: s.readerStreams})
 		if err != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, err); stop != nil {
-				return nil, true, stop
+				return nil, true, &descriptorStopFailure{Cause: stop, ExecutionID: child.inv.Identity.ExecutionID}
 			}
-			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: err}
+			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: err, ExecutionID: child.inv.Identity.ExecutionID}
 		}
 		in := newSharedInput(input, input.Close)
 		s.inputs = append(s.inputs, in)
@@ -127,12 +127,12 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 	}
 	if staged == nil {
 		var openErr error
-		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field})
+		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged, FailureHandled: g.failureHandled || g.errexitIgnored, Marks: g.e.ports.SecretMarks})
 		if openErr != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, openErr); stop != nil {
-				return nil, true, stop
+				return nil, true, &descriptorStopFailure{Cause: stop, ExecutionID: child.inv.Identity.ExecutionID}
 			}
-			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: openErr}
+			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: openErr, ExecutionID: child.inv.Identity.ExecutionID}
 		}
 	}
 	errorStream := g.io.streams.Error
@@ -163,7 +163,7 @@ func redirectDescriptor(r commandsurface.ProgramRedirect) int {
 func (g *frame) redirectFailure(ctx context.Context, child *childRun, operator, target string, err error) error {
 	result := ownerResult(err)
 	if report := g.e.ports.Refusals; report != nil {
-		report(g.io.streams.Error, RefusalReport{Operation: operator, Operand: target, Code: result.StopCode, Span: child.inv.Span, Cause: err})
+		report(ctx, g.io.streams.Error, RefusalReport{Operation: operator, Operand: target, Code: result.StopCode, Span: child.inv.Span, Cause: err})
 	}
 	if settleErr := g.settle(ctx, child, CallOutcome{Producer: result}, err); settleErr != nil {
 		return settleErr
@@ -188,6 +188,9 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts, files Fra
 			}
 			switch c := s.Command.(type) {
 			case commandsurface.SimpleCommand:
+				if ports.Checks == nil && checkStatement(c) {
+					refuse(c.SyntaxLocation, "verify written out in the submitted command")
+				}
 				if len(c.Words) == 0 || files.Sources != nil {
 					return
 				}

@@ -29,9 +29,9 @@ func TestApplyAgentEditPreservesUntouchedMixedEOLBytes(t *testing.T) {
 		toolName  string
 		wantPeers int
 	}{
-		// Matches E08-sidecar-mixed-eol: agent edits via replace-lines without an open Den tab;
+		// Matches E08-sidecar-mixed-eol: an agent edits without an open Den tab;
 		// OpenText implicitly admits the shared editordoc document with zero window participants.
-		{name: "implicit_document_without_open_den_tab", openTab: false, toolName: "replace_lines", wantPeers: 0},
+		{name: "implicit_document_without_open_den_tab", openTab: false, toolName: "write", wantPeers: 0},
 		// Explicit open Den tab with a joined window participant.
 		{name: "open_den_tab_with_window_participant", openTab: true, toolName: "edit", wantPeers: 1},
 	} {

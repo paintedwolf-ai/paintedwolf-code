@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_COMMAND_OPERATION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_operation
+x-paintedwolf-decided-by: host
 message: 'Command operation {{ paintedwolf.need }} is not a callable tool'
 what: '"{{ paintedwolf.need }}" is a command operation, not a callable tool.'
 cause: '{% if paintedwolf.command_operation_reachable %}Routine operations use the command interface.{% else %}Routine operations are not separate tools, and this request cannot run a replacement form for "{{ paintedwolf.need }}".{% endif %}'
@@ -17,12 +18,12 @@ instead: Do not request or invoke this operation as a separate tool.
 x-paintedwolf-scenarios:
   - id: retired_operation
     vars:
-      need: edit
+      need: delete
       command_operation_reachable: true
-      admitted_command_forms: [edit]
+      admitted_command_forms: [rm]
   - id: forbidden_or_unreachable_operation
     vars:
-      need: edit
+      need: delete
       command_operation_reachable: false
       admitted_command_forms: []
   - id: partial_multi_form_operation

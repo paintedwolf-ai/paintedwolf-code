@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -41,6 +42,11 @@ func parseClaimDocCached(cat *toolvocab.Catalog, text string) []parsedClaimBlock
 	return parsed
 }
 
+// writeAuthorityClaims are prose routes that require write authority to be true.
+var writeAuthorityClaims = []string{
+	"put longer content in a file",
+}
+
 // schemaPathSpanRe matches a dotted argument path, `a.b` or `a[].b`.
 var schemaPathSpanRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\[\])?(?:\.[a-z][a-z0-9_]*(?:\[\])?)+$`)
 
@@ -55,10 +61,12 @@ type claimGrammar struct {
 	held        map[string]bool
 	requestable map[string]bool
 	reachable   map[string]bool
+	mints       map[string]bool
 	curReach    toolreach.Request
 	postReach   toolreach.Request
 	curMut      bool
 	postMut     bool
+	readerMut   bool
 }
 
 func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *BacktickVocab, auth ActorAuthority) claimGrammar {
@@ -67,8 +75,10 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 		held:        auth.Reader.Held(),
 		requestable: map[string]bool{},
 		reachable:   auth.Reader.Reachable(),
+		mints:       auth.Reader.Mints(),
 		postReach:   toolreach.Offered(nil),
 		postMut:     effectsAllowMutation(auth.Reader.Effects()),
+		readerMut:   readerAllowsMutation(auth.Reader),
 	}
 	for _, name := range auth.Reader.Requestable() {
 		g.requestable[name] = true
@@ -83,7 +93,7 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 
 func (g claimGrammar) evaluate(block ClaimBlock) []SubjectViolation {
 	if g.vocab != nil && g.vocab.IsAuthoringReferenceSource(block.Label) {
-		g.vocab = nil
+		return nil
 	}
 	var out []SubjectViolation
 	for _, pb := range parseClaimDocCached(g.cat, block.Text) {
@@ -100,6 +110,13 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 		out = append(out, SubjectViolation{Label: block.Label, Subject: block.Subject, Claim: claim, Line: lineAt(off), Reason: reason})
 	}
 	for _, name := range toolvocab.UnreachableNames(g.cat, b.Text, g.reachable) {
+		if name == toolreach.ProgramTool && g.reachable[toolreach.ProgramTool] &&
+			(g.reachable[toolcontract.ReachCommandFormsOnly] || onlyCheckedCommandCalls(g.cat, b.Text, pb.examples, g.reachable)) {
+			continue
+		}
+		if kind, ok := strings.CutSuffix(name, "#"); ok && kind != "" && g.mints[kind] {
+			continue
+		}
 		report(name, strings.Index(b.Text, strings.TrimSuffix(name, "#")), fmt.Sprintf("names unreachable tool, operation, or handle %q", name))
 	}
 	for _, ex := range pb.examples {
@@ -110,7 +127,20 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 		g.checkSchemaPath(bs, report)
 		g.checkCommandSpan(bs, pb.calls, report)
 	}
+	g.checkWriteAuthorityClaims(b.Text, report)
 	return out
+}
+
+func (g claimGrammar) checkWriteAuthorityClaims(text string, report func(string, int, string)) {
+	if g.curMut || g.postMut || g.readerMut {
+		return
+	}
+	lower := strings.ToLower(text)
+	for _, claim := range writeAuthorityClaims {
+		if idx := strings.Index(lower, claim); idx >= 0 {
+			report(claim, idx, "offers a file-write route to a recipient without write authority")
+		}
+	}
 }
 
 func (g claimGrammar) checkCall(ex CallExample, calls []toolvocab.Call, report func(string, int, string)) {
@@ -267,4 +297,27 @@ func claimOf(iss AttributedClaimIssue) string {
 		return iss.Path
 	}
 	return iss.Span
+}
+
+// onlyCheckedCommandCalls reports whether every mention of "command" in text
+// belongs to a parsed command(...) call example whose inner program is checked
+// by checkCall against the reader's actual program table.
+func onlyCheckedCommandCalls(cat *toolvocab.Catalog, text string, examples []CallExample, reachable map[string]bool) bool {
+	buf := []byte(text)
+	found := false
+	for _, ex := range examples {
+		if ex.Tool != toolreach.ProgramTool {
+			continue
+		}
+		found = true
+		lo := max(ex.Start, 0)
+		hi := min(ex.End, len(buf))
+		for i := lo; i < hi; i++ {
+			buf[i] = ' '
+		}
+	}
+	if !found {
+		return false
+	}
+	return !slices.Contains(toolvocab.UnreachableNames(cat, string(buf), reachable), toolreach.ProgramTool)
 }

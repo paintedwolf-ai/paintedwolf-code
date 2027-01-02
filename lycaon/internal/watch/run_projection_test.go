@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -97,7 +98,7 @@ func TestWH08ReadbackSurvivesDeletionAndCompletion(t *testing.T) {
 	deleted := claimWatch(t, h, "retained name")
 	run := manualClaim(t, h, deleted)
 	testutil.FailErr(t, "wait", h.engine.MarkWaitingForOwnerByID(ctx, run.RunID, run.SessionID, "review"))
-	testutil.FailErr(t, "resume", h.engine.MarkResumed(ctx, run.SessionID))
+	testutil.FailErr(t, "resume", h.engine.resumeRun(ctx, "", run.SessionID))
 	testutil.FailErr(t, "delete admitted watch", h.engine.Delete(ctx, h.ownerID, h.projectID, deleted.WatchID, deleted.Revision))
 	inspect := func(cutoff time.Time) []wire.WatchRun {
 		groups, err := ListWatchRunsWindow(ctx, h.store, h.projectID, cutoff)
@@ -230,7 +231,7 @@ func TestWH08OwnerRetirementAndExpiryPublishOnce(t *testing.T) {
 		handles = append(handles, reg.Handle)
 	}
 	clock.Advance(time.Hour)
-	_, err := s.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: handles})
+	_, err := SelectOrPark(ctx, t, s, SelectRequest{Owner: owner, Handles: handles})
 	testutil.FailErr(t, "select expired", err)
 	_, err = s.db.ExecContext(ctx, "CREATE TRIGGER reject_retire BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT,'outbox full'); END")
 	testutil.FailErr(t, "fail outbox", err)

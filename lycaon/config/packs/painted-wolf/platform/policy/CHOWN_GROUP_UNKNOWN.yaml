@@ -8,12 +8,13 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_G
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: outside
 message: chown:chown group name not found
 what: The requested group {{ paintedwolf.ownership_target }} is unavailable for chown.
 cause: Host account lookup could not resolve this group.
 why: This host permits only its current user ID {{ paintedwolf.ownership_uid }} and group ID {{ paintedwolf.ownership_gid }}.
 fix: Use current or the exact permitted identity only when that matches the requested ownership change. Otherwise report the limitation; do not guess another account, elevate the host, or switch tools to bypass it.
-instead: Branch on Code CHOWN_GROUP_UNKNOWN; retain the current-identity boundary
+instead: Retain the current-identity boundary
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -103,15 +103,15 @@ func TestGuidanceSites(t *testing.T) {
 			"guidance-no-inline-emission", "internal/coordinator/kick/emission.go",
 			`package kick
 type KickEngine struct{}
-func (KickEngine) QueuePendingText() {}
+func (KickEngine) QueuePendingGuidance() {}
 func (KickEngine) QueueHint() {}
 func probe(k KickEngine) { k.$() }
-`, "QueuePendingText", "QueueHint", 5, map[string]string{
+`, "QueuePendingGuidance", "QueueHint", 5, map[string]string{
 				"lycaon/internal/guidance/nudge.go":                           "package guidance\nfunc FormatCoordinatorNudge() {}\n",
 				"lycaon/config/packs/painted-wolf/platform/policy/PROBE.yaml": "message: Probe\n",
 			},
 		}
-		tc.checkKey(t, forbiddencalls.Family, "QueuePendingText")
+		tc.checkKey(t, forbiddencalls.Family, "QueuePendingGuidance")
 	})
 	t.Run("hint", func(t *testing.T) {
 		t.Parallel()

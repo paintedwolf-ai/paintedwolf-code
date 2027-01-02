@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,10 +21,11 @@ type wakeDedupKey struct {
 	attempt int
 	outcome string
 	leaseID string
+	owed    bool
 }
 
 func (k wakeDedupKey) active() bool {
-	return k.jobID != "" || k.leaseID != ""
+	return k.owed || k.jobID != "" || k.leaseID != ""
 }
 
 // pendingLoopWake preserves wake ordering across prompt execution.
@@ -44,13 +46,13 @@ type pendingLoopWake struct {
 	postTurnDrain          bool
 	settlementContinuation bool
 	workflowRelease        bool
-	recoverOwedOnRetry     bool
-	retryTimerSettle       bool
-	retryParkedSettle      bool
-	leaseLookupFailed      bool
-	timerReason            string
-	timerUntil             time.Time
-	retryEpisode           uint64
+	budgeted               bool              // the wake has used its place in the workflow's budget
+	receiptID              string            // the stored receipt that owes this wake's turn
+	unbegun                int               // how often this wake's turn did not begin
+	owed                   bool              // for the session's open result rows; one turn shows them all
+	asksOwed               bool              // repeats a question about the open rows that could not be read
+	endsWaitOnly           bool              // a delivered worker outcome that may end a wait but raises no turn
+	recoveredWait          *awaitstore.Lease // a recovered wait on all workers whose state could not be read
 	dedupKey               wakeDedupKey
 }
 
@@ -60,7 +62,7 @@ type sessionNudgeQueue struct {
 	deferred     []pendingLoopWake
 	held         []pendingLoopWake
 	closed       api.WakeReason
-	retry        completionRetryState
+	unread       unreadState
 	continuation settlementContinuationState
 }
 
@@ -114,7 +116,7 @@ func (q *sessionNudgeQueue) pushLocked(n pendingLoopWake) {
 
 func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.mu.Lock()
-	q.retry.mu.Lock()
+	q.unread.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
 	q.nudges = append(q.nudges, q.held...)
@@ -122,17 +124,14 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.nudges = nil
 	q.deferred = nil
 	q.held = nil
-	q.retry.stopped = true
-	q.retry.cancelReason = reason
-	q.retry.armed = false
-	q.retry.recheck = false
-	if q.retry.timer != nil {
-		q.retry.timer.Stop()
-		q.retry.timer = nil
-	}
-	retryItems := q.retry.pending
-	q.retry.pending = nil
-	q.retry.mu.Unlock()
+	q.unread.stopped = true
+	q.unread.cancelReason = reason
+	q.unread.waiting = false
+	q.unread.expected = false
+	q.unread.recheck = false
+	retryItems := q.unread.pending
+	q.unread.pending = nil
+	q.unread.mu.Unlock()
 	q.mu.Unlock()
 	items = append(items, retryItems...)
 	for _, n := range items {
@@ -149,6 +148,37 @@ func (q *sessionNudgeQueue) pop() (pendingLoopWake, bool) {
 	n := q.nudges[0]
 	q.nudges = q.nudges[1:]
 	return n, true
+}
+
+func (q *sessionNudgeQueue) hasWorkflowRelease() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, n := range q.nudges {
+		if n.workflowRelease {
+			return true
+		}
+	}
+	return false
+}
+
+func (q *sessionNudgeQueue) popAdmissible(blocked bool) (pendingLoopWake, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !blocked {
+		if len(q.nudges) == 0 {
+			return pendingLoopWake{}, false
+		}
+		n := q.nudges[0]
+		q.nudges = q.nudges[1:]
+		return n, true
+	}
+	for i, n := range q.nudges {
+		if n.workflowRelease {
+			q.nudges = append(q.nudges[:i], q.nudges[i+1:]...)
+			return n, true
+		}
+	}
+	return pendingLoopWake{}, false
 }
 
 func (q *sessionNudgeQueue) peek() (pendingLoopWake, bool) {

@@ -2,8 +2,8 @@ package webresearch
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	fetchBodyByteLimit  = 5 << 20
 	defaultFetchTimeout = 30 * time.Second
 	fetchUserAgent      = "painted-wolf-code-fetch/1.0 (+https://github.com/paintedwolf-ai/paintedwolf-code)"
 )
@@ -28,6 +27,7 @@ const (
 type FetchOptions struct {
 	URL     string
 	Timeout time.Duration
+	Read    FetchReadLimits
 }
 
 // FetchURLResult carries the extracted body for caching and paging.
@@ -39,6 +39,8 @@ type FetchURLResult struct {
 	Title       string `json:"title,omitempty"`
 	Text        string `json:"text"`
 	Markdown    bool   `json:"markdown,omitempty"`
+	// Extent names the part that was read when it is not the whole source.
+	Extent string `json:"extent,omitempty"`
 }
 
 // fetchResponse retains bytes until content classification.
@@ -47,14 +49,12 @@ type fetchResponse struct {
 	Status      int
 	ContentType string
 	Body        []byte
+	Extent      string
 }
 
-// FetchBodyTooLargeError reports a response beyond the body limit.
-// Oversized responses produce no partial body.
-type FetchBodyTooLargeError struct {
-	Limit  int
-	Actual int64
-}
+// FetchBodyTooLargeError reports a document or picture beyond the body limit,
+// of which a part is of no use.
+type FetchBodyTooLargeError struct{ Limit int64 }
 
 func (e FetchBodyTooLargeError) Error() string {
 	return fmt.Sprintf("fetch response exceeds %d-byte limit", e.Limit)
@@ -153,7 +153,7 @@ func fetchTextResult(raw fetchResponse) FetchURLResult {
 	text := string(raw.Body)
 	title := ""
 	markdown := false
-	if !isImageMIME(raw.ContentType) && (strings.Contains(strings.ToLower(raw.ContentType), "text/html") || strings.HasPrefix(strings.TrimSpace(text), "<")) {
+	if shouldExtractHTML(raw.ContentType, text) {
 		title, text = extractHTMLText(text, raw.URL)
 		markdown = true
 	} else {
@@ -166,6 +166,7 @@ func fetchTextResult(raw fetchResponse) FetchURLResult {
 		Title:       title,
 		Text:        text,
 		Markdown:    markdown,
+		Extent:      raw.Extent,
 	}
 	// Nonce markers are added at message publication, outside cached content.
 	return sanitizeFetchResult(res)
@@ -190,9 +191,21 @@ func (crawler *Crawler) fetchBytes(ctx context.Context, opts FetchOptions) (fetc
 			return fetchResponse{}, err
 		}
 	}
-	resp, err := crawler.exchange(ctx, outboundhttp.Request{
+	read := opts.Read
+	if read == (FetchReadLimits{}) {
+		read = DefaultFetchURLLimits().Read
+	}
+	var out fetchResponse
+	// Streamed, a download ends when the source stops sending, not when it is long.
+	_, err = crawler.exchange(ctx, outboundhttp.Request{
 		Method: "GET", URL: u.String(), Timeout: timeout, Redirects: outboundhttp.RedirectSafe,
-		RedirectLimit: maxFetchRedirects, MaxBodyBytes: fetchBodyByteLimit,
+		RedirectLimit: maxFetchRedirects, // readFetchBody bounds the body by its kind.
+		MaxBodyBytes:  1 << 62,
+		StreamBody: func(head outboundhttp.ResponseHead, body io.Reader) error {
+			var readErr error
+			out, readErr = readFetchBody(head, headerValue(head.Headers, "Content-Type"), body, read)
+			return readErr
+		},
 		HopHeaders:   []outboundhttp.Header{{Name: "User-Agent", Value: fetchUserAgent}, {Name: "Accept", Value: researchAcceptHeader}},
 		AllowAddress: func(addr netip.Addr, _ uint16) bool { return ipAllowed(addr) },
 		BeforeHop: func(hopCtx context.Context, hopURL *url.URL) error {
@@ -200,18 +213,9 @@ func (crawler *Crawler) fetchBytes(ctx context.Context, opts FetchOptions) (fetc
 		},
 	})
 	if err != nil {
-		var tooLarge *outboundhttp.BodyTooLargeError
-		if errors.As(err, &tooLarge) {
-			return fetchResponse{}, FetchBodyTooLargeError{Limit: fetchBodyByteLimit, Actual: int64(fetchBodyByteLimit + 1)}
-		}
 		return fetchResponse{}, err
 	}
-	return fetchResponse{
-		URL:         resp.FinalURL,
-		Status:      resp.Status,
-		ContentType: resp.ContentType,
-		Body:        resp.Body,
-	}, nil
+	return out, nil
 }
 
 var blankLineRun = regexp.MustCompile(`\n{3,}`)

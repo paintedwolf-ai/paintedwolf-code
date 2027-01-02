@@ -53,8 +53,8 @@ func TestRaisedBannerCountFollowsRaisedFacts(t *testing.T) {
 				if message != "" && !in.Facts.RenderedCode(code) {
 					want = 1
 				}
-				if added := strings.Count(got.Output, codeLine) - strings.Count(body, codeLine); added != want {
-					t.Errorf("%s raised %s, body %q: %d banners, want %d\n%s", id, raise, body, added, want, got.Output)
+				if added := strings.Count(got.Facts.HostNote, codeLine); added != want {
+					t.Errorf("%s raised %s, body %q: %d banners, want %d\n%s", id, raise, body, added, want, got.Facts.HostNote)
 				}
 				if !got.Facts.HasCode(code) {
 					t.Errorf("%s raised %s: code dropped from facts", id, raise)

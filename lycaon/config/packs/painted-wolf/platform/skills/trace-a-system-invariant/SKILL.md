@@ -15,7 +15,7 @@ description: Trace a correctness invariant across writers, readers, storage, cac
 4. **Trace transitions, not files.** Follow concrete event sequences through write, commit, publication, cache update, and observation. Mark every transaction and process boundary where partial completion, stale reads, duplicate delivery, or restart can expose an intermediate state.
 5. **Construct the shortest counterexample** — an input plus an event ordering that makes the invariant false. If you cannot, name the specific guard that makes each candidate impossible.
 6. {% if profile_has_write_tools %}**Enforce at the narrowest authority.** Prefer a type shape, a constraint, an atomic transition, a single authority, or boundary validation over checks duplicated in callers. When the invariant crosses a durable contract, update every representation in the same change.
-7. **Verify the proof obligations.** Add focused tests for the counterexample and its adjacent transitions, then run the integration or contract surface that crosses the same boundaries.{% else %}**Report the enforcement point instead.** Name the narrowest authority that should enforce the invariant and the focused test that would prove it, so a write leg can apply the change.{% endif %}
+7. **Verify the proof obligations.** Add focused tests for the counterexample and its adjacent transitions, then run the integration or contract surface that crosses the same boundaries.{% else %}**Report the enforcement point instead.** Name the narrowest authority that should enforce the invariant and the focused test that would prove it, so that somebody who can change the code can apply it.{% endif %}
 
 ## Stopping rule
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,11 +30,10 @@ func TestApplyToolResultSidecars_autoDesignatesCover(t *testing.T) {
 	var msg api.Message
 	for _, maxBytes := range []int{16, 4096} {
 		loop, _ := newFramingBoundaryPromptLoop(t, maxBytes)
-		loop.Tools.Context.Deps.RootSessionID = func(context.Context, string) string { return sess.ID }
 		loop.Tools.Deps.VisualStore = store
 		loop.Tools.Deps.DesignateProjectCover = designate
-		run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: capture}}
-		_, refused := loop.Batch.fitToolOutputToProjectedWire(t.Context(), sess, sess.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, &run)
+		run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{returnedOutput: returnedOutput{visual: capture}}}
+		_, refused := loop.Batch.fitToolOutputToProjectedWire(t.Context(), sess, sess.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}, &run)
 		items, err := store.ListTree(t.Context(), sess.ID)
 		if err != nil || len(items) != 0 || designated != 0 || refused != (maxBytes == 16) {
 			t.Fatalf("fit cap=%d refused=%v artifacts=%d covers=%d err=%v", maxBytes, refused, len(items), designated, err)
@@ -77,14 +77,14 @@ func TestApplyToolResultSidecars_stampsArtifactIDForAskUser(t *testing.T) {
 		"render_view",
 		`{"mime":"image/png","caption":"Variant A"}`,
 		tr,
-		toolCaptures{visual: &tools.VisualCapture{
+		toolCaptures{returnedOutput: returnedOutput{visual: &tools.VisualCapture{
 			Bytes:     visual.TestPNG1x1Bytes(),
 			Mime:      "image/png",
 			Source:    api.VisualArtifactSourceRender,
 			Caption:   "Variant A",
 			Perceive:  true,
 			Projected: true,
-		}},
+		}}},
 	)
 	if tr.Visual == nil || tr.Visual.ID == "" {
 		t.Fatal("expected store visual id")
@@ -110,12 +110,12 @@ func TestApplyToolResultSidecars_designateFailureIsBestEffort(t *testing.T) {
 		"capture_page",
 		`{"mime":"image/png"}`,
 		tr,
-		toolCaptures{visual: &tools.VisualCapture{
+		toolCaptures{returnedOutput: returnedOutput{visual: &tools.VisualCapture{
 			Bytes:     visual.TestPNG1x1Bytes(),
 			Mime:      "image/png",
 			Source:    api.VisualArtifactSourceCapture,
 			Projected: true,
-		}},
+		}}},
 	)
 	if tr.Outcome == api.ToolResultOutcomeRejected {
 		t.Fatalf("cover failure must not reject tool: outcome=%q", tr.Outcome)
@@ -143,12 +143,12 @@ func TestApplyToolResultSidecars_measureAnnotateDoesNotDesignateCover(t *testing
 		"measure_page",
 		`{"mime":"image/png"}`,
 		tr,
-		toolCaptures{visual: &tools.VisualCapture{
+		toolCaptures{returnedOutput: returnedOutput{visual: &tools.VisualCapture{
 			Bytes:     visual.TestPNG1x1Bytes(),
 			Mime:      "image/png",
 			Source:    api.VisualArtifactSourceCapture,
 			Projected: true,
-		}},
+		}}},
 	)
 	if designated != 0 {
 		t.Fatalf("measure_page annotate must not become cover: designate=%d", designated)

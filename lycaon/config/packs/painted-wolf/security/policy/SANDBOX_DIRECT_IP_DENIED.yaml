@@ -3,17 +3,18 @@ id: SANDBOX_DIRECT_IP_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.user_guidance, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SANDBOX_DIRECT_IP_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_direct_ip
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: direct network authority declined
 what: Direct network authority was declined for this action.
 cause: '{% if paintedwolf.rejection_reason %}The host refused without asking a person: {{ paintedwolf.rejection_reason }}.{% else %}The person answered the host approval request without granting this capability.{% endif %}'
 why: '{% if paintedwolf.rejection_reason %}No approval can grant a network the host has turned off, so the same request is refused again.{% else %}Retrying the same request would disregard that decision.{% endif %}'
-fix: '{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}{% if paintedwolf.rejection_reason %}Continue without network access and report what could not be done.{% else %}Continue within mediated egress. Wait for new user direction before requesting approval again.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}{% if paintedwolf.rejection_reason %}Continue without network access and report what could not be done.{% else %}Continue within mediated egress. {% if paintedwolf.worker_leg %}Ask your coordinator for{% else %}Wait for{% endif %} new user direction before requesting approval again.{% endif %}{% endif %}'
 instead: Respect this rejection; fresh user direction permits a new approval request
 x-paintedwolf-scenarios:
   - id: default
@@ -21,3 +22,6 @@ x-paintedwolf-scenarios:
   - id: network_off
     vars:
       reason: outbound networking is turned off for this action
+  - id: worker_leg
+    vars:
+      worker_leg: true

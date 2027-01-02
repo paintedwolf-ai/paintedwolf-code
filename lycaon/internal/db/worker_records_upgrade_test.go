@@ -12,26 +12,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Released jobs become workers: one per child session, one per job without a
-// child session, named from the agent. A later job on the same child settles
-// the earlier open round; only receipted landings become dispositions; held
-// prerequisites carry over; jobs of deleted sessions get no worker. A blank
-// agent type becomes "worker", and long names keep whole characters.
-func TestReleasedJobsBecomeWorkers(t *testing.T) {
-	original, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.1", "store.db"))
-	testutil.FailErr(t, "read released corpus", err)
-	path := filepath.Join(t.TempDir(), "store.db")
-	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, original, 0600))
+// seedReleasedJobs adds to a released store the jobs of one chat at three times:
+// repeated rounds in one child chat, waiting consumers, and damaged or foreign rows.
+func seedReleasedJobs(t *testing.T, path, t1, t2, t3 string) {
+	t.Helper()
 	src, err := sql.Open("sqlite", path)
 	testutil.FailErr(t, "open released store", err)
 	var project, owner string
 	testutil.FailErr(t, "read project", src.QueryRowContext(t.Context(), `SELECT id FROM projects LIMIT 1`).Scan(&project))
 	testutil.FailErr(t, "read owner", src.QueryRowContext(t.Context(), `SELECT id FROM people LIMIT 1`).Scan(&owner))
-	const (
-		t1 = "2026-10-01T10:00:00Z"
-		t2 = "2026-10-01T10:05:00Z"
-		t3 = "2026-10-01T10:09:00Z"
-	)
 	exec := func(label, query string, args ...any) {
 		t.Helper()
 		_, err := src.ExecContext(t.Context(), query, args...)
@@ -68,6 +57,24 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	exec("shared folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/shared' WHERE id IN ('j1', 'j2')")
 	exec("single folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/sole' WHERE id = 'j7'")
 	testutil.FailErr(t, "close released store", src.Close())
+}
+
+// Released jobs become workers: one per child session, one per job without a
+// child session, named from the agent. A later job on the same child settles
+// the earlier open round; only receipted landings become dispositions; held
+// prerequisites carry over; jobs of deleted sessions get no worker. A blank
+// agent type becomes "worker", and long names keep whole characters.
+func TestReleasedJobsBecomeWorkers(t *testing.T) {
+	original, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.1", "store.db"))
+	testutil.FailErr(t, "read released corpus", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, original, 0600))
+	const (
+		t1 = "2026-10-01T10:00:00Z"
+		t2 = "2026-10-01T10:05:00Z"
+		t3 = "2026-10-01T10:09:00Z"
+	)
+	seedReleasedJobs(t, path, t1, t2, t3)
 
 	testutil.FailErr(t, "upgrade", UpgradeStaged(t.Context(), path))
 	reader, err := OpenReadOnly(t.Context(), path)
@@ -164,18 +171,23 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 		`SELECT COUNT(*) FROM worker_dependencies WHERE worker_id = ? AND producer_worker_id = ?`, workers["implementer-2"], workers["implementer-1"]).Scan(&producers))
 	testutil.FailErr(t, "count orphan rounds", reader.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_rounds WHERE job_id = 'j6'`).Scan(&orphanRounds))
 	testutil.FailErr(t, "count receipts", reader.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_operations`).Scan(&receipts))
-	if dispositions != 1 || producers != 1 || orphanRounds != 0 || receipts != 0 {
+	if dispositions != 2 || producers != 1 || orphanRounds != 0 || receipts != 0 {
 		t.Fatalf("dispositions %d, prerequisites %d, orphan rounds %d, receipts %d", dispositions, producers, orphanRounds, receipts)
 	}
 
-	// The corpus's own completed job became a worker with one settled round.
+	// The corpus's own completed job became a worker with one settled round
+	// recorded as accounted so upgraded sessions do not appear as needing the coordinator.
 	var released int
 	testutil.FailErr(t, "count released worker", reader.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM worker_rounds r JOIN workers w ON w.id = r.worker_id
+		`SELECT COUNT(*) FROM worker_rounds r
+		 JOIN workers w ON w.id = r.worker_id
+		 JOIN worker_results res ON res.worker_job_id = r.job_id
+		 JOIN worker_result_dispositions d ON d.result_id = res.id
 		 WHERE r.job_id = '5e9f4f43-19b5-462a-98c1-2296f013dc94' AND r.settled_at IS NOT NULL
-		   AND w.child_session_id = '06ed0263-4b18-4402-8ad3-4c924f8ff354'`).Scan(&released))
+		   AND w.child_session_id = '06ed0263-4b18-4402-8ad3-4c924f8ff354'
+		   AND d.accounted_at IS NOT NULL`).Scan(&released))
 	if released != 1 {
-		t.Fatalf("released corpus job rounds = %d", released)
+		t.Fatalf("released corpus job accounted rounds = %d", released)
 	}
 	testutil.FailErr(t, "upgrade again", UpgradeStaged(t.Context(), path))
 }
@@ -379,5 +391,99 @@ func TestWorkerHistoryUsesScopedSeeks(t *testing.T) {
 				t.Fatalf("expected a seek by %s without a scan or sort:\n%s", tc.key, strings.Join(plan, "\n"))
 			}
 		})
+	}
+}
+
+func TestUpgradeFailedStackedJobHasResultAndClearsQuestionAndReceiptOn102Store(t *testing.T) {
+	path := copyReleasedStore(t, "1.0.2")
+	src, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open 1.0.2 store", err)
+	var project, owner string
+	testutil.FailErr(t, "read project", src.QueryRowContext(t.Context(), `SELECT id FROM projects LIMIT 1`).Scan(&project))
+	testutil.FailErr(t, "read owner", src.QueryRowContext(t.Context(), `SELECT id FROM people LIMIT 1`).Scan(&owner))
+	const (
+		t1 = "2026-10-02T10:00:00Z"
+		t2 = "2026-10-02T10:05:00Z"
+	)
+	exec := func(label, query string, args ...any) {
+		t.Helper()
+		_, err := src.ExecContext(t.Context(), query, args...)
+		testutil.FailErr(t, label, err)
+	}
+	exec("insert parent session", `INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, created_at, activity_at, updated_at)
+		VALUES ('sess-388', ?, ?, 'build', NULL, ?, ?, ?)`, project, owner, t1, t1, t1)
+	exec("insert child bad", `INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, created_at, activity_at, updated_at)
+		VALUES ('child-388-bad', ?, ?, 'build', 'sess-388', ?, ?, ?)`, project, owner, t1, t1, t1)
+	exec("insert child good", `INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, created_at, activity_at, updated_at)
+		VALUES ('child-388-good', ?, ?, 'build', 'sess-388', ?, ?, ?)`, project, owner, t1, t1, t1)
+
+	// Base job with a valid result.
+	exec("insert base job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, scope_json, merge_status, workspace_relpath, created_at, completed_at)
+		VALUES ('job-388-base', ?, 'sess-388', 'implementer', 'complete', 'p', 'base', '{"mode":"write"}', 'pending', 'worker-branches/job-388-base', ?, ?)`, project, t1, t1)
+	exec("insert base result", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-388-base', 'job-388-base', 'complete', ?)`, t1)
+
+	// Asking job whose base is missing, with an open question and an earlier outcome receipt.
+	exec("insert bad asking job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, scope_json, result_json, created_at)
+		VALUES ('job-388-missing-base', ?, 'sess-388', 'child-388-bad', 'implementer', 'held', 'p', 'ask bad', '{"mode":"write","base_overlay_id":"missing-base-id"}', '{"status":"needs_decision"}', ?)`, project, t2)
+	exec("insert bad decision", `INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
+		VALUES ('child-388-bad', 'job-388-missing-base', '{"question":"proceed?"}', ?)`, t2)
+	exec("insert bad delivery", `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
+		VALUES ('job-388-missing-base', ?)`, t2)
+
+	// Second asking job with a valid base, open question, and receipt.
+	exec("insert good asking job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, scope_json, result_json, created_at)
+		VALUES ('job-388-good-base', ?, 'sess-388', 'child-388-good', 'implementer', 'held', 'p', 'ask good', '{"mode":"write","base_overlay_id":"job-388-base"}', '{"status":"needs_decision"}', ?)`, project, t2)
+	exec("insert good decision", `INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
+		VALUES ('child-388-good', 'job-388-good-base', '{"question":"continue?"}', ?)`, t2)
+	exec("insert good delivery", `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
+		VALUES ('job-388-good-base', ?)`, t2)
+	testutil.FailErr(t, "close 1.0.2 store", src.Close())
+
+	testutil.FailErr(t, "upgrade 1.0.2 store", UpgradeStaged(t.Context(), path))
+	reader, err := OpenReadOnly(t.Context(), path)
+	testutil.FailErr(t, "open upgraded 1.0.2 store", err)
+	defer reader.Close()
+
+	// Missing-base job is failed with its reason, has one failed result, no open question, and no delivery receipt.
+	var badStatus, badErr string
+	testutil.FailErr(t, "read bad job", reader.QueryRowContext(t.Context(),
+		`SELECT status, COALESCE(error, '') FROM worker_jobs WHERE id = 'job-388-missing-base'`).Scan(&badStatus, &badErr))
+	if badStatus != "failed" || badErr != "stacked base unavailable during upgrade" {
+		t.Fatalf("bad job = (%q, %q), want (failed, stacked base unavailable during upgrade)", badStatus, badErr)
+	}
+	var badResults int
+	var badResStatus, badResErr string
+	testutil.FailErr(t, "read bad result", reader.QueryRowContext(t.Context(),
+		`SELECT COUNT(*), COALESCE(MAX(status), ''), COALESCE(MAX(error), '') FROM worker_results WHERE worker_job_id = 'job-388-missing-base'`).Scan(&badResults, &badResStatus, &badResErr))
+	if badResults != 1 || badResStatus != "failed" || badResErr != "stacked base unavailable during upgrade" {
+		t.Fatalf("bad job results = (count=%d, status=%q, err=%q), want (1, failed, stacked base unavailable during upgrade)", badResults, badResStatus, badResErr)
+	}
+	var badDecisions, badDeliveries int
+	testutil.FailErr(t, "count bad decisions", reader.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM worker_decisions WHERE job_id = 'job-388-missing-base'`).Scan(&badDecisions))
+	testutil.FailErr(t, "count bad deliveries", reader.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-388-missing-base' AND delivered_at IS NOT NULL`).Scan(&badDeliveries))
+	if badDecisions != 0 || badDeliveries != 0 {
+		t.Fatalf("bad job after upgrade: decisions=%d deliveries=%d, want 0 and 0", badDecisions, badDeliveries)
+	}
+	// Undelivered terminal outcomes include the failed job.
+	var undelivered int
+	testutil.FailErr(t, "count undelivered bad job", reader.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-388-missing-base' AND outcome_kind = 'result' AND delivered_at IS NULL`).Scan(&undelivered))
+	if undelivered != 1 {
+		t.Fatalf("bad job undelivered count = %d, want 1", undelivered)
+	}
+
+	// Good-base job kept its held status, open question, and receipt.
+	var goodStatus string
+	var goodDecisions, goodDeliveries int
+	testutil.FailErr(t, "read good job", reader.QueryRowContext(t.Context(),
+		`SELECT status FROM worker_jobs WHERE id = 'job-388-good-base'`).Scan(&goodStatus))
+	testutil.FailErr(t, "count good decisions", reader.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM worker_decisions WHERE job_id = 'job-388-good-base'`).Scan(&goodDecisions))
+	testutil.FailErr(t, "count good deliveries", reader.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-388-good-base' AND outcome_kind = 'decision' AND delivered_at IS NOT NULL`).Scan(&goodDeliveries))
+	if goodStatus != "held" || goodDecisions != 1 || goodDeliveries != 1 {
+		t.Fatalf("good job after upgrade = (status=%q, decisions=%d, deliveries=%d), want (held, 1, 1)", goodStatus, goodDecisions, goodDeliveries)
 	}
 }

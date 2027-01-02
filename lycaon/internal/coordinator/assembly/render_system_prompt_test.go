@@ -34,9 +34,10 @@ func TestRenderSystemPromptUnknownAgentFallsBack(t *testing.T) {
 	plan, err := prompts.CompileSurfacePlan("implement_routing", 1)
 	testutil.FailErr(t, "CompileSurfacePlan failed", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    toolProfiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_routing",
@@ -71,7 +72,7 @@ func TestReviewEvidenceUnitsRenderOnTheReviewSurface(t *testing.T) {
 		t.Fatalf("surface = %q, want review_adjudicate", profile.SurfaceID)
 	}
 	// Selected review_adjudicate mode contribution must appear in the rendered prompt.
-	if !strings.Contains(reviewOut, "## Review adjudication") || !strings.Contains(reviewOut, "submit_verdict") {
+	if !strings.Contains(reviewOut, "## Review adjudication") || !strings.Contains(reviewOut, "`verdicts`") {
 		t.Fatalf("review_adjudicate standing prompt missing review mode contribution:\n%s", reviewOut)
 	}
 
@@ -136,7 +137,7 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
 		WorkerSummaryMaxChars: func(ctx context.Context, child *api.Session) (int, error) {
-			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID]), nil
+			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID])
 		},
 	}))
 	surface := testPromptSurface(engine)
@@ -153,12 +154,15 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	reporting := 0
 	for _, agent := range contract.WorkerAgentIDs() {
 		for id, parent := range parents {
-			enforced := limits.WorkerSummaryMaxChars(t.Context(), parent)
+			enforced, lookupErr := limits.WorkerSummaryMaxChars(t.Context(), parent)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			distinct[enforced] = true
 			sess := &api.Session{ID: agent + "-" + id, ParentSessionID: id, AgentType: agent, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
 			reader, err := surface.workerTurnReader(t.Context(), sess, inject.CoordinatorTurnFrame{}, nil)
 			testutil.FailErr(t, "worker reader", err)
-			if !reader.Held()["complete_leg"] {
+			if writes, _ := reader.Facts()["can_write"].(map[string]bool); !writes["deliveries_insert"] {
 				continue
 			}
 			reporting++
@@ -175,7 +179,7 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 		}
 	}
 	if reporting == 0 {
-		t.Fatal("no worker agent holds complete_leg")
+		t.Fatal("no worker agent delivers a result")
 	}
 	if len(distinct) < 2 {
 		t.Fatalf("brief limits %v do not follow the receiving coordinator's window", distinct)

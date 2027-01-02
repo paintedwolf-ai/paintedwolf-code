@@ -3,22 +3,77 @@ id: COORDINATOR_HOST_TURN_REQUIRES_WAIT
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.batch_closed, paintedwolf.is_host_cycle_turn, paintedwolf.last_assistant, paintedwolf.pending_overlay_promote, paintedwolf.progress_has_open_steps, paintedwolf.surface_may_finish, paintedwolf.workers_idle]
+requires_facts: [paintedwolf.batch_closed, paintedwolf.closeout_action_required, paintedwolf.closeout_changes_undecided, paintedwolf.closeout_check_unmet, paintedwolf.closeout_checks_unread, paintedwolf.closeout_delivery_pending, paintedwolf.closeout_plan_open, paintedwolf.closeout_plan_unread, paintedwolf.closeout_prerequisite_failed, paintedwolf.closeout_result_unaccounted, paintedwolf.closeout_state_changed, paintedwolf.closeout_worker_asking, paintedwolf.closeout_workers_active, paintedwolf.closeout_workers_unread, paintedwolf.is_host_cycle_turn, paintedwolf.last_assistant, paintedwolf.next_steps, paintedwolf.pending_overlay_promote, paintedwolf.progress_failed_checks, paintedwolf.progress_has_open_steps, paintedwolf.progress_open_labels, paintedwolf.progress_open_omitted, paintedwolf.surface_may_finish, paintedwolf.workers_idle]
 when: '!paintedwolf.batch_closed && paintedwolf.is_host_cycle_turn && paintedwolf.last_assistant != "" && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish))'
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
-message: 'Host cycle turn ended with prose only and no tool action'
-what: A host cycle turn ([host:loop-wake], or a turn the host opened to report a worker finished) ended with assistant prose and no tool calls
-cause: 'The host cycle still has open checklist work, an active or parked worker round, an asking worker, an unaccounted result, unresolved changes, or a surface that requires a tool action; a prerequisite hold waits on its producer separately'
-why: 'Finishing one wave does not settle the remaining batch. An explicit action keeps progress and wake conditions aligned'
-fix: 'Parked rounds still count. Resolve decisions and pending results. Account for completed results, instruct workers on partial work, dispatch ready work, or wait for active rounds. End with synthesis only when all work is settled and the surface permits it'
-instead: 'Actionable work → account, instruct, or dispatch; active or parked rounds → wait; settled work on a synthesis surface → final answer'
+message: 'The answer was held back because the work is not settled'
+what: 'This response would end the turn with prose and no tool call, and the host held it back.'
+cause: >-
+  {% if paintedwolf.closeout_workers_unread %}The host could not read the state of the workers, so it cannot tell whether their work is settled.{% else %}{% if paintedwolf.closeout_plan_unread %}The host could not read the plan, so it cannot tell whether its items are settled.{% else %}{% if paintedwolf.closeout_checks_unread %}The host could not read the results of the checks, so it cannot tell whether they passed.{% else %}{% if paintedwolf.closeout_changes_undecided %}The changes of a worker await a decision.{% else %}{% if paintedwolf.closeout_worker_asking %}A worker waits for your decision.{% else %}{% if paintedwolf.closeout_prerequisite_failed %}A waiting worker depends on work that failed, and nothing that runs now will finish that work.{% else %}{% if paintedwolf.closeout_result_unaccounted %}A worker finished, and its result has not been accounted for.{% else %}{% if paintedwolf.closeout_delivery_pending %}A worker finished, and its result has not reached this chat yet.{% else %}{% if paintedwolf.closeout_workers_active %}A worker has not finished its round. A paused round counts too.{% else %}{% if paintedwolf.closeout_plan_open %}The plan still has pending items{% if paintedwolf.progress_open_labels %}: {{ paintedwolf.progress_open_labels }}{% if paintedwolf.progress_open_omitted %} and {{ paintedwolf.progress_open_omitted }} more{% endif %}{% endif %}.{% if paintedwolf.progress_failed_checks %} Pending items whose check failed: {{ paintedwolf.progress_failed_checks }}.{% endif %}{% else %}{% if paintedwolf.closeout_check_unmet %}A check that the workflow requires has not passed.{% else %}{% if paintedwolf.closeout_action_required %}This step of the work ends with a tool call, not with an answer.{% else %}{% if paintedwolf.closeout_state_changed %}The state of the work changed while this answer was being checked.{% else %}Work on this request is still open.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+why: 'An answer ends the turn, so the host takes it only when the work of the turn is settled.'
+fix: >-
+  {% if paintedwolf.closeout_workers_unread %}The host reads it again when you next answer. Go on with any work that is left, then answer.{% else %}{% if paintedwolf.closeout_plan_unread %}The host reads it again when you next answer. Go on with any work that is left, then answer.{% else %}{% if paintedwolf.closeout_checks_unread %}The host reads them again when you next answer. Go on with any work that is left, then answer.{% else %}{% if paintedwolf.closeout_changes_undecided %}Decide whether they land.{% else %}{% if paintedwolf.closeout_worker_asking %}Answer its question; the worker then resumes on its own.{% else %}{% if paintedwolf.closeout_prerequisite_failed %}Repair or repeat the failed work, or stop the worker that waits for it.{% else %}{% if paintedwolf.closeout_result_unaccounted %}Read the result. If it leaves work open, instruct the worker; otherwise account for its handle.{% else %}{% if paintedwolf.closeout_delivery_pending %}Do work that does not depend on the result, or wait for it.{% else %}{% if paintedwolf.closeout_workers_active %}Do work that does not depend on it, or wait for it.{% else %}{% if paintedwolf.closeout_plan_open %}Continue the pending work with tools.{% else %}{% if paintedwolf.closeout_check_unmet %}Run it again if a repair is possible. Otherwise say that it did not pass.{% else %}{% if paintedwolf.closeout_action_required %}Make the tool call that the step asks for.{% else %}{% if paintedwolf.closeout_state_changed %}Look at what changed, then answer again.{% else %}Continue the open work with tools.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
 x-paintedwolf-scenarios:
-  - id: default
+  - id: workers-unread
     vars:
-      detail: bad args
-      path: src/main.go
       session_role: coordinator
-      tool: wait
+      closeout_workers_unread: true
+  - id: plan-unread
+    vars:
+      session_role: coordinator
+      closeout_plan_unread: true
+  - id: checks-unread
+    vars:
+      session_role: coordinator
+      closeout_checks_unread: true
+  - id: changes-undecided
+    vars:
+      session_role: coordinator
+      closeout_changes_undecided: true
+  - id: worker-asking
+    vars:
+      session_role: coordinator
+      closeout_worker_asking: true
+  - id: prerequisite-failed
+    vars:
+      session_role: coordinator
+      closeout_prerequisite_failed: true
+  - id: result-unaccounted
+    vars:
+      session_role: coordinator
+      closeout_result_unaccounted: true
+  - id: delivery-pending
+    vars:
+      session_role: coordinator
+      closeout_delivery_pending: true
+  - id: workers-active
+    vars:
+      session_role: coordinator
+      closeout_workers_active: true
+  - id: plan-open
+    vars:
+      session_role: coordinator
+      closeout_plan_open: true
+      progress_open_labels: ['"Add retry limit"', '"Cover the timeout"', '"Describe the setting"']
+      progress_open_omitted: 2
+      progress_failed_checks: 1
+  - id: check-unmet
+    vars:
+      session_role: coordinator
+      closeout_check_unmet: true
+  - id: action-required
+    vars:
+      session_role: coordinator
+      closeout_action_required: true
+  - id: state-changed
+    vars:
+      session_role: coordinator
+      closeout_state_changed: true
+  - id: reason-unstated
+    vars:
+      session_role: coordinator

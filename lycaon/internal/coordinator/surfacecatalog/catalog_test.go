@@ -36,12 +36,12 @@ func TestBundledInvestigateLoadsEveryCapabilityItNames(t *testing.T) {
 	testutil.FailErr(t, "load coordinator surfaces", err)
 	row, err := catalog.Surface("implement_investigate")
 	testutil.FailErr(t, "implement_investigate", err)
-	for _, want := range []string{"restore_version", "task", "capture_page", "web_search", "secret_generate"} {
+	for _, want := range []string{"restore_version", "capture_page", "web_search", "secret_generate"} {
 		if !contains(row.LoadableTools(), want) {
 			t.Fatalf("implement_investigate loadable tools lack %s", want)
 		}
 	}
-	for _, floor := range []string{"command", "request_tools", "source_history"} {
+	for _, floor := range []string{"command", "request_tools"} {
 		if !contains(row.Floor, floor) {
 			t.Fatalf("implement_investigate floor lacks %s", floor)
 		}
@@ -239,19 +239,27 @@ func TestPublishingSurfaces(t *testing.T) {
 	}
 }
 
-func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
+// Every coordinator surface that runs commands lets the reader stop its own
+// jobs, whatever effect classes the surface withholds.
+func TestCommandSurfacesCanStopTheirJobs(t *testing.T) {
 	catalog, err := Load()
 	testutil.FailErr(t, "load command surfaces", err)
+	profile := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
+	language, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command language", err)
+	kill := slices.IndexFunc(language.Commands, func(spec toolcontract.CommandSpecification) bool { return spec.Name == "kill" })
+	stop, err := language.Commands[kill].Effects[0].CommandEffects(nil)
+	testutil.FailErr(t, "compile kill effects", err)
 	for _, id := range catalog.SurfaceIDs() {
 		row, err := catalog.Surface(id)
 		testutil.FailErr(t, "read command surface", err)
 		if !contains(row.FloorTools(), "command") && !contains(row.LoadableTools(), "command") {
 			continue
 		}
-		for _, name := range []string{"command_output", "command_stop"} {
-			if !contains(row.FloorTools(), name) && !contains(row.LoadableTools(), name) {
-				t.Errorf("%s cannot access %s for a running program", id, name)
-			}
+		effects, err := RestrictCommandEffects(profile, id)
+		testutil.FailErr(t, "restrict "+id, err)
+		if !effects.Allows(stop) {
+			t.Errorf("%s cannot stop its own job: %v", id, effects.Names())
 		}
 	}
 }

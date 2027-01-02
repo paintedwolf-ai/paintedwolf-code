@@ -115,25 +115,6 @@ func TestResolveTurnProfileHostCycleAfterPromotion(t *testing.T) {
 	}
 }
 
-func TestTerminalWorkerCompletionSinceRespectsVisibleUserBoundary(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "dispatch fixes"},
-		{Role: api.MessageRoleAssistant, Content: `<task job_id="j1" agent_type="implementer" state="complete"><summary>done</summary></task>`,
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j1", Status: "complete"},
-		},
-	}
-	if !surface.TerminalWorkerCompletionSince(history, 1) {
-		t.Fatal("expected terminal worker after visible user boundary")
-	}
-	inline := []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix physics"},
-		{Role: api.MessageRoleAssistant, Content: "Reading pacifism.py."},
-	}
-	if surface.TerminalWorkerCompletionSince(inline, 1) {
-		t.Fatal("inline investigate turn must not count as terminal worker completion")
-	}
-}
-
 func TestResolveTurnProfileImplementerSynthesisWhenIdle(t *testing.T) {
 	profile := surface.ResolveTurnProfile(
 		api.CoordinatorRunContext{},
@@ -184,26 +165,6 @@ func pendingMergeHistory() []api.Message {
 </task>`,
 		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j1", Status: api.WorkerSummaryStatusOpen},
 	}}
-}
-
-func TestPartialWorkerSummaryJobIDs(t *testing.T) {
-	history := []api.Message{{
-		Role:          api.MessageRoleAssistant,
-		Content:       `<task job_id="j-partial" agent_type="implementer" state="partial"><summary>trimmed</summary></task>`,
-		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-partial", Status: "partial"},
-	}}
-	ids := surface.PartialWorkerSummaryJobIDs(history)
-	if len(ids) != 1 || ids[0] != "j-partial" {
-		t.Fatalf("ids = %v want [j-partial]", ids)
-	}
-
-	history = append(history, api.Message{
-		Role:          api.MessageRoleAssistant,
-		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-partial", Status: api.WorkerSummaryStatusComplete},
-	})
-	if ids := surface.PartialWorkerSummaryJobIDs(history); len(ids) != 0 {
-		t.Fatalf("superseded partial summary ids = %v, want []", ids)
-	}
 }
 
 func TestResolveTurnProfilePartialWithPendingOverlayUsesOverlayPromote(t *testing.T) {
@@ -326,15 +287,16 @@ func TestResolveTurnProfilePathExplorerUsesSynthesisWhenBatchReady(t *testing.T)
 	}
 }
 
-// A delivered worker brings the review surface, also beside workers in flight;
-// a read-only posture reviews on its observe surface.
+// A delivered worker brings the review surface beside workers in flight. With
+// none left and no changes to land, direct work is back, also after a worker
+// that may write. A read-only posture stays on its observe surface.
 func TestResolveTurnProfileDeliveredWorkerSurface(t *testing.T) {
 	for _, tc := range []struct {
 		posture  api.SessionPosture
 		inFlight int
 		want     string
 	}{
-		{api.SessionPostureBuild, 0, surface.SurfaceImplementOverlayPromote},
+		{api.SessionPostureBuild, 0, toolcontract.SurfaceImplementInvestigate},
 		{api.SessionPostureBuild, 2, surface.SurfaceImplementOverlayReview},
 		{api.SessionPostureVet, 0, "observe_investigate"},
 		{api.SessionPostureVet, 2, "observe_investigate"},

@@ -1,6 +1,7 @@
 package verification
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"strconv"
@@ -69,11 +70,18 @@ func refuseCandidate(key string, field string, value any) {
 	slog.Warn("verification summary refused a value outside its vocabulary", "candidate", key, "field", field, "value", value)
 }
 
+func (c *candidateCollector) sourceMatch(recordedRevision, recordedRoot string) api.VerificationSourceMatch {
+	if c.in.SourceUnread {
+		return ""
+	}
+	return sourceMatch(recordedRevision, recordedRoot, c.in.CurrentRevision, c.in.CurrentRootDigest)
+}
+
 func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificationAttempt, checkID string) {
 	if c.in.Freshness == nil || checkID == "" {
 		return
 	}
-	if att.SourceMatch != api.VerificationSourceMatchCurrent && (!c.in.SourceUnread || att.SourceMatch != api.VerificationSourceMatchUnknown) {
+	if att.SourceMatch != api.VerificationSourceMatchCurrent && (!c.in.SourceUnread || att.SourceMatch != "") {
 		return
 	}
 	if stale, reason := c.in.Freshness(checkID); stale {
@@ -97,9 +105,28 @@ func (c *candidateCollector) inspectableToolCallID(rawToolCallID, ownerSessionID
 	return id
 }
 
+// replaced reports whether the item was removed or now has another check than
+// the one a run was started for.
+func (c *candidateCollector) replaced(item string, checkID uint64) bool {
+	if item == "" {
+		return false
+	}
+	row, ok := c.objByID[item]
+	return !ok || row.Verification.CheckID != checkID
+}
+
+// relatedToReplacement is how a run of a replaced check stands to the item's
+// check: it certifies nothing there.
+func relatedToReplacement(was api.VerificationRunDisposition) api.VerificationRunDisposition {
+	if was == api.VerificationRunDispositionExact {
+		return api.VerificationRunDispositionRelated
+	}
+	return was
+}
+
 func (c *candidateCollector) addSettlements() {
 	for _, s := range c.in.Settlements {
-		key := "settlement:" + s.ProgramID + "|" + s.TerminalOccurrenceID
+		key := "settlement:" + s.ProgramID
 		if c.seenKeys[key] {
 			continue
 		}
@@ -122,8 +149,9 @@ func (c *candidateCollector) addSettlements() {
 			display = checkRef
 		}
 		subject := runeclamp.FitBytes(strings.TrimSpace(c.screen(s.Subject)), 240)
-		if subject == "" && s.ObjectiveID != "" {
-			if row, ok := c.objByID[s.ObjectiveID]; ok && row.Verification != nil {
+		replaced := c.replaced(s.ObjectiveID, s.CheckID)
+		if subject == "" && !replaced {
+			if row, ok := c.objByID[s.ObjectiveID]; ok {
 				subject = runeclamp.FitBytes(strings.TrimSpace(c.screen(row.Verification.Objective.Artifact.Identity)), 240)
 			}
 		}
@@ -144,11 +172,14 @@ func (c *candidateCollector) addSettlements() {
 			exitCode = &v
 		}
 		var assertionSatisfied *bool
-		if s.AssertionSatisfied != nil {
+		if s.AssertionSatisfied != nil && !replaced {
 			v := *s.AssertionSatisfied
 			assertionSatisfied = &v
 		}
-		disp := s.RunDisposition
+		disp, decision := s.RunDisposition, s.ObjectiveDecision
+		if replaced {
+			disp, decision = relatedToReplacement(disp), ""
+		}
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:           checkRef,
 			ToolCallID:         c.inspectableToolCallID(s.ToolCallID, s.SessionID),
@@ -156,13 +187,13 @@ func (c *candidateCollector) addSettlements() {
 			ObjectiveID:        s.ObjectiveID,
 			Subject:            subject,
 			ObservedVersion:    s.SourceRevision,
-			ObjectiveDecision:  s.ObjectiveDecision,
+			ObjectiveDecision:  decision,
 			RunDisposition:     disp,
 			ExecutionState:     execState,
 			ObservedVerdict:    observedVerdict,
 			ExitCode:           exitCode,
 			AssertionSatisfied: assertionSatisfied,
-			SourceMatch:        sourceMatch(s.SourceRevision, s.SourceRootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest),
+			SourceMatch:        c.sourceMatch(s.SourceRevision, s.SourceRootDigest),
 			Coverage:           coverageForDisposition(disp),
 			PriorUserIntent:    prior,
 			DetailRef:          screenedDetailRef(s.DetailRef, c.screen),
@@ -213,9 +244,15 @@ func (c *candidateCollector) addRunningBindings() {
 			continue
 		}
 		disp := b.RunDisposition
-		match := api.VerificationSourceMatchUnknown
-		if a := b.Objective.Artifact; a.Kind == progress.VerificationArtifactSourceTree {
-			match = sourceMatch(a.Version, a.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
+		if c.replaced(b.Objective.ItemID, b.CheckID) {
+			disp = relatedToReplacement(disp)
+		}
+		var match api.VerificationSourceMatch
+		if !c.in.SourceUnread {
+			match = api.VerificationSourceMatchUnknown
+			if a := b.Objective.Artifact; a.Kind == progress.VerificationArtifactSourceTree {
+				match = c.sourceMatch(a.Version, a.Identity)
+			}
 		}
 		c.candidates = append(c.candidates, summaryCandidate{
 			key:       key,
@@ -288,8 +325,8 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 				checkRef = row.ID
 			}
 			var match api.VerificationSourceMatch
-			if v.Objective.Artifact.Kind == "source_tree" {
-				match = sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
+			if v.Objective.Artifact.Kind == progress.VerificationArtifactSourceTree {
+				match = c.sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity)
 			} else if h.Decision.Reason != "unavailable_or_stale_subject" {
 				match = api.VerificationSourceMatchCurrent
 			} else {
@@ -297,7 +334,7 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 			}
 			c.candidates = append(c.candidates, summaryCandidate{
 				key:       key,
-				timestamp: v.DeclaredAt,
+				timestamp: cmp.Or(h.RecordedAt, v.DeclaredAt),
 				attempt: api.CompletionReportVerificationAttempt{
 					CheckRef:           checkRef,
 					DisplayName:        display,
@@ -394,7 +431,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 			ExecutionState:  api.VerificationExecutionStateExecuted,
 			ObservedVerdict: verdict,
 			ExitCode:        exitCode,
-			SourceMatch:     sourceMatch(rev, rootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest),
+			SourceMatch:     c.sourceMatch(rev, rootDigest),
 			Coverage:        coverageForDisposition(disp),
 			PriorUserIntent: prior,
 		}
@@ -413,7 +450,7 @@ func effectiveObjectivePriority(v *progress.VerificationRecord, currentRev, curr
 		return 1
 	}
 	status := v.Decision.Status
-	if status == api.VerificationDecisionVerified && v.Objective.Artifact.Kind == "source_tree" {
+	if status == api.VerificationDecisionVerified && v.Objective.Artifact.Kind == progress.VerificationArtifactSourceTree {
 		if sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, currentRev, currentRoot) != api.VerificationSourceMatchCurrent {
 			return objectivePriority(api.VerificationDecisionUnverified)
 		}

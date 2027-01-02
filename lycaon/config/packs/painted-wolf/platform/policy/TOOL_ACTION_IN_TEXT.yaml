@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "text_action_envelope"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: A tool call written in assistant text did not run
 what: '{% if paintedwolf.text_action_fenced %}No tool ran. The response wrote a call to {{ paintedwolf.offenders_sample }} in a code fence labelled with the tool name.{% else %}No tool ran. The response wrote a call to {{ paintedwolf.offenders_sample }} as a text envelope.{% endif %}'
 cause: '{% if paintedwolf.text_action_fenced %}A code fence is assistant text, whatever its label.{% else %}An action envelope in assistant text is not a tool call.{% endif %}'
@@ -20,7 +21,7 @@ x-paintedwolf-scenarios:
       offenders_sample: command
       text_action_fenced: true
       text_action_callable_tools: [command]
-      offered_tools: [command, request_tools, update_progress]
+      offered_tools: [command, request_tools]
   - id: envelope-callable
     vars:
       offenders_sample: read
@@ -28,20 +29,20 @@ x-paintedwolf-scenarios:
       offered_tools: [read]
   - id: fenced-loadable
     vars:
-      offenders_sample: task
+      offenders_sample: web_search
       text_action_fenced: true
-      text_action_loadable_tools: [task]
+      text_action_loadable_tools: [web_search]
       can_request_tools: true
       offered_tools: [command, request_tools]
   - id: fenced-retired-to-command
     vars:
       offenders_sample: write
       text_action_fenced: true
-      text_action_command_forms: [tee, edit]
+      text_action_command_forms: [tee, patch]
       can_command: true
-      offered_tools: [command, update_progress]
+      offered_tools: [command]
   - id: fenced-unavailable
     vars:
       offenders_sample: write
       text_action_fenced: true
-      offered_tools: [command, update_progress]
+      offered_tools: [command]

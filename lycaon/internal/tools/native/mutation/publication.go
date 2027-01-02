@@ -7,13 +7,17 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -26,6 +30,8 @@ import (
 // are staged outside the destination and published only through the pinned
 // write door at that capture. Nothing is truncated early and nothing reruns.
 type Publication struct {
+	// Direct destinations take their input from the operation itself. Shell redirects track each contributing stream.
+	Direct     bool
 	Owners     *Owners
 	Program    Program
 	Tools      tools.ToolContext
@@ -81,11 +87,13 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 	if p.Admission.Begin == nil {
 		return nil, errors.New("redirect publication admission required")
 	}
-	admission, err := p.Admission.Begin(ctx, destination, outputTarget(destination, bound))
+	admitted := outputTarget(destination, bound)
+	admitted.Approved, admitted.Approval = tc.Files.ApprovedFileAccess, tc.Files.OutputApproval
+	admission, err := p.Admission.Begin(ctx, destination, admitted)
 	if err != nil {
 		return nil, err
 	}
-	target, err := p.Owners.captureDestination(ctx, tc, destination.Invocation.Identity.ExecutionID, bound.Resolved.Abs)
+	target, err := p.Owners.captureDestination(ctx, tc, destination.Invocation.Identity.ExecutionID, bound.Resolved.Abs, destination.Target.Value)
 	if err != nil {
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
@@ -113,8 +121,8 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target,
-		spool: spool, ctx: ctx, maximum: maximum, releases: make([]func(), 0, int(slots)), releaseState: releaseState}, nil
+	return &fileStage{owners: p.Owners, direct: p.Direct, edits: destination.Edits, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, marks: destination.Marks, tools: tc,
+		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
 // OpenInput serves a < operand from its pinned published-disk capture. The
@@ -123,7 +131,14 @@ func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.
 	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(destination.Target, false)); err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	bound, tc, err := p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value)
+	var bound projectpaths.BoundPath
+	var tc tools.ToolContext
+	var err error
+	if files, ok := tools.ReviewedInput(ctx, destination.Statement, destination.Target.Value); ok {
+		bound, tc, err = p.bindReviewedInput(ctx, files, destination.Target.Value)
+	} else {
+		bound, tc, err = p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value, destination.Invocation.SourceUnitID+"/"+string(destination.Statement), destination.Use)
+	}
 	if err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
@@ -146,7 +161,7 @@ func (p *Publication) Capture(ctx context.Context, inv toolcontract.OperationInv
 	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(request.Path, false)); err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}
-	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value)
+	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value, "", toolcontract.ReadUse{})
 	if err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}
@@ -230,9 +245,35 @@ type pinnedTarget struct {
 	mode os.FileMode
 }
 
-// captureDestination pins abs and appends the pin at the execution's next
-// position, whatever its other owners captured before it.
-func (o *Owners) captureDestination(ctx context.Context, tc tools.ToolContext, executionID string, abs string) (pinnedTarget, error) {
+// captureDestination pins abs, which the program wrote as operand. A new file
+// needs an existing folder, as in a shell.
+func (o *Owners) captureDestination(ctx context.Context, tc tools.ToolContext, executionID, abs, operand string) (pinnedTarget, error) {
+	if err := missingFolder(abs, operand); err != nil {
+		return pinnedTarget{}, err
+	}
+	return o.pinDestination(ctx, tc, executionID, abs)
+}
+
+// missingFolder names the first folder above abs that does not exist, spelled
+// as the operand spells it.
+func missingFolder(abs, operand string) error {
+	missing := abs
+	for dir := filepath.Dir(abs); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		missing = dir
+	}
+	if missing == abs {
+		return nil
+	}
+	return &projectpaths.UtilityError{Operand: ancestorDisplay(missing, abs, operand), Message: projectpaths.UtilityMessage(syscall.ENOENT)}
+}
+
+// pinDestination pins abs and appends the pin at the execution's next
+// position, whatever its other owners captured before it. A patch pins this way
+// because it makes the folders of the files it adds.
+func (o *Owners) pinDestination(ctx context.Context, tc tools.ToolContext, executionID, abs string) (pinnedTarget, error) {
 	pin, err := o.Revisions.CaptureDestination(ctx, tc, abs)
 	if err != nil {
 		return pinnedTarget{}, err
@@ -246,14 +287,42 @@ func (o *Owners) captureDestination(ctx context.Context, tc tools.ToolContext, e
 // publish lands content byte for byte at the captured revision through the
 // shared write operation. A moved destination is COMMAND_REVISION_CONFLICT;
 // nothing is refreshed or retried.
-func (o *Owners) publish(ctx context.Context, tc tools.ToolContext, target pinnedTarget, content []byte) (native.WriteResult, error) {
+func (o *Owners) publish(ctx context.Context, tc tools.ToolContext, target pinnedTarget, content []byte, change evidence.FileChange) (native.WriteResult, error) {
 	appendBytes := target.append && target.pin.Mode != toolcontract.AbsentRevision
-	return o.applyWrite(ctx, tc, native.WriteInput{Path: target.abs, Exact: true, Bytes: content, Append: appendBytes, Memory: o.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: target.pin, Mode: target.mode})
+	return o.applyWrite(ctx, tc, native.WriteInput{Path: target.abs, Exact: true, Bytes: content, Append: appendBytes, Memory: o.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: target.pin, Mode: target.mode}, &change)
+}
+
+func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input native.WriteInput, origin *evidence.FileChange) (native.WriteResult, error) {
+	var record func(...evidence.FileChange)
+	if origin != nil {
+		origin.Path = input.Path
+		if input.Append {
+			origin.Kind = evidence.FileJoined
+		}
+		var err error
+		record, err = evidence.BeginFileChanges(ctx, *origin)
+		if err != nil {
+			return native.WriteResult{}, err
+		}
+	}
+	result, err := o.Operations.Write.Apply(ctx, input, tc)
+	if record != nil && (result.Accepted || result.Saved) {
+		record(*origin)
+	}
+	if err == nil && o.ManagedTemps != nil {
+		o.ManagedTemps.Record(ctx, tc, o.Revisions, input.Path)
+	}
+	return result, err
 }
 
 // fileStage holds one destination's bytes until the evaluator publishes or
 // abandons them. Staging is bounded by stream_bytes and never touches the file.
 type fileStage struct {
+	direct bool
+	edits  bool
+	// marks stand for the secrets whose values the text receives.
+	marks     *commandprogram.SecretMarks
+	tools     tools.ToolContext
 	owners    *Owners
 	target    pinnedTarget
 	operator  string
@@ -265,8 +334,7 @@ type fileStage struct {
 	ctx          context.Context
 	maximum      int64
 	size         int64
-	held         int64
-	releases     []func()
+	room         *tooloutput.Room
 	releaseState func()
 	settled      bool
 }
@@ -283,14 +351,8 @@ func (s *fileStage) Write(b []byte) (int, error) {
 	if int64(len(b)) > s.maximum-s.size {
 		return 0, tools.CommandLimitExceeded("stream_bytes", s.maximum, s.size+int64(len(b)))
 	}
-	target := min(s.maximum, ((s.size+int64(len(b))+(1<<20)-1)/(1<<20))*(1<<20))
-	if target > s.held {
-		release, err := s.owners.Admission.ReserveSpill(s.ctx, target-s.held)
-		if err != nil {
-			return 0, tools.CommandResourceRejection(err)
-		}
-		s.releases = append(s.releases, release)
-		s.held = target
+	if err := s.room.Grow(s.size + int64(len(b))); err != nil {
+		return 0, tools.CommandResourceRejection(err)
 	}
 	n, err := s.spool.Write(b)
 	s.size += int64(n)
@@ -310,19 +372,34 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 	if err != nil {
 		return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
 	}
+	if s.marks.Used() {
+		held, err := s.marks.Held(reader)
+		if err != nil {
+			return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
+		}
+		if held {
+			published, err := s.publishSecretText(ctx)
+			return published, redirectError(s.operator, s.field, err)
+		}
+		if reader, err = s.spool.Reader(); err != nil {
+			return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
+		}
+	}
 	published, err := s.admission.Publish(ctx, func(ctx context.Context, tc tools.ToolContext) (commandprogram.OutputPublished, error) {
 		appendBytes := s.target.append && s.target.pin.Mode != toolcontract.AbsentRevision
-		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin})
+		var origin *evidence.FileChange
+		if s.direct {
+			origin = &evidence.FileChange{Kind: evidence.FileJoined, Program: true}
+		}
+		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Edits: s.edits, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin}, origin)
 		published := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
 			published.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)
 		}
+		published.Appended = appendBytes && (err == nil || published != commandprogram.OutputPublished{})
 		return published, err
 	})
-	if err != nil {
-		return published, redirectError(s.operator, s.field, err)
-	}
-	return published, nil
+	return published, redirectError(s.operator, s.field, err)
 }
 
 func (s *fileStage) Abandon(ctx context.Context) error {
@@ -339,11 +416,9 @@ func (s *fileStage) Abandon(ctx context.Context) error {
 
 func (s *fileStage) close() {
 	_ = s.spool.Close()
-	for _, release := range s.releases {
-		release()
+	if s.room != nil {
+		s.room.Close()
 	}
-	s.releases = nil
-	s.held = 0
 	s.releaseState()
 }
 

@@ -3,6 +3,7 @@ import type { BoardWorker, WorkerTask } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
   workerFactActivityLine,
+  workerMissingFactsLine,
   workerStateBadgeLabel,
   workerUnreadPresentation,
 } from "./worker-state-presentation.ts";
@@ -31,6 +32,56 @@ function boardWorker(overrides: Partial<BoardWorker> = {}): BoardWorker {
 }
 
 describe("worker-state-presentation", () => {
+  it("keeps unreadable instructions distinct from parked work and workspace recovery", () => {
+    const current = worker({ status: "waiting", parked_reason: "old wait" });
+    const damaged = boardWorker({ state: "recovering", reason: "instructions_unreadable" });
+    const first = workerFactActivityLine(current, { ...damaged, round: 1 });
+    expect(first).toBeTruthy();
+    expect(first).not.toBe(workerFactActivityLine(current));
+    for (const state of ["recovering", "working", "asking"] as const) {
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 1 })).toBe(first);
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 2 })).toMatch(/history/i);
+    }
+    const result = workerFactActivityLine(current, boardWorker({ state: "recovering", reason: "result_unreadable" }));
+    expect(result).toBeTruthy();
+    expect(result).not.toBe(first);
+    for (const state of ["recovering", "working", "asking"] as const) {
+      const round = workerFactActivityLine(current, boardWorker({ state, reason: "round_unreadable" }));
+      expect(round).toBeTruthy();
+      expect([first, result]).not.toContain(round);
+    }
+    const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
+    expect(workerFactActivityLine(current, unknown)).toBeNull();
+    expect(workerStateBadgeLabel(current, unknown)).toBeUndefined();
+  });
+
+  it("names what an interruption left unsure only on the round it cut into", () => {
+    const missing_work = { paths: ["app.txt"], paths_omitted: 2, folders: ["/kept/one"] };
+    const board = boardWorker({ latest_job_id: "job-1", missing_work });
+    const line = workerMissingFactsLine(worker({ status: "running" }), board);
+    for (const fact of ["app.txt", "2", "/kept/one"]) expect(line).toContain(fact);
+    expect(workerMissingFactsLine(worker({ id: "job-0" }), board)).toBeUndefined();
+    expect(workerMissingFactsLine(worker(), boardWorker({ latest_job_id: "job-1" }))).toBeUndefined();
+    const answers = [
+      missing_work,
+      { paths_unknown: true },
+      { unread: true },
+      { unread: true, paths: ["app.txt"], folders: ["/kept/one"] },
+    ].map((answer) =>
+      workerMissingFactsLine(worker(), boardWorker({ latest_job_id: "job-1", missing_work: answer })),
+    );
+    expect(new Set(answers).size).toBe(answers.length);
+    for (const fact of ["app.txt", "/kept/one", "could not be read"]) expect(answers[3]).toContain(fact);
+  });
+
+  it("names every part of a stopped worker's record that could not be read", () => {
+    const one = workerMissingFactsLine(worker({ status: "canceled", result: { unread_facts: ["scope"] } }));
+    const two = workerMissingFactsLine(worker({ status: "canceled", result: { unread_facts: ["scope", "times"] } }));
+    expect(one).toBeDefined();
+    expect(two?.startsWith(one ?? "")).toBe(true);
+    expect(two).not.toBe(one);
+  });
+
   it("uses typed wait facts for badges and only then displays the parked reason", () => {
     const running = worker({ status: "running" });
     const stale = worker({ ...running, parked_reason: "old wait" });
@@ -148,7 +199,8 @@ describe("worker-state-presentation", () => {
         commandSummary: "rm -rf build",
       }),
     ).toBe("Waiting for approval · rm -rf build");
-    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering" }))).toBe(
+    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering" }))).toBeNull();
+    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering", reason: "recovery_required" }))).toBe(
       "Recovering interrupted workspace settlement",
     );
     expect(

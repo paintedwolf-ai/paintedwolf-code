@@ -19,7 +19,7 @@ func TestStaticRejectFormatterFormatParse(t *testing.T) {
 		},
 	}
 	f := NewStaticRejectFormatter(cfg)
-	raw, err := f.Format("COORDINATOR_UNGROUNDED_CLAIM", nil)
+	raw, err := f.Format(t.Context(), "COORDINATOR_UNGROUNDED_CLAIM", nil)
 	testutil.FailErr(t, "f.Format failed", err)
 	if !strings.Contains(raw, "Code: COORDINATOR_UNGROUNDED_CLAIM") {
 		t.Fatalf("missing code line: %q", raw)

@@ -46,6 +46,14 @@ type HistoryCoverageNoticeState struct {
 	Digest   [sha256.Size]byte
 }
 
+// HistoryAnchoredState is a host text that stands after a history row, such as a
+// skill's procedure after the tool results that loaded it.
+type HistoryAnchoredState struct {
+	SourceID string
+	AfterOrd int64
+	Digest   [sha256.Size]byte
+}
+
 // HistoryCutState carries the request-bound history view, cutoffs, summaries,
 // coverage notices, and retained canonical digests for one fitted request.
 // Adjacent succeeded dispatches are compared at telemetry/ledger time so a
@@ -66,11 +74,15 @@ type HistoryCutState struct {
 	FitOmissions                []HistoryOmissionInterval
 	Omissions                   []HistoryOmissionInterval
 	Notices                     []HistoryCoverageNoticeState
+	Anchored                    []HistoryAnchoredState
 	Summaries                   []HistorySummaryState
 	ShortenedOrds               []int64
 	RetainedDigests             map[int64][sha256.Size]byte
-	LastRetainedOrd             int64
-	MaxCanonicalOrd             int64
+	// RetainedOrds lists those rows in the order the request sent them. A
+	// settled answer can stand after rows with a higher ord.
+	RetainedOrds    []int64
+	LastRetainedOrd int64
+	MaxCanonicalOrd int64
 }
 
 // Clone returns an independent copy of s suitable for request detachment and
@@ -80,9 +92,11 @@ func (s HistoryCutState) Clone() HistoryCutState {
 	out.FitOmissions = slices.Clone(s.FitOmissions)
 	out.Omissions = slices.Clone(s.Omissions)
 	out.Notices = slices.Clone(s.Notices)
+	out.Anchored = slices.Clone(s.Anchored)
 	out.Summaries = slices.Clone(s.Summaries)
 	out.ShortenedOrds = slices.Clone(s.ShortenedOrds)
 	out.RetainedDigests = maps.Clone(s.RetainedDigests)
+	out.RetainedOrds = slices.Clone(s.RetainedOrds)
 	return out
 }
 
@@ -196,6 +210,8 @@ func diffHistoryCutState(
 	if change != HistoryCutChangeConfigChanged {
 		receipts = appendRetainedDiffReceipts(receipts, prev, cur, summaryCoveredFrom, summaryCoveredThrough, rev, note)
 	}
+
+	receipts = appendAnchorReceipts(receipts, prev.Anchored, cur.Anchored, change, rev)
 
 	return change, limitingDim, receipts
 }
@@ -512,6 +528,35 @@ func appendSummaryReceipts(
 	return receipts, len(changedIDs) > 0
 }
 
+// appendAnchorReceipts records host texts that a cut moved, added or took out
+// with the row they stand after. Without a cut, or with another text, the change
+// has another cause and gets no receipt here.
+func appendAnchorReceipts(receipts []PromptChangeReceipt, prev, cur []HistoryAnchoredState, change, rev string) []PromptChangeReceipt {
+	if change == "" {
+		return receipts
+	}
+	moved := func(id string) {
+		receipts = append(receipts, PromptChangeReceipt{
+			Kind: ReceiptAnchorMoved, Tier: PromptSourceTierHistory, SourceID: id, Reason: change, Revision: rev,
+		})
+	}
+	find := func(in []HistoryAnchoredState, id string) int {
+		return slices.IndexFunc(in, func(a HistoryAnchoredState) bool { return a.SourceID == id })
+	}
+	for _, a := range cur {
+		i := find(prev, a.SourceID)
+		if i < 0 || prev[i].Digest == a.Digest && prev[i].AfterOrd != a.AfterOrd {
+			moved(a.SourceID)
+		}
+	}
+	for _, a := range prev {
+		if find(cur, a.SourceID) < 0 {
+			moved(a.SourceID)
+		}
+	}
+	return receipts
+}
+
 func appendCoverageNoticeReceipts(
 	receipts []PromptChangeReceipt,
 	prev, cur []HistoryCoverageNoticeState,
@@ -659,6 +704,19 @@ func ordInNoticeStates(ord int64, notices []HistoryCoverageNoticeState) bool {
 	return false
 }
 
+// AddedAtEnd returns the rows of sent, in the order of the request, that stand
+// behind every row the request before it had. The place decides, not the ord: a
+// settled answer joins behind rows with a higher one. Without a row in common
+// there is no such place, and the result is empty.
+func AddedAtEnd[K comparable, V any](sent []K, before map[K]V) []K {
+	for i := len(sent) - 1; i >= 0; i-- {
+		if _, existed := before[sent[i]]; existed {
+			return sent[i+1:]
+		}
+	}
+	return nil
+}
+
 // diffRetainedRows separates retained-suffix mutations/unexplained removals or
 // insertions, rows that reappear because an earlier cut or summary moved back,
 // and previously preserved rows (such as a prior user intent) that folded back
@@ -689,11 +747,12 @@ func diffRetainedRows(prev, cur HistoryCutState, summaryCoveredFrom, summaryCove
 		}
 	}
 	prevWatermark := max(prev.LastRetainedOrd, prev.CoveredThroughOrd)
+	added := AddedAtEnd(cur.RetainedOrds, prev.RetainedDigests)
 	for ord := range cur.RetainedDigests {
 		if ord > prevWatermark {
 			continue
 		}
-		if _, existed := prev.RetainedDigests[ord]; existed {
+		if _, existed := prev.RetainedDigests[ord]; existed || slices.Contains(added, ord) {
 			continue
 		}
 		prevCut := ord <= prev.CoveredThroughOrd ||

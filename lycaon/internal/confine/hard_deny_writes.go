@@ -30,8 +30,7 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 	out := make([]HardDenyWriteSpec, 0, 16)
 	seenLit := map[string]bool{}
 	addLit := func(layer FloorLayer, p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		if strings.TrimSpace(p) == "" {
 			return
 		}
 		p = fspath.CanonicalPath(p)
@@ -54,14 +53,14 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 
 	// Read roots remain read-only inside writable ancestors.
 	for _, r := range c.ReadRoots {
-		if r = strings.TrimSpace(r); r != "" {
+		if strings.TrimSpace(r) != "" {
 			out = append(out, HardDenyWriteSpec{Layer: FloorBaseline, Subpath: fspath.CanonicalPath(r)})
 		}
 	}
 
 	// Protected stores stay denied inside any attached root.
 	for _, p := range append(keyMaterialTreeRoots(), CredentialStorePaths()...) {
-		if p = strings.TrimSpace(p); p != "" {
+		if strings.TrimSpace(p) != "" {
 			out = append(out, HardDenyWriteSpec{Layer: FloorProtected, Subpath: fspath.CanonicalPath(p)})
 		}
 	}
@@ -88,6 +87,11 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 	}
 
 	out = append(out, agentPolicySpecs(c.Roots)...)
+
+	// The host alone fills each project's recovery store.
+	for _, store := range recoveryStores(c.Roots) {
+		out = append(out, HardDenyWriteSpec{Layer: FloorRecoveryStore, Subpath: store})
+	}
 
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Layer != out[j].Layer {

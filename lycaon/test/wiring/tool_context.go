@@ -17,17 +17,20 @@ func AnyMessageContains(msgs []wire.Message, sub string) bool {
 	return false
 }
 
-func WiringToolContext(sessionID, dir string, workerJobID ...string) tools.ToolContext {
+func WiringToolContext(sessionID, dir string) tools.ToolContext {
 	roots := []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}
-	tctx := tools.ToolContext{
+	return tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID},
 		Source: tools.InvocationSource{Roots: roots,
 			ActiveRootID: "r1"},
 	}
-	if len(workerJobID) > 0 {
-		tctx.Identity.WorkerJobID = workerJobID[0]
-		tctx.Identity.ParentSessionID = "parent"
-	}
+}
+
+// WiringWorkerToolContext is the call of a worker's round in its own chat.
+func WiringWorkerToolContext(child *wire.Session, dir, jobID string) tools.ToolContext {
+	tctx := WiringToolContext(child.ID, dir)
+	tctx.Identity.WorkerJobID = jobID
+	tctx.Identity.ParentSessionID = child.ParentSessionID
 	return tctx
 }
 

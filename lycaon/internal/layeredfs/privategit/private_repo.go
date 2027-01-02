@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -35,19 +36,28 @@ func openPrivateRepo(base, gitDir string) (*openedRepo, error) {
 	if !filepath.IsLocal(rel) || rel == "." {
 		return nil, ErrUnauthorizedGitTarget
 	}
-	root, err := os.OpenRoot(base)
+	root, err := openFolderBelow(base, filepath.ToSlash(rel))
 	if err != nil {
 		return nil, err
 	}
-	for name := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
-		next, err := openFolderIn(root, name)
-		_ = root.Close()
+	return &openedRepo{base: base, path: gitDir, root: root}, nil
+}
+
+// openFolderBelow opens rel below base one folder at a time, following no link.
+func openFolderBelow(base, rel string) (*os.Root, error) {
+	folder, err := os.OpenRoot(base)
+	if err != nil || rel == "." {
+		return folder, err
+	}
+	for name := range strings.SplitSeq(rel, "/") {
+		next, err := openFolderIn(folder, name)
+		_ = folder.Close()
 		if err != nil {
 			return nil, err
 		}
-		root = next
+		folder = next
 	}
-	return &openedRepo{base: base, path: gitDir, root: root}, nil
+	return folder, nil
 }
 
 // openViewRepo opens one of view's repositories below the folder that holds it.
@@ -68,6 +78,9 @@ func openFolderIn(parent *os.Root, name string) (*os.Root, error) {
 	info, err := parent.Lstat(name)
 	if err != nil {
 		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, errNotFollowed
 	}
 	if !info.IsDir() {
 		return nil, ErrUnauthorizedGitTarget
@@ -105,14 +118,14 @@ func (m *Manager) ReattachInstalledRepo(ctx context.Context, base, gitDir string
 	for _, oid := range at.InitialRefs {
 		tips = append(tips, oid)
 	}
-	if _, err := opened.retain(ctx, m.store, tips, hostObjects...); err != nil {
+	if _, _, err := opened.retain(ctx, m.store, retainRequest{tips: tips, stores: hostObjects}); err != nil {
 		return err
 	}
 	return opened.borrowFrom(m.store.ObjectsDir())
 }
 
 // borrowFrom writes the repository's alternates.
-func (r *openedRepo) borrowFrom(objectsDir string) error {
+func (r *openedRepo) borrowFrom(objectDirs ...string) error {
 	objects, err := openFolderIn(r.root, "objects")
 	if err != nil {
 		return err
@@ -126,7 +139,7 @@ func (r *openedRepo) borrowFrom(objectsDir string) error {
 		return err
 	}
 	defer func() { _ = info.Close() }()
-	want := objectsDir + "\n"
+	want := strings.Join(objectDirs, "\n") + "\n"
 	switch raw, _, err := readBoundedRegularFromRoot(info, "alternates", maxGitMetadataBytes); {
 	case err == nil && string(raw) == want:
 		return nil
@@ -148,14 +161,30 @@ func (r *openedRepo) borrowFrom(objectsDir string) error {
 	return info.Rename(next, "alternates")
 }
 
-// capturedTips reads a repository the host staged below base.
-func capturedTips(ctx context.Context, store *RetainedObjectStore, base, gitDir string) ([]string, map[string]string, error) {
+// repoStartState is what a repository starts from: its refs, and the tips to keep for it.
+type repoStartState struct {
+	refs map[string]string
+	tips []string
+}
+
+// capturedObjects reads a repository the host staged below base. A mounted view leaves the project's refs
+// to the project, so only HEAD and the index are to be kept.
+func capturedObjects(ctx context.Context, mgr *Manager, view *managedView, base, gitDir string) (repoStartState, error) {
 	opened, err := openPrivateRepo(base, gitDir)
 	if err != nil {
-		return nil, nil, err
+		return repoStartState{}, err
 	}
 	defer opened.close()
-	return opened.tips(ctx, store.ObjectsDir())
+	named, err := opened.namedObjects()
+	if err != nil {
+		return repoStartState{}, err
+	}
+	refs := named.refs
+	if !view.materialized {
+		named = named.beyond(refs)
+	}
+	tips, err := named.tips(ctx, mgr.store.ObjectsDir())
+	return repoStartState{refs: refs, tips: tips}, err
 }
 
 // seedAlternates lists the stores a seeded repository borrows from. The host wrote it, and no worker
@@ -200,39 +229,47 @@ func (r *openedRepo) unchanged() error {
 	return nil
 }
 
-// tips lists every object the repository's refs, HEAD and index name, and its refs by name.
-func (r *openedRepo) tips(ctx context.Context, objectsDir string) ([]string, map[string]string, error) {
-	refs, err := r.refs()
-	if err != nil {
-		return nil, nil, because(CauseRepositoryUnreadable, err)
-	}
-	var oids []string
-	seen := make(map[string]struct{}, len(refs))
-	add := func(oid string) {
-		if _, ok := seen[oid]; !ok {
-			seen[oid] = struct{}{}
-			oids = append(oids, oid)
+// namedObjects is what a repository's files say about its objects. Reading it starts no process, because
+// writes may be held meanwhile.
+type namedObjects struct {
+	refs    map[string]string
+	head    repoHead
+	stashes []string
+	index   map[string][]byte // The index and what it is split into, by file name.
+}
+
+func (r *openedRepo) namedObjects() (named namedObjects, err error) {
+	if named.refs, err = r.refs(); err == nil {
+		if named.head, err = r.head(); err == nil {
+			named.index, err = r.indexFiles()
 		}
 	}
-	for _, oid := range refs {
-		add(oid)
+	return named, because(CauseRepositoryUnreadable, err)
+}
+
+// tips lists every object that the refs, HEAD and the index name. Git reads the index.
+func (n namedObjects) tips(ctx context.Context, objectsDir string) ([]string, error) {
+	oids := append(slices.Collect(maps.Values(n.refs)), n.stashes...)
+	if n.head.oid != "" {
+		oids = append(oids, n.head.oid)
 	}
-	head, err := r.head()
+	staged, err := indexOIDs(ctx, objectsDir, n.index)
 	if err != nil {
-		return nil, nil, because(CauseRepositoryUnreadable, err)
+		return nil, err
 	}
-	if head.oid != "" {
-		add(head.oid)
-	}
-	staged, err := r.indexOIDs(ctx, objectsDir)
+	oids = append(oids, staged...)
+	slices.Sort(oids)
+	return slices.Compact(oids), nil
+}
+
+// tips lists every object the repository's refs, HEAD and index name, and its refs by name.
+func (r *openedRepo) tips(ctx context.Context, objectsDir string) ([]string, map[string]string, error) {
+	named, err := r.namedObjects()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, oid := range staged {
-		add(oid)
-	}
-	slices.Sort(oids)
-	return oids, refs, nil
+	oids, err := named.tips(ctx, objectsDir)
+	return oids, named.refs, err
 }
 
 func (r *openedRepo) refs() (map[string]string, error) {
@@ -304,32 +341,38 @@ func looseRefs(folder *os.Root, prefix string, depth int, budget *entryBudget, r
 	return nil
 }
 
-// indexOIDs lists the staged objects. Git reads a copy of the index in a repository of our own.
-func (r *openedRepo) indexOIDs(ctx context.Context, objectsDir string) ([]string, error) {
+func (r *openedRepo) indexFiles() (map[string][]byte, error) {
 	index, _, err := readBoundedRegularFromRoot(r.root, "index", maxGitIndexBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, because(CauseRepositoryUnreadable, err)
+		return nil, err
+	}
+	files := map[string][]byte{"index": index}
+	shared, err := SharedIndexNames(r.root.FS())
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range shared {
+		if files[name], _, err = readBoundedRegularFromRoot(r.root, name, maxGitIndexBytes); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+// indexOIDs lists the staged objects. Git reads the copied index in a repository of our own.
+func indexOIDs(ctx context.Context, objectsDir string, files map[string][]byte) ([]string, error) {
+	if len(files) == 0 {
+		return nil, nil
 	}
 	check, err := newCheckRepo(objectsDir)
 	if err != nil {
 		return nil, err
 	}
 	defer check.close()
-	if err := check.addFile("index", index); err != nil {
-		return nil, err
-	}
-	shared, err := SharedIndexNames(r.root.FS())
-	if err != nil {
-		return nil, because(CauseRepositoryUnreadable, err)
-	}
-	for _, name := range shared {
-		raw, _, err := readBoundedRegularFromRoot(r.root, name, maxGitIndexBytes)
-		if err != nil {
-			return nil, because(CauseRepositoryUnreadable, err)
-		}
+	for name, raw := range files {
 		if err := check.addFile(name, raw); err != nil {
 			return nil, err
 		}
@@ -342,19 +385,36 @@ func (r *openedRepo) indexOIDs(ctx context.Context, objectsDir string) ([]string
 	return sink.oids, nil
 }
 
-// retain copies the repository's objects into the store and returns what tips reach there. borrowed
-// names further stores the host itself gave the repository; its own alternates are not read.
-func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, tips []string, borrowed ...string) ([]string, error) {
+// retainRequest names what to keep of a repository.
+type retainRequest struct {
+	tips []string
+	// beyond are commits whose history the store already keeps.
+	beyond []string
+	// stores are further stores the host itself gave the repository, which are copied.
+	stores []string
+	// project are the folders it borrows from, of which only what tips reach is copied.
+	project []authorizedObjectDir
+	// leaseID gets what is kept, and everything that it retains is given back.
+	leaseID string
+}
+
+func (want retainRequest) importedTips() importedTips {
+	return importedTips{tips: want.tips, beyond: want.beyond, project: presentObjectDirs(want.project), leaseID: want.leaseID}
+}
+
+// retain copies the repository's objects into the store and returns what the tips reach there. The
+// repository's own alternates are not read.
+func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, want retainRequest) (InitMetrics, []string, error) {
 	sources := []objectSource{{workerWritten: true, open: func() (*os.Root, bool, error) {
 		objects, err := openFolderIn(r.root, "objects")
 		return objects, err == nil, err
 	}}}
-	for _, dir := range borrowed {
+	for _, dir := range want.stores {
 		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
 	}
-	_, reachable, err := importObjects(ctx, store, sources, tips)
+	metrics, reachable, err := importObjects(ctx, store, sources, want.importedTips())
 	if err != nil {
-		return nil, fmt.Errorf("objects of %s: %w", r.path, err)
+		return InitMetrics{}, nil, fmt.Errorf("objects of %s: %w", r.path, err)
 	}
-	return reachable, because(CauseRepositoryUnreadable, r.unchanged())
+	return metrics, reachable, because(CauseRepositoryUnreadable, r.unchanged())
 }

@@ -44,19 +44,31 @@ func (s ReviewRepairState) Open() bool {
 }
 
 type ReviewRepair struct {
-	Snapshot           *ReviewSnapshot        `json:"snapshot,omitempty"`
-	CoverageFacts      *reviewcoverage.Facts  `json:"coverage_facts,omitempty"`
-	ID                 string                 `json:"id"`
-	Phase              string                 `json:"phase"`
-	State              ReviewRepairState      `json:"state"`
-	Attempts           int                    `json:"attempts"`
-	Repeated           int                    `json:"repeated"`
-	Fingerprint        string                 `json:"fingerprint"`
-	CandidateMessageID string                 `json:"candidate_message_id"`
+	Snapshot      *ReviewSnapshot       `json:"snapshot,omitempty"`
+	CoverageFacts *reviewcoverage.Facts `json:"coverage_facts,omitempty"`
+	ID            string                `json:"id"`
+	Phase         string                `json:"phase"`
+	State         ReviewRepairState     `json:"state"`
+	Attempts      int                   `json:"attempts"`
+	Repeated      int                   `json:"repeated"`
+	Fingerprint   string                `json:"fingerprint"`
+	// Candidate is the last refused verdict. CandidateMessageID is the message that
+	// holds it in runs that an earlier version left.
+	Candidate          map[string]any         `json:"candidate,omitempty"`
+	CandidateMessageID string                 `json:"candidate_message_id,omitempty"`
 	Diagnostics        []api.ToolFeedback     `json:"diagnostics"`
 	CreatedAt          time.Time              `json:"created_at"`
 	UpdatedAt          time.Time              `json:"updated_at"`
 	Responses          []ReviewRepairResponse `json:"responses"`
+}
+
+// OpenVerdict is the id of the row in which the last refused verdict waits for
+// its repair, or empty.
+func (r *ReviewRepair) OpenVerdict() string {
+	if r == nil || !r.State.Open() || r.Candidate == nil {
+		return ""
+	}
+	return r.ID
 }
 
 // ReviewSnapshot freezes the evidence used by an incomplete report at pause.

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -264,6 +265,61 @@ func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
 	}
 }
 
+// A damaged job still shows the paths that could be read, and the reader is told
+// that there may be others.
+func TestADamagedJobsPathsAreNamedAsIncomplete(t *testing.T) {
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{SessionID: "sess-coord", Workers: &stubWorkerSource{tasks: []api.WorkerTask{
+		{ID: "whole", Files: []string{"a.go"}},
+		{ID: "damaged", Files: []string{"b.go"}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
+	}}})
+	rows, gaps, err := readers.WorkerPaths(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read worker paths", err)
+	want := []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnreadable, Subject: "damaged", Count: 1}}
+	if len(rows) != 2 || !slices.Equal(gaps, want) {
+		t.Errorf("rows %+v, gaps %+v, want both jobs' paths and %+v", rows, gaps, want)
+	}
+}
+
+// Results that share a path with one whose own changes cannot be read look like
+// they share none, so the reader is told which result that is.
+func TestAnUnreadPendingResultIsNamedAsIncomplete(t *testing.T) {
+	gap := func(subject string, count int64) recordrelations.Incomplete {
+		return recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: subject, Count: count}
+	}
+	for name, tc := range map[string]struct {
+		unknown *api.WorkerUnknownOverlap
+		want    []recordrelations.Incomplete
+	}{
+		"all read":    {nil, nil},
+		"no list":     {&api.WorkerUnknownOverlap{ListUnread: true}, []recordrelations.Incomplete{gap("sess-coord", 1)}},
+		"two unnamed": {&api.WorkerUnknownOverlap{UnnamedCount: 2}, []recordrelations.Incomplete{gap("sess-coord", 2)}},
+		"named and unnamed": {&api.WorkerUnknownOverlap{UnnamedCount: 1, Workers: []string{"parser", "tests"}},
+			[]recordrelations.Incomplete{gap("sess-coord", 1), gap("parser", 1), gap("tests", 1)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			readers := &recordrelations.Readers{}
+			Bind(readers, Deps{SessionID: "sess-coord", Results: stubResults{changes: api.WorkerMergeResult{
+				PathStatus: []api.WorkerPromotePathStatus{{Path: "a.go"}}, UnknownOverlap: tc.unknown,
+			}}})
+			rows, gaps, err := readers.ResultChanges(t.Context(), recordrelations.Request{Equal: map[string]any{"overlay_id": "result-1"}})
+			testutil.FailErr(t, "read the changes of a result", err)
+			if len(rows) != 1 || !slices.Equal(gaps, tc.want) {
+				t.Errorf("rows %+v, gaps %+v, want one path and %+v", rows, gaps, tc.want)
+			}
+		})
+	}
+}
+
+type stubResults struct {
+	ResultSource
+	changes api.WorkerMergeResult
+}
+
+func (s stubResults) Changes(context.Context, string, string) (api.WorkerMergeResult, error) {
+	return s.changes, nil
+}
+
 // A path in no folder is withheld from a reader limited to some folders, and
 // shown without a folder to every other.
 func TestAWorkersPathInNoFolderIsWithheldNotLost(t *testing.T) {
@@ -348,6 +404,33 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	}
 	if anonRes, _, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
 		t.Fatalf("worker with missing WorkerID saw %d path_reservations rows, want shared reservations retained (err=%v)", len(anonRes), err)
+	}
+}
+
+// A coordinator reads its own words back from its workers. A row is marked only
+// when it holds another's: copied text, or a worker's reason to wait.
+func TestAWorkerRowIsMarkedByWhoWroteItsText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		copied bool
+		parked string
+		marked bool
+	}{
+		"own words":       {},
+		"copied text":     {copied: true, marked: true},
+		"worker's reason": {parked: "the build", marked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := build45WorkerFixture()
+			src.workers, src.records = src.workers[:1], src.records[:1]
+			src.workers[0].ParkedReason, src.records[0].TextCopied = tc.parked, tc.copied
+			readers := &recordrelations.Readers{}
+			Bind(readers, Deps{SessionID: "sess-1", RootSessionID: "sess-1", Workers: src})
+			rows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
+			testutil.FailErr(t, "read workers", err)
+			if len(rows) != 1 || rows[0].RowUntrusted != tc.marked {
+				t.Fatalf("rows %+v, want one with marked = %t", rows, tc.marked)
+			}
+		})
 	}
 }
 

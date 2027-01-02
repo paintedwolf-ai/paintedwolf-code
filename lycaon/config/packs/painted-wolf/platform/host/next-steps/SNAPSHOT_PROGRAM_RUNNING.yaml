@@ -1,0 +1,6 @@
+steps:
+  - program: ["kill", "HANDLE"]
+    complete: true
+    pick:
+      "1": "paintedwolf.live_command_handles"
+    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} ends this run."

@@ -39,14 +39,15 @@ import "testing"
 // iteration boundary (a fresh token acquisition) while 2 stacks are alive.
 func buildPrefixForkLanguage() *Language {
 	return &Language{
-		Name:               "prefix_fork",
-		SymbolCount:        6,
-		TokenCount:         3,
-		ExternalTokenCount: 0,
-		StateCount:         6,
-		LargeStateCount:    0,
-		FieldCount:         0,
-		ProductionIDCount:  3,
+		Name:                  "prefix_fork",
+		GeneratedByGrammargen: true,
+		SymbolCount:           6,
+		TokenCount:            3,
+		ExternalTokenCount:    0,
+		StateCount:            6,
+		LargeStateCount:       0,
+		FieldCount:            0,
+		ProductionIDCount:     3,
 
 		SymbolNames: []string{"EOF", "x", "pre", "A", "B", "y"},
 		SymbolMetadata: []SymbolMetadata{

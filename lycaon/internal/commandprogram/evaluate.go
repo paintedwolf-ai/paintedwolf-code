@@ -2,7 +2,9 @@ package commandprogram
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -19,9 +21,10 @@ type EvaluationPorts struct {
 	Dispatch    Dispatch
 	Binder      ArgvBinder
 	Supervision ProgramSupervision
-	// DocumentUnresolvable reports a document body holding text the host would
-	// have to resolve; those bytes are stdin, which no consumer resolves.
-	DocumentUnresolvable func(body string) bool
+	// SecretMarks are the program's stand-ins for secret values; nil has none.
+	SecretMarks *SecretMarks
+	// SecretComparison compares texts that hold marks; nil refuses them.
+	SecretComparison SecretComparison
 	// Waits receives the program's wait states; nil reports none.
 	Waits  ProgramWaits
 	Memory *toolcontract.ProgramMemory
@@ -47,13 +50,18 @@ type EvaluationPorts struct {
 	// is a catalogued external credential CLI flag whose unset value must be
 	// refused before dispatch.
 	CredentialArgFlag func(string) bool
-	// ShellVariables are seeded into the root frame (and inherited by forks) as
-	// ordinary shell variables without the export mark.
-	ShellVariables map[string]string
 	// ScratchDir is the session scratch directory used for process-substitution files.
 	ScratchDir string
+	// Source is the submitted text, from which an interrupted program states how
+	// to continue. Empty states nothing.
+	Source string
+	// Cwd is the working directory argument the call named, if any.
+	Cwd string
 	// Clock times time reports; nil is the system clock.
 	Clock Clock
+	// Checks are the program's verify commands, read before it began; nil when
+	// it has none.
+	Checks *Checks
 	// ResourceLimits is the host's resource-limit owner; nil provides none.
 	ResourceLimits ResourceLimits
 }
@@ -66,14 +74,29 @@ type ProgramOutcome struct {
 	Comparison bool
 	Exited     bool
 	Stop       *HostStop
-	Children   []ChildRecord
-	Sources    []SourceRecord
-	Jobs       []string
+	// TurnDecided states that the program ended at the statement that wrote the
+	// record row which ends or parks the turn. That is no failure.
+	TurnDecided bool
+	Children    []ChildRecord
+	Sources     []SourceRecord
+	Jobs        []string
 	// Starts is what the foreground began and left behind.
 	Starts *StatementStarts
 	// CPUTimeUnmeasured reports a time report that counted native
 	// operations, whose processor time the host does not attribute, as zero.
 	CPUTimeUnmeasured bool
+	// Resume is set for an interrupted program.
+	Resume *Resume
+	// unrecordedLostFailure tracks unhandled nonzero exits of fast local-state
+	// builtins (such as false or non-file test) that skip durable child rows.
+	unrecordedLostFailure *atomic.Bool
+}
+
+// HasUnrecordedLostFailure reports whether any fast local-state builtin (one
+// without a durable child execution row) ended nonzero without being handled
+// by the program.
+func (o ProgramOutcome) HasUnrecordedLostFailure() bool {
+	return o.unrecordedLostFailure != nil && o.unrecordedLostFailure.Load()
 }
 
 // ChildRecord is one dynamic execution: a dispatched operation, an in-process
@@ -90,6 +113,9 @@ type ChildRecord struct {
 	// JobHandle is the registry handle of the job a trailing & statement started.
 	JobHandle                string
 	ConsumerClosedExecutions []string
+	// FailureHandled reports that the program dealt with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 }
 
 // SourceRecord binds a reached source statement to its exact captured bytes.
@@ -127,6 +153,9 @@ type EvaluationRefusal struct {
 	// Command, Option and Form name a refused native form: the command, the
 	// refused word and the command's supported form.
 	Command, Option, Form string
+	// PipeStarted reports that commands before the refused one in its pipeline
+	// may have run.
+	PipeStarted bool
 }
 
 func (e *EvaluationRefusal) Error() string {
@@ -167,11 +196,25 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		return failedEntry(ports.Invocation, err), err
 	}
 	defer release()
+	if len(ports.Checks.All()) > 0 {
+		pristine, releasePristine, err := root.isolate(ctx, nil)
+		if err != nil {
+			return failedEntry(ports.Invocation, err), err
+		}
+		defer releasePristine()
+		e.pristine = pristine
+	}
 	e.waits.cancel = func(cause error) {
 		_ = root.state.latch.Record(root.parent.Identity.ExecutionID, ownerResult(cause), true)
 		cancelWait(cause)
 	}
+	e.directory, root.resumable = root.state.directory, true
+	if ports.Source != "" {
+		e.waits.plan = func(held []*heldWords) ResumePlan { return e.planResume(ctx, root, plan, held) }
+	}
 	_, err = root.statements(ctx, plan.Statements)
+	root.resumable = false
+	resume := e.resume(ctx, root, plan)
 	if trapErr := runExitTrap(ctx, root, err); trapErr != nil && err == nil {
 		err = trapErr
 	}
@@ -182,11 +225,23 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		err = waitErr
 	}
 	outcome := e.outcome(root)
+	outcome.Resume = resume
+	var admission *AdmissionStoppedError
+	if outcome.Stop != nil && outcome.Stop.Kind == StopTurnDecided && (err == nil || errors.As(err, &admission)) {
+		outcome.Stop, outcome.TurnDecided, outcome.Status, err = nil, true, 0, nil
+	}
 	if err != nil && outcome.Stop == nil {
 		failure := failedEntry(ports.Invocation, err)
 		outcome.Status, outcome.Stop = failure.Status, failure.Stop
 	}
 	return outcome, root.state.latch.withRecordingError(err)
+}
+
+// sourced are the ports of a source unit the program brings in, which holds no
+// verify command: what a program checks is settled before it runs.
+func (p EvaluationPorts) sourced() EvaluationPorts {
+	p.Checks = nil
+	return p
 }
 
 func (p EvaluationPorts) validate(plan commandsurface.ProgramSnapshot) error {

@@ -15,7 +15,7 @@ import (
 // Each platform's declared set is pinned here; a platform not listed declares
 // nothing.
 func TestPlatformDeclaresItsCapabilities(t *testing.T) {
-	full := Capabilities{System: true, Identity: true, NumericOwnership: true}
+	full := Capabilities{System: true, Identity: true, NumericOwnership: true, Machine: true}
 	want := map[string]Capabilities{"darwin": full, "linux": full, "windows": {}}[runtime.GOOS]
 	if got := (Host{}).Capabilities(); got != want {
 		t.Fatalf("%s declares %+v, want %+v", runtime.GOOS, got, want)
@@ -41,6 +41,15 @@ func TestFactsFollowTheDeclaration(t *testing.T) {
 		if err != nil || hostErr != nil || system.Nodename != hostname || system.Sysname == "" || system.Machine == "" {
 			t.Fatalf("system %+v (%v), hostname %q (%v)", system, err, hostname, hostErr)
 		}
+	}
+
+	version, versionErr := host.Version(t.Context())
+	memory, memoryErr := host.PhysicalMemory(t.Context())
+	if !declared.Machine {
+		requireUnsupported(t, "version", versionErr)
+		requireUnsupported(t, "physical memory", memoryErr)
+	} else if versionErr != nil || version == "" || memoryErr != nil || memory < 1<<26 {
+		t.Fatalf("version %q (%v), memory %d (%v)", version, versionErr, memory, memoryErr)
 	}
 
 	identity, err := host.Identity(t.Context())

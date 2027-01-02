@@ -5,14 +5,15 @@ import (
 
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -67,6 +68,10 @@ func (m *coalesceHITL) PollCheckpoint(_ context.Context, checkpointID string) (*
 func (m *coalesceHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *coalesceHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *coalesceHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -140,6 +145,10 @@ func (m *failOnceHITL) PollCheckpoint(_ context.Context, checkpointID string) (*
 func (m *failOnceHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *failOnceHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *failOnceHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -720,8 +729,11 @@ type stubDetSource struct {
 	ok    bool
 }
 
-func (s stubDetSource) MatchAction(hitl.ProposedAction, gate.Posture) (hitl.DetectionMatch, bool) {
-	return s.match, s.ok
+func (s stubDetSource) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.ActionDetection {
+	if !s.ok {
+		return nil
+	}
+	return []hitl.ActionDetection{{DetectionMatch: s.match}}
 }
 
 func (s stubDetSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) bool {

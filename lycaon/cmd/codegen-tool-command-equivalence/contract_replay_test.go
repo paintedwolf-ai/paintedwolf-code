@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -222,6 +223,35 @@ type sedReplaySpillQuota struct {
 	maximum, used int64
 }
 
+func (q *sedReplaySpillQuota) NewSpillHold() tooloutput.SpillHold {
+	return &sedReplaySpillHold{quota: q}
+}
+
+type sedReplaySpillHold struct {
+	quota    *sedReplaySpillQuota
+	releases []func()
+}
+
+func (h *sedReplaySpillHold) ReserveSpill(ctx context.Context, n int64) error {
+	rel, err := h.quota.ReserveSpill(ctx, n)
+	if err != nil {
+		return err
+	}
+	h.releases = append(h.releases, rel)
+	return nil
+}
+
+func (h *sedReplaySpillHold) ReserveFreeSpill(ctx context.Context, n int64) error {
+	return h.ReserveSpill(ctx, n)
+}
+
+func (h *sedReplaySpillHold) Close() {
+	for _, rel := range h.releases {
+		rel()
+	}
+	h.releases = nil
+}
+
 func (q *sedReplaySpillQuota) ReserveSpill(_ context.Context, n int64) (func(), error) {
 	if q.used+n > q.maximum {
 		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
@@ -270,7 +300,7 @@ func newSedReplayHarness(t *testing.T) *sedReplayHarness {
 	}, []sandbox.ToolProfile{
 		{
 			ID:    toolprofiles.DefaultToolProfileID,
-			Tools: map[string]bool{"read": true, "write": true, "edit": true, "replace_lines": true, "grep": true, "find": true, "stat": true, "wc": true, "list_dir": true, "chmod": true, "delete": true, "survey_repo": true},
+			Tools: map[string]bool{"read": true, "write": true, "grep": true, "find": true, "stat": true, "wc": true, "list_dir": true, "chmod": true, "delete": true},
 		},
 	})
 	owners, err := textutil.NewOwners(native.ExecutionRevisions{Boundary: boundary}, pins)

@@ -3,19 +3,21 @@
 
 package api
 
-// WorkerDependencyState — Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+// WorkerDependencyState — Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention.
 type WorkerDependencyState string
 
 const (
-	WorkerDependencyStateReady   WorkerDependencyState = "ready"
-	WorkerDependencyStateWaiting WorkerDependencyState = "waiting"
-	WorkerDependencyStateBlocked WorkerDependencyState = "blocked"
+	WorkerDependencyStateReady      WorkerDependencyState = "ready"
+	WorkerDependencyStateWaiting    WorkerDependencyState = "waiting"
+	WorkerDependencyStateBlocked    WorkerDependencyState = "blocked"
+	WorkerDependencyStateUnreadable WorkerDependencyState = "unreadable"
 )
 
 var allWorkerDependencyStateValues = []WorkerDependencyState{
 	WorkerDependencyStateReady,
 	WorkerDependencyStateWaiting,
 	WorkerDependencyStateBlocked,
+	WorkerDependencyStateUnreadable,
 }
 
 // AllWorkerDependencyStateValues returns every WorkerDependencyState in vocab order.

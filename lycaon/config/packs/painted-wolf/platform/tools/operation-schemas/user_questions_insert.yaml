@@ -1,0 +1,24 @@
+description: The form of the JSON columns of a question to the user.
+path_arguments: []
+columns_only: true
+schema:
+  type: object
+  properties:
+    options:
+      description: Answers to choose from.
+      type: array
+      items: {type: string}
+    artifacts:
+      description: Images that the question is about.
+      type: array
+      items: {type: string}
+    secret:
+      description: What the secret that the user types in is for.
+      type: object
+      required: [name]
+      properties:
+        name: {description: Label of the secret., type: string, minLength: 1, maxLength: 80}
+        variable: {description: Variable that holds the reference to the secret., type: string}
+        purpose: {description: What the secret is used for., type: string, maxLength: 240}
+        scope: {description: Where the secret is kept., type: string, enum: [chat, project]}  # codegen:ManagedSecretScope
+        agent_use_ttl_seconds: {description: How long you may use the secret., type: integer, minimum: 0, maximum: 31536000}

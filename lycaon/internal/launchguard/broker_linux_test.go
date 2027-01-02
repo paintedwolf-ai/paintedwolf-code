@@ -505,3 +505,35 @@ func TestBrokerReportsTypedNotFoundForMissingProgram(t *testing.T) {
 		})
 	}
 }
+
+func TestBrokerExecutableCheckAndPathSearchUseCallerAccess(t *testing.T) {
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	testutil.FailErr(t, "broker pair", err)
+	client := os.NewFile(uintptr(pair[0]), "broker-client")
+	defer func() { _ = client.Close() }()
+	go new(brokerAgent).serveBroker(os.NewFile(uintptr(pair[1]), "broker-server"))
+	first, second := t.TempDir(), t.TempDir()
+	shadow, tool := filepath.Join(first, "tool"), filepath.Join(second, "tool")
+	testutil.FailErr(t, "write shadow", os.WriteFile(shadow, []byte("shadow"), 0o610))
+	testutil.FailErr(t, "write tool", os.WriteFile(tool, []byte("tool"), 0o700))
+	for _, path := range []string{shadow, tool, first, filepath.Join(first, "missing")} {
+		got, err := launchbroker.Executable(client, path)
+		testutil.FailErr(t, "lookup", err)
+		want := path == tool || path == shadow && unix.Access(path, unix.X_OK) == nil
+		if got != want {
+			t.Fatalf("executable(%q) = %t, want %t", path, got, want)
+		}
+	}
+	if _, err := launchbroker.Executable(client, "relative"); err == nil {
+		t.Fatal("relative path resolved against the broker's directory")
+	}
+	got, err := lookPath("tool", []string{"PATH=" + first + ":" + second})
+	testutil.FailErr(t, "look up tool", err)
+	want := tool
+	if unix.Access(shadow, unix.X_OK) == nil {
+		want = shadow
+	}
+	if got != want {
+		t.Fatalf("resolved %s, want %s", got, want)
+	}
+}

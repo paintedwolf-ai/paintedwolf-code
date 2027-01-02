@@ -101,7 +101,7 @@ func visualArtifactIDsFromWorkerProof(content string) []string {
 	if !ok {
 		return nil
 	}
-	raw := strings.TrimSpace(doc.ProofJSON)
+	raw := strings.TrimSpace(string(doc.ProofJSON))
 	if raw == "" {
 		return nil
 	}

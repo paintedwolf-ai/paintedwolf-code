@@ -416,11 +416,11 @@ describe("createCriticalStop", () => {
     });
   });
 
-  it("offers a backup when the recovery snapshot is incompatible", async () => {
+  it.each(["backup_incompatible", "recovery_snapshot_invalid", "recovery_snapshot_not_found"] as const)("offers a backup after %s, with the reason the host gives", async (code) => {
     noteHealthResponse(recoveryHealth);
     recoveryClient = { restoreRecoverySnapshot, resetStore };
     restoreRecoverySnapshot.mockRejectedValue(
-      new LycaonApiError("different schema", 409, "backup_incompatible"),
+      new LycaonApiError("reason", 409, code, { title: "Snapshot refused", suggestedAction: "step" }),
     );
     const { appStore, rendered } = mount();
     flush(() => appStore.actions.setSidecarStatus("connected"));
@@ -430,7 +430,7 @@ describe("createCriticalStop", () => {
 
     await waitFor(() => {
       expect(root.querySelector(".den-critical-stop__title")?.textContent).toBe(
-        CLIENT_NOTICES.store_incompatible_snapshot_incompatible.title,
+        "Snapshot refused",
       );
       expect(
         root.querySelector('[data-testid="critical-stop-primary"]')?.textContent,

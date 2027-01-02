@@ -381,6 +381,26 @@ func TestWithDefaultCloseTimeoutBoundsOnlyUnboundedContexts(t *testing.T) {
 	})
 }
 
+// A silent job goes once it has settled, also when its caller stopped waiting at
+// that moment. One that still runs stays for the next caller.
+func TestASettledSilentJobGoesWhateverItsCallerDoes(t *testing.T) {
+	for _, settled := range []bool{true, false} {
+		registry := NewRegistry(DefaultConfig(), Hooks{})
+		proc := &Process{Handle: "job", SessionID: "chat", silent: true, mode: JobModeAwaited, buffer: registry.Output.newBuffer("chat")}
+		proc.done = make(chan struct{})
+		if settled {
+			close(proc.done)
+		}
+		registry.jobs.sessions["chat"] = map[string]*Process{"job": proc}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := registry.Lifecycle.DisposeAwaitedSession(ctx, "chat", TerminationStoppedByUser)
+		if kept := len(registry.jobs.sessions["chat"]) > 0; kept == settled || (err == nil) != settled {
+			t.Errorf("settled %t: the call returned %v and kept the job: %t", settled, err, kept)
+		}
+	}
+}
+
 // A stopped host cannot answer the watch query that a dropped job asks for.
 func TestDroppedJobsReachOutputWatchesOnlyWhileTheHostRuns(t *testing.T) {
 	for name, want := range map[string]int64{"running": 1, "stopped": 0} {

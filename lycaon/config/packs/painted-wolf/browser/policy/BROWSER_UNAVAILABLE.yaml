@@ -3,17 +3,18 @@ id: BROWSER_UNAVAILABLE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.completed_action_count, paintedwolf.navigation_pending, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "BROWSER_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_browser
+x-paintedwolf-decided-by: outside
 message: Headless browser unavailable for mockup rasterization
 what: The browser could not complete {{ tool }}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.
-cause: Browser provisioning, launch, or the active page operation failed; the structured reason identifies the failing stage.
+cause: '{% if paintedwolf.navigation_pending %}The page was still loading its next document, and it cannot be read until that request ends.{% else %}Browser provisioning, launch, or the active page operation failed; the structured reason identifies the failing stage.{% endif %}'
 why: Authored mockups and live captures rasterize through a pinned headless browser subprocess supervised by the host.
-fix: Retry after the host restores browser readiness or resolves the reported page failure. Browser provisioning belongs to the host or user, not an unrelated shell server. If only the live page failed and a working render tool is offered, an authored mock may show the design, but it does not verify that page. Retain any required live validation as unfinished.
-instead: Branch on Code BROWSER_UNAVAILABLE; resolve the observed browser prerequisite and keep visual claims tied to actual output
+fix: '{% if paintedwolf.completed_action_count %}The page had already carried out {{ paintedwolf.completed_action_count }} of the requested actions, listed in completed_actions, and what they changed or sent stays so. Check their effect before repeating any of them. {% endif %}Retry after the host restores browser readiness or resolves the reported page failure. Browser provisioning belongs to the host or user, not an unrelated shell server. If only the live page failed and a working render tool is offered, an authored mock may show the design, but it does not verify that page. Retain any required live validation as unfinished.'
+instead: Resolve the observed browser prerequisite and keep visual claims tied to actual output
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -21,3 +22,13 @@ x-paintedwolf-scenarios:
       path: src/main.go
       profile: coordinator
       tool: render_view
+  - id: failed_after_actions
+    vars:
+      reason: after_actions
+      completed_action_count: 2
+      tool: capture_page
+  - id: next_document_still_loading
+    vars:
+      reason: navigation_pending
+      navigation_pending: true
+      tool: page_snapshot

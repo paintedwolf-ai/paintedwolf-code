@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // JobMode describes how a command enters the process registry.
@@ -25,7 +26,8 @@ type TerminationReason string
 
 const (
 	TerminationExited          TerminationReason = confine.TerminationExited
-	TerminationTimedOut        TerminationReason = "timed_out"
+	TerminationTimedOut        TerminationReason = confine.TerminationTimedOut
+	TerminationStopped         TerminationReason = "stopped"
 	TerminationStoppedByAgent  TerminationReason = "stopped_by_agent"
 	TerminationStoppedByUser   TerminationReason = "stopped_by_user"
 	TerminationChatDeleted     TerminationReason = "chat_deleted"
@@ -39,7 +41,8 @@ const (
 // IsStopped reports whether termination was requested rather than reached by process exit or timeout.
 func (r TerminationReason) IsStopped() bool {
 	switch r {
-	case TerminationStoppedByAgent,
+	case TerminationStopped,
+		TerminationStoppedByAgent,
 		TerminationStoppedByUser,
 		TerminationChatDeleted,
 		TerminationProjectDeleted,
@@ -51,6 +54,22 @@ func (r TerminationReason) IsStopped() bool {
 	default:
 		return false
 	}
+}
+
+// Verdict returns what an ended command proves, with the reason when it proves
+// nothing. Neither a stop nor a time limit is a failure of what was checked.
+func (r TerminationReason) Verdict(boundaryRefusal string, succeeded bool) (verdict, reason string) {
+	switch {
+	case boundaryRefusal != "":
+		return api.SourceVerdictUnverifiable, "boundary_refused"
+	case r == TerminationTimedOut:
+		return api.SourceVerdictUnverifiable, "host_deadline"
+	case r.IsStopped():
+		return api.SourceVerdictUnverifiable, "host_stopped"
+	case succeeded:
+		return api.SourceVerdictPassed, ""
+	}
+	return api.SourceVerdictFailed, ""
 }
 
 // DeliversToSession reports whether a terminal command should publish session-scoped completion state.
@@ -134,11 +153,16 @@ type Hooks struct {
 	Publish        StreamPublisher
 	PublishProject ProjectBackgroundPublisher
 	Complete       CompletionPublisher
-	// Refused hears refusals the kernel made to a running visible job.
+	// Refused hears of a visible job that went on after a refused program of it
+	// had failed.
 	Refused RefusalPublisher
 	// Runs keeps the durable record of each command job. Terminals have none.
 	Runs processruns.Recorder
 }
+
+// ReportedOutputBytes is how much of the end of a command's output the report of
+// its end holds.
+const ReportedOutputBytes = 4096
 
 // CompletionPublisher receives one terminal result for every visible command job.
 type CompletionPublisher func(ctx context.Context, completion Completion)
@@ -165,14 +189,14 @@ type PipelineSpec struct {
 
 // JobSnapshot is the bounded command ledger exposed to coordinator assembly.
 type JobSnapshot struct {
-	Handle      string
-	WatchHandle string
-	Mode        JobMode
-	OriginTool  string
-	StartedAt   time.Time
-	Timeout     time.Duration
-	Stages      []hostcmd.StageResult
-	// Exited marks a job that ended on its own before the agent observed it.
+	Handle     string
+	Attempt    int
+	Mode       JobMode
+	OriginTool string
+	StartedAt  time.Time
+	Timeout    time.Duration
+	Stages     []hostcmd.StageResult
+	// Exited marks a job that ended on its own.
 	Exited   bool
 	ExitCode int
 	// Refusals counts what the sandbox refused an exited job, or is nil when
@@ -184,7 +208,6 @@ type JobSnapshot struct {
 type RootProcess struct {
 	Handle    string
 	SessionID string
-	Cwd       string
 }
 
 // StartConflict describes the live jobs that prevented a new command from starting.
@@ -212,9 +235,10 @@ type ProgramReceipt struct {
 
 // Completion is the terminal, host-authoritative result for one command job.
 type Completion struct {
-	ExitObservation *ExitObservation
-	ProgramStop     ProgramStop
-	ProgramReceipt  *ProgramReceipt
+	ProgramStop    ProgramStop
+	ProgramReceipt *ProgramReceipt
+	// Feedback is what the job raised that no result has told yet.
+	Feedback []api.ToolFeedback
 	// ReleaseNotices returns admission after the completion consumer finishes.
 	ReleaseNotices    func()
 	IsCheck           bool
@@ -223,6 +247,7 @@ type Completion struct {
 	VerificationStart hostcmd.VerificationStartSnapshot
 	Cwd               string
 	Handle            string
+	Attempt           int
 	SessionID         string
 	RootSessionID     string
 	ProjectID         string
@@ -248,8 +273,6 @@ type Completion struct {
 	GuidanceCodes []policycode.Code
 	// Observation records the confinement boundary.
 	Observation confine.Observation
-	// UnshownRefusals counts the refusals no result or notice showed.
-	UnshownRefusals int
 	// IndexWatch is the Git index captured at spawn; the consumer releases it.
 	IndexWatch indexwatch.Snapshot
 }

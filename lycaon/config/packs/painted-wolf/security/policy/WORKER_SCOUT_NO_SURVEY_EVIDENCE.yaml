@@ -11,12 +11,13 @@ x-paintedwolf-audience:
   - explore_readonly
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
-message: Read scout marked leg complete without survey tool evidence
-what: Read scout marked leg complete without a successful source-survey observation.
-cause: explore_readonly-archetype legs must run at least one successful read-only survey tool before leg_status complete
-why: No survey tool results in this child transcript
-fix: 'Use an offered survey tool on the assigned scope. {{ paintedwolf.next_steps }}'
-instead: 'Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.'
+x-paintedwolf-decided-by: host
+message: The work was reported complete before any project file was read
+what: You reported the work complete, but no call of yours read the project successfully.
+cause: A worker that explores the project reads at least one file before it reports `complete`.
+why: The result would rest on nothing that you read.
+fix: 'Read the files of your assignment first. {{ paintedwolf.next_steps }}'
+instead: If you cannot read them, say what stopped you instead of reporting `complete`.
 x-paintedwolf-evidence:
   in_session_retry: true
 x-paintedwolf-scenarios:

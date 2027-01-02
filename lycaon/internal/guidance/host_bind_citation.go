@@ -9,37 +9,51 @@ import (
 )
 
 // bindLooseCitation binds an unverifiable citation to a unique matching ledger record.
-func bindLooseCitation(projectDir string, finding WorkerFindingInput, ev evidence.Ledger, res evidence.Resolution) evidence.Resolution {
-	candidates := ledgerRecordsMatching(projectDir, finding, ev)
-	switch len(candidates) {
-	case 0:
-		if match, count := reanchorLooseCitation(projectDir, finding, ev); count == 1 {
-			res.Handle = match.handle
-			if strings.TrimSpace(res.Path) == "" {
-				res.Path = match.path
+func bindLooseCitation(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, res evidence.Resolution) evidence.Resolution {
+	attempts := []WorkerFindingInput{finding}
+	if decoded, ok := evidence.DecodeEscapedExcerpt(finding.Excerpt); ok {
+		decodedFinding := finding
+		decodedFinding.Excerpt = decoded
+		attempts = append(attempts, decodedFinding)
+	}
+	for i, attempt := range attempts {
+		candidates := ledgerRecordsMatching(roots, attempt, ev)
+		switch len(candidates) {
+		case 0:
+			if match, count := reanchorLooseCitation(roots, attempt, ev); count == 1 {
+				res.Handle = match.handle
+				if strings.TrimSpace(res.Path) == "" {
+					res.Path = match.path
+				}
+				res.LineCorrectedFrom = match.citedLine
+				res.Line = match.anchorLine
+				if i > 0 {
+					res.Excerpt = attempt.Excerpt
+				}
+				res.Verdict = evidence.VerdictBound
+				return res
+			} else if count > 1 {
+				res.Verdict = evidence.VerdictAmbiguous
+				return res
 			}
-			res.LineCorrectedFrom = match.citedLine
-			res.Line = match.anchorLine
+		case 1:
+			res.Handle = candidates[0]
+			if strings.TrimSpace(res.Path) == "" {
+				if rec, ok := evidence.ResolveHandle(ev, candidates[0]); ok {
+					res.Path = rec.PrimaryLedgerPath()
+				}
+			}
+			if i > 0 {
+				res.Excerpt = attempt.Excerpt
+			}
 			res.Verdict = evidence.VerdictBound
 			return res
-		} else if count > 1 {
+		default:
 			res.Verdict = evidence.VerdictAmbiguous
 			return res
 		}
-		return res
-	case 1:
-		res.Handle = candidates[0]
-		if strings.TrimSpace(res.Path) == "" {
-			if rec, ok := evidence.ResolveHandle(ev, candidates[0]); ok {
-				res.Path = rec.PrimaryLedgerPath()
-			}
-		}
-		res.Verdict = evidence.VerdictBound
-		return res
-	default:
-		res.Verdict = evidence.VerdictAmbiguous
-		return res
 	}
+	return res
 }
 
 type looseReanchorMatch struct {
@@ -51,10 +65,10 @@ type looseReanchorMatch struct {
 
 // reanchorLooseCitation locates a unique handle and line when a finding cites an
 // excerpt whose line number drifted within the observed read.
-func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evidence.Ledger) (looseReanchorMatch, int) {
+func reanchorLooseCitation(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (looseReanchorMatch, int) {
 	line := finding.Line
 	excerpt := strings.TrimSpace(finding.Excerpt)
-	normPath := citationPathFilter(projectDir, finding.Path, &line)
+	normPath := citationPathFilter(roots, finding.Path, &line)
 	if line <= 0 || excerpt == "" || !evidence.ExcerptMeaningful(excerpt) {
 		return looseReanchorMatch{}, 0
 	}
@@ -89,14 +103,14 @@ func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evi
 }
 
 // ledgerRecordsMatching returns handles of ledger records satisfying all supplied finding fields.
-func ledgerRecordsMatching(projectDir string, finding WorkerFindingInput, ev evidence.Ledger) []string {
+func ledgerRecordsMatching(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) []string {
 	line := finding.Line
 	excerpt := strings.TrimSpace(finding.Excerpt)
 	// A trivially short excerpt never grounds, so it never binds either.
 	if excerpt != "" && !evidence.ExcerptMeaningful(excerpt) {
 		return nil
 	}
-	normPath := citationPathFilter(projectDir, finding.Path, &line)
+	normPath := citationPathFilter(roots, finding.Path, &line)
 	if normPath == "" && excerpt == "" {
 		return nil
 	}
@@ -127,7 +141,7 @@ func ledgerRecordsMatching(projectDir string, finding WorkerFindingInput, ev evi
 }
 
 // citationPathFilter keeps handle recovery unconstrained by a path.
-func citationPathFilter(projectDir, raw string, line *int) string {
+func citationPathFilter(roots evidence.CitationRoots, raw string, line *int) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -141,7 +155,7 @@ func citationPathFilter(projectDir, raw string, line *int) string {
 			*line = ln
 		}
 	}
-	return evidence.NormalizeResolvePath(evidence.CitationRoots{ProjectDir: projectDir}, raw)
+	return evidence.NormalizeResolvePath(roots, raw)
 }
 
 // BindAdvisoryTokens formats the audit advisory for every host-bound citation in a

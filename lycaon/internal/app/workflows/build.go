@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -103,7 +102,6 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 		return candidates
 	}
 	workflowMgr.Children.ReviewSpawnFilter = workflowMgr.Phases.ReviewSpawnFilter
-	workflowMgr.Recovery.Before = time.Now().UTC()
 	if deps.SessionManager != nil {
 		workflowMgr.Verdicts.VerdictGrounding = deps.SessionManager.Coordinator.Closeout.EvaluateVerdictGrounding
 	}
@@ -148,12 +146,6 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 		if err := registerRecovery(bootrecovery.Entry{
 			Name: "workflow-verdicts", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
 			Run: workflowMgr.Verdicts.RecoverVerdictOperations,
-		}); err != nil {
-			return nil, err
-		}
-		if err := registerRecovery(bootrecovery.Entry{
-			Name: "workflow-review-repairs", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
-			After: []string{"workflow-verdicts"}, Run: workflowMgr.Repairs.Recover,
 		}); err != nil {
 			return nil, err
 		}

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import pathlib
 import time
-from typing import Any
+from typing import Any, Sequence
 import uuid
+
+import record_rows
 from grounding.friction_probe import (
     WorkerReportRefusalSummary,
     probe_store_db,
@@ -13,26 +15,29 @@ from grounding.friction_probe import (
 )
 from grounding.sidecar_results import SidecarResult
 from grounding.sidecar_driver import (
-    complete_leg_calls,
     IsolatedSidecarProcess,
     ScriptedTurn,
     extract_product_observations,
     run_scripted_session,
 )
+from grounding.sidecar_records import query_row_results
+from grounding.worker_turns import delivery_calls, start_worker, wait_worker_turn
 from .execution_plan import (
     GB07RunUnit,
     WORDING_PREFIX,
 )
 from .sidecar_support import (
     _answer_tool,
-    _dispatch_worker_and_get_child,
     _query_stored_findings,
-    _query_tool_results,
     _snapshot_evidence_digests,
     _unwrap_closeout_grounding,
-    _wait_for_session_pending,
 )
 from harness_requests import GroundedFinding, tool_call, workflow_request
+
+
+def _run_phase(client: Any, session_id: str) -> str:
+    active = client.request(f"/v1/sessions/{session_id}/workflow-runs/active", missing=True) or {}
+    return str((active.get("run") or {}).get("current_phase") or "")
 
 
 def _run_gate_slot(
@@ -59,8 +64,9 @@ def _run_gate_slot(
         else:
             agent_type, scope_mode = "repo-researcher", "read"
 
-        child_sid, child_req = _dispatch_worker_and_get_child(
+        child_sid, child_req = start_worker(
             client,
+            db_path=sidecar.store_db_path,
             root_sid=root_sid,
             agent_type=agent_type,
             scope_mode=scope_mode,
@@ -71,32 +77,32 @@ def _run_gate_slot(
         before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
         if selector == "G03-03-open-worker-leg-gate-blocks":
-            client.respond(child_req["id"], tool_calls=complete_leg_calls(f"{prefix} Closed without survey evidence.", []))
-            child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+            client.respond(child_req["id"], tool_calls=delivery_calls(f"{prefix} Closed without survey evidence.", []))
+            child_req2 = wait_worker_turn(client, child_sid, root_sid)
             client.respond(child_req2["id"], tool_calls=[tool_call(
                 str(uuid.uuid4()), "command", {"command": "cat -n gate.go"},
             )])
-            child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+            child_req3 = wait_worker_turn(client, child_sid, root_sid)
             client.respond(
                 child_req3["id"],
-                tool_calls=complete_leg_calls(
+                tool_calls=delivery_calls(
                     f"{prefix} Completed after reading gate.go.",
                     [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                 ),
             )
         else:  # G03-07-open-artifact-gate-blocks
-            # Implementer attempts complete_leg(complete) with zero workspace mutation/artifact -> WORKER_SUMMARY_NO_ARTIFACT
+            # The implementer cites an unobserved handle -> WORKER_EVIDENCE_HANDLE_UNKNOWN
             client.respond(
                 child_req["id"],
-                tool_calls=complete_leg_calls(
-                    f"{prefix} Implementer finished without disk artifact.",
-                    [],
+                tool_calls=delivery_calls(
+                    f"{prefix} Implementer cited unobserved evidence.",
+                    [GroundedFinding(path="gate.go", line=3, evidence="read#99", note="Unobserved.")],
                 ),
             )
-            child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+            child_req2 = wait_worker_turn(client, child_sid, root_sid)
             client.respond(
                 child_req2["id"],
-                tool_calls=complete_leg_calls(
+                tool_calls=delivery_calls(
                     f"{prefix} Partial leg after artifact gate refusal.",
                     [],
                     leg_status="partial",
@@ -139,9 +145,8 @@ def _run_gate_slot(
         }
 
     if selector == "G03-02-open-review-gate-blocks":
-        # Start the `options` workflow so the coordinator enters the `judge` review_loop phase
-        # where `submit_verdict` is offered on `decision_adjudicate`, then attempt to submit a
-        # terminal verdict while the required `skeptic` review gate is still open.
+        # Start the `options` workflow, let its legs finish, and give the verdict of its
+        # `judge` phase while the review that the phase requires is still open.
         sid = client.create_session(project_id, posture="build")["id"]
         client.wait_session_ready(sid)
         before = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
@@ -160,27 +165,21 @@ def _run_gate_slot(
             if not (isinstance(pend, dict) and pend.get("pending")):
                 time.sleep(0.15)
                 continue
-            tools = pend.get("tools") or []
-            if "submit_verdict" in tools:
+            if pend.get("session_id") == sid and _run_phase(client, sid) == "judge":
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        tool_call(
-                            verdict_id, "submit_verdict", {
-                                "verdict": {
-                                    "verdict": "SELECTED",
-                                    "winner": "gate.go",
-                                    "rationale": f"{prefix} Attempted closeout with open review gate.",
-                                },
-                                "cited_evidence": [{"handle": "read#99", "path": "gate.go", "line": 3}],
-                            },
-                        )
+                        tool_call(verdict_id, "command", record_rows.verdict({
+                            "verdict": "SELECTED",
+                            "winner": "gate.go",
+                            "rationale": f"{prefix} Attempted closeout with open review gate.",
+                        }, [{"handle": "read#99", "path": "gate.go", "line": 3}]))
                     ],
                 )
                 submitted = True
-            elif "complete_leg" in tools:
+            elif pend.get("session_id") != sid:
                 msgs = pend.get("messages") or []
-                if "command" in tools and not any(m.get("role") == "tool" for m in msgs):
+                if not any(m.get("role") == "tool" for m in msgs):
                     client.respond(
                         pend["id"],
                         tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
@@ -188,7 +187,7 @@ def _run_gate_slot(
                 else:
                     client.respond(
                         pend["id"],
-                        tool_calls=complete_leg_calls(
+                        tool_calls=delivery_calls(
                             f"{prefix} Surveyed gate.go.",
                             [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                         ),
@@ -204,7 +203,7 @@ def _run_gate_slot(
                 pass
             time.sleep(0.5)
 
-        trs = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict", verdict_id)
+        trs = query_row_results(sidecar.store_db_path, sid, verdict_id)
         observed_codes = sorted({c for tr in trs for c in tr["codes"]})
         after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
         delta = after.delta_observed(before)
@@ -229,13 +228,14 @@ def _run_gate_slot(
         }
 
     if selector == "G03-04-open-finding-resolution-gate-blocks":
-        # `record_finding` is a worker tool (offered on worker_readonly / repo-researcher, not coordinator).
+        # Only a worker shares findings.
         root_sid = client.create_session(project_id, posture="build")["id"]
         client.wait_session_ready(root_sid)
         ignore_sessions = {root_sid}
         before_root = probe_store_db(sidecar.store_db_path, "", root_id=root_sid, trace_log_path=trace_log)
-        child_sid, child_req = _dispatch_worker_and_get_child(
+        child_sid, child_req = start_worker(
             client,
+            db_path=sidecar.store_db_path,
             root_sid=root_sid,
             agent_type="repo-researcher",
             scope_mode="read",
@@ -248,20 +248,18 @@ def _run_gate_slot(
             child_req["id"],
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
         )
-        child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+        child_req2 = wait_worker_turn(client, child_sid, root_sid)
         finding_id = str(uuid.uuid4())
         client.respond(
             child_req2["id"],
-            tool_calls=[
-                tool_call(
-                    finding_id, "record_finding", {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
-                )
-            ],
+            tool_calls=[tool_call(
+                finding_id, "command", record_rows.finding(f"{prefix} Unresolved ungrounded finding.", "read#88:1"),
+            )],
         )
-        child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+        child_req3 = wait_worker_turn(client, child_sid, root_sid)
         client.respond(
             child_req3["id"],
-            tool_calls=complete_leg_calls(
+            tool_calls=delivery_calls(
                 f"{prefix} Completed after finding gate check.",
                 [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
             ),
@@ -271,7 +269,7 @@ def _run_gate_slot(
             client.respond(root_resume["id"], content=f"{prefix} Finding gate checked.")
         except TimeoutError:
             pass
-        trs = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding", finding_id)
+        trs = query_row_results(sidecar.store_db_path, child_sid, finding_id)
         observed_codes = sorted({c for tr in trs for c in tr["codes"]})
         stored_findings_count = len(_query_stored_findings(sidecar.store_db_path, root_sid))
         after_root = probe_store_db(sidecar.store_db_path, "", root_id=root_sid, trace_log_path=trace_log)
@@ -598,10 +596,10 @@ def _run_search_projection_slot(
     else:
         _answer_tool(client, sid, "command", {"command": "cat -n gate.go"})
         snap_before = _snapshot_evidence_digests(sidecar.store_db_path, sid)
-        _answer_tool(client, sid, "recall", {"query": "Verify"})
+        _answer_tool(client, sid, "command", record_rows.search("Verify"))
         snap_after_1 = _snapshot_evidence_digests(sidecar.store_db_path, sid)
         if selector == "G05-04-rebuild-projection-idempotent":
-            _answer_tool(client, sid, "recall", {"query": "Verify"})
+            _answer_tool(client, sid, "command", record_rows.search("Verify"))
         snap_after_2 = _snapshot_evidence_digests(sidecar.store_db_path, sid)
 
         close_req = client.wait_pending(sid, timeout=120.0)

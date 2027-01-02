@@ -27,7 +27,7 @@ func TestIsOverlayPromoteConflictProtected(t *testing.T) {
 		{body: `{"result_handle":"h-1","mode":"preview","conflict_digest":[{"path":"a.go","summary":["literal } brace"]}]}`, structural: true},
 		{body: `{"result_handle":"h-1","mode":"preview","not_clean":[{"path":"a.go","status":"conflict"}]}`, structural: true},
 		{body: `{"result_handle":"h-1","mode":"preview","status_counts":{"clean":1}}`},
-		{body: `{"result_handle":"h-1","mode":"preview","promote_after":["OVERLAY_PROMOTE_SPILL"]}`},
+		{body: `{"result_handle":"h-1","mode":"preview","overlap_overlay_ids":["OVERLAY_PROMOTE_SPILL"]}`},
 		{body: "not json OVERLAY_PROMOTE_SPILL"},
 	}
 	for _, payload := range payloads {
@@ -92,17 +92,17 @@ func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		unread *api.WorkerSiblingsUnread
+		unread *api.WorkerUnknownOverlap
 	}{
 		{"all read", nil},
-		{"list unavailable", &api.WorkerSiblingsUnread{ListUnread: true}},
-		{"results unavailable", &api.WorkerSiblingsUnread{Results: []string{"first", "second"}, Omitted: 3}},
+		{"list unavailable", &api.WorkerUnknownOverlap{ListUnread: true}},
+		{"results unavailable", &api.WorkerUnknownOverlap{Workers: []string{"first", "second"}, WorkersOmitted: 3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := tooloutput.OverlayToolResult{
 				ResultHandle:   "selected",
 				Mode:           "preview",
-				SiblingsUnread: tc.unread,
+				UnknownOverlap: tc.unread,
 				ConflictDigest: []api.WorkerPromoteConflictDigest{{
 					Path:        "router.go",
 					BranchDelta: strings.Repeat("x", 2*overlayPromoteChunkBranchDeltaMax),
@@ -120,8 +120,8 @@ func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 			}
 			var got tooloutput.OverlayToolResult
 			testutil.FailErr(t, "decode shortened preview", json.Unmarshal([]byte(body), &got))
-			if !reflect.DeepEqual(got.SiblingsUnread, tc.unread) {
-				t.Errorf("sibling read status = %+v, want %+v", got.SiblingsUnread, tc.unread)
+			if !reflect.DeepEqual(got.UnknownOverlap, tc.unread) {
+				t.Errorf("sibling read status = %+v, want %+v", got.UnknownOverlap, tc.unread)
 			}
 		})
 	}
@@ -129,16 +129,16 @@ func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 
 func TestOverlayPromoteChunkMinimalIsolatesSiblingReadStatus(t *testing.T) {
 	in := tooloutput.OverlayToolResult{
-		SiblingsUnread: &api.WorkerSiblingsUnread{Results: []string{"pending"}, Omitted: 1},
+		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"pending"}, WorkersOmitted: 1},
 	}
 	got := overlayPromoteChunkMinimal(in)
-	if !reflect.DeepEqual(got.SiblingsUnread, in.SiblingsUnread) {
-		t.Fatalf("sibling read status = %+v, want %+v", got.SiblingsUnread, in.SiblingsUnread)
+	if !reflect.DeepEqual(got.UnknownOverlap, in.UnknownOverlap) {
+		t.Fatalf("sibling read status = %+v, want %+v", got.UnknownOverlap, in.UnknownOverlap)
 	}
-	got.SiblingsUnread.Omitted++
-	got.SiblingsUnread.Results[0] = "changed"
-	if in.SiblingsUnread.Omitted != 1 || in.SiblingsUnread.Results[0] != "pending" {
-		t.Fatalf("changing shortened result changed original sibling status: %+v", in.SiblingsUnread)
+	got.UnknownOverlap.WorkersOmitted++
+	got.UnknownOverlap.Workers[0] = "changed"
+	if in.UnknownOverlap.WorkersOmitted != 1 || in.UnknownOverlap.Workers[0] != "pending" {
+		t.Fatalf("changing shortened result changed original sibling status: %+v", in.UnknownOverlap)
 	}
 }
 
@@ -210,12 +210,11 @@ func TestTrimOverlayPromoteChunkCountsEveryDroppedEntry(t *testing.T) {
 		ConflictDigest:    []api.WorkerPromoteConflictDigest{{Path: "a.go", BranchDelta: "+ line"}, {Path: "b.go"}},
 		ReadyResolutions:  []api.WorkerReadyResolution{{Path: "a.go"}, {Path: "b.go"}},
 		NotClean:          []api.WorkerPromotePathStatus{{Path: "a.go", Status: api.WorkerPromotePathOutcomeConflict}},
-		PromoteAfter:      []string{"p1", "p2", "p3"},
-		BlockedBy:         []string{"b1", "b2"},
+		SharedCleanPaths:  []api.WorkerPromotePathStatus{{Path: "c.go"}, {Path: "d.go"}, {Path: "e.go"}},
 		OverlapOverlayIDs: []string{"o1"},
 		SourceEvidence:    &api.WorkerSourceEvidence{Kind: "verify", Status: "passed", EvidenceRefs: []string{"e1", "e2"}},
 		Changed:           &api.ChangedPathSummary{Files: 5, Sample: []string{"a.go", "b.go"}, Omitted: 3},
-		SiblingsUnread:    &api.WorkerSiblingsUnread{Results: []string{"s1", "s2"}, Omitted: 1},
+		UnknownOverlap:    &api.WorkerUnknownOverlap{Workers: []string{"w1", "w2"}, WorkersOmitted: 1, UnnamedCount: 1},
 	}
 	raw, err := json.Marshal(in)
 	testutil.FailErr(t, "marshal promote result", err)
@@ -236,13 +235,12 @@ func TestTrimOverlayPromoteChunkCountsEveryDroppedEntry(t *testing.T) {
 		ConflictDigestOmitted:     2,
 		ReadyResolutionsOmitted:   2,
 		NotCleanOmitted:           1,
-		PromoteAfterOmitted:       3,
-		BlockedByOmitted:          2,
+		SharedCleanPathsOmitted:   3,
 		OverlapOverlayIDsOmitted:  1,
 		SourceEvidence:            &api.WorkerSourceEvidence{Kind: "verify", Status: "passed"},
 		SourceEvidenceRefsOmitted: 2,
 		Changed:                   &api.ChangedPathSummary{Files: 5, Omitted: 5},
-		SiblingsUnread:            &api.WorkerSiblingsUnread{Omitted: 3},
+		UnknownOverlap:            &api.WorkerUnknownOverlap{WorkersOmitted: 3, UnnamedCount: 1},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("trimmed result = %+v\nwant %+v", got, want)

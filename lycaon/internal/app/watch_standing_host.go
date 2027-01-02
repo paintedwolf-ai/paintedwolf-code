@@ -3,20 +3,20 @@ package app
 import (
 	"context"
 	"database/sql"
-
-	"github.com/google/uuid"
-
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -88,11 +88,11 @@ func (b *serveBuilder) watchStore() *watch.Store {
 
 func (b *serveBuilder) deliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
 	if ws := b.watchStore(); ws != nil {
-		ws.Deliveries().RunOrRetry(ctx, key, fn)
+		ws.RecordOrHold(ctx, watch.Happening{Key: key, Record: fn})
 		return
 	}
 	if err := fn(ctx); err != nil {
-		slog.WarnContext(ctx, "deferred watch retry unavailable", "key", key, "error", err)
+		slog.WarnContext(ctx, "no watch store can hold the failed step", "key", key, "error", err)
 	}
 }
 
@@ -108,9 +108,9 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
-				watchStore.Deliveries().RunOrRetry(ctx, "standing_session_closed:"+sessionID, func(retryCtx context.Context) error {
-					return engine.NotifySessionClosedOrDeleted(retryCtx, sessionID)
-				})
+				watchStore.RecordOrHold(ctx, watch.Happening{Key: "standing_session_closed:" + sessionID, Record: func(ctx context.Context) error {
+					return engine.NotifySessionClosedOrDeleted(ctx, sessionID)
+				}})
 			})
 		}
 	}
@@ -201,9 +201,9 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 			return
 		}
 		if ev.Action == api.SessionEventActionDeleted {
-			engine.Store().Deliveries().RunOrRetry(ctx, "standing_session_closed:"+ev.ID, func(retryCtx context.Context) error {
-				return engine.NotifySessionClosedOrDeleted(retryCtx, ev.ID)
-			})
+			engine.Store().RecordOrHold(ctx, watch.Happening{Key: "standing_session_closed:" + ev.ID, Record: func(ctx context.Context) error {
+				return engine.NotifySessionClosedOrDeleted(ctx, ev.ID)
+			}})
 			return
 		}
 		if ev.Action == api.SessionEventActionCreated {
@@ -258,10 +258,7 @@ func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID,
 }
 
 func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, string) {
-	tz := time.Local.String()
-	if tz == "" || strings.EqualFold(tz, "Local") {
-		tz = "UTC"
-	}
+	tz := hostzone.Resolve("")
 
 	modelID := ""
 	if b.providers.Service != nil && b.providers.Service.Policy != nil {
@@ -277,15 +274,15 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 }
 
 func retryStandingDispatch(ctx context.Context, engine *watch.StandingEngine, projectID string) {
-	engine.Store().Deliveries().RunOrRetry(ctx, "standing_dispatch:"+projectID, func(retryCtx context.Context) error {
-		return engine.DispatchProjectRuns(retryCtx, projectID)
-	})
+	engine.Store().RecordOrHold(ctx, watch.Happening{Key: "standing_dispatch:" + projectID, Record: func(ctx context.Context) error {
+		return engine.DispatchProjectRuns(ctx, projectID)
+	}})
 }
 
 func retryStandingTargetUnavailable(ctx context.Context, engine *watch.StandingEngine, sw watch.StandingWatch) {
-	engine.Store().Deliveries().RunOrRetry(ctx, "standing_target_unavailable:"+sw.ProjectID+":"+sw.WatchID, func(retryCtx context.Context) error {
-		return engine.TargetUnavailable(retryCtx, sw)
-	})
+	engine.Store().RecordOrHold(ctx, watch.Happening{Key: "standing_target_unavailable:" + sw.ProjectID + ":" + sw.WatchID, Record: func(ctx context.Context) error {
+		return engine.TargetUnavailable(ctx, sw)
+	}})
 }
 
 func dispatchStandingWatchRun(
@@ -424,27 +421,40 @@ func dispatchStandingWatchRun(
 		} else {
 			runErr = dispatch(turnCtx)
 		}
-		var daily *watch.DailyCapReachedError
-		switch {
-		case errors.Is(runErr, watch.ErrStandingBusy):
-			_ = finish(watch.RunPending)
-		case errors.As(runErr, &daily):
-			_ = finish(watch.RunSkippedDailyCap)
-		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
-			_ = finish(watch.RunCanceled)
-		case errors.Is(runErr, cost.ErrWatchAccounting) || errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
-			_ = finish(watch.RunFenced)
-		case errors.Is(runErr, lifecycle.ErrStopping):
-			_ = finish(watch.RunCanceled)
-		case runErr != nil:
-			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
-			_ = finish(watch.RunFailed)
-		case !admitted:
-			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
-			_ = finish(watch.RunFailed)
-		default:
-			_ = finish(watch.RunCompleted)
+		status, owed := watchRunOutcome(resp, runErr, admitted)
+		if owed {
+			slog.WarnContext(runCtx, "standing watch run waits for its turn", "run_id", runID, "session_id", sid, "err", runErr)
+			return
 		}
+		if status == watch.RunFailed {
+			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "admitted", admitted, "err", runErr)
+		}
+		_ = finish(status)
 	}(run.RunID, sessionID)
 	return watch.StandingRunDispatchOutcome{SessionID: sessionID}, nil
+}
+
+// watchRunOutcome returns how a run ends with its turn. An admitted run whose
+// turn did not begin is owed: it settles with the turn its receipt stands for.
+func watchRunOutcome(resp *promptresult.Result, err error, admitted bool) (status watch.WatchRunStatus, owed bool) {
+	var daily *watch.DailyCapReachedError
+	var unbegun *loopwake.UnbegunTurnError
+	switch {
+	case errors.Is(err, watch.ErrStandingBusy):
+		return watch.RunPending, false
+	case errors.As(err, &daily):
+		return watch.RunSkippedDailyCap, false
+	case errors.Is(err, watch.ErrStandingWithdrawn) || errors.Is(err, watch.ErrSessionStopped):
+		return watch.RunCanceled, false
+	case errors.Is(err, cost.ErrWatchAccounting) || errors.Is(err, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
+		return watch.RunFenced, false
+	case errors.Is(err, lifecycle.ErrStopping):
+		return watch.RunCanceled, false
+	case admitted && errors.As(err, &unbegun):
+		return "", true
+	case err != nil || !admitted:
+		return watch.RunFailed, false
+	default:
+		return watch.RunCompleted, false
+	}
 }

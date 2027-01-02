@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -360,6 +361,7 @@ const (
 	WorkerWorkspaceStateRecovering        WorkerWorkspaceState = "recovering"
 	WorkerWorkspaceStateVolumeUnavailable WorkerWorkspaceState = "volume_unavailable"
 	WorkerWorkspaceStateReady             WorkerWorkspaceState = "ready"
+	WorkerWorkspaceStateNone              WorkerWorkspaceState = "none"
 	WorkerWorkspaceStateCleared           WorkerWorkspaceState = "cleared"
 	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
 )
@@ -392,13 +394,6 @@ const (
 	MessageReferenceKindExternalFolder MessageReferenceKind = "external_folder"
 	MessageReferenceKindSearchHit      MessageReferenceKind = "search_hit"
 )
-
-// WorkerResultRef binds a result to its winning job claim.
-type WorkerResultRef struct {
-	JobID    string `json:"job_id"`
-	ResultID string `json:"result_id"`
-	Attempt  int    `json:"attempt"`
-}
 
 type Message struct {
 	ID        string           `json:"id"`
@@ -466,6 +461,33 @@ type Message struct {
 	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
+	// ShownEnds lists the finished work whose end this message shows.
+	// Storing the message closes what the session is owed for those that its
+	// text still shows.
+	ShownEnds []ShownEnd `json:"-"`
+	// Loss says how much of the result's text this message lacks.
+	Loss ResultLoss `json:"-"`
+}
+
+// ResultLoss says how much of a result's text the model does not get. A later
+// step can only add to it.
+type ResultLoss int
+
+const (
+	// ResultWhole lacks nothing.
+	ResultWhole ResultLoss = iota
+	// ResultCut lacks a part that did not fit.
+	ResultCut
+	// ResultWithheld gives a refusal in place of the text.
+	ResultWithheld
+)
+
+// ShownEnd names one piece of finished work by its kind and its own id.
+type ShownEnd struct {
+	Kind     string `json:"kind"`
+	SourceID string `json:"source_id"`
+	// Stays says that the message still shows the end once it is shortened.
+	Stays bool `json:"-"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.
@@ -600,8 +622,10 @@ type SpawnChildRequest struct {
 	AgentType string   `json:"agent_type"`
 	Prompt    string   `json:"prompt"`
 	Files     []string `json:"files,omitempty"`
-	// WorkerJobID identifies the worker run associated with the initial assignment row.
+	// WorkerJobID is the job that asks for the chat. Asking again for the same job finds the same chat.
 	WorkerJobID string `json:"-"`
+	// Copied says that Prompt holds text the coordinator copied rather than wrote.
+	Copied bool `json:"-"`
 }
 
 type ToolResultUiVisibility string
@@ -717,16 +741,57 @@ func (t *ToolResult) PrimaryCode() string {
 	return t.Codes[0]
 }
 
+// ChangedFiles reports whether the call created, changed, moved or removed a
+// file or folder outside the chat's scratch folder.
+func (t *ToolResult) ChangedFiles() bool {
+	switch {
+	case t == nil:
+		return false
+	case t.FilesChanged != nil:
+		return *t.FilesChanged
+	}
+	return len(t.FileEdits) > 0 || t.FileEditsOmitted > 0
+}
+
+// MayHaveChangedFiles reports whether the call changed a file, or lost the
+// record of whether it did.
+func (t *ToolResult) MayHaveChangedFiles() bool {
+	return t.ChangedFiles() || t != nil && t.FilesChangedUnknown
+}
+
+// AddWorkerStarts adds the workers that known does not name yet.
+func AddWorkerStarts(known []WorkerDispatch, more ...WorkerDispatch) []WorkerDispatch {
+	out := slices.Clone(known)
+	for _, started := range more {
+		if !slices.ContainsFunc(out, func(have WorkerDispatch) bool { return have.WorkerID == started.WorkerID }) {
+			out = append(out, started)
+		}
+	}
+	return out
+}
+
+// StartedWorkers lists the workers that the call gave a round.
+func (t *ToolResult) StartedWorkers() []WorkerDispatch {
+	if t == nil {
+		return nil
+	}
+	started := slices.Clone(t.WorkerStarts)
+	if t.Dispatch != nil {
+		started = append(started, *t.Dispatch)
+	}
+	return slices.DeleteFunc(started, func(d WorkerDispatch) bool { return strings.TrimSpace(d.WorkerID) == "" })
+}
+
 // HasDurableEffect reports whether the result records an effect that
-// outlives the call: a worker dispatch, an overlay promotion, a recorded
-// verdict, or file edits and their previews. Failed calls can still carry
+// outlives the call: a changed record, a worker dispatch, an overlay promotion, a recorded
+// verdict, or file changes and their previews. Failed calls can still carry
 // these. A field that records a new durable effect belongs here.
 func (t *ToolResult) HasDurableEffect() bool {
 	return t != nil && (t.Dispatch != nil ||
+		len(t.RecordsChanged) > 0 ||
 		t.OverlayPromotion != nil ||
 		t.Verdict != nil ||
-		t.FileEditsOmitted > 0 ||
-		len(t.FileEdits) > 0 ||
+		t.ChangedFiles() || len(t.FileEdits) > 0 || t.FileEditsOmitted > 0 ||
 		len(t.FileEditPreviews) > 0 ||
 		len(t.PromotionPreviews) > 0)
 }

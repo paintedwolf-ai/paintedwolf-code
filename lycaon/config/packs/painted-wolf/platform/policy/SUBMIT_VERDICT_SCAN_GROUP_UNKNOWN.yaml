@@ -3,22 +3,24 @@ id: SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_empty_set_asides, paintedwolf.review_scan_id_groups, paintedwolf.review_unknown_groups]
+requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_empty_set_asides, paintedwolf.review_scan_id_groups, paintedwolf.review_unknown_groups, paintedwolf.session_records, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [unknown_groups]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
 message: The verdict names scanner groups outside the run's inventory.
 what: "The verdict accounts for scanner groups outside this run's inventory{% if paintedwolf.review_unknown_groups %}: it names {{ paintedwolf.review_unknown_groups }}{% endif %}{% if paintedwolf.review_scan_id_groups %}. {{ paintedwolf.review_scan_id_groups }}{% endif %}{% if paintedwolf.review_empty_set_asides %}. These set-asides select no group of the run's scans: {{ paintedwolf.review_empty_set_asides }}{% endif %}."
 cause: "scan_group_ids takes group ids (group:…) from this run's bound scans, and a set-aside selector must match groups one scanner reported. A scan id, a group from a scan outside the run, or a selector that matches nothing accounts for nothing."
 why: "The report counts a scanner group as assessed only when a claim or finding links it, or a set-aside selects it, within the run's inventory."
-fix: 'Replace each id with the group ids from this run''s bound scans. {{ paintedwolf.next_steps }} Correct or remove a set-aside whose scanner and paths match no group. Resubmit the same verdict with corrected ids.'
+fix: "Replace each id with the group ids from this run's bound scans. {{ paintedwolf.next_steps }} Correct or remove a set-aside whose scanner and paths match no group.\n\n{{ paintedwolf.verdict_kept_open }}"
 instead: "Keep the assessment and its evidence; correct only the ids and selectors. Do not drop a link to make the call pass."
 x-paintedwolf-scenarios:
   - id: scan_id_as_group
     vars:
+      open_verdict: 1c9e6679-7425-40de-944b-e07fc1f90ae7
       review_unknown_groups: []
       review_scan_id_groups: ['e865229e-f77c-48c3-b3a9-8a7dacb15338 is a scan id; its groups in this run include group:3fa9226f3bf756303f1004dd837f6b32']
       review_empty_set_asides: []

@@ -17,7 +17,7 @@ import (
 func TestReviewFeedbackCanReadReviseAndVerifyBeforeParking(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	var observations []string
-	for _, name := range []string{"read", "edit"} {
+	for _, name := range []string{"read", "restore_version"} {
 		testutil.FailErr(t, "register review tool", reg.Register(name, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 			observations = append(observations, args["step"].(string))
 			return "ok", nil
@@ -31,12 +31,12 @@ func TestReviewFeedbackCanReadReviseAndVerifyBeforeParking(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return true },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return true, nil },
 		},
 	})
 	sess := &api.Session{ID: "review-feedback", Posture: api.SessionPostureSpec}
 	var history []api.Message
-	for i, tool := range []string{"read", "edit", "read"} {
+	for i, tool := range []string{"read", "restore_version", "read"} {
 		id := fmt.Sprintf("review-%d", i)
 		calls := []api.ToolCall{{ID: id + "-call", Name: tool, Args: map[string]any{"path": "blueprint.md", "step": id}}}
 		history = append(history, api.Message{ID: id, Role: api.MessageRoleAssistant, ToolCalls: calls})
@@ -84,8 +84,8 @@ func TestApprovalBoundaryAcrossSerialAndParallelBatches(t *testing.T) {
 							AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 						},
 						Control: ControlDeps{
-							HumanApprovalAwaiting: func(context.Context, string) bool { return awaiting.Load() },
-							HostObligationHeld:    func(context.Context, string) bool { return hostHeld },
+							HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return awaiting.Load(), nil },
+							HostObligationHeld:    func(context.Context, string) (bool, error) { return hostHeld, nil },
 						},
 					})
 					calls := []api.ToolCall{

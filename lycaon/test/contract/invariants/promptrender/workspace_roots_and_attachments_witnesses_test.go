@@ -187,6 +187,32 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			wantActiveVariable: "primary",
 			forbidHostPath:     restrictedPath,
 		},
+		{
+			name: "folder_variable_db",
+			st: withRoots(baseOne, []hoststate.RootSpec{
+				{Ref: projectroot.RootRef{ID: "r-db", Label: "db", Variable: "db", Path: "/abs/db", IsPrimary: true}, HasGit: true},
+			}),
+			wantProjectDir:     true,
+			wantActiveVariable: "db",
+		},
+		{
+			name: "folder_named_records",
+			st: withRoots(baseOne, []hoststate.RootSpec{
+				{Ref: projectroot.RootRef{ID: "r-rec", Label: "records", Variable: "records", Path: "/abs/records", IsPrimary: true}, HasGit: true},
+			}),
+			wantProjectDir:     true,
+			wantActiveVariable: "records",
+		},
+		{
+			name: "two_folders_same_name",
+			st: withRoots(baseOne, []hoststate.RootSpec{
+				{Ref: projectroot.RootRef{ID: "r-dup-1", Label: "app", Variable: "app", Path: "/abs/a/app", IsPrimary: true}, HasGit: true},
+				{Ref: projectroot.RootRef{ID: "r-dup-2", Label: "app", Variable: "app_2", Path: "/abs/b/app", IsPrimary: false}, HasGit: false},
+			}),
+			wantProjectDir:     true,
+			wantActiveVariable: "app",
+			wantSibling:        "app_2",
+		},
 	}
 
 	for _, tc := range cases {
@@ -334,8 +360,6 @@ func TestWorkerTaskAssignmentForwardedAttachmentsWitnesses(t *testing.T) {
 				SessionID:   "wsess-attach",
 				WorkerName:  "w-attach",
 				AgentType:   tc.ws.AgentID,
-				HasGit:      tc.ws.HasGit,
-				Charter:     api.WorkerTaskCharter{Goal: "Inspect attachments and code", DoneWhen: []string{"Verified"}},
 				Scope:       api.TaskScope{Mode: tc.mode, Paths: []string{"internal/a/**"}},
 				Attachments: tc.atts,
 			}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // maxTreeVerifyBytes caps the working-tree file a host citation check will read.
@@ -30,18 +31,25 @@ func HostVerifyFindingAgainstTree(roots evidence.CitationRoots, citedPath string
 	if !evidence.ExcerptMeaningful(excerpt) {
 		return false
 	}
+	display, data, ok := presentFile(roots, citedPath)
+	return ok && quotedAt(display, string(data), line, excerpt)
+}
+
+// presentFile reads the file a citation names as it is now.
+func presentFile(roots evidence.CitationRoots, citedPath string) (display string, data []byte, ok bool) {
+	roots = roots.Present()
 	abs, display, ok := evidence.ResolveCitationFile(roots, citedPath)
 	if !ok {
-		return false
+		return "", nil, false
 	}
-	data, ok := readTreeVerifyFile(roots, abs)
-	if !ok {
-		return false
-	}
-	content := string(data)
+	data, ok = readTreeVerifyFile(roots, abs)
+	return display, data, ok
+}
+
+func quotedAt(display, content string, line int, excerpt string) bool {
 	prefixed := evidence.FormatReadBodyForVerification(content)
 	rec := evidence.Record{Kind: "read", Shape: evidence.ShapeFileRegion, Path: display, Body: []string{prefixed}}
-	if total := evidence.CountTextLines(content); total > 0 {
+	if total := textfile.CountLines(content); total > 0 {
 		rec.LineRanges = []evidence.LineRange{{Start: 1, End: total}}
 	}
 	matched, _ := evidence.VerifyFileRegion(rec, evidence.Claim{Path: display, Line: line, Excerpt: excerpt})
@@ -49,7 +57,7 @@ func HostVerifyFindingAgainstTree(roots evidence.CitationRoots, citedPath string
 }
 
 func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool) {
-	candidates := make([]string, 0, len(roots.Roots)+1)
+	candidates := make([]string, 0, len(roots.Roots)+3)
 	for _, r := range roots.Roots {
 		if p := strings.TrimSpace(r.Path); p != "" {
 			candidates = append(candidates, p)
@@ -57,6 +65,11 @@ func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool)
 	}
 	if p := strings.TrimSpace(roots.ProjectDir); p != "" {
 		candidates = append(candidates, p)
+	}
+	for _, p := range []string{roots.Areas.Scratch, roots.Areas.Output} {
+		if p != "" {
+			candidates = append(candidates, p)
+		}
 	}
 	cleanAbs := filepath.Clean(abs)
 	resolvedAbs := cleanAbs

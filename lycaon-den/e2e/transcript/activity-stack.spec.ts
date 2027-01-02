@@ -62,7 +62,6 @@ modelIndependentWebE2e(
       source_ref: "source",
       state: "completed",
       detail_ref: "detail",
-      progress_state: "unchanged",
       started_at: created,
       activities,
     };

@@ -8,12 +8,12 @@ when: paintedwolf.rejection_code == "JQ_FORMAT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: host
 message: jq format argument is invalid
 what: jq format {{ paintedwolf.format }} is not supported — allowed {{ paintedwolf.allowed }}.
 cause: The format parameter must be auto, json, yaml, or toml.
-why: Structured rejects let agents branch without parsing free-form decode errors.
 fix: Retry with format auto or an explicit json, yaml, or toml value.
-instead: Branch on Code; use a supported format value
+instead: Use a supported format value
 x-paintedwolf-scenarios:
   - id: default
     vars:

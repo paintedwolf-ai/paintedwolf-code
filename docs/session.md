@@ -24,11 +24,11 @@ Human commands carry the run revision they displayed, so a stale approval, trans
 
 Every human prompt and host wake is persisted as a submission, with a stable operation identity and session-local order, before it executes, so a crash never loses accepted direction. Retries reuse the identity and cannot duplicate a user row. Startup resumes queued human submissions in order but drops a wake whose initiator is gone.
 
-Text sent while the session is busy queues. The editable queue is a projection of submissions, not a second execution source: claiming its head is one transaction, so a failed claim leaves the draft intact. Linked prompts are asked as one message, except a slash command: it is always a request of its own, and what is linked behind it follows as the next one. A prompt whose turn had begun, or whose message is stored, is no longer a draft: after a restart it runs again as it was sent, and stopping the chat cancels it and keeps its text in the chat, while waiting drafts stay. **Send** hands the head to the running loop at its next safe boundary as a `user_continuation` inside the open turn; an obsolete uncommitted proposal is withdrawn, and started tools and workers continue. A withdrawn proposal stays in the transcript as audit but never enters model history, which also closes any tool call no result answers, because providers reject an unanswered call and the rows replay on every later turn.
+Text sent while the session is busy queues. The editable queue is a projection of submissions, not a second execution source: claiming its head is one transaction, so a failed claim leaves the draft intact. Linked prompts are asked as one message, except a slash command: it is always a request of its own, and what is linked behind it follows as the next one. A prompt whose turn had begun, or whose message is stored, is no longer a draft: after a restart it runs again as it was sent unless its answer is stored, and stopping the chat cancels it and keeps its text in the chat, while waiting drafts stay. **Send** hands the head to the running loop at its next safe boundary as a `user_continuation` inside the open turn; an obsolete uncommitted proposal is withdrawn, and started tools and workers continue. A withdrawn proposal stays in the transcript as audit but never enters model history, which also closes any tool call no result answers, because providers reject an unanswered call and the rows replay on every later turn.
 
 **Keep going** is a typed recovery action anchored on the last message the person saw, not intent inferred from text; a stale anchor is refused with what changed. It preserves the turn clock, budgets, and phase, and cannot answer a pending approval.
 
-Claiming a submission creates a `turn` and its first `turn_attempt`. A crash fences the attempt; re-admission starts a new attempt on the same turn, never a duplicate user boundary or worker result. A settled model output is committed before its message row is projected, so recovery repairs the row from it and never asks the provider again. A reused worker child session keeps each job's immutable `worker_id` on its messages.
+Claiming a submission creates a `turn` and its first `turn_attempt`. A crash fences the attempt; re-admission starts a new attempt on the same turn, never a duplicate user boundary or worker result. A settled model output is committed before its message row is projected, so recovery repairs the row from it and never asks the provider again. A stored answer ends its turn: the transaction that publishes it marks the attempt as finished but for its closeout, and the next start completes the turn from there. A message that the person sends into the turn after that keeps the turn open. A reused worker child session keeps each job's immutable `worker_id` on its messages.
 
 ### Visible user-turn lifetime
 
@@ -38,7 +38,7 @@ An explicit `wait()` result is a durable delivery obligation that retries until 
 
 The host publishes `idle` with one terminal disposition only at that boundary; a client never infers completion from a model call ending or a lull in tools. When admitted human direction will run next, `Session.prompt_pending` is already true on that idle event ([Host contract](host-contract.md#2-prompt-loop-sequence)).
 
-Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. A prompt that Stop meets after it was taken from the queue and before its turn opened goes back to the front of the queue, which then holds until the person sends it. Convergence is bounded, so a tool that never unwinds cannot hold the session.
+Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. A prompt that Stop meets after it was taken from the queue and before its turn opened goes back to the front of the queue, which then holds until the person sends it. A hold, whether the person paused the queue or Stop did, is stored, so a restart starts nothing that was held. Convergence is bounded, so a tool that never unwinds cannot hold the session.
 
 ### View context
 
@@ -48,7 +48,7 @@ Each message records what the person had in view: open editors and selections, t
 
 ## Human checkpoints vs workflow gates
 
-A workflow gate asks whether a declared phase obligation is satisfied; a tool checkpoint asks whether a concrete effect may proceed; a worker decision and `ask_user` carry questions to the coordinator and the person. A gate grants no authority, a tool approval advances no phase, and rewind is separate from both.
+A workflow gate asks whether a declared phase obligation is satisfied; a tool checkpoint asks whether a concrete effect may proceed; a worker's decision request and a question carry a choice to the coordinator and the person. A gate grants no authority, a tool approval advances no phase, and rewind is separate from both.
 
 Parked requests are durable and fail closed; restart rehydrates them rather than guessing an answer from later prose. Checkpoint events share the ordered outbox with worker registration, so Den learns a child's parent before its approval, and a parent's attention includes its workers' checkpoints.
 
@@ -92,7 +92,7 @@ An export reads the transcript from one snapshot. It carries messages, tool resu
 
 ## Continuous context budgets
 
-The durable transcript is not the model prompt. Synchronous fitting reduces history toward the model's ceiling without dropping the task or policy; background compaction prepares better projections while canonical messages stay intact, and a view is rebuilt if anything it covers changed. [Prompt assembly](prompt-assembly.md) owns the mechanism.
+The durable transcript is not the model prompt. Synchronous fitting reduces history toward the model's ceiling without dropping the task or policy; background compaction prepares better projections while canonical messages stay intact, and a view is repaired or rebuilt if what it covers changed. [Prompt assembly](prompt-assembly.md) owns the mechanism.
 
 ### Prompt caching
 
@@ -107,6 +107,28 @@ During an active foreground host wait (a parked command, subagent or explicit `w
 In-memory state is a durable projection (rebuilt from its source), a rebuildable cache (warmed again), a live resource registry (disposed with its session, settling its durable reference), or a bounded replay buffer (falling back to the transcript). No process-local map is the only proof of a durable fact, and an absent cache reads as warming, never as an authoritative empty result.
 
 ---
+
+## Tasks, events and requirements
+
+A worker round or scan appears in `tasks` in `records.db`. Its state describes what it is doing. Only a finished task has an outcome. A worker's `carries_on` tells the coordinator whether the worker continues on its own. See the [schema](../lycaon/internal/howl/schema/README.md) for columns.
+
+The host records each event in the transaction that makes it true. The `events` table numbers only events the reader can see. Compare `seq`, `started_seq` and `settled_seq` within one `epoch`. An earlier task can have unknown bounds.
+
+The `requirements` table describes what still needs to happen. For example, a promotion stays open until the changes have actually been applied, and ending a job voids its open question. The [coordinator's wake rules](coordination.md) also govern `workers_idle`.
+
+[Record access](host-records.md) depends on the tool profile and the reader's place in the session. A table can include both worker and scan rows. If the profile permits only one kind, `coverage` reports the other as `withheld_kind`. A stored row the host cannot decode can leave an `unreadable` gap.
+
+### Watching a question
+
+`wait DATABASE "SELECT …"` holds a command until a question has an answer, and `subscribe` returns a handle that `wait HANDLE` reads. `lycaon/internal/watch/queryengine` runs both.
+
+- **No change is missed.** A write stores its revision and a wake row in its own transaction, and a subscription is stored together with the revisions its first look read. A look at a source that changed meanwhile is thrown away. After a restart every subscription is evaluated once; the wait of a command ends with the host.
+- **Nothing is told twice.** The new position and the fires are stored in one transaction, and the stored message that shows a fire closes it. A fire is shown whole or not at all.
+- **What is not known is said.** When a source cannot be read in full, only rows that further records could not take away are told.
+- **Rights are read at every evaluation.** When they change, unread fires are made again from what the reader may see now.
+- **A subscription cannot keep itself alive.** Wakes count against the session's hourly limit, unread fires are bounded, and a question about what its own delivery writes is refused.
+
+A question is refused when the host could not tell that its answer changed. The catalog states for each relation which writes change it.
 
 ## Machine truth
 

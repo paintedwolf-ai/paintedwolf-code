@@ -3,31 +3,47 @@ id: SUBMIT_VERDICT_INVENTORY_UNACCOUNTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.regressed_group_ids, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unaccounted_group_ids, paintedwolf.unaccounted_groups_omitted, paintedwolf.unaccounted_omitted]
+requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.regressed_group_ids, paintedwolf.regressed_omitted, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.session_records, paintedwolf.unaccounted_examples, paintedwolf.unaccounted_omitted]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-review-identity: [unaccounted_group_ids]
+x-paintedwolf-review-identity: [unaccounted_examples, unaccounted_omitted]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
 message: The review leaves scanner groups unaccounted.
-what: '{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_group_ids %}: {{ paintedwolf.unaccounted_group_ids }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}.'
+what: '{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_examples %}, for example {{ paintedwolf.unaccounted_examples }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}.'
 cause: The review must account for every scanner group before the report phase.
 why: The report phase cannot investigate groups the review left unassessed.
-fix: '{% if paintedwolf.regressed_group_ids %}This submission dropped the accounting the previous one held for {{ paintedwolf.regressed_group_ids }}; restore it. {% endif %}{% if paintedwolf.unaccounted_omitted %}Account for the listed ids and the {{ paintedwolf.unaccounted_omitted }} omitted unaccounted groups{% else %}Account for exactly the listed ids{% endif %}: link assessed groups through claims scan_group_ids, or add set_asides naming them in scan_group_ids with a reason that holds for each. {% if paintedwolf.unaccounted_groups_omitted %}details.unaccounted_groups carries the first rows ({{ paintedwolf.unaccounted_groups_omitted }} rows omitted).{% else %}details.unaccounted_groups carries each group''s scanner, rule, and locations.{% endif %} {{ paintedwolf.next_steps }} Keep every link and set-aside already submitted and resubmit the complete verdict.'
+fix: |-
+  {% if paintedwolf.regressed_group_ids %}The verdict before this one accounted for {{ paintedwolf.regressed_group_ids }}{% if paintedwolf.regressed_omitted %} and {{ paintedwolf.regressed_omitted }} more{% endif %}; restore that.
+
+  {% endif %}Name a group that a claim assesses in the `scan_group_ids` of that claim. Set the others aside many at a time, by scanner and paths, with a reason that holds for each of them.{% if paintedwolf.open_verdict %} The refused verdict stays open as a row of `verdicts`{% if paintedwolf.session_records %}, so send only the addition:
+
+  ```sh
+  sqlite3 {{ paintedwolf.session_records }} <<'SQL'
+  UPDATE verdicts SET verdict = json_set(verdict, '$.set_asides',
+    json_insert(coalesce(json_extract(verdict, '$.set_asides'), '[]'), '$[#]',
+      json_object('reason', 'REASON', 'scanner', 'SCANNER', 'paths', json_array('PATH/**'))))
+  WHERE id = '{{ paintedwolf.open_verdict }}';
+  SQL
+  ```{% else %}; update row `{{ paintedwolf.open_verdict }}` with the addition.{% endif %}{% endif %}
+
+  {{ paintedwolf.next_steps }}
 instead: 'Do not re-page the scan to rediscover the listed ids, and do not clear a group merely because it was listed.'
 x-paintedwolf-scenarios:
   - id: missing_groups
     vars:
+      open_verdict: 1c9e6679-7425-40de-944b-e07fc1f90ae7
       rejection_reason: 18 of 241 scanner groups have no assessment and no set-aside
-      unaccounted_group_ids: ['group:sample', 'group:other']
-      unaccounted_groups_omitted: 0
-      unaccounted_omitted: 0
+      unaccounted_examples: ['group:sample (secrets, token, src/a.go)', 'group:other (sast, sql, src/b.go)']
+      unaccounted_omitted: 16
       regressed_group_ids: []
+      regressed_omitted: 0
   - id: regressed_groups
     vars:
       rejection_reason: 2 of 241 scanner groups have no assessment and no set-aside
-      unaccounted_group_ids: ['group:lost']
-      unaccounted_groups_omitted: 41
-      unaccounted_omitted: 70
+      unaccounted_examples: ['group:lost (secrets, token, src/a.go)']
+      unaccounted_omitted: 1
       regressed_group_ids: ['group:lost']
+      regressed_omitted: 1

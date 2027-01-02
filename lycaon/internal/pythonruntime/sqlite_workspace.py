@@ -11,10 +11,19 @@ import math as _math
 import os as _os
 import re as _re
 import warnings as _warnings
+import weakref as _weakref
 from collections import deque as _deque
 from collections.abc import Sequence as _Sequence
 
-from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
+from _sqlite3 import (
+    DatabaseError,
+    IntegrityError,
+    LEGACY_TRANSACTION_CONTROL,
+    OperationalError,
+    ProgrammingError,
+    Row,
+    connect as _connect,
+)
 
 
 class PartialResultError(DatabaseError):
@@ -25,15 +34,37 @@ class PartialResultWarning(UserWarning):
     """The rows are valid, but the host could not read every row there is."""
 
 
-class HostRefusalError(DatabaseError):
-    """Managed database refusal carrying the structured host code."""
+class ReadOnlyError(OperationalError):
+    """The managed database is read-only for this invocation."""
 
-    def __init__(self, message, host_code=""):
-        super().__init__(message)
-        self.host_code = host_code
+
+class QuotaExceededError(OperationalError):
+    """The managed database exceeded its host budget or quota."""
 
 
 _device = "/.pw_workspace/query"
+_isolation_levels = {"": "", "DEFERRED": "DEFERRED", "IMMEDIATE": "IMMEDIATE", "EXCLUSIVE": "EXCLUSIVE"}
+
+
+def _validate_isolation(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        key = value.upper()
+        if key in _isolation_levels:
+            return _isolation_levels[key]
+        raise ValueError(_words["isolation_value"])
+    raise TypeError(_words["isolation_type"])
+
+
+def _validate_autocommit(value):
+    if value is True or value is False:
+        return value
+    if type(value) is int and value == LEGACY_TRANSACTION_CONTROL:
+        return LEGACY_TRANSACTION_CONTROL
+    raise ValueError(_words["autocommit"])
+
+
 # Assembly defines _namespace above from the host's own grammar.
 _reserved = _re.compile(rf"[@$](?:{_namespace})(?:\Z|[/\\])")
 
@@ -51,9 +82,29 @@ def connect(database, *args, **kwargs):
             raise ProgrammingError(_words["uri"])
     if not _reserved.match(name):
         return _connect(filename, *args, **kwargs)
-    if args or kwargs or type(filename) is not str:
+    if args or type(filename) is not str or any(k not in ("isolation_level", "autocommit") for k in kwargs):
         raise ProgrammingError(_words["options"])
-    return _Connection(name)
+    iso = _validate_isolation(kwargs.get("isolation_level", ""))
+    ac = _validate_autocommit(kwargs.get("autocommit", LEGACY_TRANSACTION_CONTROL))
+    return _Connection(name, isolation_level=iso, autocommit=ac)
+
+
+_error_classes = {
+    "read_only": ReadOnlyError,
+    "limit": QuotaExceededError,
+    "integrity": IntegrityError,
+    "unsupported": ProgrammingError,
+}
+
+
+def _raise_host_error(result):
+    kind = result.get("error_class")
+    if kind == "partial":
+        raise PartialResultError(_words["partial"])
+    code = result.get("code") or ""
+    exc = _error_classes.get(kind, OperationalError)(_words.get(result["error"], result["error"]))
+    exc.host_code = code or result["error"]
+    raise exc
 
 
 def _request(action, **fields):
@@ -66,28 +117,31 @@ def _request(action, **fields):
             result = _json.loads(channel.read().decode())
     except (OSError, UnicodeError, _json.JSONDecodeError):
         raise DatabaseError(_words["no_answer"]) from None
-    if result.get("error") == "partial":
-        raise PartialResultError(_words["partial"])
-    if result.get("error"):
-        code = result.get("code") or ""
-        if code:
-            raise HostRefusalError(result["error"], host_code=code)
-        raise DatabaseError(result["error"])
     return result
 
 
 def _encode(value):
     if value is None:
         return {"t": "n", "v": ""}
-    if type(value) is int and -(2**63) <= value < 2**63:
-        return {"t": "i", "v": str(value)}
-    if type(value) is float and _math.isfinite(value):
-        return {"t": "f", "v": repr(value)}
-    if type(value) is str:
-        return {"t": "s", "v": value}
-    if type(value) is bytes:
-        return {"t": "b", "v": _base64.b64encode(value).decode()}
+    if isinstance(value, int) and -(2**63) <= int(value) < 2**63:
+        return {"t": "i", "v": str(int(value))}
+    if isinstance(value, float) and _math.isfinite(value):
+        return {"t": "f", "v": repr(float(value))}
+    if isinstance(value, str):
+        return {"t": "s", "v": str(value)}
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"t": "b", "v": _base64.b64encode(bytes(value)).decode()}
     raise TypeError(_words["parameter"])
+
+
+def _encode_params(parameters):
+    if isinstance(parameters, dict):
+        if not all(isinstance(k, str) for k in parameters):
+            raise TypeError(_words["parameter_names"])
+        return {"named": {k: _encode(v) for k, v in parameters.items()}}
+    if isinstance(parameters, (list, tuple, _Row, Row)):
+        return {"values": [_encode(v) for v in parameters]}
+    raise TypeError(_words["parameter_list"])
 
 
 def _decode(cell):
@@ -115,20 +169,116 @@ class _Connection(_Resource):
 
     _native_type = Connection
 
-    def __init__(self, root):
-        self._cursor = None
+    def __init__(self, root, isolation_level="", autocommit=LEGACY_TRANSACTION_CONTROL):
+        self._cursor_ref = None
         self.row_factory = None
-        self._id = _request("connect", root=root)["connection"]
+        self._isolation_level = isolation_level
+        self._autocommit = autocommit
+        self._in_transaction = False
+        reply = self._call("connect", root=root)
+        self._id = reply["connection"]
+        if self._autocommit is False:
+            self._call("begin", connection=self._id)
+
+    def _live_cursor(self):
+        return self._cursor_ref() if self._cursor_ref is not None else None
+
+    def _call(self, action, **fields):
+        result = _request(action, **fields)
+        if "in_transaction" in result:
+            self._in_transaction = bool(result["in_transaction"])
+        if result.get("error"):
+            _raise_host_error(result)
+        return result
+
+    def _begin_fields(self):
+        if self._autocommit == LEGACY_TRANSACTION_CONTROL and self._isolation_level is not None:
+            if self._isolation_level:
+                return {"begin": True, "isolation": self._isolation_level}
+            return {"begin": True}
+        return {}
+
+    @property
+    def in_transaction(self):
+        return bool(self._id and self._in_transaction)
+
+    @property
+    def isolation_level(self):
+        return self._isolation_level
+
+    @isolation_level.setter
+    def isolation_level(self, value):
+        iso = _validate_isolation(value)
+        self._isolation_level = iso
+        if self._autocommit == LEGACY_TRANSACTION_CONTROL and iso is None and self._id and self._in_transaction:
+            self.commit()
+
+    @property
+    def autocommit(self):
+        return self._autocommit
+
+    def _has_live_dml_cursor(self):
+        cursor = self._live_cursor()
+        return cursor is not None and bool(cursor._id) and cursor.rowcount == 0
+
+    @autocommit.setter
+    def autocommit(self, value):
+        ac = _validate_autocommit(value)
+        if not self._id:
+            raise ProgrammingError(_words["closed_connection"])
+        prev = self._autocommit
+        self._autocommit = ac
+        if ac is True and prev is not True and self._in_transaction:
+            if self._has_live_dml_cursor():
+                self._call("commit", connection=self._id)
+                return
+            self._retire()
+            self._call("commit", connection=self._id)
+        elif ac is False and prev is not False and not self._in_transaction:
+            self._retire()
+            self._call("begin", connection=self._id)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is None and exc_value is None and traceback is None:
+            try:
+                self.commit()
+            except Exception:
+                self.rollback()
+                raise
+        else:
+            self.rollback()
+        return False
+
+    def commit(self):
+        if not self._id:
+            raise ProgrammingError(_words["closed_connection"])
+        if self._autocommit is True:
+            return
+        if self._has_live_dml_cursor():
+            self._call("commit", connection=self._id)
+            return
+        self._retire()
+        self._call("commit", connection=self._id)
+        if self._autocommit is False:
+            self._call("begin", connection=self._id)
 
     def rollback(self):
         if not self._id:
             raise ProgrammingError(_words["closed_connection"])
+        if self._autocommit is True:
+            return
         self._retire()
-        _request("rollback", connection=self._id)
+        self._call("rollback", connection=self._id)
+        if self._autocommit is False:
+            self._call("begin", connection=self._id)
 
     def _retire(self):
-        if self._cursor is not None:
-            cursor, self._cursor = self._cursor, None
+        cursor = self._live_cursor()
+        self._cursor_ref = None
+        if cursor is not None:
             cursor.close()
 
     def cursor(self):
@@ -139,13 +289,18 @@ class _Connection(_Resource):
     def execute(self, sql, parameters=()):
         return self.cursor().execute(sql, parameters)
 
+    def executemany(self, sql, parameters):
+        return self.cursor().executemany(sql, parameters)
+
     def close(self):
         if self._id:
             key, self._id = self._id, None
-            if self._cursor is not None:
-                self._cursor._closed, self._cursor._id = True, None
-                self._cursor = None
-            _request("close", connection=key)
+            self._in_transaction = False
+            cursor = self._live_cursor()
+            self._cursor_ref = None
+            if cursor is not None:
+                cursor._closed, cursor._id = True, None
+            self._call("close", connection=key)
 
 
 @_Sequence.register
@@ -194,46 +349,104 @@ class _Cursor(_Resource):
         self._closed = False
         self._received = _deque()
         self.description = None
+        self.rowcount = -1
+        self.lastrowid = None
         self.incomplete = False
+        self._warned_reasons = set()
 
     def _note(self, reply):
-        if reply.get("incomplete") and not self.incomplete:
-            self.incomplete = True
+        if not reply.get("incomplete"):
+            return
+        first = not self.incomplete
+        self.incomplete = True
+        fresh = []
+        for reason in reply.get("incomplete_reasons", ()):
+            if reason not in self._warned_reasons:
+                self._warned_reasons.add(reason)
+                fresh.append(reason)
+        if fresh:
+            reasons = ", ".join(fresh)
+            _warnings.warn(_words["incomplete_rows_with_reasons"].format(reasons=reasons),
+                           PartialResultWarning, skip_file_prefixes=(__file__,))
+        elif first:
             _warnings.warn(_words["incomplete_rows"],
                            PartialResultWarning, skip_file_prefixes=(__file__,))
+
+    def __del__(self):
+        if getattr(self, "_id", None):
+            try:
+                self.close()
+            except Exception:
+                pass
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
             raise ProgrammingError(_words["closed_cursor"])
         if type(sql) is not str:
             raise TypeError(_words["sql_text"])
-        if isinstance(parameters, dict):
-            if not all(isinstance(k, str) for k in parameters):
-                raise TypeError(_words["parameter_names"])
-            args = {"named": {k: _encode(v) for k, v in parameters.items()}}
-        elif isinstance(parameters, (list, tuple, _Row)):
-            args = {"values": [_encode(v) for v in parameters]}
-        else:
-            raise TypeError(_words["parameter_list"])
+        args = _encode_params(parameters)
         self.connection._retire()
         self._closed = False
         self._received.clear()
         self.description = None
+        self.rowcount = -1
         self.incomplete = False
-        result = _request("execute", connection=self.connection._id, sql=sql, **args)
-        self.connection._cursor = self
+        self._warned_reasons.clear()
+        result = self.connection._call(
+            "execute",
+            connection=self.connection._id,
+            sql=sql,
+            **self.connection._begin_fields(),
+            **args,
+        )
         self._id = result.get("cursor")
+        if self._id:
+            self.connection._cursor_ref = _weakref.ref(self)
         names = result.get("columns")
         self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
+        self.rowcount = result.get("rowcount", -1)
+        if "lastrowid" in result:
+            self.lastrowid = result["lastrowid"]
         self._note(result)
+        return self
+
+    def executemany(self, sql, seq_of_parameters):
+        if self._closed or not self.connection._id:
+            raise ProgrammingError(_words["closed_cursor"])
+        if type(sql) is not str:
+            raise TypeError(_words["sql_text"])
+        it = iter(seq_of_parameters)
+        self.connection._retire()
+        self._closed = False
+        self._received.clear()
+        self.description = None
+        self.rowcount = -1
+        begin_fields = self.connection._begin_fields()
+        self.connection._call("many_open", connection=self.connection._id, sql=sql, **begin_fields)
+        total = 0
+        try:
+            for item in it:
+                args = _encode_params(item)
+                reply = self.connection._call("many_step", connection=self.connection._id, **args)
+                total += reply.get("rowcount", 0)
+        finally:
+            if self.connection._id:
+                try:
+                    self.connection._call("many_close", connection=self.connection._id)
+                except Exception:
+                    pass
+        self.rowcount = total
         return self
 
     def close(self):
         self._closed = True
         self._received.clear()
+        if self.connection._live_cursor() is self:
+            self.connection._cursor_ref = None
         if self._id:
             key, self._id = self._id, None
-            _request("close_cursor", connection=self.connection._id, cursor=key)
+            if self.connection._id:
+                self.connection._call("close_cursor", connection=self.connection._id, cursor=key)
 
     def __iter__(self):
         return self
@@ -247,18 +460,28 @@ class _Cursor(_Resource):
         if self._closed or not self.connection._id:
             raise ProgrammingError(_words["closed_cursor"])
 
+    def _finish(self):
+        self._id = None
+        if self.connection._live_cursor() is self:
+            self.connection._cursor_ref = None
+
     def _receive(self, count):
         """Holds the next rows, asking the host for up to count. False after the last."""
         self._check()
         while self._id and not self._received:
             try:
-                reply = _request("fetch", connection=self.connection._id, cursor=self._id, count=min(_fetch_limit, count))
+                reply = self.connection._call(
+                    "fetch", connection=self.connection._id, cursor=self._id, count=min(_fetch_limit, count)
+                )
             except Exception:
-                self._closed, self._id = True, None
+                self._closed = True
+                self._finish()
                 raise
             self._received.extend(reply.get("rows", ()))
             if reply.get("done"):
-                self._id = None
+                self._finish()
+                self.rowcount = reply.get("rowcount", self.rowcount)
+                self.lastrowid = reply.get("lastrowid", self.lastrowid)
             self._note(reply)
         return bool(self._received)
 

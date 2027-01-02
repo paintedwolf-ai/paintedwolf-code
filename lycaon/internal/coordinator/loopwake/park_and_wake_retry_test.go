@@ -17,6 +17,37 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// pass is what the engine repeats: it asks the store again.
+func pass(t *testing.T, f *parkFixture) {
+	t.Helper()
+	for range 2 {
+		f.loop.Subscriptions.AskAgain(t.Context())
+		f.loop.Turns.WaitForAsyncTurns(t.Context())
+	}
+}
+
+// expiry lets a sleep expire whose lease could not be read when it began, and
+// reports whether the session was woken.
+func expiry(f *parkFixture) func(ctx context.Context, until time.Time) bool {
+	var wakes atomic.Int32
+	deps := loopDepsForTest()
+	deps.GetSession = func(context.Context, string) (*api.Session, error) {
+		wakes.Add(1)
+		return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+	}
+	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		wakes.Add(1)
+		return &promptresult.Result{}, delivery.Admitted()
+	}
+	f.loop.SetDeps(deps)
+	return func(ctx context.Context, until time.Time) bool {
+		before := wakes.Load()
+		f.loop.Waits.expire(ctx, parkSession, expiredSleep{leaseUnread: true, until: until})
+		f.loop.Turns.WaitForAsyncTurns(ctx)
+		return wakes.Load() > before
+	}
+}
+
 func TestInterruptedWaitRetainedWhenSettleSaveFails(t *testing.T) {
 	f := newParkFixture(t)
 	call := f.park(t, "program-save-fail", "partial-result")
@@ -27,8 +58,8 @@ func TestInterruptedWaitRetainedWhenSettleSaveFails(t *testing.T) {
 		t.Fatalf("close db: %v", err)
 	}
 
-	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); accepted != parkAcceptIgnored || err == nil {
-		t.Fatalf("interruptParkedProgram = (%v, %v), want (ignored, error) on SettleLease failure", accepted, err)
+	if answer := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); answer != parkEnded {
+		t.Fatalf("interruptParkedProgram = %v, want the ending held", answer)
 	}
 	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); !stillParked {
 		t.Fatal("parked program was removed from parkedPrograms even though saving the interrupted wait failed")
@@ -41,21 +72,21 @@ func TestOutdatedPhaseWakeDoesNotStopParkedProgram(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 	}
-	deps.HostWakeActionable = func(_ context.Context, in HostWakeActionableInput) api.WakeReason {
-		if in.Wake == anchor.PhaseEntered {
-			return api.WakeReasonNonActionable
+	deps.HostWakeActionable = func(_ context.Context, in HostWakeActionableInput) (api.WakeReason, error) {
+		if in.Wake == anchor.PhaseAdvanced {
+			return api.WakeReasonNonActionable, nil
 		}
-		return ""
+		return "", nil
 	}
 	f.loop.SetDeps(deps)
 
 	call := f.park(t, "program-phase-stale", "interrupted-output")
 	leaseID := call.parked.LeaseID()
 
-	// Deliver an outdated phase-entered wake; it must be skipped without interrupting the parked program.
+	// Deliver an outdated phase-advanced wake; it must be skipped without interrupting the parked program.
 	f.loop.Nudges.deliverNudge(t.Context(), parkSession, pendingLoopWake{
-		wake:   anchor.PhaseEntered,
-		inform: anchor.PhaseEntered,
+		wake:   anchor.PhaseAdvanced,
+		inform: anchor.PhaseAdvanced,
 		env:    anchor.Envelope{},
 	})
 
@@ -74,47 +105,46 @@ func TestOutdatedPhaseWakeDoesNotStopParkedProgram(t *testing.T) {
 }
 
 func TestTransientSessionReadFailureRetriesWakeInsteadOfDropping(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		const id = "session-read-retry"
-		engine := NewLoopEngine()
-		deps := loopDepsForTest()
+	ctx := t.Context()
+	const id = "session-read-retry"
+	engine := NewLoopEngine()
+	deps := loopDepsForTest()
 
-		var readAttempts atomic.Int32
-		deps.GetSession = func(context.Context, string) (*api.Session, error) {
-			if readAttempts.Add(1) == 1 {
-				return nil, errors.New("transient sqlite busy")
-			}
-			return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
+	var readAttempts atomic.Int32
+	deps.GetSession = func(context.Context, string) (*api.Session, error) {
+		if readAttempts.Add(1) == 1 {
+			return nil, errors.New("transient sqlite busy")
 		}
-		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
-
-		var prompts atomic.Int32
-		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-			prompts.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		engine.SetDeps(deps)
-
-		engine.Nudges.deliverNudge(ctx, id, pendingLoopWake{
-			wake:   anchor.PhaseEntered,
-			inform: anchor.PhaseEntered,
-		})
-		if prompts.Load() != 0 {
-			t.Fatalf("prompts immediately after failed session read = %d, want 0", prompts.Load())
-		}
-
-		// Advance fake clock past read retry backoff; the wake must retry and run the prompt.
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
-
-		if prompts.Load() != 1 {
-			t.Fatalf("prompts after transient session read retry = %d, want 1 (attempts=%d)", prompts.Load(), readAttempts.Load())
-		}
+		return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
+	}
+	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
+
+	var prompts atomic.Int32
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+		prompts.Add(1)
+		return &promptresult.Result{}, nil
+	}
+	engine.SetDeps(deps)
+
+	engine.Nudges.deliverNudge(ctx, id, pendingLoopWake{
+		wake:   anchor.PhaseAdvanced,
+		inform: anchor.PhaseAdvanced,
+	})
+	if prompts.Load() != 0 {
+		t.Fatalf("prompts immediately after failed session read = %d, want 0", prompts.Load())
+	}
+
+	engine.Subscriptions.AskAgain(ctx)
+	engine.Turns.WaitForAsyncTurns(ctx)
+	engine.Subscriptions.AskAgain(ctx)
+	engine.Turns.WaitForAsyncTurns(ctx)
+
+	if prompts.Load() != 1 {
+		t.Fatalf("prompts after transient session read retry = %d, want 1 (attempts=%d)", prompts.Load(), readAttempts.Load())
+	}
 }
 
 func TestWaitTimerDoesNotSettleNewerLease(t *testing.T) {
@@ -170,7 +200,7 @@ func TestDeferredWakeRunsAfterBusyTurnClearsDuringDrain(t *testing.T) {
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 
 		// Simulate a busy/blocked turn that is active on runPromptSync's check (call 3)
 		// and clears immediately before drainPending releases pendingDrain.
@@ -186,8 +216,8 @@ func TestDeferredWakeRunsAfterBusyTurnClearsDuringDrain(t *testing.T) {
 		engine.SetDeps(deps)
 
 		engine.Nudges.enqueuePending(id, pendingLoopWake{
-			wake:   anchor.PhaseEntered,
-			inform: anchor.PhaseEntered,
+			wake:   anchor.PhaseAdvanced,
+			inform: anchor.PhaseAdvanced,
 			seq:    engine.Nudges.nextSequence(),
 		})
 		engine.Nudges.schedulePendingDrain(ctx, id, false)
@@ -212,11 +242,11 @@ func TestPhaseWakeReadErrorRetriesInsteadOfDroppingWhileProgramParked(t *testing
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
 		var checks atomic.Int32
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
 			if checks.Add(1) == 1 {
-				return api.WakeReasonLookupFailed
+				return api.WakeReasonLookupFailed, errors.New("transient sqlite busy")
 			}
-			return ""
+			return "", nil
 		}
 		var prompts atomic.Int32
 		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
@@ -240,8 +270,7 @@ func TestPhaseWakeReadErrorRetriesInsteadOfDroppingWhileProgramParked(t *testing
 			t.Fatalf("prompts immediately after read error = %d, want 0", prompts.Load())
 		}
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		if prompts.Load() != 1 {
 			t.Fatalf("prompts after read retry = %d, want 1", prompts.Load())
@@ -264,9 +293,9 @@ func TestInterruptedProgramSettlesOnceAsInterruptedAfterSettleFailure(t *testing
 	`)
 	testutil.FailErr(t, "create fail trigger", err)
 
-	// Interrupt runs the program's interrupt hook once, then fails to persist the lease.
-	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(ctx, parkSession, true); accepted != parkAcceptIgnored || err == nil {
-		t.Fatalf("interruptParkedProgram = (%v, %v), want (ignored, error) on SettleLease failure", accepted, err)
+	// Interrupt runs the program's interrupt hook once; the store refuses the ending.
+	if answer := f.loop.Subscriptions.interruptParkedProgram(ctx, parkSession, true); answer != parkEnded {
+		t.Fatalf("interruptParkedProgram = %v, want the ending held", answer)
 	}
 	<-call.interrupted
 
@@ -274,7 +303,8 @@ func TestInterruptedProgramSettlesOnceAsInterruptedAfterSettleFailure(t *testing
 	_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_lease_update`)
 	testutil.FailErr(t, "drop fail trigger", err)
 
-	call.parked.Settle(ctx, "completed-after-interrupt", nil)
+	call.parked.Settle(ctx, "completed-after-interrupt", nil, nil)
+	pass(t, f)
 
 	status, winner := f.lease(t, leaseID)
 	if status != "interrupted" {
@@ -290,7 +320,8 @@ func TestInterruptedProgramSettlesOnceAsInterruptedAfterSettleFailure(t *testing
 	}
 }
 
-func TestParkedProgramSettleFailureRetriesWakeInsteadOfDropping(t *testing.T) {
+// The wake's turn goes on with the program's result while the store refuses the ending.
+func TestParkedProgramSettleFailureKeepsWakeAndEnding(t *testing.T) {
 	f := newParkFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		defer f.loop.ForgetSession(context.Background(), parkSession)
@@ -302,7 +333,7 @@ func TestParkedProgramSettleFailureRetriesWakeInsteadOfDropping(t *testing.T) {
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		var prompts atomic.Int32
 		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
@@ -331,15 +362,15 @@ func TestParkedProgramSettleFailureRetriesWakeInsteadOfDropping(t *testing.T) {
 		default:
 			t.Fatal("expected parked program to be interrupted on first delivery attempt")
 		}
-		if prompts.Load() != 0 {
-			t.Fatalf("prompts while SettleLease failing = %d, want 0", prompts.Load())
+		synctest.Wait()
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts while SettleLease failing = %d, want 1", prompts.Load())
 		}
 
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_lease_update_retry`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		if prompts.Load() != 1 {
 			t.Fatalf("prompts after SettleLease recovery retry = %d, want 1", prompts.Load())
@@ -363,12 +394,12 @@ func TestParkedProgramSleepDeadlineWakesOnceWithPartialResult(t *testing.T) {
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		var prompts atomic.Int32
 		var received []awaitstore.Condition
-		deps.RunPrompt = func(runCtx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
-			received = append(received, f.loop.Deliveries.TakeEndedWaits(runCtx, parkSession)...)
+			received = append(received, takeEndedWaits(t, f.loop, parkSession)...)
 			return &promptresult.Result{}, nil
 		}
 		f.loop.SetDeps(deps)
@@ -403,7 +434,7 @@ func TestWaitTimerRetriesAfterStoreFailureAndEndsWaitOnce(t *testing.T) {
 		deps.GetSession = func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 		}
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
@@ -445,8 +476,7 @@ func TestWaitTimerRetriesAfterStoreFailureAndEndsWaitOnce(t *testing.T) {
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_timer_settle`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		status, winner := f.lease(t, lease.ID)
 		if status != "timed_out" {
@@ -471,7 +501,7 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 		deps.GetSession = func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 		}
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
@@ -493,7 +523,7 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 		`)
 		testutil.FailErr(t, "create fail trigger", err)
 
-		call.parked.Settle(ctx, "completed-result", nil)
+		call.parked.Settle(ctx, "completed-result", nil, nil)
 		status, _ := f.lease(t, leaseID)
 		if status != "armed" {
 			t.Fatalf("lease status after failed completion save = %q, want armed", status)
@@ -505,12 +535,16 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 		f.loop.Waits.InterruptSleep(ctx, parkSession)
 		synctest.Wait()
 
-		ended := f.loop.Deliveries.TakeEndedWaits(ctx, parkSession)
+		ended := takeEndedWaits(t, f.loop, parkSession)
 		if len(ended) != 1 || ended[0].Outcome != awaitstore.OutcomeCompleted || ended[0].Report != "completed-result" {
 			t.Fatalf("ended waits for user turn = %+v, want 1 completed wait with completed-result", ended)
 		}
 		if resumes.Load() != 0 {
 			t.Fatalf("resume turns started = %d, want 0", resumes.Load())
+		}
+		pass(t, f)
+		if resumes.Load() != 0 {
+			t.Fatalf("resume turns after the end was recorded = %d, want 0", resumes.Load())
 		}
 		status, winner := f.lease(t, leaseID)
 		if status != "interrupted" {
@@ -527,7 +561,7 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 	})
 }
 
-func TestTimerInterruptedProgramWakesOnceWhenSettlePersistsBeforeTimerRetry(t *testing.T) {
+func TestTimerInterruptedProgramWakesOnceWhileItsEndingIsHeld(t *testing.T) {
 	f := newParkFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		defer f.loop.ForgetSession(context.Background(), parkSession)
@@ -539,12 +573,12 @@ func TestTimerInterruptedProgramWakesOnceWhenSettlePersistsBeforeTimerRetry(t *t
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		var prompts atomic.Int32
 		var received []awaitstore.Condition
-		deps.RunPrompt = func(runCtx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
-			received = append(received, f.loop.Deliveries.TakeEndedWaits(runCtx, parkSession)...)
+			received = append(received, takeEndedWaits(t, f.loop, parkSession)...)
 			return &promptresult.Result{}, nil
 		}
 		f.loop.SetDeps(deps)
@@ -570,8 +604,8 @@ func TestTimerInterruptedProgramWakesOnceWhenSettlePersistsBeforeTimerRetry(t *t
 		default:
 			t.Fatal("expected parked program to be interrupted when timer fired")
 		}
-		if prompts.Load() != 0 {
-			t.Fatalf("prompts while SettleLease failing = %d, want 0", prompts.Load())
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts while SettleLease failing = %d, want 1", prompts.Load())
 		}
 		status, _ := f.lease(t, leaseID)
 		if status != "armed" {
@@ -581,16 +615,15 @@ func TestTimerInterruptedProgramWakesOnceWhenSettlePersistsBeforeTimerRetry(t *t
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_timer_interrupt_settle`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		// The program finishes before the timer retry fires and saves the stored interruption.
-		call.parked.Settle(ctx, "late-completion", nil)
+		// The program's own end comes too late to change how its wait ended.
+		call.parked.Settle(ctx, "late-completion", nil, nil)
 		synctest.Wait()
 
-		// Let the deferred timer retry run as well; it must not wake a second time.
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		// Recording the interruption must not wake the session a second time.
+		pass(t, f)
 
 		if prompts.Load() != 1 {
-			t.Fatalf("prompts after Settle saved timer interruption and timer retried = %d, want 1", prompts.Load())
+			t.Fatalf("prompts after the timer's interruption was recorded = %d, want 1", prompts.Load())
 		}
 		if len(received) != 1 || received[0].Outcome != awaitstore.OutcomeInterrupted || received[0].Report != "partial-result" {
 			t.Fatalf("received ended waits = %+v, want 1 interrupted wait with partial-result", received)
@@ -615,7 +648,7 @@ func TestParkedProgramSelfCompletionRetriesAfterSettleFailure(t *testing.T) {
 		deps.GetSession = func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 		}
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
@@ -637,7 +670,7 @@ func TestParkedProgramSelfCompletionRetriesAfterSettleFailure(t *testing.T) {
 		`)
 		testutil.FailErr(t, "create fail trigger", err)
 
-		call.parked.Settle(ctx, "completed-result", nil)
+		call.parked.Settle(ctx, "completed-result", nil, nil)
 		synctest.Wait()
 
 		status, _ := f.lease(t, leaseID)
@@ -651,8 +684,7 @@ func TestParkedProgramSelfCompletionRetriesAfterSettleFailure(t *testing.T) {
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_self_settle`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		status, winner := f.lease(t, leaseID)
 		if status != "resolved" {
@@ -670,13 +702,12 @@ func TestParkedProgramSelfCompletionRetriesAfterSettleFailure(t *testing.T) {
 func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.T) {
 	f := newParkFixture(t)
 	ctx := t.Context()
+	expire := expiry(f)
 	timerDeadline := time.Now().UTC().Add(50 * time.Millisecond)
 
 	// 1. No active wait in the store: still wakes so an unpersisted wait never stays asleep.
-	shouldWake, err := f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
-	testutil.FailErr(t, "settleExpiredTimer with no active wait", err)
-	if !shouldWake {
-		t.Fatal("settleExpiredTimer with no active wait = false, want true")
+	if !expire(ctx, timerDeadline) {
+		t.Fatal("an expired sleep with no active wait = false, want true")
 	}
 
 	// 2. A newer wait with a different deadline is left alone.
@@ -687,10 +718,8 @@ func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.
 	})
 	testutil.FailErr(t, "arm newer lease", err)
 
-	shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
-	testutil.FailErr(t, "settleExpiredTimer against newer wait", err)
-	if shouldWake {
-		t.Fatal("settleExpiredTimer against newer wait = true, want false")
+	if expire(ctx, timerDeadline) {
+		t.Fatal("an expired sleep against newer wait = true, want false")
 	}
 	status, _ := f.lease(t, newerLease.ID)
 	if status != "armed" {
@@ -704,10 +733,8 @@ func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.
 	call := f.park(t, "program-newer-parked", "partial-result")
 	parkedLeaseID := call.parked.LeaseID()
 
-	shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
-	testutil.FailErr(t, "settleExpiredTimer against newer parked program", err)
-	if shouldWake {
-		t.Fatal("settleExpiredTimer against newer parked program = true, want false")
+	if expire(ctx, timerDeadline) {
+		t.Fatal("an expired sleep against newer parked program = true, want false")
 	}
 	select {
 	case <-call.interrupted:
@@ -719,7 +746,7 @@ func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.
 		t.Fatalf("newer parked program lease status = %q, want armed", status)
 	}
 
-	call.parked.Settle(ctx, "done", nil)
+	call.parked.Settle(ctx, "done", nil, nil)
 
 	// 4. An active wait with the same deadline as the timer is settled and wakes.
 	matchingLease, err := f.store.Arm(ctx, awaitstore.Lease{
@@ -729,10 +756,8 @@ func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.
 	})
 	testutil.FailErr(t, "arm matching lease", err)
 
-	shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
-	testutil.FailErr(t, "settleExpiredTimer against matching wait", err)
-	if !shouldWake {
-		t.Fatal("settleExpiredTimer against matching wait = false, want true")
+	if !expire(ctx, timerDeadline) {
+		t.Fatal("an expired sleep against matching wait = false, want true")
 	}
 	status, winner := f.lease(t, matchingLease.ID)
 	if status != "timed_out" {
@@ -743,7 +768,7 @@ func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.
 	}
 }
 
-func TestPromoteSettleFailureRetriesViaDeferSettleRetry(t *testing.T) {
+func TestPromoteEndingIsRecordedAfterSettleFailure(t *testing.T) {
 	f := newParkFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		defer f.loop.ForgetSession(context.Background(), parkSession)
@@ -753,7 +778,7 @@ func TestPromoteSettleFailureRetriesViaDeferSettleRetry(t *testing.T) {
 		deps.GetSession = func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 		}
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
@@ -792,15 +817,14 @@ func TestPromoteSettleFailureRetriesViaDeferSettleRetry(t *testing.T) {
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_promote_settle`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		status, winner := f.lease(t, leaseID)
 		if status != "resolved" {
 			t.Fatalf("lease status after retry = %q, want resolved", status)
 		}
-		if winner.Outcome != awaitstore.OutcomeRefused || winner.Handle != "cmd-1" || winner.Report != "promoted-output" {
-			t.Fatalf("winner = %+v, want refused handle=cmd-1 report=promoted-output", winner)
+		if winner.Outcome != awaitstore.OutcomeRunning || winner.Handle != "cmd-1" || winner.Report != "promoted-output" {
+			t.Fatalf("winner = %+v, want running handle=cmd-1 report=promoted-output", winner)
 		}
 		if resumes.Load() != 1 {
 			t.Fatalf("resumes after retry = %d, want 1", resumes.Load())
@@ -820,12 +844,12 @@ func TestTimerDuringPromoteDefersWakeUntilPromoteFinishes(t *testing.T) {
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		var prompts atomic.Int32
 		var received []awaitstore.Condition
-		deps.RunPrompt = func(runCtx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
-			received = append(received, f.loop.Deliveries.TakeEndedWaits(runCtx, parkSession)...)
+			received = append(received, takeEndedWaits(t, f.loop, parkSession)...)
 			return &promptresult.Result{}, nil
 		}
 		f.loop.SetDeps(deps)
@@ -860,7 +884,7 @@ func TestTimerDuringPromoteDefersWakeUntilPromoteFinishes(t *testing.T) {
 
 		close(releasePromote)
 		testutil.FailErr(t, "Promote", <-promoteDone)
-		synctest.Wait()
+		pass(t, f)
 
 		if prompts.Load() != 1 {
 			t.Fatalf("prompts after Promote settled deferred timer = %d, want 1", prompts.Load())
@@ -884,7 +908,7 @@ func TestInterruptSleepSettleFailureRetriesAfterClearPending(t *testing.T) {
 		deps.GetSession = func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 		}
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		var prompts atomic.Int32
 		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
@@ -918,14 +942,13 @@ func TestInterruptSleepSettleFailureRetriesAfterClearPending(t *testing.T) {
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_interrupt_sleep_settle`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		status, winner := f.lease(t, leaseID)
 		if status != "interrupted" || winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != "partial-result" {
 			t.Fatalf("lease after retry = (%q, %+v), want interrupted with partial-result", status, winner)
 		}
-		ended := f.loop.Deliveries.TakeEndedWaits(ctx, parkSession)
+		ended := takeEndedWaits(t, f.loop, parkSession)
 		if len(ended) != 1 || ended[0].Outcome != awaitstore.OutcomeInterrupted || ended[0].Report != "partial-result" {
 			t.Fatalf("ended waits after retry = %+v, want 1 interrupted wait with partial-result", ended)
 		}
@@ -940,6 +963,7 @@ func TestFailedLeaseLookupTimerSkipsAlreadySettledWaitBeforeRetry(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		defer f.loop.ForgetSession(context.Background(), parkSession)
 		ctx := t.Context()
+		expire := expiry(f)
 		deadline := time.Now().UTC().Add(50 * time.Millisecond)
 
 		lease, err := f.store.Arm(ctx, awaitstore.Lease{
@@ -954,18 +978,14 @@ func TestFailedLeaseLookupTimerSkipsAlreadySettledWaitBeforeRetry(t *testing.T) 
 			t.Fatal("SettleLease did not win")
 		}
 
-		// With leaseLookupFailed and no open wait, a settled wait with the same deadline must not wake again.
-		shouldWake, err := f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, deadline)
-		testutil.FailErr(t, "settleExpiredTimer against settled wait", err)
-		if shouldWake {
-			t.Fatal("settleExpiredTimer woke even though a settled wait of this chat has the same deadline")
+		// If the lease could not be read there is no open wait, a settled wait with the same deadline must not wake again.
+		if expire(ctx, deadline) {
+			t.Fatal("an expired sleep woke even though a settled wait of this chat has the same deadline")
 		}
 
 		// A deadline with no settled wait still wakes.
-		shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, deadline.Add(time.Minute))
-		testutil.FailErr(t, "settleExpiredTimer with unmatched deadline", err)
-		if !shouldWake {
-			t.Fatal("settleExpiredTimer did not wake when no settled wait has this deadline")
+		if !expire(ctx, deadline.Add(time.Minute)) {
+			t.Fatal("an expired sleep did not wake when no settled wait has this deadline")
 		}
 	})
 }
@@ -982,11 +1002,9 @@ func TestSettleDurableWaitWakeDeferredDuringLongPromotePreservesOriginalWake(t *
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
-		var exhausted atomic.Int32
-		deps.OnReadRecoveryExhausted = func(context.Context, string, error) {
-			exhausted.Add(1)
-		}
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
+		var reports atomic.Int32
+		deps.OnStateNeedsRepair = func(context.Context, string, error) { reports.Add(1) }
 		var receivedWakes []HostWakeActionableInput
 		deps.RunPrompt = func(_ context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
 			receivedWakes = append(receivedWakes, in)
@@ -1015,13 +1033,12 @@ func TestSettleDurableWaitWakeDeferredDuringLongPromotePreservesOriginalWake(t *
 			env:    origEnv,
 		})
 
-		// Advance fake time well past 5 retry attempts while Promote is still running.
+		// Many passes ask while Promote is still running.
 		for range 8 {
-			time.Sleep(defaultReadRetryBaseDelay * 2)
-			synctest.Wait()
+			pass(t, f)
 		}
-		if exhausted.Load() != 0 {
-			t.Fatalf("long Promote exhausted retry attempts: %d", exhausted.Load())
+		if reports.Load() != 0 {
+			t.Fatalf("a long Promote was reported as damaged state %d times", reports.Load())
 		}
 		if len(receivedWakes) != 0 {
 			t.Fatalf("wakes delivered before Promote finished: %+v", receivedWakes)
@@ -1030,9 +1047,7 @@ func TestSettleDurableWaitWakeDeferredDuringLongPromotePreservesOriginalWake(t *
 		// Finish Promote; the original wake must be delivered intact (not a bare WaitTimerFired).
 		close(releasePromote)
 		testutil.FailErr(t, "Promote", <-promoteDone)
-		synctest.Wait()
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		if len(receivedWakes) != 1 {
 			t.Fatalf("received wakes = %d, want 1 (%+v)", len(receivedWakes), receivedWakes)
@@ -1053,7 +1068,7 @@ func TestStopSleepRetriesParkedSettleWhileExplicitlyStoppedWithoutStartingTurn(t
 		deps.GetSession = func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 		}
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		var prompts atomic.Int32
 		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
@@ -1085,8 +1100,7 @@ func TestStopSleepRetriesParkedSettleWhileExplicitlyStoppedWithoutStartingTurn(t
 		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_stop_sleep_settle`)
 		testutil.FailErr(t, "drop fail trigger", err)
 
-		time.Sleep(defaultReadRetryBaseDelay * 2)
-		synctest.Wait()
+		pass(t, f)
 
 		status, winner := f.lease(t, leaseID)
 		if status != "interrupted" || winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != "partial-stop" {
@@ -1098,127 +1112,57 @@ func TestStopSleepRetriesParkedSettleWhileExplicitlyStoppedWithoutStartingTurn(t
 	})
 }
 
-func TestStopSleepTimersSkipsCancelledContextRetryAndStopsPendingRetryTimers(t *testing.T) {
-	t.Run("cancelled_timer_callback_does_not_schedule_retry", func(t *testing.T) {
-		f := newParkFixture(t)
-		synctest.Test(t, func(t *testing.T) {
-			// The sleep timer belongs to this bubble, so its session ends here too.
-			defer f.loop.ForgetSession(context.Background(), parkSession)
-			ctx := t.Context()
-			lease, err := f.store.Arm(ctx, awaitstore.Lease{
-				SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
-				ToolCallID: "call-shutdown-open", Reason: "wait across restart",
-				Deadline: time.Now().UTC().Add(50 * time.Millisecond),
-			})
-			testutil.FailErr(t, "arm lease", err)
-
-			// Inject a trigger that fails SettleLease, then arm the timer and stop timers.
-			_, err = f.database.ExecContext(ctx, `
-				CREATE TRIGGER fail_shutdown_timer_settle
-				BEFORE UPDATE ON wait_leases
-				BEGIN
-					SELECT RAISE(ABORT, 'injected timer settle failure');
-				END;
-			`)
-			testutil.FailErr(t, "create fail trigger", err)
-
-			f.loop.Waits.enterSleep(ctx, parkSession, sleepArm{
-				until:    lease.Deadline,
-				reason:   "wait across restart",
-				triggers: []WaitTrigger{WaitTriggerTimer},
-				mover:    SleepMoverHost,
-				holdKind: SleepHoldExplicitWait,
-				leaseID:  lease.ID,
-			})
-
-			// Fire the timer so it schedules a retry timer, then close the app via StopSleepTimers.
-			time.Sleep(60 * time.Millisecond)
-			synctest.Wait()
-
-			f.loop.Waits.StopSleepTimers()
-
-			// Even after the DB recovers and fake time advances, the stopped retry timer must not fire.
-			_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_shutdown_timer_settle`)
-			testutil.FailErr(t, "drop fail trigger", err)
-
-			time.Sleep(maxReadRetryDelay * 2)
-			synctest.Wait()
-
-			status, _ := f.lease(t, lease.ID)
-			if status != "armed" {
-				t.Fatalf("lease status after StopSleepTimers = %q, want armed (left open for next start)", status)
-			}
+// A wait whose deadline the closing engine could not record stays open for the next start.
+func TestClosedEngineLeavesAnUnrecordedDeadlineArmed(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		// The sleep timer belongs to this bubble, so its session ends here too.
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx, cancel := context.WithCancel(t.Context())
+		lease, err := f.store.Arm(ctx, awaitstore.Lease{
+			SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "call-cancel-ctx", Reason: "wait",
+			Deadline: time.Now().UTC().Add(50 * time.Millisecond),
 		})
-	})
+		testutil.FailErr(t, "arm lease", err)
+		cancel()
+		f.loop.Waits.expire(ctx, parkSession, expiredSleep{leaseID: lease.ID, until: lease.Deadline})
+		f.loop.Waits.StopSleepTimers()
+		synctest.Wait()
 
-	t.Run("cancelled_context_error_returns_without_retry", func(t *testing.T) {
-		f := newParkFixture(t)
-		synctest.Test(t, func(t *testing.T) {
-			// The sleep timer belongs to this bubble, so its session ends here too.
-			defer f.loop.ForgetSession(context.Background(), parkSession)
-			ctx := t.Context()
-			lease, err := f.store.Arm(ctx, awaitstore.Lease{
-				SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
-				ToolCallID: "call-cancel-ctx", Reason: "wait",
-				Deadline: time.Now().UTC().Add(50 * time.Millisecond),
-			})
-			testutil.FailErr(t, "arm lease", err)
-
-			cancelCtx, cancel := context.WithCancel(ctx)
-			cancel()
-			_, settleErr := f.loop.Waits.settleExpiredTimer(cancelCtx, parkSession, lease.ID, false, lease.Deadline)
-			if settleErr == nil {
-				t.Fatal("expected error from canceled context in settleExpiredTimer")
-			}
-
-			// Verify StopSleepTimers prevents any retry from firing even if deferred.
-			f.loop.Waits.StopSleepTimers()
-			time.Sleep(maxReadRetryDelay * 2)
-			synctest.Wait()
-
-			status, _ := f.lease(t, lease.ID)
-			if status != "armed" {
-				t.Fatalf("lease status after canceled shutdown = %q, want armed", status)
-			}
-		})
+		if status, _ := f.lease(t, lease.ID); status != "armed" {
+			t.Fatalf("lease status after canceled shutdown = %q, want armed", status)
+		}
 	})
 }
 
-func TestReleaseSessionDropsFailedParkedProgramAndRetiresLeaseWithoutRetry(t *testing.T) {
+// A closed chat's refused ending is recorded by the next pass and wakes nothing.
+func TestReleaseSessionRecordsARefusedEndingWithoutWaking(t *testing.T) {
 	f := newParkFixture(t)
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		call := f.park(t, "program-release-fail", "partial-release")
-		leaseID := call.parked.LeaseID()
+	ctx := t.Context()
+	call := f.park(t, "program-release-fail", "partial-release")
+	leaseID := call.parked.LeaseID()
 
-		// Fail only SettleLease (which updates status = 'interrupted'), while allowing
-		// RetireSession (which updates status = 'canceled') to succeed.
-		_, err := f.database.ExecContext(ctx, `
-			CREATE TRIGGER fail_release_interrupt_only
-			BEFORE UPDATE ON wait_leases
-			WHEN NEW.status = 'interrupted'
-			BEGIN
-				SELECT RAISE(ABORT, 'injected interruptParkedProgram failure');
-			END;
-		`)
-		testutil.FailErr(t, "create selective fail trigger", err)
+	_, err := f.database.ExecContext(ctx, `
+		CREATE TRIGGER fail_release_interrupt
+		BEFORE UPDATE ON wait_leases
+		BEGIN
+			SELECT RAISE(ABORT, 'injected release failure');
+		END;
+	`)
+	testutil.FailErr(t, "create fail trigger", err)
+	f.loop.ForgetSession(ctx, parkSession)
+	_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_release_interrupt`)
+	testutil.FailErr(t, "drop fail trigger", err)
+	pass(t, f)
 
-		f.loop.ForgetSession(ctx, parkSession)
-		synctest.Wait()
-
-		if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
-			t.Fatal("parkedPrograms retained entry after failed interruptParkedProgram in releaseSession")
-		}
-		status, _ := f.lease(t, leaseID)
-		if status != "canceled" {
-			t.Fatalf("lease status after releaseSession = %q, want canceled via interruptUnownedLeases", status)
-		}
-
-		// Ensure no retry timer fires for the closed chat.
-		time.Sleep(maxReadRetryDelay * 2)
-		synctest.Wait()
-		if f.loop.Nudges.HasPendingLoopWakes(parkSession) {
-			t.Fatal("closed chat retained pending retry wakes")
-		}
-	})
+	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
+		t.Fatal("a closed chat still holds its parked program")
+	}
+	if status, _ := f.lease(t, leaseID); status != "interrupted" {
+		t.Fatalf("lease status after release = %q, want interrupted", status)
+	}
+	if f.loop.Nudges.HasPendingLoopWakes(parkSession) {
+		t.Fatal("a closed chat holds wakes")
+	}
 }

@@ -31,9 +31,14 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	}
 	var context map[string]any
 	var capacityErr *adapter.WorkspaceCapacityError
+	var claimRefusal *worker.ClaimRefusalError
 	if errors.As(err, &capacityErr) {
 		context = map[string]any{
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
+		}
+	} else if errors.As(err, &claimRefusal) && claimRefusal.Refusal != "" {
+		context = map[string]any{
+			"next_refused": string(claimRefusal.Refusal),
 		}
 	}
 	if missing, ok := errors.AsType[*workspace.MissingRepositoryError](err); ok {
@@ -48,15 +53,7 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 		context = map[string]any{"reason": "unreadable", "folder": unreadable.Root}
 	}
 	if retained, ok := errors.AsType[*worker.UnsavedChangesError](err); ok {
-		reason := "save_failed"
-		if retained.Inspection {
-			if retained.FolderFound {
-				reason = "inspection_failed"
-			} else {
-				reason = "inspection_folder_unavailable"
-			}
-		}
-		context = map[string]any{"reason": reason, "folder": retained.Folder}
+		context = map[string]any{"reason": "unsaved", "place": string(retained.Files.Place), "folder": retained.Files.Folder, "continues": retained.Continues, "unlisted": retained.Inspection}
 	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title

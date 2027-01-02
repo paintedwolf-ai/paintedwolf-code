@@ -13,17 +13,17 @@ import (
 var (
 	// ErrUnavailable reports that this caller has no such database. Hidden and
 	// nonexistent databases are indistinguishable.
-	ErrUnavailable = shell.Classify(shell.UnknownObject, errors.New("no such database for this caller"))
+	ErrUnavailable = shell.State(shell.UnknownObject, "no such database for this caller")
 	// ErrStale reports that the caller's assignment or permission changed
 	// after it was captured.
-	ErrStale = shell.Classify(shell.Stale, errors.New("database assignment or permission changed"))
+	ErrStale = shell.State(shell.Stale, "database assignment or permission changed")
 	// ErrBusy reports a database another operation holds for now.
-	ErrBusy = shell.Classify(shell.Busy, errors.New("database in use"))
+	ErrBusy = shell.State(shell.Busy, "database in use")
 	// ErrMoving is the ErrBusy of a root whose folder is being moved.
 	ErrMoving = fmt.Errorf("%w: root is being moved", ErrBusy)
 	// ErrUnreadable reports that the host could not read what it needed. It
 	// says nothing about the caller's authority or the saved data.
-	ErrUnreadable = shell.Classify(shell.Unreadable, errors.New("database could not be read"))
+	ErrUnreadable = shell.State(shell.Unreadable, "database could not be read")
 	// ErrFolderUnread is the ErrUnreadable of one folder. Whether the caller
 	// may still use its database is not known now, and may be on the next try.
 	ErrFolderUnread = fmt.Errorf("%w: folder could not be checked", ErrUnreadable)

@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO landings(overlay_id) VALUES ('{% if result %}{{ result }}{% else %}<result handle>{% endif %}')"` (runs after this command ends; the landed files are there for the next call)

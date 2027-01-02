@@ -20,6 +20,29 @@ func TestCoordinatorReadOutsideScopeIsRejectedForAnyTool(t *testing.T) {
 	if reject := ScopeObservation("worker", "", "command", "", err); reject != nil {
 		t.Fatalf("non-coordinator profile got %+v, want no coordinator rejection", reject)
 	}
+
+	// Empty allowed patterns (e.g. profile patterns all carry {job} outside a job)
+	// must NOT be misclassified as recovery_data; only RecoveryData sets reason.
+	emptyPatterns := ScopeObservation(toolcontract.CoordinatorProfileID, "", "command", "", &sandbox.ScopeError{
+		Path:    "src/main.go",
+		Profile: toolcontract.CoordinatorProfileID,
+		Kind:    sandbox.ScopeRead,
+	})
+	if emptyPatterns == nil || emptyPatterns.Code != policycode.CoordinatorReadOutsideScope {
+		t.Fatalf("empty patterns reject = %+v, want COORDINATOR_READ_OUTSIDE_SCOPE", emptyPatterns)
+	}
+	if emptyPatterns.Data["reason"] == "recovery_data" {
+		t.Fatalf("empty patterns misclassified as recovery_data: %+v", emptyPatterns.Data)
+	}
+	recovery := ScopeObservation(toolcontract.CoordinatorProfileID, "", "command", "", &sandbox.ScopeError{
+		Path:         "notes/.recovery/a",
+		Profile:      toolcontract.CoordinatorProfileID,
+		Kind:         sandbox.ScopeRead,
+		RecoveryData: true,
+	})
+	if recovery == nil || recovery.Code != policycode.CoordinatorReadOutsideScope || recovery.Data["reason"] != "recovery_data" {
+		t.Fatalf("recovery reject = %+v, want reason=recovery_data", recovery)
+	}
 }
 
 func TestHTTPBodyRefusalRequiresValidatorProvenance(t *testing.T) {

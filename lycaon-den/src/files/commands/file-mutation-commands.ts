@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { type MoveSourceState } from "../commands/MoveSourceDialog.tsx";
 import { type TrashConfirmState } from "../commands/MoveToTrashDialog.tsx";
-import { copySourcePath, deleteSourcePath, nextDuplicatePath, renameSourcePath, resolveRootRenameCheckout, type ResolvedRenameCheckout } from "../commands/project-files-lifecycle.ts";
+import { copySourcePath, deleteSourcePath, nextDuplicatePath, renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { sourceHistoryErrorMessage } from "../history/project-files-history.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
 import type { FilesScope } from "../components/files-scope.ts";
@@ -27,7 +27,7 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
   const [moveRunning, setMoveRunning] = createSignal<Set<MoveSourceState>>(new Set());
   const moveBusy = () => { const selected = moveSource(); return selected ? moveRunning().has(selected) : false; };
   const [moveError, setMoveError] = createSignal<string | null>(null);
-  const moveAttempts = new WeakMap<MoveSourceState, { destination: string; operationId: string; checkout: ResolvedRenameCheckout }>();
+  const moveAttempts = new WeakMap<MoveSourceState, { destination: string; operationId: string }>();
   const siblingPaths = (rootId: string, path: string): Set<string> => {
     const parent = path.includes("/")
       ? path.slice(0, path.lastIndexOf("/"))
@@ -114,14 +114,13 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
     const retry = previous?.destination === toDir;
     const operationId = retry ? previous.operationId : crypto.randomUUID();
     const pid = projectId();
-    const checkout = retry ? previous.checkout : resolveRootRenameCheckout(pid, held.rootId);
-    moveAttempts.set(held, { destination: toDir, operationId, checkout });
+    moveAttempts.set(held, { destination: toDir, operationId });
     setMoveRunning((current) => new Set([...current, held]));
     setMoveError(null);
     try {
       const result = await renameSourcePath(c, pid, {
         rootId: held.rootId, from: held.path, to: childTreePath(toDir, fileDisplayName(held.path)),
-        isDir: held.isDir, operationId, retry, ...(retry ? { retryCheckout: checkout } : {}),
+        isDir: held.isDir, operationId, retry,
       }, lifecycleHooks(), sourceSessionId());
       noteLifecycleChange(`Moved ${fileDisplayName(result.path)}`);
       if (moveSource() === held) setMoveSource(null);

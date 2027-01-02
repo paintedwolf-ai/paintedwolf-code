@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,9 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -23,18 +26,11 @@ import (
 // long after its last write was left behind by an interrupted engine.
 const structuralScratchGrace = time.Minute
 
-// ReconcileTreeStores expires unused generations and reclaims inactive storage toward the retention target.
-func (c *TreeStores) ReconcileTreeStores(ctx context.Context) (int, error) {
-	return c.reconcileTreeStores(ctx, defaultTreeStorePolicy())
-}
-
-func hasAnySuffix(name string, suffixes []string) bool {
-	for _, s := range suffixes {
-		if s != "" && strings.HasSuffix(name, s) {
-			return true
-		}
-	}
-	return false
+// ReconcileTreeStores expires unused generations, removes declarations of roots
+// that attached does not hold, and reclaims inactive storage toward the
+// retention target.
+func (c *TreeStores) ReconcileTreeStores(ctx context.Context, attached []string) (int, error) {
+	return c.reconcileTreeStores(ctx, attached, defaultTreeStorePolicy())
 }
 
 func (c *TreeStores) admitDeclarationStore(ctx context.Context, rootPath, file string, admit func() error) error {
@@ -53,48 +49,91 @@ func (c *TreeStores) admitDeclarationStore(ctx context.Context, rootPath, file s
 	}
 }
 
-func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePolicy) (int, error) {
+// storedFile is one entry of the folders that hold rebuildable storage.
+type storedFile struct {
+	os.DirEntry
+	path string
+	// database is path without a sidecar's suffix.
+	database   string
+	unattached bool
+}
+
+// storedFiles lists generations and declarations. Only a declaration file's
+// name says which attached root it belongs to.
+func (c *TreeStores) storedFiles(attached []string) ([]storedFile, error) {
+	treeDir, err := c.treeDirPath()
+	if err != nil {
+		return nil, err
+	}
+	declarationDir, err := c.declarationDirPath()
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(attached))
+	for _, root := range attached {
+		held[declindex.AttachmentOf(cleanAbs(root))] = true
+	}
+	var files []storedFile
+	for _, dir := range []string{treeDir, declarationDir} {
+		holds.filesystemCall()
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			file := storedFile{DirEntry: entry, path: filepath.Join(dir, entry.Name())}
+			file.database = file.path
+			for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+				file.database = strings.TrimSuffix(file.database, suffix)
+			}
+			file.unattached = dir == declarationDir && !held[declindex.FileAttachment(entry.Name())]
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
+// removeRetiredDeclarationDirs removes declaration store folders from earlier
+// format versions (for example declarations-v1) beside the current store dir.
+func (c *TreeStores) removeRetiredDeclarationDirs() error {
+	declarationDir, err := c.declarationDirPath()
+	if err != nil {
+		return err
+	}
+	parent, current := filepath.Dir(declarationDir), filepath.Base(declarationDir)
+	holds.filesystemCall()
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == current || !strings.HasPrefix(name, "declarations-v") {
+			continue
+		}
+		holds.filesystemCall()
+		if removeErr := os.RemoveAll(filepath.Join(parent, name)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			errs = append(errs, removeErr)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string, policy treeStorePolicy) (int, error) {
 	if c == nil || policy.retention <= 0 {
 		return 0, nil
 	}
-	type storeDir struct {
-		dir          string
-		suffixes     []string
-		cleanScratch bool
-		entries      []os.DirEntry
-	}
-	treeDir, err := c.treeDirPath()
-	if err != nil {
-		return 0, err
-	}
-	sources := []storeDir{{
-		dir:          treeDir,
-		suffixes:     []string{treeFileSuffix, structuralFileSuffix},
-		cleanScratch: true,
-	}}
-	if declSrc, declErr := c.declManager().RetentionSource(); declErr != nil {
-		return 0, declErr
-	} else if declSrc.Dir != "" && declSrc.Suffix != "" {
-		sources = append(sources, storeDir{
-			dir:      declSrc.Dir,
-			suffixes: []string{declSrc.Suffix},
-		})
-	}
-	totalEntries := 0
-	for i := range sources {
-		holds.filesystemCall()
-		entries, readErr := os.ReadDir(sources[i].dir)
-		if errors.Is(readErr, os.ErrNotExist) {
-			continue
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-		sources[i].entries = entries
-		totalEntries += len(entries)
-	}
-	if totalEntries == 0 {
-		return 0, nil
+	retiredErr := c.removeRetiredDeclarationDirs()
+	entries, err := c.storedFiles(attached)
+	if err != nil || len(entries) == 0 {
+		return 0, errors.Join(retiredErr, err)
 	}
 	// Generations no store has open are claimed before their files are
 	// checkpointed or removed; a store opening one waits for this pass.
@@ -115,12 +154,11 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 		open[file] = struct{}{}
 	}
 	gate.files = map[string]bool{}
-	for _, src := range sources {
-		for _, entry := range src.entries {
-			file := filepath.Join(src.dir, entry.Name())
-			if _, live := open[file]; !live {
-				gate.files[file] = true
-			}
+	present := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		present[entry.path] = true
+		if _, live := open[entry.database]; !live {
+			gate.files[entry.database] = true
 		}
 	}
 	c.treeLifecycle.Unlock()
@@ -128,6 +166,9 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	cutoff := time.Now().Add(-policy.retention)
 	removed := 0
 	var errs []error
+	if retiredErr != nil {
+		errs = append(errs, retiredErr)
+	}
 	type generation struct {
 		file     string
 		lastUsed time.Time
@@ -136,68 +177,69 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	var kept []generation
 	var total int64
 	scratch := 0
-	for _, src := range sources {
-		for _, entry := range src.entries {
-			if err := ctx.Err(); err != nil {
-				return removed, err
-			}
-			name := entry.Name()
-			if entry.IsDir() {
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		name, file := entry.Name(), entry.path
+		if strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
+			info, infoErr := entry.Info()
+			if infoErr != nil || time.Since(info.ModTime()) < structuralScratchGrace {
 				continue
 			}
-			file := filepath.Join(src.dir, name)
-			if src.cleanScratch && strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
-				info, infoErr := entry.Info()
-				if infoErr != nil || time.Since(info.ModTime()) < structuralScratchGrace {
-					continue
-				}
-				holds.filesystemCall()
-				if removeErr := os.Remove(file); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-					errs = append(errs, removeErr)
-					continue
-				}
-				scratch++
+			holds.filesystemCall()
+			if removeErr := os.Remove(file); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				errs = append(errs, removeErr)
 				continue
 			}
-			if !hasAnySuffix(name, src.suffixes) {
-				continue
+			scratch++
+			continue
+		}
+		if file != entry.database {
+			// A sidecar alone is what a failed removal left.
+			if _, live := open[entry.database]; !live && !present[entry.database] {
+				errs = append(errs, removeTreeStore(entry.database))
 			}
-			if _, live := open[file]; live {
-				_, size, statErr := statTreeStore(file)
-				if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-					errs = append(errs, statErr)
-				}
-				total += size
-				continue
-			}
-			lastUsed, _, statErr := statTreeStore(file)
-			if statErr != nil {
-				if !errors.Is(statErr, os.ErrNotExist) {
-					errs = append(errs, statErr)
-				}
-				continue
-			}
-			if lastUsed.Before(cutoff) {
-				if removeErr := removeTreeStore(file); removeErr != nil {
-					errs = append(errs, removeErr)
-					continue
-				}
-				removed++
-				continue
-			}
-			if cpErr := checkpointTreeStore(ctx, file, policy.vacuumPages); cpErr != nil {
-				errs = append(errs, cpErr)
-			}
-			lastUsed, size, statErr := statTreeStore(file)
-			if statErr != nil {
-				if !errors.Is(statErr, os.ErrNotExist) {
-					errs = append(errs, statErr)
-				}
-				continue
+			continue
+		}
+		if !strings.HasSuffix(name, treeFileSuffix) && !strings.HasSuffix(name, structuralFileSuffix) {
+			continue
+		}
+		if _, live := open[file]; live {
+			_, size, statErr := statTreeStore(file)
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, statErr)
 			}
 			total += size
-			kept = append(kept, generation{file: file, lastUsed: lastUsed, bytes: size})
+			continue
 		}
+		lastUsed, _, statErr := statTreeStore(file)
+		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, statErr)
+			}
+			continue
+		}
+		if entry.unattached || lastUsed.Before(cutoff) {
+			if removeErr := removeTreeStore(file); removeErr != nil {
+				errs = append(errs, removeErr)
+				continue
+			}
+			removed++
+			continue
+		}
+		if cpErr := checkpointTreeStore(ctx, file, policy.vacuumPages); cpErr != nil {
+			errs = append(errs, cpErr)
+		}
+		lastUsed, size, statErr := statTreeStore(file)
+		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, statErr)
+			}
+			continue
+		}
+		total += size
+		kept = append(kept, generation{file: file, lastUsed: lastUsed, bytes: size})
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].lastUsed.Before(kept[j].lastUsed) })
 	for _, g := range kept {
@@ -286,7 +328,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
-	c.clearDeclarationStores(ctx)
+	c.declManager().Clear(ctx)
 	if clearStorage == nil {
 		return nil
 	}
@@ -312,6 +354,10 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath, true, false, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
+	defer c.places.forget(rootPath)
+	// Include nested stores held by this attachment, after the last tree walk
+	// that could have started another warm.
+	retirement.retireDecls = func() error { return c.declManager().ReleaseRoot(ctx, rootPath) }
 	return retirement.finish(ctx)
 }
 
@@ -522,6 +568,8 @@ func (c *TreeStores) releaseStore(_ string, store projectionStore) {
 	c.finishStoreUse(store, true)
 }
 
+// reapStore rechecks the store limit after background work or an overlay that
+// kept a store open has ended.
 func (c *TreeStores) reapStore(_ string, store projectionStore) {
 	c.finishStoreUse(store, false)
 }
@@ -677,10 +725,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := c.drainDeclarations(ctx); err != nil {
-		return err
-	}
-	return nil
+	return c.declManager().Drain(ctx)
 }
 
 // joinWork waits for one writer. It consults ctx only while the writer is
@@ -722,10 +767,10 @@ type TreeStores struct {
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
 	sharedStructure sharedStructureCoordinator
-	diagMu          sync.Mutex
-	diagSampler     *DiagnosticSampler
-	diagActive      bool
+	diagnostic      diagnosticSlot
+	places          rootPlaces
 	coverage        atomic.Pointer[func(CoverageChange)]
+	secretMatcher   atomic.Pointer[secretmatch.Matcher]
 	declOnce        sync.Once
 	decl            *declindex.Manager
 }
@@ -742,4 +787,79 @@ func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {
 		return c.volumes(dir)
 	}
 	return fspath.VolumesBelow(dir)
+}
+
+// Maintenance changes storage bytes without renewing reader activity.
+func checkpointTreeStore(ctx context.Context, file string, vacuumPages int) (err error) {
+	if strings.HasSuffix(file, structuralFileSuffix) {
+		return nil
+	}
+	lastUsed, _, err := statTreeStore(file)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer func() { err = errors.Join(err, restoreTreeUse(file, lastUsed)) }()
+	database, err := openTreeDB(ctx, file)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, database.Close()) }()
+	if _, err := database.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumPages)); err != nil {
+		return err
+	}
+	_, err = database.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	return err
+}
+
+func restoreTreeUse(file string, lastUsed time.Time) error {
+	var errs []error
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
+		if err := os.Chtimes(candidate, lastUsed, lastUsed); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+type treeStorePolicy struct {
+	retention   time.Duration
+	maxBytes    int64
+	vacuumPages int
+}
+
+var treePolicyOnce sync.Once
+var treePolicy treeStorePolicy
+
+func defaultTreeStorePolicy() treeStorePolicy {
+	treePolicyOnce.Do(func() {
+		raw, err := config.Read(config.StorageSourceCatalog)
+		if err != nil {
+			panic(fmt.Errorf("source catalog retention: %w", err))
+		}
+		treePolicy, err = decodeTreeStorePolicy(raw)
+		if err != nil {
+			panic(err)
+		}
+	})
+	return treePolicy
+}
+
+func decodeTreeStorePolicy(raw []byte) (treeStorePolicy, error) {
+	var file struct {
+		Catalog struct {
+			Days   int   `yaml:"retention_days"`
+			Bytes  int64 `yaml:"max_total_bytes"`
+			Vacuum int   `yaml:"vacuum_pages"`
+		} `yaml:"source_catalog"`
+	}
+	if err := config.DecodeYAML(raw, &file); err != nil {
+		return treeStorePolicy{}, fmt.Errorf("source catalog retention: %w", err)
+	}
+	if file.Catalog.Days <= 0 || file.Catalog.Bytes <= 0 || file.Catalog.Vacuum <= 0 {
+		return treeStorePolicy{}, fmt.Errorf("source catalog retention requires positive age, byte and vacuum budgets")
+	}
+	return treeStorePolicy{retention: time.Duration(file.Catalog.Days) * 24 * time.Hour, maxBytes: file.Catalog.Bytes, vacuumPages: file.Catalog.Vacuum}, nil
 }

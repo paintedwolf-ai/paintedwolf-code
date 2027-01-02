@@ -11,9 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// Git and workspace reader facts follow the profile's command effects and
+// Git, search and workspace reader facts follow the profile's command effects and
 // per-operation denies, so guidance guarded by them follows the profile too.
-func TestReaderGitFactsFollowProfileDenies(t *testing.T) {
+func TestReaderCommandFactsFollowProfileDenies(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -41,15 +41,16 @@ func TestReaderGitFactsFollowProfileDenies(t *testing.T) {
 				Profiles: []sandbox.ToolProfile{{
 					ID: id, Tools: toolSet, DeferredTools: deferredSet, CommandEffects: effects, DenyTools: deny,
 				}},
-				RootCount: 1,
-				HasGit:    true,
+				RootCount:   1,
+				HasGit:      true,
+				SessionMode: "agent",
 			},
 			turn: prompts.TurnProjection{ProfileID: id, Plan: toolsurface.Compile(tools, deferred), Offered: tools},
 		}
 	}
 	stock := func(id string) readerCase {
 		return readerCase{
-			host: prompts.HostFacts{Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true},
+			host: prompts.HostFacts{Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: id, Declared: true},
 		}
 	}
@@ -65,13 +66,18 @@ func TestReaderGitFactsFollowProfileDenies(t *testing.T) {
 			map[string]any{"profile_command_mutation": true, "can_git_read": true, "can_git_commit": false}},
 		{"deferred command denying git_commit", custom("deferred_no_commit", []string{"request_tools"}, []string{"command"}, readMut, "git_commit"),
 			map[string]any{"can_request_git_commit": false, "can_request_git_read": true}},
-		{"read-only command denying git_blame", custom("ro_no_blame", []string{"command", "source_history"}, nil, readOnly, "git_blame"),
+		{"read-only command denying git_blame", custom("ro_no_blame", []string{"command"}, nil, readOnly, "git_blame"),
 			map[string]any{"can_git_read": false}},
 		{"external exec denying git_*", custom("exec_no_git", []string{"command"}, nil, toolcontract.AllCommandEffects(), "git_*"),
 			map[string]any{"can_git_bisect": false}},
+		{"read-only command", custom("read_only", []string{"command"}, nil, readOnly),
+			map[string]any{"can_command_file_search": true}},
+		{"command denying fzf", custom("no_fzf", []string{"command"}, nil, readOnly, "fzf"),
+			map[string]any{"can_command_file_search": false}},
 		{"coordinator dispatch with one root", readerCase{
 			host: prompts.HostFacts{
 				Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents(),
+				SessionMode: "agent",
 			},
 			turn: prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_dispatch", Plan: dispatchPlan, Offered: dispatchPlan.ImmediateNames(),

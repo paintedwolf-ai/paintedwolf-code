@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -13,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type storedLineRangesPayload struct {
@@ -28,34 +32,44 @@ type storedLineRangesPayload struct {
 	PathTiers      map[string]string         `json:"path_tiers,omitempty"`
 	// PathRoots maps path keys to the attached root IDs they were seen under; an
 	// empty ID is unrooted.
-	PathRoots        map[string][]string `json:"path_roots,omitempty"`
-	Surface          string              `json:"surface,omitempty"`
-	ArtifactID       string              `json:"artifact_id,omitempty"`
-	FrameIndex       int                 `json:"frame_index,omitempty"`
-	UntrustedContent bool                `json:"untrusted_content,omitempty"`
-	ExternalCustody  bool                `json:"external_custody,omitempty"`
-	CustodySeq       int                 `json:"custody_seq,omitempty"`
+	PathRoots         map[string][]string `json:"path_roots,omitempty"`
+	Surface           string              `json:"surface,omitempty"`
+	ArtifactID        string              `json:"artifact_id,omitempty"`
+	FrameIndex        int                 `json:"frame_index,omitempty"`
+	UntrustedContent  bool                `json:"untrusted_content,omitempty"`
+	ExternalCustody   bool                `json:"external_custody,omitempty"`
+	CustodyTree       bool                `json:"custody_tree,omitempty"`
+	CustodySeq        int                 `json:"custody_seq,omitempty"`
+	CustodyCoversUpTo *int                `json:"custody_covers_up_to,omitempty"`
+	MintedWith        string              `json:"minted_with,omitempty"`
+	MintedIn          string              `json:"minted_in,omitempty"`
+	Program           string              `json:"program,omitempty"`
 }
 
 func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {
 	aux := evidence.CloneRecordForStore(rec)
 	return storedLineRangesPayload{
-		Version:          1,
-		SourceDelivery:   rec.SourceDelivery,
-		Ranges:           rec.LineRanges,
-		PathsTouched:     aux.PathsTouched,
-		URLsTouched:      aux.URLsTouched,
-		URLTitles:        aux.URLTitles,
-		URLsShown:        aux.URLsShown,
-		GrepLines:        aux.GrepLines,
-		PathTiers:        aux.PathTiers,
-		PathRoots:        aux.PathRoots,
-		Surface:          rec.Surface,
-		ArtifactID:       rec.ArtifactID,
-		FrameIndex:       rec.FrameIndex,
-		UntrustedContent: aux.UntrustedContent,
-		ExternalCustody:  aux.ExternalCustody,
-		CustodySeq:       aux.CustodySeq,
+		Version:           1,
+		SourceDelivery:    rec.SourceDelivery,
+		Ranges:            rec.LineRanges,
+		PathsTouched:      aux.PathsTouched,
+		URLsTouched:       aux.URLsTouched,
+		URLTitles:         aux.URLTitles,
+		URLsShown:         aux.URLsShown,
+		GrepLines:         aux.GrepLines,
+		PathTiers:         aux.PathTiers,
+		PathRoots:         aux.PathRoots,
+		Surface:           rec.Surface,
+		ArtifactID:        rec.ArtifactID,
+		FrameIndex:        rec.FrameIndex,
+		UntrustedContent:  aux.UntrustedContent,
+		ExternalCustody:   aux.ExternalCustody,
+		CustodyTree:       aux.CustodyTree,
+		CustodySeq:        aux.CustodySeq,
+		CustodyCoversUpTo: aux.CustodyCoversUpTo,
+		MintedWith:        rec.Origin.Handle,
+		MintedIn:          rec.Origin.SessionID,
+		Program:           rec.Origin.ProgramID,
 	}
 }
 
@@ -90,20 +104,23 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 	rec.LineRanges = payload.Ranges
 	rec.SourceDelivery = payload.SourceDelivery
 	evidence.ApplyRecordAux(rec, evidence.RecordAux{
-		PathsTouched:     payload.PathsTouched,
-		URLsTouched:      payload.URLsTouched,
-		URLTitles:        payload.URLTitles,
-		URLsShown:        payload.URLsShown,
-		GrepLines:        payload.GrepLines,
-		PathTiers:        payload.PathTiers,
-		PathRoots:        payload.PathRoots,
-		UntrustedContent: payload.UntrustedContent,
-		ExternalCustody:  payload.ExternalCustody,
-		CustodySeq:       payload.CustodySeq,
+		PathsTouched:      payload.PathsTouched,
+		URLsTouched:       payload.URLsTouched,
+		URLTitles:         payload.URLTitles,
+		URLsShown:         payload.URLsShown,
+		GrepLines:         payload.GrepLines,
+		PathTiers:         payload.PathTiers,
+		PathRoots:         payload.PathRoots,
+		UntrustedContent:  payload.UntrustedContent,
+		ExternalCustody:   payload.ExternalCustody,
+		CustodyTree:       payload.CustodyTree,
+		CustodySeq:        payload.CustodySeq,
+		CustodyCoversUpTo: payload.CustodyCoversUpTo,
 	})
 	rec.Surface = payload.Surface
 	rec.ArtifactID = payload.ArtifactID
 	rec.FrameIndex = payload.FrameIndex
+	rec.Origin = evidence.Origin{Handle: payload.MintedWith, SessionID: payload.MintedIn, ProgramID: payload.Program}
 	return nil
 }
 
@@ -185,7 +202,7 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 	if err != nil {
 		return evidence.Ledger{}, fmt.Errorf("load evidence ledger: %w", err)
 	}
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, s, q, sessionID)
 	if err != nil {
 		return evidence.Ledger{}, fmt.Errorf("load evidence ledger: %w", err)
 	}
@@ -205,7 +222,61 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 		evidence.StampDisplayKeys(roots, &rec)
 		records = append(records, rec)
 	}
-	return evidence.AssembleLedgerWithUnavailable(records, unavailable), nil
+	ledger := evidence.AssembleLedgerWithUnavailable(records, unavailable)
+	own, err := ownWrites(ctx, q, sessionID, roots)
+	if err != nil {
+		return evidence.Ledger{}, err
+	}
+	// A later selection of records may leave out the one that names the origin.
+	maps.DeleteFunc(own, func(path string, _ []string) bool {
+		return evidence.ExternalCustody(ledger, []string{path}).Held
+	})
+	ledger.SetOwnWrites(own, roots.Areas)
+	return ledger, nil
+}
+
+// ownWrites are the contents that the session's own writes stored in attached
+// folders and in its own. A file it moved counts when the session wrote what it holds.
+func ownWrites(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots) (map[string][]string, error) {
+	if len(roots.Roots) == 0 {
+		return nil, nil
+	}
+	projectID, err := q.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project of the session's writes: %w", err)
+	}
+	rows, err := q.ListSessionStoredFiles(ctx, db.ListSessionStoredFilesParams{ProjectID: projectID, SessionID: sessionID})
+	if err != nil {
+		return nil, fmt.Errorf("load the session's own writes: %w", err)
+	}
+	outsideID, err := q.GetProjectOutsideRootID(ctx, projectID)
+	if err != nil && !db.IsNoRows(err) {
+		return nil, fmt.Errorf("resolve where the session's writes outside its folders are recorded: %w", err)
+	}
+	attached := roots.VisibleRootIDs()
+	wrote := map[string]bool{}
+	out := map[string][]string{}
+	for _, row := range rows {
+		if row.Op != string(api.SourceChangeOpRename) {
+			wrote[row.ContentSha256] = true
+		}
+		if !wrote[row.ContentSha256] {
+			continue
+		}
+		var key string
+		if attached[row.RootID] {
+			key = evidence.NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, row.RootID, row.Path))
+		} else if row.RootID == outsideID {
+			key, _ = roots.Areas.DisplayAbs(projectroot.OutsideAbs(row.Path), "@")
+		}
+		if key == "" {
+			continue
+		}
+		if !slices.Contains(out[key], row.ContentSha256) {
+			out[key] = append(out[key], row.ContentSha256)
+		}
+	}
+	return out, nil
 }
 
 func (ev *sqlEvidence) UpsertEvidenceRecord(ctx context.Context, sessionID string, rec evidence.Record) error {

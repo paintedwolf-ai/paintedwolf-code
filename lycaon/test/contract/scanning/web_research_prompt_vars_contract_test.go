@@ -40,6 +40,7 @@ func TestWebResearchPromptVarsSuppliedAndGated(t *testing.T) {
 					RootCount:      rootCount,
 					WebSearch:      enabled,
 					SpawnAllowlist: roster,
+					SessionMode:    "agent",
 				}, prompts.TurnProjection{
 					ProfileID: prompts.CoordinatorProfileID,
 					SurfaceID: surfaceID,

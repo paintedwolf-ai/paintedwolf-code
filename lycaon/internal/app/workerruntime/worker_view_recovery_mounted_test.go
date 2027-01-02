@@ -28,12 +28,9 @@ import (
 
 const realEngineHelperEnv = "LYCAON_DELEGATIONS_REAL_ENGINE"
 
-// adapter.Adapter is what the dying engine needs from the host's real mounted adapter.
 // realEngineHost is the part of the killed-engine test that differs by host.
 type realEngineHost struct {
 	adapter           adapter.Adapter
-	quiesce           func(context.Context, string) error
-	flushClients      func(context.Context, string) error
 	requireAvailable  func(*testing.T)
 	requireServerGone func(t *testing.T, mountPath string)
 	detach            func(mountPath string)
@@ -49,7 +46,7 @@ type helperWorker struct {
 // one mount. A new engine settles every recorded mount through the production startup entrypoint.
 // The worker whose engine exited in this boot resumes its working storage, names and bytes; the one
 // recorded under an earlier boot rebuilds from its checkpoint and keeps the rest aside. A mount the
-// engine never recorded, beside them, is untouched.
+// engine never recorded, beside them, is untouched. Both recovered workers can publish their next round.
 func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 	if os.Getenv(realEngineHelperEnv) != "" {
 		runRealEngine(t)
@@ -189,6 +186,20 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 		t.Fatalf("startup touched a mount it never recorded: mounted=%v err=%v", mounted, err)
 	}
 	checkSweepBesideDeadMount(t, next, f.project, workers, healthy, foreignRoot)
+	// The next round of either worker can finish: its changes publish through the view it got back.
+	for _, w := range workers {
+		testutil.FailErr(t, "write after recovery", os.WriteFile(filepath.Join(w.Root, "next-round.txt"), []byte("next round\n"), 0o644))
+		id, err := workspace.PublishBranchCheckpoint(t.Context(), f.stateRoot, w.Root)
+		if err != nil {
+			t.Errorf("publish through the recovered view of %s: %v", w.Task, err)
+			continue
+		}
+		meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(w.Root))
+		testutil.FailErr(t, "meta after recovery", err)
+		if id == "" || meta.LastPublishedCheckpointID != id {
+			t.Errorf("recovered view of %s published %q, recorded %q", w.Task, id, meta.LastPublishedCheckpointID)
+		}
+	}
 	if err := holder.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("holder inside the mount was affected: %v", err)
 	}
@@ -225,9 +236,9 @@ func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, wo
 		}
 		return engine.Workspace.PrepareFolderRelease(ctx, binding)
 	}
-	n, err := workspace.ReconcileStaleSandboxes(t.Context(), engine.BranchRoot, project, settle, func(context.Context) (map[string]struct{}, error) {
+	n, err := workspace.ReconcileStaleSandboxes(t.Context(), engine.BranchRoot, project, settle, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{workers[0].Task: {}, workers[1].Task: {}}, nil
-	})
+	}))
 	if n != 1 || !checked || !errors.Is(err, workspace.ErrBranchMounted) {
 		t.Fatalf("sweep removed=%d checked foreign=%v err=%v", n, checked, err)
 	}
@@ -267,8 +278,7 @@ func runRealEngine(t *testing.T) {
 		view, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 			ViewID: viewID, RuntimeDir: runtime, BackingDir: backing,
 			TargetRootDirs: map[string]string{fixtureRootID: root},
-			QuiesceHook:    mountedHost.quiesce, FlushClientHook: mountedHost.flushClients,
-			Grants: []adapter.RootGrant{{RootID: fixtureRootID, Label: fixtureRootID, SourcePath: os.Getenv("HELPER_PROJECT"), IsPrimary: true}},
+			Grants:         []adapter.RootGrant{{RootID: fixtureRootID, Label: fixtureRootID, SourcePath: os.Getenv("HELPER_PROJECT"), IsPrimary: true}},
 		})
 		testutil.FailErr(t, "helper prepare", err)
 		return view

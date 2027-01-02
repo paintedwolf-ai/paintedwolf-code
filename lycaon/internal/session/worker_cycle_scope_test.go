@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
@@ -21,7 +22,7 @@ import (
 
 func observeTaskInFlight(t *testing.T, ctx context.Context, deps workeradmission.WorkerCycleGuardDeps, sess *api.Session, args map[string]any) *oar.GuardContext {
 	t.Helper()
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "workeradmission.ObserveTaskDispatch", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, args), gc))
 	return gc
 }
@@ -31,7 +32,7 @@ func formatObserved(t *testing.T, fmttr *guidance.StaticRejectFormatter, gc *oar
 	if fmttr == nil {
 		return code
 	}
-	formatted, err := fmttr.Format(code, gc.RejectData[code])
+	formatted, err := fmttr.Format(t.Context(), code, gc.RejectData[code])
 	testutil.FailErr(t, "Format", err)
 	return formatted
 }
@@ -302,10 +303,10 @@ func TestParallelReadScoutsAllowedUnderReadCap(t *testing.T) {
 		AgentType:     "coordinator",
 	}
 	deps := workeradmission.WorkerCycleGuardDeps{
-		Workers:         qReads,
-		MaxWorkers:      func(context.Context, string) int { return 3 },
-		MaxReadWorkers:  func(context.Context, string) int { return 3 },
-		MaxWriteWorkers: func(context.Context, string) int { return 1 },
+		Workers: qReads,
+		Limits: func(context.Context, string) (workflowfacts.ParallelTaskLimits, error) {
+			return workflowfacts.ParallelTaskLimits{Total: 3, Read: 3, Write: 1}, nil
+		},
 	}
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"internal/a/**"}}
 	readScoutArgs := map[string]any{
@@ -389,7 +390,7 @@ func checkWorkerCapacityPublication(t *testing.T, gc *oar.GuardContext) {
 	testutil.FailErr(t, "load dispatch formatter", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	formatter := guidance.NewStaticRejectFormatter(cfg)
-	formatted, err := formatter.Format(code, result.Decision.Data)
+	formatted, err := formatter.Format(t.Context(), code, result.Decision.Data)
 	testutil.FailErr(t, "format dispatch from public data", err)
 	block, err := formatter.Parse(formatted)
 	testutil.FailErr(t, "parse dispatch block", err)
@@ -500,6 +501,8 @@ func TestObserveCoordinatorTaskAllowsMissingSuggestedPath(t *testing.T) {
 
 func resolveObservedTask(t *testing.T, args map[string]any) workeradmission.TaskIdentity {
 	t.Helper()
+	args = maps.Clone(args)
+	args["brief"] = map[string]any{"goal": "work", "done_when": []any{"done"}}
 	identity, err := (workeradmission.TaskIdentityResolver{}).Resolve(t.Context(), "parent-1", args)
 	testutil.FailErr(t, "resolve observed task", err)
 	return identity

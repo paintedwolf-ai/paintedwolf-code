@@ -317,6 +317,9 @@ func TestSubjectMaxCanonicalPathBytes(t *testing.T) {
 	for len(exactPath) < pathgrant.MaxCanonicalPathBytes {
 		rem := pathgrant.MaxCanonicalPathBytes - len(exactPath) - 1
 		segLen := min(rem, 100)
+		if rem-segLen == 1 {
+			segLen--
+		}
 		exactPath = filepath.Join(exactPath, strings.Repeat("a", segLen))
 	}
 	if len(exactPath) != pathgrant.MaxCanonicalPathBytes {
@@ -399,6 +402,8 @@ func TestFileToolSubjectDecidesFolderFromToolIdentityAndDisk(t *testing.T) {
 	}{
 		{"mkdir missing folder", "mkdir", missingDir, pathgrant.AccessWrite, &notExists, true},
 		{"list_dir existing dir", "list_dir", dir, pathgrant.AccessRead, nil, true},
+		{"list_dir existing file", "list_dir", existingFile, pathgrant.AccessRead, nil, false},
+		{"list_dir nothing", "list_dir", missingDir, pathgrant.AccessRead, nil, false},
 		{"grep existing dir", "grep", dir, pathgrant.AccessRead, nil, true},
 		{"read existing file", "read", existingFile, pathgrant.AccessRead, nil, false},
 		{"write missing file", "write", missingFile, pathgrant.AccessWrite, &notExists, false},

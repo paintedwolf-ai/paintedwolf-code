@@ -3,21 +3,39 @@ package bgprocess
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
-// ProgramStage is the confinement of one external process a program job launched.
+// ProgramStage is the confinement of one external process a program job
+// launched.
 type ProgramStage struct {
 	Boundary confine.Boundary
 	Report   confine.Report
 	Lease    StageLease
 }
 
+// StageEnd is what one external process of a program reports once it has ended.
+type StageEnd struct {
+	Refusals   confine.SandboxRefusals
+	Network    []confine.EgressHost
+	Transports []confine.GitTransportObservation
+	// Programs holds the refusals of a process that did not succeed.
+	Programs confine.ProgramRefusals
+}
+
 // StageLease is what a program job reads from a running stage's action lease.
 type StageLease interface {
 	Refusals() confine.SandboxRefusals
-	OnRefusal(func())
+	// OnListening calls changed whenever a process of the stage may have begun to
+	// listen on an approved port. complete says that no beginning goes unreported.
+	OnListening(changed func()) (complete bool)
+	// Listening are the approved ports on which its processes listen now. An error
+	// says that they could not be read, which is not the same as none.
+	Listening(ctx context.Context) ([]uint16, error)
+	LineageID() string
 	ObservedHosts() []confine.EgressHost
 	HostsOmitted() int
 }
@@ -32,26 +50,41 @@ type ProgramHistory struct {
 	// NetworkOmitted counts connections that Network does not name.
 	NetworkOmitted int
 	GitTransports  []confine.GitTransportObservation
-	RefusalsShown  int
+	// Programs are its refused programs that did not succeed.
+	Programs confine.ProgramRefusals
+	// Listening are the approved ports its running stages listened on when it
+	// was handed over.
+	Listening []uint16
+	// Lineages names each settled stage's launch, which may still have children.
+	Lineages []string
+	// Stays are the folders in which its processes work.
+	Stays []*ProgramStay
 }
 
-// Settle records one stage that settled before the job existed.
-func (h *ProgramHistory) Settle(stage ProgramStage, refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
+// Settle records one stage that settled before the job existed. news says that
+// its failure is one the program had not had before.
+func (h *ProgramHistory) Settle(stage ProgramStage, end StageEnd) (news bool) {
 	if !h.Boundary.Applied && stage.Boundary.Applied {
 		h.Boundary, h.Report = stage.Boundary, stage.Report
 	}
-	h.Settled = h.Settled.Merge(refusals)
-	h.Network = append(h.Network, network...)
+	h.Settled = h.Settled.Merge(end.Refusals)
+	h.Network = append(h.Network, end.Network...)
 	if stage.Lease != nil {
 		h.NetworkOmitted += stage.Lease.HostsOmitted()
+		if id := strings.TrimSpace(stage.Lease.LineageID()); id != "" {
+			h.Lineages = append(h.Lineages, id)
+		}
 	}
-	for _, transport := range transports {
+	for _, transport := range end.Transports {
 		h.GitTransports = append(h.GitTransports, transport.Clone())
 	}
+	known := h.Programs.Failed.Count()
+	h.Programs = h.Programs.Merge(end.Programs)
+	return h.Programs.Failed.Count() > known
 }
 
 // seed starts a program job from its history. The promoting call's result
-// already showed the settled refusals.
+// already told of the failures in it.
 func (proc *Process) seed(history ProgramHistory) {
 	proc.boundary, proc.facts.Report = history.Boundary, history.Report
 	proc.program.settled = history.Settled
@@ -60,17 +93,29 @@ func (proc *Process) seed(history ProgramHistory) {
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
-	proc.refusalsShown = history.RefusalsShown
+	proc.program.stays = append(proc.program.stays, history.Stays...)
+	proc.program.lineages = append(proc.program.lineages, history.Lineages...)
+	proc.program.refused = history.Programs
+	proc.program.passed = history.Programs.Failed.Count()
+	proc.failuresTold.advance(proc.program.passed)
 }
 
 // programStages gathers a program job's stage confinement: live leases while
 // their processes run, then each stage's settled reports.
 type programStages struct {
-	live           []StageLease
+	live []StageLease
+	// stays holds where each running stage works.
+	stays []*ProgramStay
+	// lineages names every stage's launch, which can outlive the stage.
+	lineages       []string
 	settled        confine.SandboxRefusals
 	network        []confine.EgressHost
 	networkOmitted int
 	transports     []confine.GitTransportObservation
+	// refused are the refused programs that did not succeed.
+	refused confine.ProgramRefusals
+	// passed counts the failures in refused after which the program went on.
+	passed int
 }
 
 // endLocked closes the account of a program whose job is over. What a stage
@@ -82,7 +127,7 @@ func (p *programStages) endLocked() {
 		p.network = append(p.network, lease.ObservedHosts()...)
 		p.networkOmitted += lease.HostsOmitted()
 	}
-	p.live = nil
+	p.live, p.stays = nil, nil
 }
 
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
@@ -93,6 +138,8 @@ type JobConfinement struct {
 	spawn    confine.SpawnFacts
 	stages   *programStages
 	settled  *confine.Observation
+	// outputOpen is exec.PipelineResult.OutputLeftOpen of a job that has ended.
+	outputOpen bool
 }
 
 // SpawnConfinement is the confinement of a job that spawned its own processes.
@@ -152,16 +199,27 @@ func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
 }
 
 // RefusalContext is what the job observed that attributes a denial.
-func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses int) confine.RefusalContext {
+func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses osprocess.Ended) confine.RefusalContext {
 	return confine.RefusalContext{
 		MediatedNetwork:        c.Network(),
 		RemotePackageExecution: c.Report.RemotePackageExecution,
 		Running:                running,
 		TerminationReason:      string(reason),
 		SettledProcesses:       settledProcesses,
+		OutputLeftOpen:         c.outputOpen,
 		Refusals:               c.Refusals(),
 		GitTransports:          c.GitTransports(),
+		Programs:               c.Programs(),
 	}
+}
+
+// Programs are the refused programs of a program job that did not succeed. It is
+// nil for a job that spawned its own processes, which is judged as a whole.
+func (c JobConfinement) Programs() *confine.ProgramRefusals {
+	if c.stages == nil {
+		return nil
+	}
+	return &c.stages.refused
 }
 
 // MergedObservation adds to what the job's stages reported how its program ended.
@@ -175,11 +233,14 @@ func (c JobConfinement) MergedObservation(stamped confine.Observation) confine.O
 // confinementLocked captures proc's confinement. Callers hold the table lock.
 func (proc *Process) confinementLocked() JobConfinement {
 	if proc.kind != processKindProgram {
-		return SpawnConfinement(proc.boundary, proc.facts)
+		spawned := SpawnConfinement(proc.boundary, proc.facts)
+		spawned.outputOpen = proc.outputLeftOpen
+		return spawned
 	}
 	stages := &programStages{
 		settled:    proc.program.settled,
 		network:    append([]confine.EgressHost(nil), proc.program.network...),
+		refused:    proc.program.refused,
 		transports: make([]confine.GitTransportObservation, len(proc.program.transports)),
 	}
 	for i, tr := range proc.program.transports {
@@ -200,13 +261,14 @@ func (proc *Process) confinementLocked() JobConfinement {
 // AttachProgramStage counts an external stage's refusals toward the program
 // job that launched it. settle records the stage's final reports once its
 // process exits; until then the live lease is read. Only the first settle counts.
-func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle string, stage ProgramStage) (settle func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation)) {
-	none := func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
-	if r == nil || stage.Lease == nil {
+// news says that the stage failed in a way the program had not had before.
+func (r *Registry) AttachProgramStage(sessionID, handle string, stage ProgramStage) (settle func(StageEnd) (news bool)) {
+	none := func(StageEnd) bool { return false }
+	if r == nil {
 		return none
 	}
 	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil || proc.kind != processKindProgram {
+	if err != nil || proc.kind != processKindProgram || stage.Lease == nil {
 		return none
 	}
 	r.jobs.mu.Lock()
@@ -218,25 +280,26 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 		proc.boundary, proc.facts.Report = stage.Boundary, stage.Report
 	}
 	proc.program.live = append(proc.program.live, stage.Lease)
-	r.jobs.mu.Unlock()
-	stage.Lease.OnRefusal(func() { r.Output.refusalObserved(ctx, proc) })
-	// Refusals can arrive before the subscription.
-	if len(stage.Lease.Refusals().Refusals) > 0 {
-		r.Output.refusalObserved(ctx, proc)
+	if id := stage.Lease.LineageID(); id != "" {
+		proc.program.lineages = append(proc.program.lineages, id)
 	}
-	return func(refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
+	r.jobs.mu.Unlock()
+	return func(end StageEnd) (news bool) {
 		r.jobs.mu.Lock()
 		defer r.jobs.mu.Unlock()
 		i := slices.Index(proc.program.live, stage.Lease)
 		if i < 0 {
-			return
+			return false
 		}
 		proc.program.live = slices.Delete(proc.program.live, i, i+1)
-		proc.program.settled = proc.program.settled.Merge(refusals)
-		proc.program.network = append(proc.program.network, network...)
+		proc.program.settled = proc.program.settled.Merge(end.Refusals)
+		proc.program.network = append(proc.program.network, end.Network...)
 		proc.program.networkOmitted += stage.Lease.HostsOmitted()
-		for _, tr := range transports {
+		for _, tr := range end.Transports {
 			proc.program.transports = append(proc.program.transports, tr.Clone())
 		}
+		known := proc.program.refused.Failed.Count()
+		proc.program.refused = proc.program.refused.Merge(end.Programs)
+		return proc.program.refused.Failed.Count() > known
 	}
 }

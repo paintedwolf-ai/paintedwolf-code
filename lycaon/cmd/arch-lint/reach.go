@@ -15,6 +15,7 @@ func runReach(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("reach", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "module directory")
 	goos := fs.String("goos", "darwin,linux", "comma-separated target GOOS")
+	unloaded := fs.String("unloaded-goos", "", "comma-separated supported GOOS this host cannot type-check; what their files name counts as reached")
 	tags := fs.String("tags", "", "comma-separated build tags")
 	report := fs.String("report", "", "report only package paths matching this pattern")
 	skip := fs.String("skip", "", "comma-separated patterns for test-support package paths")
@@ -29,7 +30,7 @@ func runReach(args []string, out io.Writer) error {
 		return err
 	}
 	cfg := reach.Config{
-		Dir: *dir, Patterns: fs.Args(), Scope: splitList(*scope), GOOS: splitList(*goos), Tags: splitList(*tags), Schema: *schema, Queried: splitList(*queried),
+		Dir: *dir, Patterns: fs.Args(), Scope: splitList(*scope), GOOS: splitList(*goos), Unloaded: splitList(*unloaded), Tags: splitList(*tags), Schema: *schema, Queried: splitList(*queried),
 		Product: splitList(*product), ConfigFields: *configFields,
 	}
 	if *report != "" {

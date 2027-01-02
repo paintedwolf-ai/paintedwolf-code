@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -96,17 +97,12 @@ func parseFormat(ctx context.Context, memory *toolcontract.ProgramMemory, text s
 		}
 		d.flags = text[i+1 : j]
 		start := j
-		for j < len(text) && text[j] >= '0' && text[j] <= '9' {
-			j++
-		}
+		j = sizeEnd(text, j)
 		d.width = text[start:j]
 		if j < len(text) && text[j] == '.' {
-			j++
 			start = j
-			for j < len(text) && text[j] >= '0' && text[j] <= '9' {
-				j++
-			}
-			d.precision = "." + text[start:j]
+			j = sizeEnd(text, j+1)
+			d.precision = text[start:j]
 		}
 		if j == len(text) {
 			return nil, nil, formatError("a complete % conversion")
@@ -130,6 +126,36 @@ func parseFormat(ctx context.Context, memory *toolcontract.ProgramMemory, text s
 	return out, func() { memory.ReleaseBytes(actual) }, nil
 }
 
+// sizeEnd is the end of the width or precision at i: digits, or a * that takes
+// an argument.
+func sizeEnd(text string, i int) int {
+	if i < len(text) && text[i] == '*' {
+		return i + 1
+	}
+	for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+		i++
+	}
+	return i
+}
+
+// sized puts the arguments for * in place.
+func (d directive) sized(size func() int64) directive {
+	if d.width == "*" {
+		width := strconv.FormatInt(size(), 10)
+		if negative := strings.TrimPrefix(width, "-"); negative != width {
+			width, d.flags = negative, d.flags+"-"
+		}
+		d.width = width
+	}
+	if d.precision == ".*" {
+		d.precision = ""
+		if precision := size(); precision >= 0 {
+			d.precision = "." + strconv.FormatInt(precision, 10)
+		}
+	}
+	return d
+}
+
 // apply writes one pass of the format and reports the arguments it consumed.
 func (f printfFormat) apply(inv *invocation, out io.Writer, args []string) (consumed int, stopped bool, err error) {
 	numbers := printfNumbers{inv: inv}
@@ -146,11 +172,18 @@ func (f printfFormat) apply(inv *invocation, out io.Writer, args []string) (cons
 			decodeEscapes(&literal, d.literal, escapeFormat)
 			_, err = out.Write(literal.Bytes())
 		} else {
+			d = d.sized(func() int64 { return numbers.integer(next()) })
 			arg := next()
 			switch d.verb {
-			case 's':
-				err = pad(out, d, arg)
-			case 'b':
+			case 's', 'b':
+				if commandprogram.HoldsSecretMark(arg) && (d.verb == 'b' || d.width != "") {
+					_, err = io.WriteString(out, inv.request.Marks.Derive(arg, d.text))
+					break
+				}
+				if d.verb == 's' {
+					err = pad(out, d, arg)
+					break
+				}
 				var decoded bytes.Buffer
 				stopped = decodeEscapes(&decoded, arg, escapeEcho)
 				err = pad(out, d, decoded.String())
@@ -176,6 +209,20 @@ func (f printfFormat) apply(inv *invocation, out io.Writer, args []string) (cons
 		}
 	}
 	return consumed, false, nil
+}
+
+// text is the conversion of a secret's value, built once it is approved.
+func (d directive) text(value string) (string, error) {
+	var out bytes.Buffer
+	if d.verb == 'b' {
+		if decodeEscapes(&out, value, escapeEcho) {
+			return "", errors.New("the secret's value ends the output of printf at \\c")
+		}
+		value = out.String()
+		out.Reset()
+	}
+	err := pad(&out, d, value)
+	return out.String(), err
 }
 
 // printfNumbers converts numeric arguments, reporting invalid ones on the

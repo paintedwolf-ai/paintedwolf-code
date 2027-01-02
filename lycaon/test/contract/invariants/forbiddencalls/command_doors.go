@@ -88,7 +88,7 @@ var commandDoors = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_external.go:programEnvironment", Reason: "reads the environment a launch would have, for shell expansion"},
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_external.go:materializeExternalArgv", Reason: "creates the pipes that Launch then passes to the process"},
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/package_boundary.go:agentCommandLaunch", Reason: "builds the launch plan that Launch and terminal capture start under"},
-		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_io.go:CommandIO", Reason: "checks the names in a requested environment"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_snapshot_capture.go:newSnapshotCapture", Reason: "checks the names in a requested environment"},
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists programs on PATH with a similar name for the rejection"},
 	},
 	Check: func(r *invariants.Run) {
@@ -117,7 +117,7 @@ var commandDoors = []invariants.Invariant{{
 	Name:  "command-read-credit-through-delivery-bridge",
 	Claim: "Only delivery helpers may credit editor reads so undelivered content never changes the read base.",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/tools", "RememberCommandSourceDelivery"),
+		invariants.Func("internal/tools", "RememberCommandSourceDeliveries"),
 		invariants.Decl("internal/tools", "EditorDocuments"),
 	},
 	Check: func(r *invariants.Run) {

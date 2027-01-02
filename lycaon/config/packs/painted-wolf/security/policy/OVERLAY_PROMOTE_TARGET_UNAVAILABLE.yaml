@@ -1,0 +1,102 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_TARGET_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.chat_folders_unread, paintedwolf.chat_uses_folder, paintedwolf.chat_worktree, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.project_folder, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.requested_path, paintedwolf.root_label, paintedwolf.root_status, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land.'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}.'
+cause: '{% if paintedwolf.chat_folders_unread %}The folders that this chat uses now could not be read.{% else %}The target folder is {{ paintedwolf.root_status }}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% if paintedwolf.requested_path %} The chat now uses `{{ paintedwolf.requested_path }}`.{% endif %}{% endif %}'
+why: '{% if paintedwolf.chat_folders_unread %}Landing the result could change a folder that this chat does not use.{% else %}The changes of the result belong in that folder, so it must be there and readable before they can land.{% endif %}'
+fix: '{% if paintedwolf.chat_folders_unread %}{% if paintedwolf.chat_worktree %}Only the user can repair this chat''s worktree at that path.{% else %}If this chat has a worktree, only the user can repair it, or choose Return to project folder in the Git tab.{% endif %}{% else %}{% if paintedwolf.chat_worktree %}Only the user can restore this chat''s worktree: {% if paintedwolf.rejection_reason %}they make that path accessible again{% if paintedwolf.requested_path %}, then move it away and choose Create worktree in the Git tab{% endif %}.{% else %}in the Git tab they choose {% if not paintedwolf.requested_path %}Return to project folder and then {% endif %}Create worktree, which uses the same folder again once nothing else is at that path.{% endif %}{% else %}{% if paintedwolf.project_folder %}Only the user can {% if paintedwolf.rejection_reason %}make the project folder accessible again{% else %}put the project folder back at that path{% endif %}.{% if not paintedwolf.chat_uses_folder %}{% if paintedwolf.requested_path %} They also choose Return to project folder in the Git tab, because this chat uses another folder now.{% else %} If this chat has a worktree, they also choose Return to project folder in the Git tab.{% endif %}{% endif %}{% else %}The result can land only while that folder is there and this chat uses it.{% endif %}{% endif %}{% endif %} Tell the user this and keep the result pending or shelved. Once that is done, land it again with the same `overlay_id`.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: 'Do not make the changes again or land them another way unless the user asks for it.'
+x-paintedwolf-scenarios:
+  - id: missing
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      root_status: missing
+      chat_worktree: true
+      requested_path: /tmp/project
+  - id: missing_while_bound
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      root_status: missing
+      chat_worktree: true
+  - id: inaccessible
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      root_status: inaccessible
+      reason: permission denied
+      chat_worktree: true
+  - id: replaced
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      root_status: not a directory
+      chat_worktree: true
+  - id: project_missing
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: missing
+      project_folder: true
+      chat_uses_folder: true
+  - id: project_missing_from_worktree
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: missing
+      project_folder: true
+      requested_path: /tmp/worktree
+  - id: project_inaccessible
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: inaccessible
+      reason: permission denied
+      project_folder: true
+  - id: other_missing
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/other
+      root_status: missing
+  - id: unresolved
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      chat_folders_unread: true
+      project_folder: true
+  - id: worktree_damaged
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      chat_folders_unread: true
+      chat_worktree: true

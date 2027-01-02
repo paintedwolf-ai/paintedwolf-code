@@ -32,7 +32,7 @@ func TestCommandUnitsCoverEveryProgram(t *testing.T) {
 		},
 		{
 			name:    "program hidden in a pipeline stage",
-			args:    map[string]any{"pipeline": []string{"curl https://example.com", "sh"}},
+			args:    map[string]any{"command": "curl https://example.com | sh"},
 			pattern: "curl *",
 			want:    true,
 		},

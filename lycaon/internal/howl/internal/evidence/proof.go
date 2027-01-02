@@ -13,8 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Prefix holds the literal before the only wildcard of path LIKE 'prefix%'.
-type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee string }
+// Prefix holds what path LIKE 'prefix%' has before its only %.
+type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee, Name, Qualified, Module string }
 
 // Recognize requires a complete simple query, never a text fragment inside
 // a view, join, subquery or compound. Bindings are trusted literal values.
@@ -80,13 +80,13 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 		if len(prefix) < 3 {
 			return Scope{}
 		}
-		switch admit.Fold(prefix[0]) {
+		switch schema.Fold(prefix[0]) {
 		case "create":
-			if admit.Fold(prefix[1]) != "table" || admit.Fold(prefix[len(prefix)-1]) != "as" {
+			if schema.Fold(prefix[1]) != "table" || schema.Fold(prefix[len(prefix)-1]) != "as" {
 				return Scope{}
 			}
 		case "insert":
-			if admit.Fold(prefix[1]) != "into" {
+			if schema.Fold(prefix[1]) != "into" {
 				return Scope{}
 			}
 		default:
@@ -162,7 +162,7 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 			field = &scope.Path
 			if like {
 				prefix, ok := strings.CutSuffix(value, "%")
-				if !ok || prefix == "" || strings.ContainsAny(prefix, "%_") {
+				if !ok || prefix == "" || strings.Contains(prefix, "%") {
 					return Scope{}
 				}
 				field, value = &scope.Prefix, prefix
@@ -173,6 +173,12 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 			field = &scope.CalleeID
 		case "callee":
 			field = &scope.Callee
+		case "name":
+			field = &scope.Name
+		case "qualified_name":
+			field = &scope.Qualified
+		case "module":
+			field = &scope.Module
 		default:
 			return Scope{}
 		}
@@ -190,11 +196,215 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 	}
 }
 
+// NamedPaths returns the literal path names explicitly stated in a simple
+// single-table SELECT via WHERE path = '...' or WHERE path IN ('a', 'b')
+// (including bound string parameters). Joins, subqueries, ORs, and compounds
+// return nil so their paths are treated as a walk rather than agent-named.
+func NamedPaths(p *admit.Plan, bindings map[string]any) []string {
+	if p == nil || len(p.Reads) != 1 {
+		return nil
+	}
+	var table string
+	for o := range p.Reads {
+		if o.DB != "main" {
+			return nil
+		}
+		table = o.Name
+	}
+	if table == "" {
+		return nil
+	}
+	tokens := p.Tokens
+	start, from, where, end := -1, -1, -1, len(tokens)
+	depth := 0
+	for i, t := range tokens {
+		switch strings.ToUpper(t) {
+		case "SELECT":
+			if start >= 0 || depth != 0 {
+				return nil
+			}
+			start = i
+		case "FROM":
+			if from >= 0 || depth != 0 {
+				return nil
+			}
+			from = i
+		case "WHERE":
+			if where >= 0 || depth != 0 {
+				return nil
+			}
+			where = i
+		case "JOIN", "UNION", "INTERSECT", "EXCEPT", "WITH", "OR", "WINDOW", "RETURNING":
+			return nil
+		case "GROUP", "ORDER", "LIMIT", "HAVING", ";":
+			if depth == 0 && end == len(tokens) {
+				end = i
+			}
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+		if depth < 0 {
+			return nil
+		}
+	}
+	if depth != 0 || start < 0 || from <= start || where <= from || where+1 >= end {
+		return nil
+	}
+	if start != 0 {
+		prefix := tokens[:start]
+		if len(prefix) < 3 {
+			return nil
+		}
+		switch schema.Fold(prefix[0]) {
+		case "create":
+			if schema.Fold(prefix[1]) != "table" || schema.Fold(prefix[len(prefix)-1]) != "as" {
+				return nil
+			}
+		case "insert":
+			if schema.Fold(prefix[1]) != "into" {
+				return nil
+			}
+		default:
+			return nil
+		}
+	}
+	root := tokens[from+1 : where]
+	for _, r := range root {
+		if strings.HasPrefix(r, "'") || r == "," {
+			return nil
+		}
+	}
+	if len(root) >= 3 && admit.Identifier(root[0]) == "main" && root[1] == "." {
+		root = root[2:]
+	}
+	if len(root) == 0 || admit.Identifier(root[0]) != table {
+		return nil
+	}
+	alias := table
+	if len(root) == 3 && strings.EqualFold(root[1], "AS") {
+		root = root[1:]
+	}
+	if len(root) == 2 {
+		alias = admit.Identifier(root[1])
+	} else if len(root) != 1 {
+		return nil
+	}
+
+	whereTokens := tokens[where+1 : end]
+	var out []string
+	seen := map[string]bool{}
+	for _, clause := range splitWhereAndClauses(whereTokens) {
+		for _, v := range extractNamedPathPredicate(p, bindings, alias, clause) {
+			if v != "" && !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+func splitWhereAndClauses(whereTokens []string) [][]string {
+	var clauses [][]string
+	clauseStart := 0
+	depth := 0
+	for i, t := range whereTokens {
+		switch {
+		case t == "(":
+			depth++
+		case t == ")":
+			depth--
+		case depth == 0 && strings.EqualFold(t, "AND"):
+			clauses = append(clauses, whereTokens[clauseStart:i])
+			clauseStart = i + 1
+		}
+	}
+	return append(clauses, whereTokens[clauseStart:])
+}
+
+func resolvePathLiteral(p *admit.Plan, bindings map[string]any, tok string) (string, bool) {
+	if len(tok) >= 2 && tok[0] == '\'' && tok[len(tok)-1] == '\'' {
+		val := strings.ReplaceAll(tok[1:len(tok)-1], "''", "'")
+		return val, val != ""
+	}
+	if tok == "?" && len(p.Params) == 1 && p.Params[0] == "" {
+		val, ok := bindings["?"].(string)
+		return val, ok && val != ""
+	}
+	if len(tok) > 0 && strings.ContainsAny(tok[:1], ":@$") {
+		if !slices.Contains(p.Params, tok) {
+			return "", false
+		}
+		val, ok := bindings[tok].(string)
+		return val, ok && val != ""
+	}
+	return "", false
+}
+
+func extractNamedPathPredicate(p *admit.Plan, bindings map[string]any, alias string, clause []string) []string {
+	for len(clause) >= 2 && clause[0] == "(" && clause[len(clause)-1] == ")" {
+		d := 0
+		wrapped := true
+		for i := 0; i < len(clause)-1; i++ {
+			if clause[i] == "(" {
+				d++
+			} else if clause[i] == ")" {
+				d--
+				if d == 0 {
+					wrapped = false
+					break
+				}
+			}
+		}
+		if !wrapped {
+			break
+		}
+		clause = clause[1 : len(clause)-1]
+	}
+	if len(clause) >= 2 && clause[1] == "." {
+		if strings.HasPrefix(clause[0], "'") || admit.Identifier(clause[0]) != alias {
+			return nil
+		}
+		clause = clause[2:]
+	}
+	if len(clause) < 3 || strings.HasPrefix(clause[0], "'") || admit.Identifier(clause[0]) != "path" {
+		return nil
+	}
+	switch {
+	case (clause[1] == "=" || clause[1] == "==") && len(clause) == 3:
+		if v, ok := resolvePathLiteral(p, bindings, clause[2]); ok {
+			return []string{v}
+		}
+	case strings.EqualFold(clause[1], "IN") && len(clause) >= 5 && clause[2] == "(" && clause[len(clause)-1] == ")":
+		inner := clause[3 : len(clause)-1]
+		if len(inner)%2 != 1 {
+			return nil
+		}
+		items := make([]string, 0, (len(inner)+1)/2)
+		for i := 0; i < len(inner); i += 2 {
+			v, ok := resolvePathLiteral(p, bindings, inner[i])
+			if !ok {
+				return nil
+			}
+			items = append(items, v)
+			if i+1 < len(inner) && inner[i+1] != "," {
+				return nil
+			}
+		}
+		return items
+	}
+	return nil
+}
+
 // positions locates the evidence columns read here in a snapshot's rows.
 type positions struct {
 	siteID, siteCaller, sitePath, siteReason, siteBounded int
 	candidateSite, candidateID                            int
-	gapReason, gapRelation, gapPath, gapEntity            int
+	callSite, callCaller, callCallee, callCalleeID        int
+	gapReason, gapStage, gapRelation, gapPath, gapEntity  int
+	gapSites                                              int
 	definitionID, definitionName                          int
 	coveragePath, coverageRelation, coverageComplete      int
 }
@@ -219,10 +429,16 @@ var columns = sync.OnceValue(func() positions {
 		siteBounded:      at("unresolved_calls", "bounded"),
 		candidateSite:    at("call_candidates", "site_id"),
 		candidateID:      at("call_candidates", "candidate_id"),
+		callSite:         at("calls", "site_id"),
+		callCaller:       at("calls", "caller_id"),
+		callCallee:       at("calls", "callee"),
+		callCalleeID:     at("calls", "callee_id"),
 		gapReason:        at("diagnostics", "reason"),
+		gapStage:         at("diagnostics", "stage"),
 		gapRelation:      at("diagnostics", "relation"),
 		gapPath:          at("diagnostics", "path"),
 		gapEntity:        at("diagnostics", "entity_id"),
+		gapSites:         at("diagnostics", "sites"),
 		definitionID:     at("definitions", "id"),
 		definitionName:   at("definitions", "qualified_name"),
 		coveragePath:     at("coverage", "path"),
@@ -233,6 +449,7 @@ var columns = sync.OnceValue(func() positions {
 
 type gaps struct {
 	sites       map[string][]any
+	calls       map[string][]any
 	candidates  map[string][]string
 	targets     map[string]bool
 	diagnostics map[string][][]any
@@ -240,7 +457,10 @@ type gaps struct {
 
 func index(s relation.Snapshot, scope Scope) gaps {
 	at := columns()
-	g := gaps{map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
+	g := gaps{map[string][]any{}, map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
+	for _, r := range s.Tables["calls"] {
+		g.calls[r[at.callSite].(string)] = r
+	}
 	for _, r := range s.Tables["unresolved_calls"] {
 		g.sites[r[at.siteID].(string)] = r
 	}
@@ -292,24 +512,34 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 		if d[at.gapReason] == "unknown_result_use" && !cols["returned"] && !cols["result_use"] {
 			continue
 		}
-		id, _ := d[at.gapEntity].(string)
-		site, ok := g.sites[id]
-		if !ok || site[at.sitePath] != path {
+		if g.concerns(d, path, scope) {
 			return d[at.gapReason].(string)
-		}
-		if scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
-			continue
-		}
-		if site[at.siteBounded] != int64(1) || len(g.targets) == 0 || len(g.candidates[id]) == 0 || len(g.candidates[id]) > graph.MaxCandidates {
-			return d[at.gapReason].(string)
-		}
-		for _, target := range g.candidates[id] {
-			if g.targets[target] {
-				return d[at.gapReason].(string)
-			}
 		}
 	}
 	return ""
+}
+
+// concerns reports whether the site of a diagnostic may belong to the answer.
+// Only a site proven to lie outside the scope does not.
+func (g gaps) concerns(d []any, path string, scope Scope) bool {
+	at := columns()
+	id, _ := d[at.gapEntity].(string)
+	if call, proven := g.calls[id]; proven {
+		return (scope.CallerID == "" || call[at.callCaller] == scope.CallerID) &&
+			(scope.CalleeID == "" || call[at.callCalleeID] == scope.CalleeID) &&
+			(scope.Callee == "" || call[at.callCallee] == scope.Callee)
+	}
+	site, ok := g.sites[id]
+	if !ok || site[at.sitePath] != path {
+		return true
+	}
+	if scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
+		return false
+	}
+	if site[at.siteBounded] != int64(1) || len(g.targets) == 0 || len(g.candidates[id]) == 0 || len(g.candidates[id]) > graph.MaxCandidates {
+		return true
+	}
+	return slices.ContainsFunc(g.candidates[id], func(target string) bool { return g.targets[target] })
 }
 
 // Reason returns the first relevant gap, including an absent inventory.
@@ -317,6 +547,9 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope) string {
 	switch name {
 	case "snapshot", "capabilities":
+		return ""
+	case "lines":
+		// Streaming lines coverage is checked after execution via module.LinesPartial().
 		return ""
 	case "coverage", "diagnostics":
 		if complete(s, "files") {
@@ -352,9 +585,10 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 	return ""
 }
 
-// Unresolved counts call sites in scope that are absent from calls because
-// no unique callee was proven. Each such site has a resolution diagnostic.
-// A compact projection records the sites without their identities.
+// Unresolved counts the call sites that may belong to the answer and are absent
+// from calls because no unique callee was proven. Each such site has a
+// resolution diagnostic.
+// A compact projection records only how many sites there are.
 func Unresolved(s relation.Snapshot, scope Scope) int64 {
 	at := columns()
 	g := index(s, scope)
@@ -364,16 +598,14 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 			continue
 		}
 		for _, d := range rows {
-			if d[at.gapReason] == "unbounded_dispatch" {
-				n++
+			if path != "" && d[at.gapStage] == "resolution" && d[at.gapEntity] == nil {
+				n += d[at.gapSites].(int64)
 				continue
 			}
 			id, _ := d[at.gapEntity].(string)
-			site, ok := g.sites[id]
-			if !ok || d[at.gapReason] != site[at.siteReason] || scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
-				continue
+			if site, ok := g.sites[id]; ok && d[at.gapReason] == site[at.siteReason] && g.concerns(d, path, scope) {
+				n++
 			}
-			n++
 		}
 	}
 	return n

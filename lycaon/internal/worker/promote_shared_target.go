@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
@@ -61,7 +60,7 @@ func sharedConflictPaths(conflicts []PromoteConflict) []string {
 
 // conflictsAfterResolutions reports what still stops a live landing once choices are made.
 // Checkpoint landings evaluate all conflicts in their single preview with final choices.
-func (s *MergeService) conflictsAfterResolutions(_ context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
+func conflictsAfterResolutions(work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
 	if work.checkpointID != "" {
 		return nil, nil
 	}
@@ -124,17 +123,19 @@ func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, plans []p
 	var conflicts []PromoteConflict
 	seen := map[string]bool{}
 	for _, target := range shared {
-		first, second := names[target.First], names[target.Second]
-		atFirst, atSecond := target.Messages(first, second)
-		for _, side := range [][2]string{{first, atFirst}, {second, atSecond}} {
-			if seen[side[0]] {
+		for _, side := range target.Sides() {
+			path := names[side.Path]
+			if seen[path] {
 				continue
 			}
-			seen[side[0]] = true
-			plan := planned[side[0]]
-			conflict := PromoteConflict{Path: side[0], Reason: api.WorkerPromoteReasonSharedTarget, baseUnknown: true, Summary: []string{side[1]}}
-			if max(len(plan.original), len(plan.target)) <= promoteConflictMaxFileBytes {
-				conflict.Primary, conflict.Branch = string(plan.original), string(plan.target)
+			seen[path] = true
+			plan := planned[path]
+			conflict := PromoteConflict{
+				Path: path, Reason: api.WorkerPromoteReasonSharedTarget, baseUnknown: true,
+				why: []conflictWhy{{Cause: side.Cause, Other: names[side.Other]}},
+			}
+			if !plan.original.Large && !plan.target.Large && max(len(plan.original.Body), len(plan.target.Body)) <= promoteConflictMaxFileBytes {
+				conflict.Primary, conflict.Branch = string(plan.original.Body), string(plan.target.Body)
 			}
 			conflicts = append(conflicts, conflict)
 		}

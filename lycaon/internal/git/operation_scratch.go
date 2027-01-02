@@ -10,13 +10,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 var repoConversionConfigCache sync.Map // string -> map[string]string
@@ -34,7 +37,7 @@ func (p *preparedOperation) prepareConfig(ctx context.Context, repo gitrepo.Repo
 		}
 	}
 	if v := strings.ToLower(strings.TrimSpace(values["core.sparsecheckout"])); v == "true" || v == "1" || v == "yes" || v == "on" {
-		return operationRefusal("sparse_checkout_unsupported")
+		return operationRefusal(RefusedSparseCheckoutUnsupported)
 	}
 	return p.copyFile(filepath.Join(repo.CommonDir, "info", "attributes"), filepath.Join(scratch, ".git", "info", "attributes"))
 }
@@ -90,35 +93,47 @@ func repoConversionConfigCacheKey(repo gitrepo.Repo) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func (p *preparedOperation) copyIndex(ctx context.Context, repo gitrepo.Repo, scratch string) error {
+func (p *preparedOperation) copyIndex(effect gitstate.Effect, repo gitrepo.Repo, scratch string) error {
 	if shared, err := filepath.Glob(filepath.Join(repo.GitDir, "sharedindex.*")); err == nil && len(shared) == 0 {
-		return p.copyFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
+		return p.copyIndexFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
 	}
 	// The private index expands shared-index objects without changing the live index.
 	tempIndex := filepath.Join(p.scratch, "source.index")
-	if err := p.copyFile(filepath.Join(repo.GitDir, "index"), tempIndex); err != nil {
+	if err := p.copyIndexFile(filepath.Join(repo.GitDir, "index"), tempIndex); err != nil {
 		return err
 	}
 	opts := p.opts
 	opts.IndexFile = tempIndex
-	if _, err := restoreGit(ctx, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
+	if _, err := changeGit(effect, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
 		return err
 	}
-	return p.copyFile(tempIndex, filepath.Join(scratch, ".git", "index"))
+	return p.copyIndexFile(tempIndex, filepath.Join(scratch, ".git", "index"))
 }
 
-func (p *preparedOperation) copyStashes(ctx context.Context, source, scratch string) error {
+// copyIndexFile is copyFile for an index, which keeps its time.
+func (p *preparedOperation) copyIndexFile(source, dest string) error {
+	info, err := os.Stat(source)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := p.copyFile(source, dest); err != nil || info == nil {
+		return err
+	}
+	return os.Chtimes(dest, time.Time{}, info.ModTime())
+}
+
+func (p *preparedOperation) copyStashes(effect gitstate.Effect, source, scratch string) error {
 	if p.result.Before.Stash == "" {
 		return nil
 	}
 	if err := writeScratchRef(scratch, "refs/stash", p.result.Before.Stash); err != nil {
-		if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", "refs/stash", p.result.Before.Stash); err != nil {
+		if _, err := changeGit(effect, scratch, p.opts, "update-ref", "refs/stash", p.result.Before.Stash); err != nil {
 			return err
 		}
 	}
-	repo, ok := gitrepo.Discover(source)
-	if !ok {
-		return ErrNotRepository
+	repo, err := gitrepo.Discover(source)
+	if err != nil {
+		return err
 	}
 	return p.copyFile(filepath.Join(repo.CommonDir, "logs", "refs", "stash"), filepath.Join(scratch, ".git", "logs", "refs", "stash"))
 }
@@ -159,7 +174,7 @@ func (p *preparedOperation) copyFileFrom(sourceRoot, sourcePath, dest string) er
 	}
 	p.copied += info.Size()
 	if p.copied > MaxOperationCopyBytes {
-		return operationRefusal("operation_copy_limit")
+		return operationRefusal(RefusedCopyLimit)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := source.Readlink(sourcePath)
@@ -175,7 +190,7 @@ func (p *preparedOperation) copyFileFrom(sourceRoot, sourcePath, dest string) er
 		return os.Symlink(target, dest)
 	}
 	if !info.Mode().IsRegular() {
-		return operationRefusal("unsupported_file_kind", sourcePath)
+		return operationRefusal(RefusedUnsupportedFileKind, sourcePath)
 	}
 	if existing, err := os.Lstat(dest); err == nil && existing.Mode()&os.ModeSymlink != 0 {
 		if err := os.Remove(dest); err != nil {
@@ -212,7 +227,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 		}
 	}
 	var autoStash string
-	if repo, ok := gitrepo.Discover(dir); !ok || p.inputs[filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")].Exists {
+	if repo, repoErr := gitrepo.Discover(dir); repoErr != nil || p.inputs[filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")].Exists {
 		var err error
 		autoStash, err = ResolveOptionalObject(ctx, dir, "MERGE_AUTOSTASH")
 		if err != nil {
@@ -242,7 +257,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 				bytes += summary.bytes
 				entries += summary.entries
 				if bytes > MaxOperationCopyBytes || entries > 100000 {
-					return operationRefusal("rehearsal_tree_limit")
+					return operationRefusal(RefusedRepositoryTooLarge)
 				}
 				continue
 			}
@@ -268,7 +283,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 			refBytes += size
 			refEntries++
 			if bytes+refBytes > MaxOperationCopyBytes || entries+refEntries > 100000 {
-				return operationRefusal("rehearsal_tree_limit")
+				return operationRefusal(RefusedRepositoryTooLarge)
 			}
 			return nil
 		})
@@ -337,27 +352,43 @@ func hasOperationAttributes(repo gitrepo.Repo, scratch string, paths []string, b
 
 // Review disables smudging; LFS paths are refused.
 func checkOperationFilters(ctx context.Context, dir string, paths []string) error {
-	for start := 0; start < len(paths); start += 32 {
-		end := min(start+32, len(paths))
-		args := append([]string{"check-attr", "-z", "filter", "--"}, paths[start:end]...)
-		raw, err := restoreGit(ctx, dir, hermeticOpts(0), args...)
+	managed, err := lfsPaths(ctx, dir, hermeticOpts(0), paths)
+	if err != nil {
+		return err
+	}
+	if len(managed) > 0 {
+		return operationRefusal(RefusedLFSChangeUnsupported, managed[0])
+	}
+	return nil
+}
+
+// lfsPaths selects the paths that Git LFS stores. With an index file, its
+// attributes decide instead of the worktree's.
+func lfsPaths(ctx context.Context, dir string, opts gitexec.Opts, paths []string) ([]string, error) {
+	command := []string{"check-attr", "-z"}
+	if opts.IndexFile != "" {
+		command = append(command, "--cached")
+	}
+	var managed []string
+	for batch := range slices.Chunk(paths, 32) {
+		raw, err := restoreGit(ctx, dir, opts, append(slices.Concat(command, []string{"filter", "--"}), batch...)...)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 		if len(fields)%3 != 0 {
-			return fmt.Errorf("malformed Git attribute records")
+			return nil, fmt.Errorf("malformed Git attribute records")
 		}
 		for i := 0; i < len(fields); i += 3 {
 			if fields[i+1] != "filter" {
-				return fmt.Errorf("unexpected Git attribute")
+				return nil, fmt.Errorf("unexpected Git attribute")
 			}
 			if fields[i+2] == "lfs" {
-				return operationRefusal("lfs_change_unsupported", fields[i])
+				managed = append(managed, fields[i])
 			}
 		}
 	}
-	return nil
+	return managed, nil
 }
 
 // A final symlink is reviewed as a link. A symlink ancestor would redirect
@@ -365,7 +396,7 @@ func checkOperationFilters(ctx context.Context, dir string, paths []string) erro
 func assertOperationParents(root, relative string) error {
 	clean := filepath.Clean(relative)
 	if filepath.IsAbs(relative) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return operationRefusal("invalid_repository_path", relative)
+		return operationRefusal(RefusedPathOutsideRepository, relative)
 	}
 	for parent := filepath.Dir(clean); parent != "."; parent = filepath.Dir(parent) {
 		info, err := os.Lstat(filepath.Join(root, parent))
@@ -373,7 +404,7 @@ func assertOperationParents(root, relative string) error {
 			return err
 		}
 		if err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
-			return operationRefusal("operation_parent_not_directory", parent)
+			return operationRefusal(RefusedPathParentNotFolder, parent)
 		}
 	}
 	return nil
@@ -404,7 +435,7 @@ func readOperationContent(root, relative string) (RestoreContent, error) {
 		return readRestoreStream(content, strings.NewReader(link))
 	}
 	if !info.Mode().IsRegular() {
-		return RestoreContent{}, operationRefusal("unsupported_file_kind", relative)
+		return RestoreContent{}, operationRefusal(RefusedUnsupportedFileKind, relative)
 	}
 	file, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: relative})
 	if err != nil {
@@ -416,7 +447,7 @@ func readOperationContent(root, relative string) (RestoreContent, error) {
 		return RestoreContent{}, err
 	}
 	if !os.SameFile(info, actual) {
-		return RestoreContent{}, operationRefusal("repository_changed_during_review", relative)
+		return RestoreContent{}, operationRefusal(RefusedRepositoryChanged, relative)
 	}
 	return readRestoreStream(content, file)
 }

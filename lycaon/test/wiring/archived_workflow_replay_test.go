@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -107,7 +108,7 @@ func TestArchivedWorkflowReplay_100(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{})
 	testutil.FailErr(t, "create state for 1.0.0 replay run", err)
 
 	// Manifest resolution must resolve exact archived version.
@@ -116,7 +117,7 @@ func TestArchivedWorkflowReplay_100(t *testing.T) {
 	if manifest.Version != fixture.WorkflowVersion {
 		t.Fatalf("expected manifest version %s, got %s", fixture.WorkflowVersion, manifest.Version)
 	}
-	if active, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sess.ID); !ok || !manifest.Retired || active.Archive != "security-survey/"+fixture.WorkflowVersion {
+	if active, err := h.Workflows.Manager.Policy.ActiveManifest(ctx, sess.ID); err != nil || !manifest.Retired || active.Archive != "security-survey/"+fixture.WorkflowVersion {
 		t.Fatalf("expected the run to resolve its sealed archive, got retired=%v active=%+v", manifest.Retired, active)
 	}
 

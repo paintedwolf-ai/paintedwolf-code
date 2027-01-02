@@ -35,8 +35,7 @@ var errChangedOutside = errors.New("file changed outside its open document")
 
 type launchSave struct {
 	// Check pins under the document lock.
-	pinned    func(documentID string, revision int64) bool
-	published bool
+	pinned func(documentID string, revision int64) bool
 }
 
 // UnsavedDocument is a draft a launch save could not publish.
@@ -45,10 +44,9 @@ type UnsavedDocument struct {
 	Cause        UnsavedCause
 }
 
-// LaunchSave records the documents left unsaved and whether disk was updated.
+// LaunchSave records the documents left unsaved.
 type LaunchSave struct {
-	Unsaved   []UnsavedDocument
-	Published bool
+	Unsaved []UnsavedDocument
 }
 
 // PublicationFailure is a draft the document still holds because its save failed.
@@ -99,9 +97,9 @@ func (s *Service) SaveForAgentLaunch(ctx context.Context, projectID string, bran
 		return nil
 	})
 	if err != nil {
-		return LaunchSave{Published: launch.published}, err
+		return LaunchSave{}, err
 	}
-	return LaunchSave{Unsaved: unsaved, Published: launch.published}, nil
+	return LaunchSave{Unsaved: unsaved}, nil
 }
 
 // launchSaveCause separates a draft left unsaved from a save that could not run.
@@ -134,7 +132,7 @@ func (s *Service) saveForAgent(ctx context.Context, p *project.Project, document
 	if err != nil {
 		return err
 	}
-	if !current.Dirty || current.BranchID != p.BranchForRoot(current.RootID) {
+	if !current.holdsUnsavedText() || current.BranchID != p.BranchForRoot(current.RootID) {
 		return nil
 	}
 	if launch != nil {
@@ -172,9 +170,6 @@ func (s *Service) saveForAgent(ctx context.Context, p *project.Project, document
 		return &PublicationFailure{RootID: current.RootID, Path: current.Path, Err: err}
 	}
 	if saved != nil {
-		if launch != nil {
-			launch.published = true
-		}
 		s.agentReads.replaceRevision(p.ID, current.ID, current.Revision, saved.Revision)
 	}
 	return nil

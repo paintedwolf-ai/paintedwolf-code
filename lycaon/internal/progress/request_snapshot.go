@@ -4,34 +4,44 @@ import "slices"
 
 // RequestSnapshot projects the model-visible session progress state without internal UUIDs or hashes.
 type RequestSnapshot struct {
-	ScopeSessionID         string                `json:"scope_session_id"`
-	Rows                   []Row                 `json:"rows"`
-	Summary                Summary               `json:"summary"`
-	InitializationRequired bool                  `json:"initialization_required"`
-	UnaccountedResults     []UnaccountedResult   `json:"unaccounted_results"`
-	SourceArtifact         *VerificationArtifact `json:"source_artifact,omitempty"`
+	ScopeSessionID         string              `json:"scope_session_id"`
+	Rows                   []RequestRow        `json:"rows"`
+	Summary                Summary             `json:"summary"`
+	InitializationRequired bool                `json:"initialization_required"`
+	UnaccountedResults     []UnaccountedResult `json:"unaccounted_results"`
 }
 
-// ForRequest formats snapshot for turn-state injection and update_progress results.
-func ForRequest(scope string, snapshot Snapshot) RequestSnapshot {
-	return ForRequestWithSource(scope, snapshot, nil)
+// RequestRow is a plan item with the ID that its row in the plan table has.
+type RequestRow struct {
+	ID           uint64              `json:"id"`
+	State        string              `json:"state"`
+	Label        string              `json:"label"`
+	Verification *VerificationRecord `json:"verification,omitempty"`
 }
 
-// ForRequestWithSource formats snapshot and attaches the host-observed
-// versioned source artifact when available for objective declaration.
-func ForRequestWithSource(scope string, snapshot Snapshot, source *VerificationArtifact) RequestSnapshot {
-	rows := slices.Clone(snapshot.Rows)
-	if rows == nil {
-		rows = []Row{}
+// OpenItem returns the ID of the first pending item, or 0.
+func (s RequestSnapshot) OpenItem() uint64 {
+	for _, row := range s.Rows {
+		if row.State == ProgressStatePending {
+			return row.ID
+		}
+	}
+	return 0
+}
+
+// ForRequest formats snapshot for the turn state.
+func ForRequest(scope string, snapshot Snapshot) (RequestSnapshot, error) {
+	rows := make([]RequestRow, len(snapshot.Rows))
+	for i, row := range snapshot.Rows {
+		number, err := ItemNumber(row.ID)
+		if err != nil {
+			return RequestSnapshot{}, err
+		}
+		rows[i] = RequestRow{ID: number, State: row.State, Label: row.Label, Verification: row.Verification}
 	}
 	unaccounted := []UnaccountedResult{}
 	if snapshot.Reconciliation != nil && len(snapshot.Reconciliation.Unaccounted) > 0 {
 		unaccounted = slices.Clone(snapshot.Reconciliation.Unaccounted)
-	}
-	var sourceCopy *VerificationArtifact
-	if source != nil && source.Kind != "" && source.Identity != "" && source.Version != "" {
-		v := *source
-		sourceCopy = &v
 	}
 	return RequestSnapshot{
 		ScopeSessionID:         scope,
@@ -39,6 +49,5 @@ func ForRequestWithSource(scope string, snapshot Snapshot, source *VerificationA
 		Summary:                snapshot.Summary(),
 		InitializationRequired: snapshot.Missing(),
 		UnaccountedResults:     unaccounted,
-		SourceArtifact:         sourceCopy,
-	}
+	}, nil
 }

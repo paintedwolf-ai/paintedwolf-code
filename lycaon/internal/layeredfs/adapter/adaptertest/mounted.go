@@ -29,13 +29,14 @@ type Mounted struct {
 	facts adapter.AdapterFacts
 	mu    sync.RWMutex
 	views map[string]*mountedView
+	// Held runs at the start of every checkpoint's hold, if set.
+	Held func(viewID string)
 }
 
 type mountedView struct {
-	view           *adapter.PreparedView
-	deny           []string
-	quiesce, flush func(context.Context, string) error
-	access         atomic.Int64
+	view   *adapter.PreparedView
+	deny   []string
+	access atomic.Int64
 }
 
 func NewMounted(cfg MountedConfig) *Mounted {

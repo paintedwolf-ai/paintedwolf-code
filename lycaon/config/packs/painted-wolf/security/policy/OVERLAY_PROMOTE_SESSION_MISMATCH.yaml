@@ -8,12 +8,13 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_SESSION_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} belongs to another coordinator session'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} belongs to another coordinator session and cannot be acted on from here.'
 cause: 'The handle was copied from another session.'
 why: 'Acting on another session''s results would bypass the coordinator that started the worker.'
 fix: 'Act only on results from this session''s roster.'
-instead: 'Branch on Code; use handles from this session''s roster'
+instead: 'Use handles from this session''s roster'
 x-paintedwolf-scenarios:
   - id: default
     vars:

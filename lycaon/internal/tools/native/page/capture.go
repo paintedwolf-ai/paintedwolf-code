@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
+	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -70,10 +72,12 @@ type capturePageResult struct {
 	ActionResults []json.RawMessage `json:"action_results,omitempty"`
 	Capture       string            `json:"capture,omitempty"`
 	// Coverage tells the reader whether the frame's text was fully screened.
-	Coverage  *browser.MaskCoverage    `json:"coverage,omitempty"`
-	Frames    []capturePageFrame       `json:"frames,omitempty"`
-	Timeline  *timelinearchive.Report  `json:"timeline,omitempty"`
-	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
+	Coverage  *browser.MaskCoverage   `json:"coverage,omitempty"`
+	Frames    []capturePageFrame      `json:"frames,omitempty"`
+	Timeline  *timelinearchive.Report `json:"timeline,omitempty"`
+	Downloads []capturedDownload      `json:"downloads,omitempty"`
+	// Hint says what a refused attachment means for the capture.
+	Hint string `json:"hint,omitempty"`
 }
 
 type pageCapturer interface {
@@ -99,7 +103,7 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 		if err != nil {
 			return "", err
 		}
-		if err := requireCaptureProcess(bg, tctx.Identity.SessionID, in.URL, in.ProcessHandle); err != nil {
+		if err := requireCaptureProcess(ctx, bg, tctx, in.URL, in.ProcessHandle); err != nil {
 			return "", err
 		}
 		if err := requireLoopbackAuthority(in.URL, tctx); err != nil {
@@ -134,8 +138,9 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 			Routes:         in.Routes,
 			CaptureScope:   captureScope(tctx),
 			Loopback:       loopbackPolicy(tctx),
+			AdmitFile:      admitFile(tctx),
 			DownloadDir:    downloadDir.Abs,
-			RecordDownload: downloadRecorder(ctx, tctx, downloadDir),
+			AdmitDownloads: downloadAdmission(tctx, downloadDir),
 		}
 		if in.Record != nil {
 			req.Record = *in.Record
@@ -170,9 +175,10 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 		}
 		out, err := cap.Capture(ctx, req)
 		if err != nil {
-			return "", recordedFailure(tctx, out, err)
+			return "", recordedFailure(ctx, tctx, out, err)
 		}
 		attachPageVisual(tctx, out)
+		notePendingNavigation(tctx, out.PageEvidence)
 		frames := make([]capturePageFrame, 0, len(out.Frames))
 		for _, fr := range out.Frames {
 			frames = append(frames, capturePageFrame{
@@ -195,7 +201,8 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 			Coverage:      out.Coverage,
 			Frames:        frames,
 			Timeline:      out.Timeline,
-			Downloads:     out.Downloads,
+			Downloads:     capturedDownloads(ctx, out.Downloads),
+			Hint:          refusedDownloadHint(ctx, out.Downloads),
 		})
 		return string(payload), nil
 	}
@@ -262,20 +269,38 @@ func parseCapturePageArgs(args map[string]any) (capturePageArgs, error) {
 	return in, nil
 }
 
-// requireCaptureProcess enforces host-tracked process handles for url-mode captures.
+// defaultPortInventory supplies the host listener reader used by requireCaptureProcess.
+// Tests in this package may swap it to simulate unreadable or conflicted sockets.
+var defaultPortInventory = func() hostprocess.PortInventory { return hostprocess.New() }
+
+// requireCaptureProcess enforces host-tracked process handles for url-mode captures
+// and verifies that the target address is listened on by that process's lineage.
 // url without process_handle remains allowed for user-started loopback servers.
-func requireCaptureProcess(bg *bgprocess.Registry, sessionID, urlStr, handle string) error {
+func requireCaptureProcess(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolContext, urlStr, handle string) error {
+	return requireCaptureProcessWith(ctx, bg, defaultPortInventory(), tctx, urlStr, handle)
+}
+
+func requireCaptureProcessWith(
+	ctx context.Context,
+	bg *bgprocess.Registry,
+	inv hostprocess.PortInventory,
+	tctx tools.ToolContext,
+	urlStr, handle string,
+) error {
 	handle = strings.TrimSpace(handle)
 	if handle == "" {
 		return nil
 	}
-	if strings.TrimSpace(urlStr) == "" {
+	urlStr = strings.TrimSpace(urlStr)
+	if urlStr == "" {
 		return &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "process_handle_without_url"}}
 	}
 	if bg == nil {
 		return &toolrejection.ToolReject{Code: policycode.CaptureProcessNotRunning, Data: map[string]any{"reason": "registry_unavailable", "handle": handle}}
 	}
-	if err := bg.RequireRunning(sessionID, handle); err != nil {
+	sessionID := tctx.Identity.SessionID
+	own, err := bg.RunningOwnership(sessionID, handle)
+	if err != nil {
 		code := policycode.CaptureProcessNotRunning
 		reason := "not_running"
 		if errors.Is(err, bgprocess.ErrProcessNotFound) {
@@ -283,5 +308,67 @@ func requireCaptureProcess(bg *bgprocess.Registry, sessionID, urlStr, handle str
 		}
 		return &toolrejection.ToolReject{Code: code, Data: map[string]any{"handle": handle, "reason": reason}}
 	}
-	return nil
+	targetAddr, port, ok := loopbackTargetEndpoint(urlStr)
+	if !ok {
+		return nil
+	}
+	check := hostprocess.CheckProcessListener(ctx, inv, sessionID, targetAddr, port, hostprocess.ProcessOwnership{
+		Lineages: own.Lineages,
+		PIDs:     own.PIDs,
+	})
+	switch check.Status {
+	case hostprocess.ListenerConflict:
+		data := map[string]any{
+			"handle":               handle,
+			"port":                 strconv.Itoa(int(port)),
+			"holder_kind":          string(check.HolderKind),
+			"holder_other_session": check.HolderKind == hostprocess.HolderOtherSessionProcess,
+			"holder_unreadable":    check.HolderKind == hostprocess.HolderUnreadableProcess,
+		}
+		if len(check.OwnedAddresses) > 0 {
+			data["owned_addresses"] = strings.Join(check.OwnedAddresses, ", ")
+		}
+		if len(check.AnswerAddresses) > 0 {
+			data["answer_addresses"] = strings.Join(check.AnswerAddresses, ", ")
+		}
+		return &toolrejection.ToolReject{Code: policycode.CaptureProcessPortConflict, Data: data}
+	case hostprocess.ListenerNotListening:
+		data := map[string]any{
+			"handle":         handle,
+			"port":           strconv.Itoa(int(port)),
+			"navigation_url": urlStr,
+		}
+		switch {
+		case len(check.AnswerAddresses) > 0:
+			data["owned_addresses"] = strings.Join(check.AnswerAddresses, ", ")
+		case len(check.OwnedAddresses) > 0:
+			data["owned_addresses"] = strings.Join(check.OwnedAddresses, ", ")
+		}
+		return &toolrejection.ToolReject{Code: policycode.CaptureProcessNotListening, Data: data}
+	case hostprocess.ListenerUnreadable:
+		noteListenerUnreadable(tctx, handle, port, check.UnreadableReason)
+		return nil
+	case hostprocess.ListenerOwned:
+		if check.UnreadableReason != "" {
+			noteListenerUnreadable(tctx, handle, port, check.UnreadableReason)
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+func noteListenerUnreadable(tctx tools.ToolContext, handle string, port uint16, reason string) {
+	if tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.CaptureListenerUnreadable, map[string]any{
+			"handle":            handle,
+			"port":              strconv.Itoa(int(port)),
+			"reason":            reason,
+			"table_incomplete":  reason == "table_incomplete",
+			"holder_unreadable": reason == "holder_unreadable",
+		}, nil)
+	})
 }

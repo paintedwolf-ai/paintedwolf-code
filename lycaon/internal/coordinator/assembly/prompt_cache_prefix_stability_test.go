@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -29,7 +30,9 @@ func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 	deps := AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: prefixStabilityCoordCtx{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",
@@ -146,6 +149,28 @@ func TestPromptTurnReadsWorkspaceRootsOnce(t *testing.T) {
 	}
 }
 
+// A prompt never goes out without the folders that could not be read.
+func TestUnreadFoldersEndThePrompt(t *testing.T) {
+	for _, sess := range []*api.Session{
+		{ID: "coordinator", AgentType: orchestration.ProfileCoordinator},
+		{ID: "worker", ParentSessionID: "coordinator", AgentType: "repo-researcher"},
+	} {
+		t.Run(sess.ID, func(t *testing.T) {
+			eng := prefixStabilityEngine(t)
+			deps := eng.deps()
+			deps.WorkspaceRoots = func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
+				return nil, -1, "", 0
+			}
+			eng.SetDeps(withTestTurnReader(deps))
+			sess.WorkspacePath = t.TempDir()
+			eng.BeginPromptTurn(sess.ID, "")
+			if _, err := eng.BuildCompletionMessages(t.Context(), sess, nil, nil); !errors.Is(err, errFoldersUnread) {
+				t.Fatalf("prompt without its folders: %v", err)
+			}
+		})
+	}
+}
+
 func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T) {
 	eng := prefixStabilityEngine(t)
 	surface := prompts.AgentPromptSurface{
@@ -155,8 +180,8 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		Fingerprint: "ask-surface",
 	}
 	deps := eng.deps()
-	deps.EffectivePromptSurface = func(context.Context, *api.Session) prompts.AgentPromptSurface {
-		return surface
+	deps.EffectivePromptSurface = func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+		return surface, nil
 	}
 	eng.SetDeps(withTestTurnReader(deps))
 	sess := &api.Session{
@@ -170,7 +195,7 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		t.Fatalf("build ask surface: %v", err)
 	}
 	first := eng.Cache().LoadTurn(sess.ID)
-	const askRow = "local-db ask (ask)"
+	const askRow = "local-db (ask)"
 	if !strings.Contains(first.StablePrompt, askRow) {
 		t.Fatalf("stable prompt does not show host resource access %q", askRow)
 	}
@@ -186,8 +211,42 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 	if second.StablePromptKey == firstKey {
 		t.Fatalf("effective policy change reused stable prompt key %q", firstKey)
 	}
-	if !strings.Contains(second.StablePrompt, "local-db deny (blocked)") || strings.Contains(second.StablePrompt, askRow) {
-		t.Fatal("stable prompt did not replace the prior host resource access with deny (blocked)")
+	if !strings.Contains(second.StablePrompt, "local-db (blocked)") || strings.Contains(second.StablePrompt, askRow) {
+		t.Fatal("stable prompt did not replace the prior host resource access with (blocked)")
+	}
+}
+
+func TestStandingPromptIgnoresRepoKnownEmptyFlip(t *testing.T) {
+	eng := prefixStabilityEngine(t)
+	empty := false
+	deps := eng.deps()
+	deps.RepoKnownEmpty = func(context.Context, string) bool { return empty }
+	eng.SetDeps(withTestTurnReader(deps))
+	sess := &api.Session{
+		ID: "standing-empty-flip", Posture: api.SessionPostureBuild,
+		AgentType: orchestration.ProfileCoordinator, WorkspacePath: t.TempDir(),
+	}
+	ctx := context.Background()
+	eng.BeginPromptTurn(sess.ID, "")
+	eng.SetTurnSurfaceID(sess.ID, "implement_investigate")
+	if _, err := eng.BuildCompletionMessages(ctx, sess, nil, nil); err != nil {
+		t.Fatalf("build before repo_known_empty: %v", err)
+	}
+	first := eng.Cache().LoadTurn(sess.ID)
+	firstPrompt := first.StablePrompt
+	firstKey := first.StablePromptKey
+
+	empty = true
+	first.Iteration = 0
+	if _, err := eng.BuildCompletionMessages(ctx, sess, nil, nil); err != nil {
+		t.Fatalf("build after repo_known_empty: %v", err)
+	}
+	second := eng.Cache().LoadTurn(sess.ID)
+	if second.StablePromptKey != firstKey {
+		t.Fatalf("standing prompt key changed on repo_known_empty flip: %q vs %q", firstKey, second.StablePromptKey)
+	}
+	if second.StablePrompt != firstPrompt {
+		t.Fatal("standing prompt text changed on repo_known_empty flip")
 	}
 }
 

@@ -82,7 +82,7 @@ func profileReader(t *testing.T, profileID string) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: profileID, Declared: true})
 	testutil.FailErr(t, "profile reader", err)
 	return reader
@@ -98,8 +98,8 @@ func TestCloseoutPreservesCancellationAndIterationContext(t *testing.T) {
 	if n.SignalID != string(anchor.WorkerCancelCloseout) || n.Content == "" || !r.reader.Valid() || r.data["cancel_reason"] != "human stopped the job" {
 		t.Fatalf("cancellation guidance=%+v readerValid=%v data=%v", n, r.reader.Valid(), r.data)
 	}
-	if got := r.reader.Offered(); !reflect.DeepEqual(got, []string{"complete_leg"}) || len(r.reader.Requestable()) != 0 {
-		t.Fatalf("worker closeout reader offered=%v requestable=%v, want only complete_leg", got, r.reader.Requestable())
+	if got := r.reader.Offered(); !reflect.DeepEqual(got, []string{"command"}) || len(r.reader.Requestable()) != 0 {
+		t.Fatalf("worker closeout reader offered=%v requestable=%v, want only command", got, r.reader.Requestable())
 	}
 	n = s.Closeout(t.Context(), &api.Session{ID: "parent"}, surfaceReader(t, "implement_investigate", api.SessionModeAgent), promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutLLMTimeout})
 	if n.SignalID != string(anchor.TurnCloseout) || n.Content == "" || !r.reader.Valid() || r.data["llm_timeout"] != true || r.data["session_command_mutation_capable"] != true {

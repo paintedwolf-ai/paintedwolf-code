@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
@@ -196,7 +195,9 @@ type incidentPolicyRoots struct {
 	roots []projectroot.RootRef
 }
 
-func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) bool { return true }
+func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
+	return true, nil
+}
 func (r incidentPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }
@@ -264,8 +265,10 @@ func TestCredentialUnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -514,6 +517,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 		}
 	}
 	polSvc := policyindex.New(nil, incidentPolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, listIndex)
+	t.Cleanup(func() { stopPolicyIndex(polSvc) })
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	// Real production source catalog inventory on the same project root.
@@ -524,7 +528,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 		releaseScopes := catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: triggerHold})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, _, invErr := catalog.ObserveWithin(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Hour)
+			_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 			invErrCh <- invErr
 		}()
 		testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)
@@ -551,15 +555,17 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 	reg := toolstest.NewRegistry()
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				_, _ = catalog.CurrentSettled(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 				if holdKind == "policy_metadata" {
-					polSvc.Warm(ctx, s)
+					_ = polSvc.Index(ctx, s, true)
 				}
 				return h, nil
 			},
@@ -678,7 +684,7 @@ func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 	}{
 		{"source_inventory", false},
 		{"title_utility", false},
-		{"policy_metadata", true},
+		{"policy_metadata", false},
 		{"credential_capture", true},
 		{"history_fit", true},
 	} {

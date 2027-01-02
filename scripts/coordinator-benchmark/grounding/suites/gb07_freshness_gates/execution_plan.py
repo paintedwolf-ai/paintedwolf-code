@@ -205,9 +205,9 @@ GB07_EXECUTION_SPECS: tuple[GB07ExecutionSpec, ...] = (
         family_id="G03",
         mode="gate",
         expect_refusal=True,
-        expected_codes=("WORKER_SUMMARY_NO_ARTIFACT",),
+        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN",),
         is_worker_slot=True,
-        notes="Missing deliverable artifact blocks closeout with typed code.",
+        notes="Unobserved delivery evidence blocks implementer closeout with typed code.",
     ),
     GB07ExecutionSpec(
         selector="G03-08-all-gates-closed-settles",

@@ -18,6 +18,8 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
 
+A missing row proves nothing about a file: the store may be new, or an older copy than the files beside it. The checkpoints of a session, the folder of a worker and the results of a scan are removed only when `released_files` names them. Triggers write that row in the transaction that deletes or releases the record, cascades included, and the clean-up drops it once the files are gone.
+
 ## Driver and connection policy
 
 The repository uses one SQLite driver and one handle to the main store, so its pragmas do not vary by package. No package opens its own connection to that store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
@@ -31,6 +33,8 @@ The writer runs `synchronous=FULL`: each commit is synced before it is acknowled
 Startup checks schema and recorded health without scanning history; SQLite recovers committed transactions from its WAL, so a force quit alone does not establish corruption. After an unclean shutdown, integrity and foreign-key checks run in the background once serving starts. An interrupted audit stays pending; it never counts as a pass.
 
 Confirmed damage writes a quarantine record bound to the physical database file, so it survives restart and a replaced store does not inherit it, and the app restarts into the recovery surface. The tradeoff is deliberate: the app serves before a whole-file audit completes, relying on SQLite's crash guarantees rather than treating a full scan as crash recovery.
+
+A missing database is damage too. If `store.db` is missing or empty while a store-coupled directory holds files, or a journal remains without its store, startup creates no database and opens the same recovery surface.
 
 ## Schema
 
@@ -81,11 +85,13 @@ The highest-level operation that needs atomicity defines the transaction. Lower 
 
 Long external work (provider calls, commands, scanning, filesystem copies) never runs inside a transaction: persist intent, release the writer, do the work, then commit the observed result under a revision check.
 
+A Python program that changes chat databases and files is recorded here before the first change is made; the record is then carried out to the end, also after a restart ([What a Python program saves](chat-databases.md#what-a-python-program-saves)).
+
 ### Command and query paths
 
 Domain stores expose separate command and query ports. A command encloses its precondition read, compare-and-set, fact writes, projection marker and outbox append in one writer transaction, and returns the committed result assembled inside it. A command is never declared successful by reading the read pool after commit: a WAL reader may legally hold an older snapshot, and a delayed projection cannot turn a committed command into a failed one. Outcomes are explicit: committed with result and revision, rejected or conflicted before commit, commit outcome unknown, or committed with a projection pending. Only operations with an idempotent identity reconcile an unknown outcome; retrying an unkeyed mutation is not recovery.
 
-Session entries order immutable transcript slots. Rewind removes an explicit suffix and the turns linked to its messages by submissions or settled model outputs.
+Session entries order immutable transcript slots. Rewind removes an explicit suffix and the turns linked to its messages by submissions or settled model outputs. The evidence recorded from a removed tool message stays, and its search row is marked as removed, so a read of that handle says so and returns no text. Deleting a chat removes its evidence, and its handles then name nothing.
 
 Revisioned rows use compare-and-set: a zero-row update is a conflict, not success. Queries live with their domain repository, order lists deterministically and cap SQL candidates before any in-process filtering. Values are always parameters; dynamic SQL choices come from typed code, never user text.
 
@@ -109,7 +115,7 @@ Workers follow the same rule. A small job head schedules, every claim is a fence
 
 Commands follow it too. A command's start commits before its handle is shown, and its one terminal record commits after its final output is in and before anyone is told that it ended. The next launch records a run left open as lost, which does not claim that its processes stopped.
 
-Prompt compaction stores a view over canonical messages and never rewrites them; an edit or rewind of covered history invalidates the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
+Prompt compaction stores a view over canonical messages and never rewrites them; an edit of covered history outdates the pages that read it, and a rewind or redaction removes the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
 
 ## Lifetime, deletion and maintenance
 
@@ -161,4 +167,5 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 - Store shape, not the marker, decides whether a store is served; unknown shapes are refused without mutation.
 - Durable facts and rebuildable projections stay distinguishable; deletes follow declared lifetimes.
 - Files are deleted on the strength of database rows only while the store claim verifies.
+- A project's data and draft are deleted only by its recorded removal, which identifies the folders. A project missing from the database proves nothing: the database may be older than the files.
 - Maintenance and in-process filtering are bounded before reading user-scale data.

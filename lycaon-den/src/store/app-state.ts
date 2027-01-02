@@ -47,7 +47,8 @@ import {
   reconcileBootstrapLlmCall,
 } from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
-import { createGitCacheActions } from "./git-cache-actions.ts";
+import { clearGitView, createGitCacheActions } from "./git-cache-actions.ts";
+import { enterProject, setDraftSession } from "./project-state.ts";
 import { createWorkerTranscriptActions } from "./worker-transcript-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
 import { isWorkerStatusTerminal } from "../api/vocab-groups.generated.ts";
@@ -80,6 +81,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   gitWorktreeTargets: {},
   gitWorktreeTargetVersions: {},
   gitWorktreeEpoch: 0,
+  queueDrafts: {},
   sidecarStatus: "connecting",
   isLoading: false,
   verifyDetectRevision: 0,
@@ -115,6 +117,9 @@ export function createAppStore(
 ): AppStore & { subscribeCodeScans: CodeScanSubscription } {
   const initialState = structuredClone(initial) as AppState;
   initialState.transcriptToolCallRows = indexTranscriptToolCallRows(initialState.messages);
+  if (initialState.currentSession && initialState.queueDraft) {
+    initialState.queueDrafts[initialState.currentSession.id.trim()] = initialState.queueDraft;
+  }
   const [store, mutate] = createStore<AppState>(initialState);
   let pending = false;
   let editing = false;
@@ -212,13 +217,14 @@ export function createAppStore(
       const queue = rememberQueueDraft(sid, bootstrap.queue);
       setState((draft) => {
         draft.sessionViewEpoch++;
-        draft.currentSession = replaceSessionWithMode(draft.currentSession, session);
+        setDraftSession(draft, replaceSessionWithMode(draft.currentSession, session));
         progressRevisionEpoch = draft.sessionViewEpoch;
         findingsRevisionEpoch = draft.sessionViewEpoch;
         draft.progress = bootstrap.progress;
         draft.turnClock = bootstrap.turn_clock;
         draft.findings = loaded(bootstrap.findings ?? null);
         draft.queueDraft = queue;
+        draft.queueDrafts[sid] = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
           entry.activities = activityTracker.reconcileBootstrap(sid, entry.activities, bootstrap.activities);
@@ -281,7 +287,7 @@ export function createAppStore(
       if (session) settleSessionModeIntent(actions, session);
       setState((draft) => {
         if (draft.currentSession?.id !== session?.id) draft.sessionViewEpoch++;
-        draft.currentSession = replaceSessionWithMode(draft.currentSession, session);
+        setDraftSession(draft, replaceSessionWithMode(draft.currentSession, session));
         draft.queueDraft = queueDrafts.get(session?.id.trim() ?? "");
       });
       const sid = session?.id?.trim();
@@ -471,7 +477,7 @@ export function createAppStore(
       }
       return buffered;
     },
-    clearChatForSessionSwitch(hydrationLock) {
+    clearChatForSessionSwitch(hydrationLock, projectId) {
       clearTranscriptEntryMemory();
       clearVisualArtifactSessionMemory();
       clearDraftVersionCache();
@@ -492,10 +498,8 @@ export function createAppStore(
         draft.contextUsage = undefined;
         draft.progress = undefined;
         draft.turnClock = undefined;
-        draft.gitStatus = unloaded();
-        draft.gitRepos = undefined;
-        draft.gitActiveRepoId = undefined;
-        draft.gitScopePin = undefined;
+        clearGitView(draft);
+        enterProject(draft, projectId);
         draft.queueDraft = undefined;
         draft.findings = unloaded();
         draft.board = undefined;
@@ -507,13 +511,14 @@ export function createAppStore(
         draft.workflowRuns = [];
         draft.coordinatorRunContext = undefined;
         // Clear the outgoing session before the next foreground arrives.
-        draft.currentSession = undefined;
+        setDraftSession(draft, undefined);
         draft.chatHydrationLock = hydrationLock?.trim() || undefined;
       });
     },
-    beginSessionResumeSwitch(hydrationLock) {
+    beginSessionResumeSwitch(hydrationLock, projectId) {
       setState((draft) => {
         draft.sessionViewEpoch++;
+        enterProject(draft, projectId);
         // Hydration replaces chat slices; companion slices stay until that lands.
         draft.chatHydrationBuffer = [];
         draft.pendingSends = {};
@@ -598,9 +603,14 @@ export function createAppStore(
     },
     setQueueDraft(sessionId, epoch, queueDraft) {
       const sid = sessionId.trim();
-      if (state.currentSession?.id.trim() !== sid || state.sessionViewEpoch !== epoch) return false;
+      const visible = state.currentSession?.id.trim() === sid;
+      if (visible && state.sessionViewEpoch !== epoch) return false;
       const queue = rememberQueueDraft(sid, queueDraft);
-      setState((draft) => { draft.queueDraft = queue; });
+      setState((draft) => {
+        if (visible) draft.queueDraft = queue;
+        draft.queueDrafts[sid] = queue;
+      });
+      if (!visible) return false;
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);
       return queue === queueDraft;
     },
@@ -650,7 +660,7 @@ export function createAppStore(
         ? mergeSessionMode(current, projection)
         : undefined;
       if (updated && current !== updated) {
-        setState((draft) => { draft.currentSession = updated; });
+        setState((draft) => { setDraftSession(draft, updated); });
       }
       settleSessionModeIntent(actions, {
         id: sessionId,
@@ -667,11 +677,15 @@ export function createAppStore(
         const status = isEnterableSessionStatus(event.status)
           ? event.status
           : draft.currentSession.status;
-        draft.currentSession = {
+        setDraftSession(draft, {
           ...draft.currentSession,
           status,
           ...(event.title?.trim() ? { title: event.title.trim() } : {}),
           ui: event.ui ?? draft.currentSession.ui,
+          // Clear the outcome while busy; otherwise apply it when the event carries one.
+          idle_disposition: status !== SESSION_STATUS.IDLE
+            ? undefined
+            : "idle_disposition" in event ? event.idle_disposition : draft.currentSession.idle_disposition,
           ...(typeof event.untrusted_content === "boolean"
             ? { untrusted_content: event.untrusted_content }
             : {}),
@@ -681,7 +695,7 @@ export function createAppStore(
           // The host omits a false prompt_pending.
           prompt_pending: event.prompt_pending === true,
           updated_at: new Date().toISOString(),
-        };
+        });
         // host_error is published by SSE dispatch (any session), not here.
         if (status === "idle") {
           draft.coordinatorLoopProgress = undefined;

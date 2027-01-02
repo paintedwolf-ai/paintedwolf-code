@@ -32,6 +32,9 @@ func (o lsOptions) needsMetadata() bool {
 func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visited *int64, maximum int64, operand bool) ([]lsEntry, bool, error) {
 	scoped := inv.name() == "ls" && inv.paths.HasReadScope(inv.ctx)
 	metadata := inv.name() != "ls" || opts.needsMetadata() || scoped
+	if !operand && dir.StaysClosed() {
+		return nil, true, nil
+	}
 	inv.directoryWork.directories++
 	if inv.name() == "ls" && dir.Resolved.Abs != "" && dir.Resolved.Abs == projectpaths.DatabaseDir(inv.paths.ToolContext()) {
 		return inv.databaseChildren(opts, visited, maximum)
@@ -58,7 +61,7 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 		}
 	}
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, dir.Resolved.DisplayPath, err); ok {
 			verb, status := "open", 1
 			if inv.name() == "du" {
 				verb = "read"
@@ -117,7 +120,7 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 				// An excluded child is invisible when enumerating an admitted directory.
 				continue
 			}
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, path.Join(dir.Resolved.DisplayPath, name), err); ok {
 				inv.fail(1, path.Join(dir.Resolved.DisplayPath, name), reason)
 				continue
 			}

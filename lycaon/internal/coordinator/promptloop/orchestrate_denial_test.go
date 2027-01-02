@@ -40,7 +40,7 @@ func TestOffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 			ctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: tc.agent},
 				Turn: tools.InvocationTurn{TurnToolPlan: tc.plan, TurnSurfaceID: tc.surface,
-					TurnOfferedToolNames: []string{"task"}, WorkersInFlight: 2, ResultsPending: 1, DirectWorkReturns: true},
+					TurnOfferedToolNames: []string{"command"}, WorkersInFlight: 2, ResultsPending: 1, DirectWorkReturns: true},
 			}
 			call := api.ToolCall{ID: "call", Name: tc.tool}
 			got := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, call, ctx, nil, 0, "", api.CoordinatorRunContext{})
@@ -80,13 +80,13 @@ func TestBatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surface.SurfaceImplementOverlayReview}, 1)
 	testutil.FailErr(t, "CompileToolPlan", err)
 
-	if !plan.Immediate("update_progress") {
-		t.Fatal("no progress tool on the active surface")
+	if !plan.Immediate("command") {
+		t.Fatal("no command on the active surface")
 	}
 	var updates, writes int
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register write", reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) { writes++; return "", nil }))
-	testutil.FailErr(t, "register update_progress", reg.Register("update_progress", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		updates++
 		liveState.WorkersInFlight = 2
 		liveState.PendingOverlayIDs = nil
@@ -121,7 +121,7 @@ func TestBatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s-batch", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild}
 	st := &promptLoopTurnState{turnBatchState: turnBatchState{turnToolPlan: plan}}
-	st.stampOfferedToolNames([]tools.ToolMeta{{Name: "update_progress"}})
+	st.stampOfferedToolNames([]tools.ToolMeta{{Name: "command"}})
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
 		Turn: tools.InvocationTurn{
@@ -130,7 +130,7 @@ func TestBatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 		},
 	}
 	calls := []api.ToolCall{
-		{ID: "c1", Name: "update_progress", Args: map[string]any{}},
+		{ID: "c1", Name: "command", Args: map[string]any{"command": "true"}},
 		{ID: "c2", Name: "write", Args: map[string]any{"path": "notes.md", "content": "hi"}},
 	}
 	out, execErr := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, baseTC, nil, "go", "", surface.SurfaceImplementOverlayReview, st)
@@ -213,7 +213,7 @@ func TestRefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			settled.DeliveredJobIDs = nil
 			settled.PendingOverlayIDs = nil
 			postProfile := surface.ResolveTurnProfile(tc.runCtx, sess, tc.history, settled)
-			postAdmits := surface.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
+			postAdmits := toolcontract.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
 			if postAdmits != tc.wantDWR {
 				t.Fatalf("independent post-settlement surface %q admits=%v, want %v", postProfile.SurfaceID, postAdmits, tc.wantDWR)
 			}
@@ -240,7 +240,7 @@ func TestRefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 				turnImplState:       tc.fullState,
 				turnImplStateLoaded: true,
 			}
-			st.stampOfferedToolNames([]tools.ToolMeta{{Name: "task"}})
+			st.stampOfferedToolNames([]tools.ToolMeta{{Name: "command"}})
 			baseTC := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
 				Turn: tools.InvocationTurn{

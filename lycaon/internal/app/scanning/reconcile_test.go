@@ -3,9 +3,12 @@ package scanning
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -94,7 +97,15 @@ func TestBindMovedFilesMatchesAffectedScanFolder(t *testing.T) {
 		testutil.FailErr(t, "bind "+id, store.Runs.BindWorkflowRun(t.Context(), id, "wf-multi"))
 	}
 
-	runs := []api.WorkflowRun{{ID: "wf-multi"}}
+	fault := errors.New("the database is closed")
+	err = BindMovedFiles(t.Context(), store, func(context.Context) ([]api.WorkflowRun, error) { return nil, fault }, retryB)
+	if !errors.Is(err, fault) {
+		t.Fatalf("a failed read of the runs returned %v", err)
+	}
+	// Another run that cannot be read keeps no scan from the readable one.
+	runs := func(context.Context) ([]api.WorkflowRun, error) {
+		return []api.WorkflowRun{{ID: "wf-multi"}}, &bootrecovery.ItemError{Kind: "workflow run", ID: "wf-other", Err: errors.New("bad variables")}
+	}
 	// A later scan of folder A must not bind to close folder B's moved file.
 	testutil.FailErr(t, "BindMovedFiles retryA", BindMovedFiles(t.Context(), store, runs, retryA))
 	bound, err := store.Reads.ListByWorkflowRunID(t.Context(), "wf-multi")
@@ -117,6 +128,34 @@ func TestBindMovedFilesMatchesAffectedScanFolder(t *testing.T) {
 	}
 	if !foundRetryB {
 		t.Fatalf("BindMovedFiles did not bind folder B retry scan; bound = %+v", bound)
+	}
+}
+
+type stubProjectRegistry struct {
+	project.Registry
+	projects []project.Project
+	err      error
+}
+
+func (s stubProjectRegistry) List(context.Context) ([]project.Project, error) {
+	return s.projects, s.err
+}
+
+func TestAttachedProjectRootsListsEveryNonEmptyRoot(t *testing.T) {
+	rootsFn := attachedProjectRoots(stubProjectRegistry{
+		projects: []project.Project{
+			{Roots: []project.Root{{Path: "/a"}, {Path: ""}, {Path: "/b"}}},
+			{Roots: []project.Root{{Path: "/c"}}},
+		},
+	})
+	got, err := rootsFn(t.Context())
+	testutil.FailErr(t, "list attached roots", err)
+	if !slices.Equal(got, []string{"/a", "/b", "/c"}) {
+		t.Fatalf("roots = %v, want [/a /b /c]", got)
+	}
+	wantErr := errors.New("projects unavailable")
+	if _, err := attachedProjectRoots(stubProjectRegistry{err: wantErr})(t.Context()); !errors.Is(err, wantErr) {
+		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
 }
 

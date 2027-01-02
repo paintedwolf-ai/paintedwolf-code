@@ -10,6 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+// hostPathOf is where the path that a program spells lies on the host.
+func (a *OverlayAdapter) hostPathOf(raw string) string {
+	target, errno := a.mounts.resolvePath(raw)
+	if errno != pythonruntime.ErrnoSuccess {
+		return raw
+	}
+	return a.mounts.root(target.RootID, target.Branch).hostPath(target.RelPath)
+}
+
 func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target pythonruntime.CanonicalTarget, followFinal bool) (pythonruntime.CanonicalTarget, pythonruntime.Errno) {
 	if target.Namespace != pythonruntime.NamespaceWorkspace && target.Namespace != pythonruntime.NamespaceScratch {
 		return target, pythonruntime.ErrnoSuccess
@@ -184,6 +193,11 @@ func (a *OverlayAdapter) hasShadowingAncestorLocked(k CanonicalKey) bool {
 }
 
 func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (pythonruntime.StatInfo, pythonruntime.Errno) {
+	info, _, errno := a.statTargetWithHostLocked(ctx, target)
+	return info, errno
+}
+
+func (a *OverlayAdapter) statTargetWithHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (pythonruntime.StatInfo, bool, pythonruntime.Errno) {
 	switch target.Namespace {
 	case pythonruntime.NamespaceNullDevice:
 		return pythonruntime.StatInfo{
@@ -191,7 +205,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			Name:    "null",
 			Mode:    fs.ModeDevice | fs.ModeCharDevice | 0o666,
 			ModTime: a.now().UTC(),
-		}, pythonruntime.ErrnoSuccess
+		}, false, pythonruntime.ErrnoSuccess
 	case pythonruntime.NamespaceRuntime, pythonruntime.NamespacePackages:
 		if data, ok := a.roFiles[CanonicalKeyOf(target)]; ok {
 			return pythonruntime.StatInfo{
@@ -200,7 +214,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 				Size:    int64(len(data)),
 				Mode:    0o444,
 				ModTime: a.now().UTC(),
-			}, pythonruntime.ErrnoSuccess
+			}, false, pythonruntime.ErrnoSuccess
 		}
 		if target.RelPath == "" {
 			return pythonruntime.StatInfo{
@@ -209,9 +223,9 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 				Mode:    fs.ModeDir | 0o555,
 				ModTime: a.now().UTC(),
 				IsDir:   true,
-			}, pythonruntime.ErrnoSuccess
+			}, false, pythonruntime.ErrnoSuccess
 		}
-		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
+		return pythonruntime.StatInfo{}, false, pythonruntime.ErrnoENOENT
 	case pythonruntime.NamespaceScratch:
 		if target.RelPath == "" {
 			return pythonruntime.StatInfo{
@@ -221,13 +235,13 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 				ModTime: a.now().UTC(),
 				IsDir:   true,
 				Inode:   2,
-			}, pythonruntime.ErrnoSuccess
+			}, false, pythonruntime.ErrnoSuccess
 		}
 		n, ok := a.scratch[CanonicalKeyOf(target)]
 		if !ok || n.kind == nodeTombstone {
-			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
+			return pythonruntime.StatInfo{}, false, pythonruntime.ErrnoENOENT
 		}
-		return nodeStatInfo(n), pythonruntime.ErrnoSuccess
+		return nodeStatInfo(n), false, pythonruntime.ErrnoSuccess
 	case pythonruntime.NamespaceWorkspace:
 	}
 
@@ -235,9 +249,9 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 		if a.store != nil {
 			snap, errno := a.store.StatDocument(ctx, target)
 			if errno != pythonruntime.ErrnoSuccess {
-				return pythonruntime.StatInfo{}, errno
+				return pythonruntime.StatInfo{}, false, errno
 			}
-			return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, a.mounts.canonicalKey(target)), pythonruntime.ErrnoSuccess
+			return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, a.mounts.canonicalKey(target)), true, pythonruntime.ErrnoSuccess
 		}
 		return pythonruntime.StatInfo{
 			Target:  target,
@@ -246,38 +260,38 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			ModTime: a.now().UTC(),
 			IsDir:   true,
 			Inode:   1,
-		}, pythonruntime.ErrnoSuccess
+		}, false, pythonruntime.ErrnoSuccess
 	}
 	k := a.mounts.canonicalKey(target)
 	if n, ok := a.overlay[k]; ok {
 		if n.kind == nodeTombstone {
-			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
+			return pythonruntime.StatInfo{}, false, pythonruntime.ErrnoENOENT
 		}
 		if n.lazyHostTarget != nil && a.store != nil {
 			snap, errno := a.store.StatDocument(ctx, *n.lazyHostTarget)
 			if errno != pythonruntime.ErrnoSuccess {
-				return pythonruntime.StatInfo{}, errno
+				return pythonruntime.StatInfo{}, false, errno
 			}
 			info := snapshotStatInfo(snap)
 			info.Target = n.target
 			if n.target.RelPath != "" {
 				info.Name = path.Base(n.target.RelPath)
 			}
-			return applyOverlayDirModTime(info, a.dirModTime, k), pythonruntime.ErrnoSuccess
+			return applyOverlayDirModTime(info, a.dirModTime, k), false, pythonruntime.ErrnoSuccess
 		}
-		return applyOverlayDirModTime(nodeStatInfo(n), a.dirModTime, k), pythonruntime.ErrnoSuccess
+		return applyOverlayDirModTime(nodeStatInfo(n), a.dirModTime, k), false, pythonruntime.ErrnoSuccess
 	}
 	if a.hasShadowingAncestorLocked(k) {
-		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
+		return pythonruntime.StatInfo{}, false, pythonruntime.ErrnoENOENT
 	}
 	if a.store == nil {
-		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
+		return pythonruntime.StatInfo{}, false, pythonruntime.ErrnoENOENT
 	}
 	snap, errno := a.store.StatDocument(ctx, target)
 	if errno != pythonruntime.ErrnoSuccess {
-		return pythonruntime.StatInfo{}, errno
+		return pythonruntime.StatInfo{}, false, errno
 	}
-	return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, k), pythonruntime.ErrnoSuccess
+	return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, k), true, pythonruntime.ErrnoSuccess
 }
 
 func parentTarget(target pythonruntime.CanonicalTarget) pythonruntime.CanonicalTarget {
@@ -364,6 +378,10 @@ func moveOverlayDirModTime(dirModTime map[CanonicalKey]time.Time, oldKey, newKey
 func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return nodeStatInfoLocked(n)
+}
+
+func nodeStatInfoLocked(n *overlayNode) pythonruntime.StatInfo {
 	name := path.Base(n.target.RelPath)
 	if n.target.RelPath == "" {
 		name = n.target.RootID
@@ -375,7 +393,7 @@ func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	return pythonruntime.StatInfo{
 		Target:     n.target,
 		Name:       name,
-		Size:       int64(len(n.data)),
+		Size:       n.size(),
 		Mode:       n.mode,
 		AccessTime: at,
 		ModTime:    n.modTime,
@@ -398,7 +416,7 @@ func snapshotStatInfo(snap DocumentSnapshot) pythonruntime.StatInfo {
 	return pythonruntime.StatInfo{
 		Target:     snap.Target,
 		Name:       name,
-		Size:       int64(len(snap.Bytes)),
+		Size:       snap.Size,
 		Mode:       snap.Mode,
 		AccessTime: at,
 		ModTime:    snap.ModTime,

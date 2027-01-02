@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -26,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
@@ -106,15 +106,14 @@ func TestPolicyAdvisoryReachesActualModelRequest(t *testing.T) {
 }
 
 func TestWorkerFinalizeUsesJobScopedTranscriptRead(t *testing.T) {
-	resolver := &stubSummaryResolver{msgs: []api.Message{completeLegToolRow(map[string]any{"leg_status": "complete", "brief": "done"})}}
-	resolver.msgs[0].ToolResult.WorkerReport.WorkerID = "job-current"
+	resolver := &stubSummaryResolver{msgs: scoutSurveyFixtureMessages()}
 	outcome, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(
 		context.Background(), resolver, resolver, "reused-child", "survey",
-		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: "job-current"},
+		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: "job-current", Deliveries: deliverytest.Of()},
 	)
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if outcome.Status != string(api.WorkerSummaryStatusComplete) {
-		t.Fatalf("status = %q want complete", outcome.Status)
+	if outcome.Status != string(api.WorkerSummaryStatusFailed) {
+		t.Fatalf("status = %q want failed without a report", outcome.Status)
 	}
 	if resolver.workerJobTranscriptReads == 0 {
 		t.Fatal("worker finalization did not use the job-scoped transcript query")
@@ -212,13 +211,9 @@ func TestCoordinatorPromptIncludesPackBoardInject(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	mgr.Promotion.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
-		return nil, nil
-	})
 	mgr.Coordinator.ConfigureBoard(
 		&board.InjectBuilder{SnapshotBuilder: &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}},
 		board.DefaultInjectFormatter(),
-		mgr.Promotion,
 	)
 	mgr.SetCoordinatorTurnFrameSource(planBoardContextStub{
 		ctx: api.CoordinatorRunContext{WorkflowID: "plan", CurrentPhase: "stub"},
@@ -275,7 +270,7 @@ func TestCompleteStreamMissingTemplateFails(t *testing.T) {
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
-	_ = mgr.Chats.SetAgentType(ctx, sess.ID, "broken")
+	storetest.SetAgentType(t, store, sess.ID, "broken")
 	if _, err := mgr.Submissions.Prompt(ctx, sess.ID, "hi"); err == nil {
 		t.Fatal("expected prompt error for missing template")
 	} else if !strings.Contains(err.Error(), "system prompt") {

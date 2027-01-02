@@ -100,14 +100,6 @@ func (k *KickEngine) config() kickEngineConfig {
 	return kickEngineConfig{}
 }
 
-// QueuePendingText queues rendered guidance for the next prompt.
-func (k *KickEngine) QueuePendingText(sessionID, text, kickID string) {
-	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(text) == "" || strings.TrimSpace(kickID) == "" {
-		return
-	}
-	k.sessionKickQueue(sessionID).push(kickQueueItem{kickID: strings.TrimSpace(kickID), nudge: strings.TrimSpace(text)})
-}
-
 // QueueDeferred queues a template for prompt-time rendering.
 func (k *KickEngine) QueueDeferred(sessionID, templateID string, opts ...KickOption) {
 	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(templateID) == "" {
@@ -175,20 +167,6 @@ func (k *KickEngine) DropKickID(sessionID, kickID string) {
 	k.sessionKickQueue(sessionID).dropKickID(kickID)
 }
 
-// DropKickSubject removes queued and staged kicks matching both kickID and subject.
-func (k *KickEngine) DropKickSubject(sessionID, kickID, subject string) bool {
-	if k == nil {
-		return false
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	kickID = strings.TrimSpace(kickID)
-	subject = strings.TrimSpace(subject)
-	if sessionID == "" || kickID == "" || subject == "" {
-		return false
-	}
-	return k.sessionKickQueue(sessionID).dropKickSubject(kickID, subject)
-}
-
 // ClearPending drops queued and staged kicks.
 func (k *KickEngine) ClearPending(sessionID string) {
 	if k == nil || strings.TrimSpace(sessionID) == "" {
@@ -225,24 +203,12 @@ func (k *KickEngine) PeekPendingKickID(sessionID string) (string, bool) {
 	return item.kickID, ok && item.kickID != ""
 }
 
-// TakePendingKickIDUnless stages the next kick skip does not drop.
-func (k *KickEngine) TakePendingKickIDUnless(sessionID string, skip KickSkip) string {
+// TakePendingKickIDUnless stages the next kick that check finds due.
+func (k *KickEngine) TakePendingKickIDUnless(sessionID string, check KickCheck) string {
 	if k == nil {
 		return ""
 	}
-	return k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
-}
-
-// StagedSubject returns the subject of the currently staged kick, if any.
-func (k *KickEngine) StagedSubject(sessionID string) string {
-	if k == nil || strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	item := k.sessionKickQueue(sessionID).stagedItem()
-	if item == nil {
-		return ""
-	}
-	return item.subject
+	return k.sessionKickQueue(sessionID).stage(check, &k.nextLease)
 }
 
 // PendingKickIDsUnless drops the kicks skip reports and lists the rest in
@@ -282,10 +248,6 @@ func (k *KickEngine) RenderPendingNudgeParts(
 	if item == nil {
 		return RenderedKick{}, 0, false, nil
 	}
-	if item.observed() {
-		queue.dropStaged(item)
-		return RenderedKick{}, 0, false, nil
-	}
 	if !item.deferred {
 		if item.nudge == "" {
 			return RenderedKick{}, item.lease, false, nil
@@ -296,36 +258,43 @@ func (k *KickEngine) RenderPendingNudgeParts(
 		queue.dropStaged(item)
 		return RenderedKick{}, 0, false, nil
 	}
-	// A kick with no reader renders its host marker, which carries no data.
-	layout := item.meta.renderTarget.parts
-	if !live.Reader.Valid() {
-		layout = PartsInstruction
-	}
-	delim := ""
-	if layout == PartsInstructionThenWorkerData {
-		delim = kickPartBoundary
-	}
-	var raw string
-	var err error
-	if item.eager {
-		raw, err = k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, delim)
-	} else {
-		renderCtx := live
-		renderCtx.splitPartsDelim = delim
-		raw, err = k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, renderCtx)
-	}
-	if err != nil {
-		return RenderedKick{}, 0, false, err
-	}
-	rendered, err := kickParts(item.kickID, raw, layout)
+	rendered, err := renderKickParts(item.kickID, item.meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		if item.eager {
+			return k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, live.splitPartsDelim)
+		}
+		return k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, live)
+	})
 	if err != nil {
 		return RenderedKick{}, 0, false, err
 	}
 	return rendered, item.lease, true, nil
 }
 
+// renderKickParts renders a kick in the layout its catalog entry declares.
+func renderKickParts(kickID string, meta kickMeta, live CoordinatorKickRenderContext, render func(CoordinatorKickRenderContext) (string, error)) (RenderedKick, error) {
+	// A kick with no reader renders its host marker, which carries no data.
+	layout := meta.renderTarget.parts
+	if !live.Reader.Valid() {
+		layout = PartsInstruction
+	}
+	if layout == PartsInstructionThenWorkerData {
+		live.splitPartsDelim = kickPartBoundary
+	}
+	raw, err := render(live)
+	if err != nil {
+		return RenderedKick{}, err
+	}
+	return kickParts(kickID, raw, layout)
+}
+
 // kickPartBoundary separates a kick's instruction from its worker data.
 const kickPartBoundary = "\x1ePW_KICK_PART_SPLIT\x1e"
+
+// SplitPartsVar is the template variable that carries the part boundary.
+const SplitPartsVar = "split_parts"
+
+// HostMarker is what a kick reads as when nothing renders its copy.
+func HostMarker(kickID string) RenderedKick { return instructionKick("[host:" + kickID + "]") }
 
 func instructionKick(text string) RenderedKick {
 	return RenderedKick{Text: text, Parts: []api.MessageContentPart{{
@@ -469,7 +438,7 @@ func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID 
 		vars[key] = value
 	}
 	if partsDelim != "" {
-		vars["split_parts"] = partsDelim
+		vars[SplitPartsVar] = partsDelim
 	}
 	k.refreshRootRows(ctx, sessionID, meta, reader, vars)
 	text, err := cfg.engine.RenderKick(ctx, reader, templateID, vars)

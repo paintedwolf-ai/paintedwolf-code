@@ -8,12 +8,13 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.overlay_id %}No pending changes for result `{{ paintedwolf.overlay_id }}`{% else %}No pending changes for this result{% endif %} in this session'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %} has no changes in this session to act on.'
 cause: 'The handle is from an earlier result, its changes were already landed or rejected, or it was mistyped.'
 why: 'There are no changes to act on; repeating the call will keep failing.'
 fix: 'Use the result handle the roster shows for the worker, or treat the work as finished.'
-instead: 'Branch on Code; check the handle against the roster'
+instead: 'Check the handle against the roster'
 x-paintedwolf-scenarios:
   - id: default
     vars:

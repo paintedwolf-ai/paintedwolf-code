@@ -85,19 +85,19 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		valid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "valid-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Load verification with `request_tools(need=\"verify\")`.",
+			Text:    "Load the page tools with `request_tools(need=\"page_open\")`.",
 		})
 		if len(valid) > 0 {
-			t.Fatalf("expected valid request_tools(need=\"verify\") to pass, got %+v", valid)
+			t.Fatalf("expected valid request_tools(need=\"page_open\") to pass, got %+v", valid)
 		}
 
 		invalid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "invalid-edit-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Call `request_tools(need=\"complete_leg\")`.",
+			Text:    "Call `request_tools(need=\"secret_generate\")`.",
 		})
 		if len(invalid) == 0 {
-			t.Fatal("expected request_tools(need=\"complete_leg\") to fail when complete_leg is not in Requestable()")
+			t.Fatal("expected request_tools(need=\"secret_generate\") to fail when secret_generate is not in Requestable()")
 		}
 
 		noLoaderAuth := toolvocabtest.AuthorityFromReaderAndMetas(coordAskReader, nil, nil)
@@ -107,7 +107,7 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 			unoffered := toolvocabtest.EvaluateClaimBlock(noLoaderCtx, toolvocabtest.ClaimBlock{
 				Label:   "loader-unoffered",
 				Subject: toolvocabtest.SubjectSelfNow(),
-				Text:    "Call `request_tools(need=\"verify\")`.",
+				Text:    "Call `request_tools(need=\"page_open\")`.",
 			})
 			if len(unoffered) == 0 {
 				t.Fatal("expected a request_tools call to fail when request_tools is not offered")
@@ -141,9 +141,9 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		roUnreachable := toolvocabtest.EvaluateClaimBlock(askCtx, toolvocabtest.ClaimBlock{
 			Label:   "roster-path-explorer-unreachable",
 			Subject: toolvocabtest.SubjectNamedAgent("path-explorer"),
-			Text:    "Lands results with `promote_overlay`.",
+			Text:    "Lands results with `secret_generate`.",
 		})
-		if !hasViolationClaim(roUnreachable, "promote_overlay") {
+		if !hasViolationClaim(roUnreachable, "secret_generate") {
 			t.Fatalf("expected a roster entry naming a tool path-explorer cannot reach to fail, got %+v", roUnreachable)
 		}
 
@@ -170,11 +170,12 @@ func testDeferredAndHistoricalSubjects(
 	t.Helper()
 	t.Run("SubjectFollowupLeg and SubjectSessionNextTurn evaluate non-closeout Reader", func(t *testing.T) {
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{Catalog: eff})
-		closeoutOnlyProfile := []sandbox.ToolProfile{{ID: "closeout_only", Tools: map[string]bool{"complete_leg": true}}}
+		closeoutOnlyProfile := []sandbox.ToolProfile{{ID: "closeout_only", Tools: map[string]bool{"secret_generate": true}}}
 		closeoutSelfReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  closeoutOnlyProfile,
-			Schemas:   schemas,
-			RootCount: 1,
+			Profiles:    closeoutOnlyProfile,
+			Schemas:     schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "closeout_only",
 			Declared:  true,
@@ -224,9 +225,10 @@ func testDeferredAndHistoricalSubjects(
 
 		zeroToolProfile := []sandbox.ToolProfile{{ID: "zero_closeout", Tools: map[string]bool{}}}
 		zeroSelfReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  zeroToolProfile,
-			Schemas:   schemas,
-			RootCount: 1,
+			Profiles:    zeroToolProfile,
+			Schemas:     schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "zero_closeout",
 			Declared:  true,
@@ -280,7 +282,7 @@ func testDeferredAndHistoricalSubjects(
 		if got := toolvocabtest.EvaluateClaimBlock(askCtx, toolvocabtest.ClaimBlock{
 			Label:   "user-quoted",
 			Subject: toolvocabtest.SubjectHistoricalObservation(api.MessageOriginUser),
-			Text:    "User wrote: please run `promote_overlay` and `bogus_handle#9`.",
+			Text:    "User wrote: please run `secret_generate` and `bogus_handle#9`.",
 		}); len(got) > 0 {
 			t.Fatalf("expected non-host quoted message to be exempt, got %+v", got)
 		}
@@ -320,21 +322,22 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 	testutil.FailErr(t, "merge edit schema", err)
 	customProfiles := []sandbox.ToolProfile{{
 		ID:    "test_floor",
-		Tools: map[string]bool{"command": true, "request_tools": true, "edit": true, "verify": true},
+		Tools: map[string]bool{"command": true, "request_tools": true, "edit": true, "page_open": true},
 	}}
 	catalog, err := toolvocab.NewCatalog(mergedSchemas, customProfiles, toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog with edit", err)
 
-	planWithEditAndVerifyDeferred := toolsurface.Compile([]string{"command", "request_tools"}, []string{"edit", "verify"})
+	planWithEditAndPageDeferred := toolsurface.Compile([]string{"command", "request_tools"}, []string{"edit", "page_open"})
 	readerWithEditReq, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  customProfiles,
-		Schemas:   mergedSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    customProfiles,
+		Schemas:     mergedSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "test_floor",
-		Plan:      planWithEditAndVerifyDeferred,
-		Offered:   (planWithEditAndVerifyDeferred).ImmediateNames(),
+		Plan:      planWithEditAndPageDeferred,
+		Offered:   (planWithEditAndPageDeferred).ImmediateNames(),
 	})
 	testutil.FailErr(t, "reader with edit requestable", err)
 
@@ -365,12 +368,12 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 
 	t.Run("a mention of an unreachable tool fails whatever its polarity", func(t *testing.T) {
 		for _, text := range []string{
-			"Call `promote_overlay` now.",
-			"Never call `promote_overlay`.",
-			"`promote_overlay` is not available on this turn.",
+			"Call `secret_generate` now.",
+			"Never call `secret_generate`.",
+			"`secret_generate` is not available on this turn.",
 		} {
-			if got := eval(evalCtx, text); !hasViolationClaim(got, "promote_overlay") {
-				t.Fatalf("%q: want promote_overlay violation, got %+v", text, got)
+			if got := eval(evalCtx, text); !hasViolationClaim(got, "secret_generate") {
+				t.Fatalf("%q: want secret_generate violation, got %+v", text, got)
 			}
 		}
 	})
@@ -399,7 +402,7 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 		for _, text := range []string{
 			"Call `edit(path=\"a.go\")`.",
 			"Call `edit(path=\"a.go\")` after `request_tools(need=\"edit\")`.",
-			"Call `request_tools(need=\"verify\")`, then `edit(path=\"a.go\")`.",
+			"Call `request_tools(need=\"page_open\")`, then `edit(path=\"a.go\")`.",
 			"Call `request_tools(need=\"edit file contents\")`, then `edit(path=\"a.go\")`.",
 			"Call `request_tools(need=\"edit\")`.\n\nThen `edit(path=\"a.go\")`.",
 			"- `request_tools(need=\"edit\")`\n- `edit(path=\"a.go\")`",
@@ -411,11 +414,12 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 	})
 
 	t.Run("request_tools must name a requestable tool", func(t *testing.T) {
-		planWithoutEdit := toolsurface.Compile([]string{"command", "request_tools"}, []string{"verify"})
+		planWithoutEdit := toolsurface.Compile([]string{"command", "request_tools"}, []string{"page_open"})
 		readerWithoutEdit, rErr := prompts.NewReader(prompts.HostFacts{
-			Profiles:  customProfiles,
-			Schemas:   mergedSchemas,
-			RootCount: 1,
+			Profiles:    customProfiles,
+			Schemas:     mergedSchemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "test_floor",
 			Plan:      planWithoutEdit,
@@ -427,7 +431,7 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 		if got := eval(noEditCtx, "Call `request_tools(need=\"edit\")`."); len(got) == 0 {
 			t.Fatal("loading an unrequestable tool passed")
 		}
-		if got := eval(noEditCtx, "Call `request_tools(need=\"verify\")`."); len(got) > 0 {
+		if got := eval(noEditCtx, "Call `request_tools(need=\"page_open\")`."); len(got) > 0 {
 			t.Fatalf("loading a requestable tool failed: %+v", got)
 		}
 	})
@@ -477,10 +481,11 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 	plan := toolsurface.Compile([]string{"request_tools"}, []string{"command", "edit"})
 
 	fullReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  fullProfiles,
-		Schemas:   mergedSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    fullProfiles,
+		Schemas:     mergedSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "postload_full",
 		Plan:      plan,
@@ -488,10 +493,11 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 	})
 	testutil.FailErr(t, "full reader", err)
 	roReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  roProfiles,
-		Schemas:   mergedSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    roProfiles,
+		Schemas:     mergedSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "postload_ro",
 		Plan:      plan,
@@ -514,11 +520,11 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 	for _, okProse := range []string{
 		`Load ` + "`edit`" + ` via ` + "`request_tools(need=\"edit\")`" + ` before setting ` + "`edit.file_path`" + `.`,
 		`Load ` + "`edit`" + ` via ` + "`request_tools(need=\"edit\")`" + ` before calling ` + "`edit(file_path=\"a.go\", old_string=\"x\", new_string=\"y\")`" + `.`,
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.verification`" + `.`,
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", verification=true)`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.socks_proxy`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", socks_proxy=true)`" + `.`,
 	} {
 		useCtx := fullCtx
-		if okProse == `Load `+"`command`"+` via `+"`request_tools(need=\"command\")`"+` before calling `+"`command(command=\"ls\", verification=true)`"+`.` {
+		if okProse == `Load `+"`command`"+` via `+"`request_tools(need=\"command\")`"+` before calling `+"`command(command=\"ls\", socks_proxy=true)`"+`.` {
 			implAuth, wErr := toolvocabtest.ResolveWorkerAuthorityForSession(t.Context(), eff, api.SessionModeAgent, api.SessionPostureBuild, 1, true, true, true, false, "implementer")
 			testutil.FailErr(t, "implementer auth", wErr)
 			useCtx.Self = toolvocabtest.AuthorityFromReaderAndMetas(
@@ -547,12 +553,12 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 		roReader, nil, reqOnlyMetas, toolvocabtest.WithPostLoadAuthority(roPostSchemas, nil),
 	)
 	for _, prunedProse := range []string{
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.verification`" + `.`,
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", verification=true)`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.socks_proxy`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", socks_proxy=true)`" + `.`,
 	} {
 		got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{Label: "postload-pruned", Subject: toolvocabtest.SubjectSelfNow(), Text: prunedProse})
-		if !hasViolationClaim(got, "verification") {
-			t.Fatalf("expected pruned verification violation for %q, got %+v", prunedProse, got)
+		if !hasViolationClaim(got, "socks_proxy") {
+			t.Fatalf("expected pruned socks_proxy violation for %q, got %+v", prunedProse, got)
 		}
 	}
 
@@ -598,10 +604,11 @@ func TestPostLoadCommandModeAdmission(t *testing.T) {
 	testutil.FailErr(t, "catalog", err)
 	plan := toolsurface.Compile([]string{"request_tools"}, []string{"command"})
 	roReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  roProfiles,
-		Schemas:   stockSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    roProfiles,
+		Schemas:     stockSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "postload_cmd_ro",
 		Plan:      plan,
@@ -788,18 +795,18 @@ func TestDeferredCommandMutatingFormClaims(t *testing.T) {
 		SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
 	}
 
-	loadedProse := `Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before running ` + "`jq-edit --path FILE --query '.key = $value' --arg value '<reference>'`" + `.`
+	loadedProse := `Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before running ` + "`yq -i --arg value '<reference>' '.key = $value' FILE`" + `.`
 	if got := toolvocabtest.EvaluateClaimBlock(implCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-command-jq-edit", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
+		Label: "deferred-command-in-place yq", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
 	}); len(got) > 0 {
-		t.Fatalf("expected deferred mutating command jq-edit after request_tools to pass, got %+v", got)
+		t.Fatalf("expected deferred mutating command in-place yq after request_tools to pass, got %+v", got)
 	}
 
-	unloadedProse := `Use ` + "`jq-edit --path FILE --query '.key = $value' --arg value '<reference>'`" + ` in command.`
+	unloadedProse := `Use ` + "`yq -i --arg value '<reference>' '.key = $value' FILE`" + ` in command.`
 	if got := toolvocabtest.EvaluateClaimBlock(implCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-command-jq-edit-without-loader", Subject: toolvocabtest.SubjectSelfNow(), Text: unloadedProse,
+		Label: "deferred-command-in-place yq-without-loader", Subject: toolvocabtest.SubjectSelfNow(), Text: unloadedProse,
 	}); len(got) == 0 {
-		t.Fatalf("control failed: expected jq-edit without prior request_tools(need=\"command\") to fail")
+		t.Fatalf("control failed: expected in-place yq without prior request_tools(need=\"command\") to fail")
 	}
 
 	roAuth, err := toolvocabtest.ResolveWorkerAuthorityForSession(t.Context(), eff, api.SessionModeAgent, api.SessionPostureSpec, 1, true, true, true, false, "path-explorer")
@@ -827,9 +834,9 @@ func TestDeferredCommandMutatingFormClaims(t *testing.T) {
 		SessionMode: api.SessionModeAgent, Posture: api.SessionPostureSpec,
 	}
 	if got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-readonly-jq-edit", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
-	}); !hasViolationClaim(got, "jq-edit") {
-		t.Fatalf("control failed: expected readonly deferred command jq-edit to report unreachable jq-edit, got %+v", got)
+		Label: "deferred-readonly-in-place yq", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
+	}); !hasViolationClaim(got, "yq") {
+		t.Fatalf("control failed: expected readonly deferred command in-place yq to report unreachable in-place yq, got %+v", got)
 	}
 }
 

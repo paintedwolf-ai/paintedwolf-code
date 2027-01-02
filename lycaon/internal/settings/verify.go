@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -17,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // VerifyConfig is the project's declared verify command. Empty Test is
@@ -31,7 +32,7 @@ type VerifyConfig struct {
 // lives in the host config dir, not the project tree.
 type VerifyStore struct {
 	mu          sync.RWMutex
-	global      *VerifyConfig
+	global      *settingsoverlay.DeviceFile[VerifyConfig]
 	detectCache map[string]VerifyDetectCandidate
 	detectPath  string
 }
@@ -56,9 +57,8 @@ func NewVerifyStoreAt(globalPath, detectPath string) (*VerifyStore, error) {
 		detectCache: loadVerifyDetectCache(detectPath),
 		detectPath:  detectPath,
 	}
-	if cfg, err := loadVerifyFile(globalPath); err == nil {
-		s.global = &cfg
-	} else if !os.IsNotExist(err) {
+	var err error
+	if s.global, err = settingsoverlay.OpenDeviceFile(globalPath, decodeVerify); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -68,17 +68,15 @@ func (s *VerifyStore) readProject(projectDir string) (VerifyConfig, bool, *Proje
 	if projectDir == "" {
 		return VerifyConfig{}, false, nil
 	}
-	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
+	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, decodeVerify)
 }
 
 // Get returns the effective verify config for scope (project overlays global).
 func (s *VerifyStore) Get(scope llm.SettingsScope, projectDir string) VerifyConfig {
-	s.mu.RLock()
 	var cfg VerifyConfig
-	if s.global != nil {
-		cfg = *s.global
+	if global := s.global.Load(); global != nil {
+		cfg = *global
 	}
-	s.mu.RUnlock()
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		if proj, ok, _ := s.readProject(projectDir); ok {
 			cfg = mergeVerifyConfig(cfg, proj)
@@ -129,11 +127,7 @@ func normalizeVerifyConfig(cfg VerifyConfig) VerifyConfig {
 	return cfg
 }
 
-func loadVerifyFile(path string) (VerifyConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return VerifyConfig{}, err
-	}
+func decodeVerify(data []byte) (VerifyConfig, error) {
 	var cfg VerifyConfig
 	if err := decodeProjectFile(data, &cfg); err != nil {
 		return VerifyConfig{}, err

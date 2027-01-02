@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -179,9 +180,10 @@ func (s *SourceMutationService) RemoveEntry(ctx context.Context, removal sourcee
 		ReviewedKind                                                                       fseffect.RemovalKind
 		ReviewedIdentity                                                                   string
 		Snapshot                                                                           *sourceeffect.RemovalSnapshot
+		MovedTo                                                                            *sourceledger.MovedTo `json:",omitempty"`
 	}{
 		record.ProjectID, record.BranchID.String(), record.RootID, removal.RootPath, record.Path,
-		record.SessionID, record.ToolCallID, removal.ReviewedSHA256, removal.Recursive, removal.Unrecoverable, removal.ReviewedFiles, removal.ReviewedKind, removal.ReviewedIdentity, removal.ReviewedSnapshot,
+		record.SessionID, record.ToolCallID, removal.ReviewedSHA256, removal.Recursive, removal.Unrecoverable, removal.ReviewedFiles, removal.ReviewedKind, removal.ReviewedIdentity, removal.ReviewedSnapshot, record.MovedTo,
 	})
 	if err != nil {
 		return "", err
@@ -308,6 +310,7 @@ func (s *SourceMutationService) prepareAgentRemoval(ctx context.Context, operati
 		RootID:    record.RootID,
 		RootPath:  removal.RootPath,
 		Path:      rel,
+		MovedTo:   record.MovedTo,
 		AbsPath:   abs,
 		Recursive: removal.Recursive,
 		EntryKind: sourceEntryKind(info),

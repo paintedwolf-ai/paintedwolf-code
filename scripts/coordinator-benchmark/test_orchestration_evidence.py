@@ -23,13 +23,18 @@ class LedgerCase(EvidenceCase):
         self.facts['workers'].append({'id':id_,'child_session_id':child,'parent_session_id':'root','status':status,
             'merge_status':merge or '', 'scope':{'mode':mode,'paths':paths},'created_at':created,
             'source_tool_call_id':call or 'call-'+id_, 'agent_type':'implementer'})
-        self.facts['sessions'].append({'id':child,'parent_id':'root','messages':[],'invocations':[],'checkpoints':[]})
+        self.facts['sessions'].append({'id':child,'parent_id':'root','messages':[],'invocations':[],'checkpoints':[],'records':[],'waits':[]})
         if outcome:
             (outcomes_directory(self.root)/(id_+'.json')).write_text(json.dumps([{'job_id':id_,**outcome}]))
         self.save()
 
     def message(self,ord_,calls):
         self.session['messages'].append({'id':f'm{ord_}','role':'assistant','origin':'model','ord':ord_,'tool_calls':calls})
+        self.save()
+
+    def record(self,relation,call='',job='',outcome='',status='applied',facts=None):
+        self.session['records'].append({'tool_call_id':call,'created_at':'2026-09-09T10:00:00Z','status':status,
+            'relation':relation,'outcome':outcome,'row_id':'','job_id':job,'facts':facts or {}})
         self.save()
 
     def result(self,ord_,tool,call,args=None,outcome='completed',codes=()):
@@ -117,13 +122,8 @@ class DecisionTests(LedgerCase):
         self.job('recent', 'c1', 'write', ['report.py'])
         self.job('archive', 'c2', 'write', ['archive.py'])
 
-    def answer(self, ord_, job, option, resolved_by='coordinator', outcome='completed'):
-        result = {'tool_call_id': f'call-{ord_}', 'outcome': outcome,
-                  'tool_args': {'job_id': job, 'option': option, 'resolved_by': resolved_by},
-                  'invocation': {'tool': 'answer_decision', 'invoked': True},
-                  'content': json.dumps({'status':'resumed', 'job_id':job, 'option':option, 'resolved_by':resolved_by})}
-        self.session['messages'].append({'id':f't{ord_}','role':'tool','origin':'tool','ord':ord_,'tool_result':result})
-        self.save()
+    def answer(self, ord_, job, option, resolved_by='coordinator', status='applied'):
+        self.record('decision_answers', f'call-{ord_}', job, 'answered', status, {'answer': option, 'resolved_by': resolved_by})
 
     def checks(self):
         self.save()
@@ -147,12 +147,12 @@ class DecisionTests(LedgerCase):
         self.assertFalse(self.checks()['decision-answered-Archive'])
 
     def test_wrong_owner_rejected_answer_or_redispatch_cannot_pass(self):
-        for failure in ['owner','rejected','redispatch']:
+        for failure in ['owner','refused','redispatch']:
             with self.subTest(failure=failure):
-                self.session['messages'].clear()
+                self.session['records'].clear()
                 self.answer(1,'archive','8')
                 self.answer(2,'recent','3',resolved_by='user' if failure=='owner' else 'coordinator',
-                            outcome='rejected' if failure=='rejected' else 'completed')
+                            status='refused' if failure=='refused' else 'applied')
                 if failure=='redispatch': self.job('again','c3','write',['report.py'])
                 self.assertFalse(self.checks()['decision-answered-Recent'])
 
@@ -161,10 +161,10 @@ class QuestionTests(LedgerCase):
     def test_only_questions_in_the_coordinator_session_are_counted(self):
         case = {'session_id': 'root'}
         self.assertTrue(question_checks(self.root, case)[0]['passed'])
-        self.message(1, [{'name': 'ask_user', 'args': {'prompt': 'Any preference?'}}])
+        self.record('user_questions', 'call-1', outcome='asked')
         self.assertFalse(question_checks(self.root, case)[0]['passed'])
         self.facts['sessions'].append({**self.session,'id':'other'})
-        self.session['messages']=[]
+        self.session['records']=[]
         self.save()
         self.assertTrue(question_checks(self.root, case)[0]['passed'])
 
@@ -179,7 +179,7 @@ class PlannedDispatchTests(LedgerCase):
         self.job('first','c1','write',['first.py'])
         self.job('second','c2','write',['second.py'])
         self.job('join','c3','write',['join.py'],created='2026-09-09T10:03:00Z')
-        self.message(1,[{'name':'task','id':'call-join'}])
+        self.record('workers','call-join','join','started')
         self.facts['promotions']['first']='2026-09-09T10:01:00Z'
         self.facts['promotions']['second']='2026-09-09T10:02:00Z'
 
@@ -200,10 +200,10 @@ class PlannedDispatchTests(LedgerCase):
         self.assertFalse(self.checks()[dependency_check_id('First', 'Join')])
         self.assertFalse(self.checks()[dependency_check_id('Second', 'Join')])
 
-    def test_dependency_requires_a_distinct_child_and_a_bound_task_call(self):
-        self.session['messages'].clear()
+    def test_dependency_requires_a_distinct_child_and_a_worker_the_coordinator_started(self):
+        self.session['records'].clear()
         self.assertFalse(self.checks()[dependency_check_id('First', 'Join')])
-        self.message(1,[{'name':'task','id':'call-join'}])
+        self.record('workers','call-join','join','started')
         self.job_by_id('join')['child_session_id']='c1'
         self.assertFalse(self.checks()[dependency_check_id('First', 'Join')])
 

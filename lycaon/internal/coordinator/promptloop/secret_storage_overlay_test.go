@@ -9,10 +9,17 @@ import (
 	"testing"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/mcp"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -190,7 +197,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	sess.WorkspacePath = dir
 
-	var evidence, evidenceArg, compacted string
+	var recordedEvidence, evidenceArg, compacted string
 	var appended []api.Message
 	loop := NewPromptLoop(PromptLoopDeps{
 		Projection: ProjectionDeps{
@@ -200,16 +207,16 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 				return sqlStore.Transcript.AppendMessages(ctx, sessionID, msgs...)
 			},
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, err := sqlStore.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, err := storetest.ReplaceMessage(ctx, sqlStore.Transcript, sessionID, messageID, msg)
 				return err
 			},
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, content, _ string) (string, string, error) {
-				evidence = content
+			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, _ string, check evidence.DeliveryCheck) (string, string, error) {
+				recordedEvidence = output.Body
 				evidenceArg, _ = args["token"].(string)
-				return sqlStore.Evidence.CommitEvidenceToolResult(ctx, sessionID, dir, toolName, args, content)
+				return sqlStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, dir, toolName, args, output, "", check)
 			},
 			CompactToolWire: func(_ context.Context, _ *api.Session, _ string, content string, _ compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta) {
 				compacted = content
@@ -250,9 +257,9 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	testutil.FailErr(t, "commit storage-safe note", err)
 	st.history = history
 
-	if strings.Contains(evidence, storageBoundarySecret) || strings.Contains(evidenceArg, storageBoundarySecret) ||
+	if strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(evidenceArg, storageBoundarySecret) ||
 		strings.Contains(compacted, storageBoundarySecret) {
-		t.Fatalf("pre-store consumer saw raw secret: evidence=%q arg=%q compacted=%q", evidence, evidenceArg, compacted)
+		t.Fatalf("pre-store consumer saw raw secret: evidence=%q arg=%q compacted=%q", recordedEvidence, evidenceArg, compacted)
 	}
 	for _, msg := range appended {
 		if strings.Contains(msg.Content, storageBoundarySecret) ||
@@ -273,26 +280,47 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	if len(st.secretStorageOverlays) != 2 {
 		t.Fatalf("overlays = %d want 2", len(st.secretStorageOverlays))
 	}
-	var rawRows int
-	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
-		SELECT
-			(SELECT count(*) FROM messages WHERE instr(content, ?) > 0 OR instr(content_parts_json, ?) > 0 OR instr(tool_result_json, ?) > 0) +
-			(SELECT count(*) FROM messages_fts WHERE instr(content, ?) > 0) +
-			(SELECT count(*) FROM evidence_fts WHERE instr(snippet, ?) > 0 OR instr(path, ?) > 0 OR instr(url, ?) > 0)
-	`, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret,
-		storageBoundarySecret, storageBoundarySecret, storageBoundarySecret).Scan(&rawRows))
-	if rawRows != 0 {
-		t.Fatalf("raw secret reached transcript or FTS rows: %d", rawRows)
-	}
-	for _, path := range []string{dbPath, dbPath + "-wal"} {
-		data, readErr := os.ReadFile(path)
-		if readErr != nil && !os.IsNotExist(readErr) {
-			testutil.FailErr(t, "read sqlite file", readErr)
+	for id, response := range map[string]*sdkmcp.CallToolResult{
+		"structured": {StructuredContent: map[string]any{"url": "https://example.org/" + storageBoundarySecret}},
+		"embedded": {Content: []sdkmcp.Content{&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+			URI: "file:///docs/" + storageBoundarySecret, Text: "hidden " + storageBoundarySecret,
+		}}}},
+	} {
+		rendered := mcp.RenderToolResult(response)
+		const note = "fixture host note"
+		run := toolInvocation{content: rendered.Body, facts: guidance.ToolResultFacts{HostNote: "\n\n" + note}}
+		run.captures.mcpEvidence = rendered.MCP
+		run.captures.retrievedFrom = "fixture"
+		msg := api.Message{
+			ID: id, Role: api.MessageRoleTool, Origin: api.MessageOriginRetrieval, Content: run.content,
+			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: run.content, Outcome: api.ToolResultOutcomeCompleted},
 		}
-		if bytes.Contains(data, []byte(storageBoundarySecret)) {
-			t.Fatalf("raw secret reached SQLite storage file %s", path)
+		recordedEvidence = ""
+		_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), sess.ID, sess, nil, toolCallOutcome{
+			toolName: msg.ToolResult.Tool, toolMsg: msg, presentation: run.presentation(msg.Origin, msg.ToolResult.Tool), handleEligible: true,
+		}, &last, &promptLoopTurnState{})
+		testutil.FailErr(t, "store "+id, err)
+		if recordedEvidence == "" || strings.Contains(recordedEvidence, note) || strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(recordedEvidence, "hidden ") {
+			t.Fatalf("%s did not record only screened and delivered content", id)
 		}
 	}
+	ledger, err := sqlStore.Evidence.LoadLedger(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload stored evidence bodies", err)
+	var retained int
+	for _, record := range ledger.Handles {
+		if record.SourceTool != "mcp_custom_fetch" {
+			continue
+		}
+		body := strings.Join(record.Body, "\n")
+		if body == "" || strings.Contains(body, storageBoundarySecret) || strings.Contains(body, "hidden ") || strings.Contains(body, "fixture host note") {
+			t.Fatalf("evidence blob %s lost the screened content boundary", record.Handle)
+		}
+		retained++
+	}
+	if retained != 2 {
+		t.Fatalf("reloaded %d protocol records, want both delivered responses", retained)
+	}
+	requireSecretNotStored(t, sqlDB, dbPath)
 
 	canonical := append([]api.Message(nil), appended...)
 	canonical[0].Diet = &api.MessageDiet{Stamp: "compacted-after-commit"}
@@ -313,6 +341,32 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	}
 	if st.history[0].Diet == nil || st.history[0].Diet.Stamp != "compacted-after-commit" {
 		t.Fatalf("clear restored stale pre-compaction metadata: %+v", st.history[0])
+	}
+}
+
+// requireSecretNotStored looks for the secret in the message and search rows and
+// in the bytes of the database files.
+func requireSecretNotStored(t *testing.T, sqlDB *db.Store, dbPath string) {
+	t.Helper()
+	var rawRows int
+	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
+		SELECT
+			(SELECT count(*) FROM messages WHERE instr(content, ?) > 0 OR instr(content_parts_json, ?) > 0 OR instr(tool_result_json, ?) > 0) +
+			(SELECT count(*) FROM messages_fts WHERE instr(content, ?) > 0) +
+			(SELECT count(*) FROM evidence_fts WHERE instr(snippet, ?) > 0 OR instr(path, ?) > 0 OR instr(url, ?) > 0)
+	`, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret,
+		storageBoundarySecret, storageBoundarySecret, storageBoundarySecret).Scan(&rawRows))
+	if rawRows != 0 {
+		t.Fatalf("raw secret reached transcript or FTS rows: %d", rawRows)
+	}
+	for _, path := range []string{dbPath, dbPath + "-wal"} {
+		data, readErr := os.ReadFile(path)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			testutil.FailErr(t, "read sqlite file", readErr)
+		}
+		if bytes.Contains(data, []byte(storageBoundarySecret)) {
+			t.Fatalf("raw secret reached SQLite storage file %s", path)
+		}
 	}
 }
 
@@ -484,8 +538,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 	buildTestLoop := func(maxBytes int, appended *[]api.Message) *PromptLoop {
 		return NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}, nil
 				},
 			},
 			Projection: ProjectionDeps{
@@ -496,8 +550,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 				},
 			},
 			Tools: ToolsDeps{
-				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, content, _ string) (string, string, error) {
-					return "command#1", content, nil
+				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+					return "command#1", output.Body, nil
 				},
 			},
 		})
@@ -526,7 +580,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,
@@ -581,7 +635,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -474,31 +473,5 @@ func TestRecordCreditHeaderOnlyAndPythonReaderEarnNothing(t *testing.T) {
 	}
 	if err := cursor.Close(); err != nil {
 		t.Fatalf("close reader cursor: %v", err)
-	}
-}
-
-func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
-	msgRel, ok := recordrelations.Lookup("messages")
-	if !ok {
-		t.Fatal("messages relation missing from catalog")
-	}
-	if q := DirectRecordQuery(msgRel, recordrelations.RecordsDatabase, `"$db_2/records.db"`); !strings.HasPrefix(q, `sqlite3 -readonly "$db_2/records.db" "`) {
-		t.Fatalf("DirectRecordQuery(messages) = %q, want the given operand", q)
-	}
-	if q := DirectRecordQuery(msgRel, recordrelations.RootDatabase, `"$db/root.db"`); q != "" {
-		t.Fatalf("RecordsDatabase relation must not target RootDatabase, got %q", q)
-	}
-
-	rootRel := recordrelations.Relation{
-		Name:     "root_evidence",
-		Database: recordrelations.RootDatabase,
-		Kind:     recordrelations.RootKind,
-		Evidence: recordrelations.Evidence{Kind: "provenance", Identity: []string{"id"}, Content: []string{"body"}},
-	}
-	if q := DirectRecordQuery(rootRel, recordrelations.RecordsDatabase, `"$db/records.db"`); q != "" {
-		t.Fatalf("RootDatabase relation must not target RecordsDatabase, got %q", q)
-	}
-	if q := DirectRecordQuery(rootRel, recordrelations.RootDatabase, `"$db/my app.db"`); !strings.HasPrefix(q, `sqlite3 -readonly "$db/my app.db" "`) {
-		t.Fatalf("DirectRecordQuery(rootRel) = %q, want the given operand", q)
 	}
 }

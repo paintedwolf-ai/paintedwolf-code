@@ -85,12 +85,13 @@ func ListProjectSourceSymbols(ctx context.Context, p ProjectSource, req SourceSy
 	return SourceSymbolsResult{SHA256: read.SHA256, Symbols: symbols, Truncated: truncated}, nil
 }
 
-// SourceSymbolsForContent projects definitions into symbol categories.
+// SourceSymbolsForContent returns document-order declarations for in-memory bytes.
 func SourceSymbolsForContent(ctx context.Context, relPath string, src []byte) ([]SourceSymbol, error) {
 	analysis := fileoutline.AnalyzeText(ctx, relPath, src)
 	return sourceSymbolsFromAnalysis(analysis)
 }
 
+// sourceSymbolsFromAnalysis projects definitions into symbol categories.
 func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, error) {
 	if err := analysis.DefinitionError(); err != nil {
 		return nil, err
@@ -105,7 +106,7 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 	out := make([]SourceSymbol, 0, len(spans))
 	for _, span := range spans {
 		name := strings.TrimSpace(span.Name)
-		kind, known := sourceSymbolKind(span.Kind)
+		kind, known := SymbolKindOf(span.Kind)
 		if name == "" || !known {
 			continue
 		}
@@ -115,10 +116,11 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 			Line: span.StartRow + 1,
 		})
 	}
-	if len(out) == 0 {
+	// A diff and a file without a grammar have no definitions, only an outline.
+	if analysis.Source == "diff" || analysis.Language == "" {
 		for _, symbol := range analysis.Symbols {
 			name := strings.TrimSpace(symbol.Name)
-			kind, known := sourceSymbolKind(symbol.Kind)
+			kind, known := SymbolKindOf(symbol.Kind)
 			if name == "" || !known || symbol.Line < 1 {
 				continue
 			}
@@ -128,8 +130,9 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 	return out, nil
 }
 
-// Symbol categories are coarser than parser definition kinds.
-func sourceSymbolKind(kind string) (SourceSymbolKind, bool) {
+// SymbolKindOf returns the category of a parser's definition kind. Categories
+// are coarser.
+func SymbolKindOf(kind string) (SourceSymbolKind, bool) {
 	switch strings.TrimSpace(kind) {
 	case "function":
 		return SourceSymbolKindFunction, true

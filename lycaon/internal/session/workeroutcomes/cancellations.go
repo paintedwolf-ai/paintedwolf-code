@@ -8,10 +8,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,10 +37,9 @@ type ExecutionCancel interface{ Cancel(string) }
 type RuntimeStop interface {
 	StopRuntime(context.Context, store.SessionTreeMember, string) error
 }
-type GracefulFinish interface{ Finish(string) }
 type ParentCards interface {
 	Project(context.Context, string, string, *api.WorkerSummaryMeta) error
-	ProjectOccurrence(context.Context, string, string, string, *api.WorkerSummaryMeta) error
+	ProjectOccurrence(context.Context, string, string, string, *api.WorkerSummaryMeta, ...workerresults.ProjectOption) error
 }
 type GroundingReset interface{ Reset(string) }
 
@@ -49,7 +47,6 @@ type Cancellations struct {
 	sessions  Sessions
 	execution ExecutionCancel
 	stops     RuntimeStop
-	graceful  GracefulFinish
 	cards     ParentCards
 	grounding GroundingReset
 	names     workercompletion.WorkerNames
@@ -62,13 +59,12 @@ type CancellationPorts struct {
 	Sessions  Sessions
 	Execution ExecutionCancel
 	Stops     RuntimeStop
-	Graceful  GracefulFinish
 	Cards     ParentCards
 	Grounding GroundingReset
 }
 
 func NewCancellations(ports CancellationPorts) *Cancellations {
-	return &Cancellations{sessions: ports.Sessions, execution: ports.Execution, stops: ports.Stops, graceful: ports.Graceful, cards: ports.Cards, grounding: ports.Grounding}
+	return &Cancellations{sessions: ports.Sessions, execution: ports.Execution, stops: ports.Stops, cards: ports.Cards, grounding: ports.Grounding}
 }
 
 // StopRuntime releases only one worker's resources, including parked processes.
@@ -86,7 +82,6 @@ func (m *Cancellations) StopRuntime(ctx context.Context, childID string) error {
 	if err := m.stops.StopRuntime(ctx, member, ""); err != nil {
 		return err
 	}
-	m.graceful.Finish(child.ID)
 	return m.sessions.SetSessionStatus(ctx, child.ID, api.SessionStatusIdle)
 }
 
@@ -95,7 +90,6 @@ type CancellationInput struct {
 	JobID            string
 	AgentType        string
 	ChildSessionID   string
-	Reason           string
 	Report           api.WorkerChangeReport
 	CompletionReport workercompletion.WorkerCompletionReport
 	Result           api.WorkerResult
@@ -115,12 +109,13 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		changed = in.Report.Changed.Clone()
 	}
 	proof := workercompletion.WorkerCompletionProof{
-		ChangedPaths:   append([]string(nil), in.Report.ChangedPaths...),
-		Changed:        changed,
-		WorkspaceDirty: in.Report.WorkspaceDirty,
-		MutationTools:  append([]string(nil), in.Report.MutationTools...),
-		SurveyTools:    append([]string(nil), in.Report.SurveyTools...),
-		ReceiptCount:   in.Report.ReceiptCount,
+		ChangedPaths:            append([]string(nil), in.Report.ChangedPaths...),
+		Changed:                 changed,
+		WorkspaceDirty:          in.Report.WorkspaceDirty,
+		ChangesInRecoveryFolder: in.Report.ChangesInRecoveryFolder,
+		ChangesInWorkspace:      in.Report.ChangesInWorkspace != "",
+		SurveyTools:             append([]string(nil), in.Report.SurveyTools...),
+		ReceiptCount:            in.Report.ReceiptCount,
 	}
 	// Only a report the worker delivered on its stop turn is shown; without
 	// one the round failed as stopped and the host writes none for it.
@@ -132,22 +127,22 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		}
 		report.LegStatus = string(api.CompletionLegStatusPartial)
 		report.FilesModified, report.FilesModifiedOmitted = workercompletion.BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
-		if strings.TrimSpace(in.Reason) != "" {
-			report.RemainingRisk = workercloseout.AppendRemainingRisk(report.RemainingRisk, strings.TrimSpace(in.Reason))
-		}
 	}
 	report.Normalize()
-	body := strings.TrimSpace(in.Reason)
 	summary := strings.TrimSpace(in.Result.Summary)
+	notice := ""
+	var rejected *workercompletion.RejectedReferences
 	if feedback := in.Result.PolicyFeedback; feedback != nil {
 		if feedback.Code != in.Result.HintCode {
 			return fmt.Errorf("canceled worker feedback code does not match hint_code")
 		}
-		rendered, err := guidance.RenderPolicyCopy(ctx, feedback.Code, feedback.Effect, feedback.Copy, feedback.Details)
+		// A stopped round has no next step.
+		check := reportCheckFor(ctx, nil, feedback.Code, feedback)
+		rendered, err := check.notice(ctx, strings.TrimSpace(report.Brief) != "")
 		if err != nil {
-			return fmt.Errorf("render canceled worker feedback: %w", err)
+			return err
 		}
-		summary = strings.TrimSpace(summary + "\n\n" + rendered)
+		notice, rejected = rendered, check.rejected
 	}
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		Worker:         m.names.Name(ctx, in.JobID),
@@ -155,9 +150,12 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		ChildSessionID: in.ChildSessionID,
 		AgentType:      in.AgentType,
 		State:          string(api.WorkerSummaryStatusCanceled),
+		PolicyNotice:   notice,
 		Summary:        summary,
-		Body:           body,
+		Rejected:       rejected,
 		HintCode:       in.Result.HintCode,
+		NextRound:      in.Result.NextRound,
+		NextRefused:    string(in.Result.NextRefused),
 		Proof:          proof,
 		Report:         report,
 	})
@@ -166,6 +164,8 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		ChildSessionID: in.ChildSessionID,
 		AgentType:      in.AgentType,
 		Status:         api.WorkerSummaryStatusCanceled,
+		NextRound:      in.Result.NextRound,
+		NextRefused:    in.Result.NextRefused,
 		Grounding:      in.Result.Grounding,
 		Envelope:       envelope,
 	}

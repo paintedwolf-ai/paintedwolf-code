@@ -23,7 +23,7 @@ type Projects interface {
 }
 
 type Roots interface {
-	SettingsPath(context.Context, *api.Session) string
+	SettingsPath(context.Context, *api.Session) (string, error)
 }
 type Namers interface {
 	Namer(string, string, string, string) llm.UtilityNamer

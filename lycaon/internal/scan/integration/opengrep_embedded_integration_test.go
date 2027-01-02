@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	bundleddriver "github.com/lycaon/lycaon/internal/scan/drivers/bundled"
@@ -35,7 +36,7 @@ func TestOpenGrepEmbeddedSourceRecovery(t *testing.T) {
 	scanner := bundleddriver.NewOpenGrepScanner(bundleddriver.OpenGrepOptions{
 		ID: "embedded-recovery", HomeDir: home, Manifest: manifest, Jobs: 1,
 	})
-	project := t.TempDir()
+	project := fspath.CanonicalPath(t.TempDir())
 	sources := map[string]string{
 		"svg.html":     "<svg><script>foreign()</script></svg>\n<script>const code = location.hash; eval(code);</script>",
 		"math.html":    "<script>const code = location.hash;</script>\n<math><script>foreign()</script></math>\n<script>eval(code);</script>",

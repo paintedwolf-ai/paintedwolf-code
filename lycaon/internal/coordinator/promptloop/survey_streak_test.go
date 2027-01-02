@@ -2,12 +2,13 @@ package promptloop
 
 import (
 	"context"
+	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
-
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func surveyRegistry(t *testing.T) *toolstest.Registry {
 		return "", nil
 	}
 	// Catalog contracts supply the lifecycles and survey neutrality judged here.
-	for _, name := range []string{"git_diff", "read", "edit", "update_progress", "request_tools"} {
+	for _, name := range []string{"git_diff", "read", "restore_version", "command", "request_tools"} {
 		testutil.FailErr(t, "register "+name, reg.Register(name, handler))
 	}
 	return reg
@@ -31,15 +32,44 @@ func toolRow(assistantID, tool string, outcome api.ToolResultOutcome) api.Messag
 	}}
 }
 
+func TestCommandsCountByWhatTheyDid(t *testing.T) {
+	reg := surveyRegistry(t)
+	judge := func(outcomes ...string) (batchSurvey, []string) {
+		var history []api.Message
+		for _, outcome := range outcomes {
+			row := toolRow("a1", toolcontract.ToolCommand, api.ToolResultOutcomeCompleted)
+			row.ToolResult.Content = outcome
+			history = append(history, row)
+		}
+		verdict, names, _ := judgeBatch(reg, history, "a1")
+		return verdict, names
+	}
+	const observed = `{"state":"completed","status":0,"completed_effects":0,"uncertain_effects":0}`
+	if verdict, names := judge(observed, observed); verdict != batchReadOnly || !slices.Contains(names, toolcontract.ToolCommand) {
+		t.Fatalf("commands that only observed = (%v, %v), want (%v, containing %q)", verdict, names, batchReadOnly, toolcontract.ToolCommand)
+	}
+	for name, outcome := range map[string]string{
+		"changed something":    `{"state":"completed","status":0,"completed_effects":1,"uncertain_effects":0}`,
+		"may have changed":     `{"state":"completed","status":0,"completed_effects":0,"uncertain_effects":1}`,
+		"still running":        `{"state":"running","completed_effects":0,"uncertain_effects":0}`,
+		"outcome not reported": `{"state":"completed","status":0}`,
+		"outcome not readable": `package x`,
+	} {
+		if verdict, _ := judge(observed, outcome); verdict != batchActed {
+			t.Errorf("%s: counted as %v, want %v", name, verdict, batchActed)
+		}
+	}
+}
+
 func TestJudgeBatchByCompletedCallContracts(t *testing.T) {
 	reg := surveyRegistry(t)
 	history := []api.Message{
 		toolRow("a1", "git_diff", api.ToolResultOutcomeCompleted),
-		toolRow("a1", "edit", api.ToolResultOutcomeRejected),
+		toolRow("a1", "restore_version", api.ToolResultOutcomeRejected),
 		toolRow("a1", "read", api.ToolResultOutcomeCompleted),
-		toolRow("a2", "edit", api.ToolResultOutcomeCompleted),
+		toolRow("a2", "restore_version", api.ToolResultOutcomeCompleted),
 		toolRow("a3", "mcp_thing", api.ToolResultOutcomeCompleted),
-		toolRow("a4", "update_progress", api.ToolResultOutcomeCompleted),
+		toolRow("a4", "request_tools", api.ToolResultOutcomeCompleted),
 		toolRow("a5", "request_tools", api.ToolResultOutcomeCompleted),
 		toolRow("a5", "git_diff", api.ToolResultOutcomeCompleted),
 	}
@@ -47,7 +77,7 @@ func TestJudgeBatchByCompletedCallContracts(t *testing.T) {
 		t.Fatalf("a1 = %v %v", verdict, names)
 	}
 	if verdict, _, _ := judgeBatch(reg, history, "a2"); verdict != batchActed {
-		t.Fatal("an edit batch acted")
+		t.Fatal("a batch that changed a file acted")
 	}
 	if verdict, _, _ := judgeBatch(reg, history, "a3"); verdict != batchActed {
 		t.Fatal("a tool the registry cannot describe acted")

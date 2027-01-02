@@ -238,9 +238,10 @@ func TestCombinedPredicatesMintOneTimeRungAndOneRecommended(t *testing.T) {
 	approvals := ladderGate(t)
 	action := ladderAction()
 	action.Resources.HostResources = []string{"camera"}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateUserRule), HostResourceApproval: true,
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) < 5 {
 		t.Fatalf("combined card lost its second predicate ladder: %d offers", len(offers))
 	}
@@ -273,9 +274,10 @@ func TestDetectionCardsNeverMintAFamilyPredicate(t *testing.T) {
 			Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy, Roots: []string{"/tmp/proj"}},
 		},
 	}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateAuthorityMisuse),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("detection card minted no exact-action ladder")
 	}
@@ -295,12 +297,14 @@ func TestDetectionCardsNeverMintAFamilyPredicate(t *testing.T) {
 func TestNarrowGatesMintOnlyExactActionOffers(t *testing.T) {
 	approvals := ladderGate(t)
 	action := ladderAction()
-	baseline := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: askDecision(api.GateUserRule)})
+	baseline, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: askDecision(api.GateUserRule)})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(baseline) == 0 {
 		t.Fatal("baseline ask minted no offers — the cases below would pass vacuously")
 	}
 	for _, g := range []api.ApprovalGate{api.GateConsentDrift, api.GateIncompleteFacts} {
-		offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: askDecision(g)})
+		offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: askDecision(g)})
+		testutil.FailErr(t, "build approval offers", offerErr)
 		if len(offers) == 0 {
 			t.Fatalf("%s: no ladder — the only escape from a repeating ask is Advanced Off", g)
 		}
@@ -314,9 +318,11 @@ func TestNarrowGatesMintOnlyExactActionOffers(t *testing.T) {
 		}
 	}
 	// Secret reuses through the fingerprint release, not this ladder.
-	if offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateSecretOutbound),
-	}); offers != nil {
+	})
+	testutil.FailErr(t, "build approval offers", offerErr)
+	if offers != nil {
 		t.Fatalf("secret minted ordinary ladder offers: %+v", offers)
 	}
 }
@@ -404,7 +410,9 @@ func TestDeclaredEndpointSetMintsNoHostGrant(t *testing.T) {
 		t.Fatalf("empty predicate minted offers: %+v", offers)
 	}
 	result := &hitl.ApprovalResult{Decision: askDecision(api.GateSecretOutbound)}
-	if offers := approvals.GrantOffers(setAction, result); offers != nil {
+	offers, offerErr := approvals.GrantOffers(setAction, result)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	if offers != nil {
 		t.Fatalf("untrusted-content set ask minted offers: %+v", offers)
 	}
 }
@@ -478,9 +486,10 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	}
 	// Broker evaluates sensitive_location / outside_roots; authority is still a
 	// write-root lease, not a granted path.
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateSensitiveLocation),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) != 3 {
 		t.Fatalf("write-root offers = %d want day+task+device: %+v", len(offers), offers)
 	}
@@ -500,7 +509,7 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 			if strings.Contains(offer.Coverage, hitl.DeviceCoverageSuffix) {
 				t.Fatalf("write-root device coverage is cross-project, got %q", offer.Coverage)
 			}
-			if offer.Grant.Witness != (hitl.ApprovalGrantWitness{}) {
+			if !hitl.WitnessEqual(offer.Grant.Witness, hitl.ApprovalGrantWitness{}) {
 				t.Fatalf("device write-root pinned a jail witness: %+v", offer.Grant.Witness)
 			}
 		}
@@ -513,9 +522,10 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	other.Scope.ProjectID = "proj-other"
 	other.Scope.ProjectDir = "/tmp/other"
 	other.Execution.Contained.Roots = []string{"/tmp/other"}
-	otherOffers := approvals.GrantOffers(other, &hitl.ApprovalResult{
+	otherOffers, offerErr := approvals.GrantOffers(other, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateSensitiveLocation),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	for _, offer := range otherOffers {
 		if offer.Scope == hitl.ApprovalGrantScopeDevice && offer.ID != deviceID {
 			t.Fatalf("device write-root id moved across projects: %s vs %s", deviceID, offer.ID)
@@ -542,10 +552,11 @@ func TestGrantDisplaySpellingSurvivesStorageAndReload(t *testing.T) {
 	displayGate := &RuleApprovalGate{store: displayStore, grants: newSessionGrants(), quiets: newAskQuiets(), sources: emptySources()}
 
 	// Literal canonical root leaves ApprovedPath empty; symlink alias preserves alias spelling.
-	literalOffers := displayGate.GrantOffers(hitl.ProposedAction{
+	literalOffers, err := displayGate.GrantOffers(hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": canonReal}},
 		Scope:      hitl.ActionScope{SessionID: "sess-disp", ProjectID: "proj-disp", ProjectDir: baseDir},
 	}, &hitl.ApprovalResult{Decision: askDecision(api.GateSensitiveLocation)})
+	testutil.FailErr(t, "literal GrantOffers", err)
 	for _, offer := range literalOffers {
 		if offer.Grant.ApprovedPath != "" {
 			t.Fatalf("literal canonical offer unexpectedly set ApprovedPath=%q", offer.Grant.ApprovedPath)
@@ -555,10 +566,11 @@ func TestGrantDisplaySpellingSurvivesStorageAndReload(t *testing.T) {
 		}
 	}
 
-	aliasOffers := displayGate.GrantOffers(hitl.ProposedAction{
+	aliasOffers, err := displayGate.GrantOffers(hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": aliasDir}},
 		Scope:      hitl.ActionScope{SessionID: "sess-disp", ProjectID: "proj-disp", ProjectDir: baseDir},
 	}, &hitl.ApprovalResult{Decision: askDecision(api.GateSensitiveLocation)})
+	testutil.FailErr(t, "alias GrantOffers", err)
 	if len(aliasOffers) != 3 {
 		t.Fatalf("alias write-root offers = %d, want 3", len(aliasOffers))
 	}
@@ -661,9 +673,10 @@ func TestDayRungRidesProjectIdentityWithoutFolder(t *testing.T) {
 			ProjectID: "proj-nofolder",
 		},
 	}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateSensitiveLocation),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) != 3 {
 		t.Fatalf("no-folder project offers = %d want day+task+device: %+v", len(offers), offers)
 	}
@@ -684,9 +697,10 @@ func TestFolderWithoutProjectIdentityKeepsTheDurableSlotDisabled(t *testing.T) {
 			ProjectDir: "/tmp/proj",
 		},
 	}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateSensitiveLocation),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) != 3 {
 		t.Fatalf("folder-only offers = %d want day+task+disabled slot: %+v", len(offers), offers)
 	}
@@ -732,9 +746,10 @@ func TestAbsorbedHostResourceOffersDeviceOnUnobservedChannel(t *testing.T) {
 	approvals := ladderGate(t)
 	action := ladderAction()
 	action.Resources.HostResources = []string{"docker"}
-	offers := approvals.AbsorbedGrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.AbsorbedGrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateUnobservedChannel),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var sawDevice, sawProject, sawTask bool
 	for _, offer := range offers {
 		if offer.Grant.Predicate.Category != hitl.ApprovalGrantCategoryHostResource {
@@ -784,9 +799,10 @@ func TestExactActionGrantOffersSpanTheLadder(t *testing.T) {
 	if got := GrantPredicateForAction(action); got.Category != ApprovalCategoryCommand {
 		t.Fatalf("predicate = %+v, want command so the exact-action ladder applies", got)
 	}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{
 		Decision: askDecision(api.GateUnobservedChannel),
 	})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) != 3 {
 		t.Fatalf("exact-action offers = %d want day+task+project: %+v", len(offers), offers)
 	}

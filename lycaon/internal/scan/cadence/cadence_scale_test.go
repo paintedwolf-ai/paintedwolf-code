@@ -238,6 +238,11 @@ func TestCanceledDispatchReturnsClaimsWithoutWaitingForExpiry(t *testing.T) {
 			t.Fatalf("claim stranded until expiry: %+v", row)
 		}
 	}
+	scans, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
+	testutil.FailErr(t, "list scans without a generation", err)
+	if len(scans) != 0 {
+		t.Fatalf("%d scans were enqueued without a generation", len(scans))
+	}
 }
 
 func TestTerminalSettlementDoesNotPublishTheNextGeneration(t *testing.T) {

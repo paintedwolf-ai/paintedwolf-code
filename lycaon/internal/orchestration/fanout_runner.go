@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -72,7 +73,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 		return nil, err
 	}
 
-	settled, err := o.settleUnits(ctx, batchID, unitIDs)
+	settled, err := o.settleUnits(ctx, state.workflowRunID, batchID, unitIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +81,9 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 	for i, unit := range settled {
 		key := fanOutSubtaskKey(i)
 		if unit.Status == api.LegStatusFailed || unit.Status == api.LegStatusCanceled {
+			if detail := strings.TrimSpace(unit.Summary); detail != "" {
+				return nil, newStageFailure(TopologyBindStageFanOut, detail, fmt.Errorf("fan_out unit %q %s: %s", key, unit.Status, detail))
+			}
 			return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStageFanOut, fmt.Errorf("fan_out unit %q failed", key))
 		}
 		output := key + " complete"

@@ -18,7 +18,7 @@ func TestIsLauncherOwnedEnvKey(t *testing.T) {
 		"TMPDIR", "tmpdir", "TMP", "TEMP",
 		"XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
 		"LANG", "LANGUAGE", "NO_COLOR", "LC_ALL", "lc_ctype",
-		"TERM", "PAGER", "SCRATCH_DIR", "scratch_dir",
+		"TERM", "PAGER",
 	}
 	for _, key := range reserved {
 		if !IsLauncherOwnedEnvKey(key) {

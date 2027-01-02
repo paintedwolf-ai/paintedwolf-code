@@ -26,6 +26,7 @@ const (
 	maxRetainedErrors      = 100
 	MaxReportedNetwork     = 60
 	MaxReportedErrors      = 20
+	maxOpenRequests        = 5
 	maxEvidenceURLBytes    = 512
 	maxErrorMessageBytes   = 1024
 	maxErrorStackFrames    = 6
@@ -39,20 +40,24 @@ const (
 
 // NetworkRecord is one request the page made and how it ended.
 type NetworkRecord struct {
-	Method       string  `json:"method"`
-	URL          string  `json:"url"`
-	Type         string  `json:"type,omitempty"`
-	Status       int     `json:"status,omitempty"`
-	Failure      string  `json:"failure,omitempty"`
-	DurationMS   float64 `json:"duration_ms,omitempty"`
-	Bytes        float64 `json:"bytes,omitempty"`
-	ServedBy     string  `json:"served_by,omitempty"`
-	Route        *int    `json:"route,omitempty"`
-	Pending      bool    `json:"pending,omitempty"`
-	AtMS         float64 `json:"at_ms"`
-	requestID    proto.NetworkRequestID
-	wallMS       float64
-	monotonicSec float64
+	Method     string  `json:"method"`
+	URL        string  `json:"url"`
+	Type       string  `json:"type,omitempty"`
+	Status     int     `json:"status,omitempty"`
+	Failure    string  `json:"failure,omitempty"`
+	DurationMS float64 `json:"duration_ms,omitempty"`
+	Bytes      float64 `json:"bytes,omitempty"`
+	ServedBy   string  `json:"served_by,omitempty"`
+	Route      *int    `json:"route,omitempty"`
+	Pending    bool    `json:"pending,omitempty"`
+	AtMS       float64 `json:"at_ms"`
+	// EarlierDocument marks a request of a document the page no longer shows.
+	EarlierDocument bool `json:"earlier_document,omitempty"`
+	requestID       proto.NetworkRequestID
+	loaderID        proto.NetworkLoaderID
+	frameID         proto.PageFrameID
+	wallMS          float64
+	monotonicSec    float64
 }
 
 func (r NetworkRecord) failed() bool {
@@ -65,17 +70,37 @@ type PageError struct {
 	Source  string   `json:"source,omitempty"`
 	Stack   []string `json:"stack,omitempty"`
 	AtMS    float64  `json:"at_ms"`
-	wallMS  float64
+	// EarlierDocument marks an error of a document the page no longer shows.
+	EarlierDocument bool `json:"earlier_document,omitempty"`
+	wallMS          float64
 }
 
 // PageEvidence is what a page did: console output, requests, and uncaught errors.
+// Each at_ms counts from the start of the document its entry belongs to.
 type PageEvidence struct {
-	Log            []string        `json:"log"`
-	LogTruncated   bool            `json:"log_truncated,omitempty"`
-	Network        []NetworkRecord `json:"network,omitempty"`
-	NetworkOmitted int             `json:"network_omitted,omitempty"`
-	Errors         []PageError     `json:"errors,omitempty"`
-	ErrorsOmitted  int             `json:"errors_omitted,omitempty"`
+	Log []string `json:"log"`
+	// LogEarlierLines counts the leading log lines written by documents the page no longer shows.
+	LogEarlierLines int             `json:"log_earlier_document_lines,omitempty"`
+	LogTruncated    bool            `json:"log_truncated,omitempty"`
+	Network         []NetworkRecord `json:"network,omitempty"`
+	NetworkOmitted  int             `json:"network_omitted,omitempty"`
+	Errors          []PageError     `json:"errors,omitempty"`
+	ErrorsOmitted   int             `json:"errors_omitted,omitempty"`
+	// PendingNavigation is the document the page is loading while it still shows another.
+	PendingNavigation *PendingNavigation `json:"pending_navigation,omitempty"`
+}
+
+// PendingNavigation is a request for the page's next document that has not led there yet.
+type PendingNavigation struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
+}
+
+// OpenRequest is a request of the shown document that has not ended: one that is not answered
+// yet, or whose answer is still arriving.
+type OpenRequest struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
 }
 
 // evidenceMark is a position in the page's evidence streams.
@@ -83,25 +108,53 @@ type evidenceMark struct {
 	console, network, errors int
 }
 
-// pageEvidence records a page's console, network, and exception events for its lifetime.
-// Console lines are numbered from 1 as they arrive; a report for a mark covers the lines
-// numbered after it, so truncation is a fact about those lines, not about the page's history.
+// pageDocument is one document the page's main frame showed.
+type pageDocument struct {
+	startedWallMS float64
+	// Entries of this document that retention dropped.
+	droppedConsole, droppedNetwork, droppedErrors int
+}
+
+// recorded is one entry and the document it belongs to.
+type recorded[T any] struct {
+	document *pageDocument
+	value    T
+}
+
+// consoleRecord is one screened console line, and whether it was cut to fit.
+type consoleRecord struct {
+	timedLine
+	clipped bool
+}
+
+// pageEvidence records a page's console, network, and exception events for its lifetime,
+// each with the document it belongs to. Entries are numbered from 1 as they arrive, so what
+// a report leaves out is a fact about the entries it covers, not about the page's history.
 type pageEvidence struct {
-	mu            sync.Mutex
-	openedWallMS  float64
-	screen        func(string) (string, error)
-	console       []string
-	consoleWallMS []float64
-	consoleSeq    int
-	consoleBytes  int
-	// consoleClipSeq numbers the newest line whose text was cut to fit.
-	consoleClipSeq int
-	network        []NetworkRecord
-	networkSeq     int
-	byRequest      map[proto.NetworkRequestID]int
-	served         map[proto.NetworkRequestID]servedBy
-	errors         []PageError
-	errorsSeq      int
+	mu           sync.Mutex
+	screen       func(string) (string, error)
+	shown        *pageDocument
+	mainFrame    proto.PageFrameID
+	documents    map[proto.NetworkLoaderID]*pageDocument
+	console      []recorded[consoleRecord]
+	consoleSeq   int
+	consoleBytes int
+	network      []recorded[NetworkRecord]
+	networkSeq   int
+	byRequest    map[proto.NetworkRequestID]int
+	served       map[proto.NetworkRequestID]servedBy
+	errors       []recorded[PageError]
+	errorsSeq    int
+}
+
+func newPageEvidence(openedWallMS float64, screen func(string) (string, error)) *pageEvidence {
+	return &pageEvidence{
+		screen:    screen,
+		shown:     &pageDocument{startedWallMS: openedWallMS},
+		documents: map[proto.NetworkLoaderID]*pageDocument{},
+		byRequest: map[proto.NetworkRequestID]int{},
+		served:    map[proto.NetworkRequestID]servedBy{},
+	}
 }
 
 type servedBy struct {
@@ -123,11 +176,7 @@ func attachPageEvidence(
 	projector *captureprojection.Projector,
 	scope captureprojection.Scope,
 ) *pageEvidence {
-	ev := &pageEvidence{
-		openedWallMS: nowWallMS(),
-		byRequest:    map[proto.NetworkRequestID]int{},
-		served:       map[proto.NetworkRequestID]servedBy{},
-	}
+	ev := newPageEvidence(nowWallMS(), nil)
 	listenCtx, cancelListen := context.WithCancel(page.GetContext())
 	stopRequest := context.AfterFunc(ctx, cancelListen)
 	timer := time.AfterFunc(RasterizeTimeout, cancelListen)
@@ -144,7 +193,9 @@ func attachPageEvidence(
 	}
 	go page.EachEvent(
 		func(e *proto.RuntimeConsoleAPICalled) { ev.appendConsole(consoleLine(e)) },
+		func(e *proto.LogEntryAdded) { ev.appendBrowserEntry(e) },
 		func(e *proto.RuntimeExceptionThrown) { ev.appendError(e) },
+		func(e *proto.PageFrameNavigated) { ev.frameNavigated(e) },
 		func(e *proto.NetworkRequestWillBeSent) { ev.requestSent(e) },
 		func(e *proto.NetworkResponseReceived) { ev.responseReceived(e) },
 		func(e *proto.NetworkLoadingFinished) { ev.loadingFinished(e) },
@@ -152,8 +203,40 @@ func attachPageEvidence(
 	)()
 	_ = proto.NetworkEnable{}.Call(page)
 	_ = proto.RuntimeEnable{}.Call(page)
+	_ = proto.LogEnable{}.Call(page)
 	_ = proto.PageEnable{}.Call(page)
 	return ev
+}
+
+// frameNavigated follows the main frame to the document it now shows. A navigation that ends
+// without one, such as a download, leaves the page on its document and never arrives here.
+func (ev *pageEvidence) frameNavigated(e *proto.PageFrameNavigated) {
+	if e.Frame == nil || e.Frame.ParentID != "" {
+		return
+	}
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	ev.mainFrame = e.Frame.ID
+	// Going back can show a document the browser kept, with what it did before.
+	if document, ok := ev.documents[e.Frame.LoaderID]; ok {
+		ev.shown = document
+		return
+	}
+	document := &pageDocument{startedWallMS: nowWallMS()}
+	ev.documents[e.Frame.LoaderID] = document
+	ev.shown = document
+	// The document's own request was sent while the page still showed the one before it.
+	found := false
+	for i := range ev.network {
+		if ev.network[i].value.loaderID != e.Frame.LoaderID {
+			continue
+		}
+		if !found {
+			document.startedWallMS = ev.network[i].value.wallMS
+			found = true
+		}
+		ev.network[i].document = document
+	}
 }
 
 func consoleLine(e *proto.RuntimeConsoleAPICalled) string {
@@ -171,6 +254,24 @@ func consoleLine(e *proto.RuntimeConsoleAPICalled) string {
 	return fmt.Sprintf("console.%s: %s", e.Type, strings.Join(args, " "))
 }
 
+// appendBrowserEntry records what the browser itself logs, such as a script the
+// page's security policy blocked. Failed requests are already network records.
+func (ev *pageEvidence) appendBrowserEntry(e *proto.LogEntryAdded) {
+	entry := e.Entry
+	if entry == nil || entry.Source == proto.LogLogEntrySourceNetwork {
+		return
+	}
+	line := fmt.Sprintf("%s.%s: %s", entry.Source, entry.Level, entry.Text)
+	if entry.URL != "" {
+		line += " (" + clipURL(entry.URL)
+		if entry.LineNumber != nil {
+			line += fmt.Sprintf(":%d", *entry.LineNumber+1)
+		}
+		line += ")"
+	}
+	ev.appendConsole(line)
+}
+
 // appendConsole screens a line before the byte limits apply; the newest lines are kept.
 func (ev *pageEvidence) appendConsole(line string) {
 	if ev.screen == nil {
@@ -184,24 +285,14 @@ func (ev *pageEvidence) appendConsole(line string) {
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
 	ev.consoleSeq++
-	if clipped {
-		ev.consoleClipSeq = ev.consoleSeq
-	}
-	ev.console = append(ev.console, line)
-	ev.consoleWallMS = append(ev.consoleWallMS, nowWallMS())
+	ev.console = append(ev.console, recorded[consoleRecord]{ev.shown, consoleRecord{timedLine{nowWallMS(), line}, clipped}})
 	ev.consoleBytes += len(line)
 	// The newest output matters most on a long-lived page, so the oldest lines go first.
 	for len(ev.console) > MaxConsoleLogEntries || ev.consoleBytes > MaxConsoleLogBytes {
-		ev.consoleBytes -= len(ev.console[0])
+		ev.console[0].document.droppedConsole++
+		ev.consoleBytes -= len(ev.console[0].value.line)
 		ev.console = ev.console[1:]
-		ev.consoleWallMS = ev.consoleWallMS[1:]
 	}
-}
-
-// consoleTruncatedSince reports whether a line numbered after the mark was cut or dropped.
-func (ev *pageEvidence) consoleTruncatedSince(m evidenceMark) bool {
-	oldestRetained := ev.consoleSeq - len(ev.console) + 1
-	return ev.consoleClipSeq > m.console || oldestRetained > m.console+1
 }
 
 // noteHostLine records a host observation, such as a failed idle wait, beside console output.
@@ -237,9 +328,10 @@ func (ev *pageEvidence) appendError(e *proto.RuntimeExceptionThrown) {
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
 	ev.errorsSeq++
-	ev.errors = append(ev.errors, record)
+	ev.errors = append(ev.errors, recorded[PageError]{ev.shown, record})
 	if len(ev.errors) > maxRetainedErrors {
-		ev.errors = ev.errors[len(ev.errors)-maxRetainedErrors:]
+		ev.errors[0].document.droppedErrors++
+		ev.errors = ev.errors[1:]
 	}
 }
 
@@ -264,7 +356,7 @@ func (ev *pageEvidence) noteServed(id proto.NetworkRequestID, by string, route *
 	defer ev.mu.Unlock()
 	ev.served[id] = servedBy{by: by, route: route}
 	if i, ok := ev.byRequest[id]; ok {
-		ev.network[i].ServedBy, ev.network[i].Route = by, route
+		ev.network[i].value.ServedBy, ev.network[i].value.Route = by, route
 	}
 }
 
@@ -277,21 +369,29 @@ func (ev *pageEvidence) requestSent(e *proto.NetworkRequestWillBeSent) {
 	wallMS := float64(e.WallTime) * 1000
 	// A redirect ends the previous hop with its redirect status.
 	if i, ok := ev.byRequest[e.RequestID]; ok && e.RedirectResponse != nil {
-		ev.network[i].Status = e.RedirectResponse.Status
-		ev.network[i].Pending = false
-		ev.network[i].DurationMS = roundTenth((float64(e.Timestamp) - ev.network[i].monotonicSec) * 1000)
+		hop := &ev.network[i].value
+		hop.Status = e.RedirectResponse.Status
+		hop.Pending = false
+		hop.DurationMS = roundTenth((float64(e.Timestamp) - hop.monotonicSec) * 1000)
 	}
 	record := NetworkRecord{
 		Method: e.Request.Method, URL: clipURL(e.Request.URL), Type: strings.ToLower(string(e.Type)),
-		Pending: true, requestID: e.RequestID, wallMS: wallMS, monotonicSec: float64(e.Timestamp),
+		Pending: true, requestID: e.RequestID, loaderID: e.LoaderID, frameID: e.FrameID, wallMS: wallMS, monotonicSec: float64(e.Timestamp),
 	}
 	if s, ok := ev.served[e.RequestID]; ok {
 		record.ServedBy, record.Route = s.by, s.route
 	}
 	ev.networkSeq++
-	ev.network = append(ev.network, record)
+	document := ev.shown
+	if own, ok := ev.documents[e.LoaderID]; ok {
+		document = own
+	}
+	ev.network = append(ev.network, recorded[NetworkRecord]{document, record})
 	if len(ev.network) > maxRetainedNetwork {
 		drop := len(ev.network) - maxRetainedNetwork
+		for _, r := range ev.network[:drop] {
+			r.document.droppedNetwork++
+		}
 		ev.network = ev.network[drop:]
 		for id, i := range ev.byRequest {
 			if i < drop {
@@ -309,7 +409,7 @@ func (ev *pageEvidence) update(id proto.NetworkRequestID, apply func(*NetworkRec
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
 	if i, ok := ev.byRequest[id]; ok {
-		apply(&ev.network[i])
+		apply(&ev.network[i].value)
 	}
 }
 
@@ -355,26 +455,109 @@ func (ev *pageEvidence) mark() evidenceMark {
 }
 
 // since reports evidence recorded after a mark; the zero mark reports everything retained.
+// Entries of documents the page no longer shows say so.
 func (ev *pageEvidence) since(m evidenceMark) PageEvidence {
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
-	out := PageEvidence{Log: tail(ev.console, ev.consoleSeq-m.console), LogTruncated: ev.consoleTruncatedSince(m)}
-	totalNetwork := ev.networkSeq - m.network
-	network := tail(ev.network, totalNetwork)
-	droppedNetwork := max(0, totalNetwork-len(network))
-	out.Network, out.NetworkOmitted = reportNetwork(network, ev.openedWallMS)
-	out.NetworkOmitted += droppedNetwork
-	totalErrors := ev.errorsSeq - m.errors
-	errs := tail(ev.errors, totalErrors)
-	droppedErrors := max(0, totalErrors-len(errs))
-	if len(errs) > MaxReportedErrors {
-		out.ErrorsOmitted = len(errs) - MaxReportedErrors
-		errs = errs[len(errs)-MaxReportedErrors:]
+	console := tail(ev.console, ev.consoleSeq-m.console)
+	network := tail(ev.network, ev.networkSeq-m.network)
+	errs := tail(ev.errors, ev.errorsSeq-m.errors)
+	return ev.report(console, network, errs, pageDocument{
+		droppedConsole: ev.consoleSeq - m.console - len(console),
+		droppedNetwork: ev.networkSeq - m.network - len(network),
+		droppedErrors:  ev.errorsSeq - m.errors - len(errs),
+	})
+}
+
+// ofShownDocument reports the evidence of the document the page shows now.
+func (ev *pageEvidence) ofShownDocument() PageEvidence {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	return ev.report(
+		ofDocument(ev.console, ev.shown), ofDocument(ev.network, ev.shown), ofDocument(ev.errors, ev.shown), *ev.shown,
+	)
+}
+
+// openRequests names the newest requests of the shown document that have not ended.
+func (ev *pageEvidence) openRequests() []OpenRequest {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	var open []OpenRequest
+	for i := len(ev.network) - 1; i >= 0 && len(open) < maxOpenRequests; i-- {
+		if r := ev.network[i]; r.document == ev.shown && r.value.Pending {
+			open = append(open, OpenRequest{Method: r.value.Method, URL: r.value.URL})
+		}
 	}
-	out.ErrorsOmitted += droppedErrors
+	return open
+}
+
+func (ev *pageEvidence) pendingNavigation() *PendingNavigation {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	return ev.pendingDocument()
+}
+
+// pendingDocument finds the newest unfinished request for the main frame's next document.
+// A document's own request carries its loader's id, and one the page already showed has arrived.
+func (ev *pageEvidence) pendingDocument() *PendingNavigation {
+	for i := len(ev.network) - 1; i >= 0; i-- {
+		r := ev.network[i].value
+		if !r.Pending || r.frameID == "" || r.frameID != ev.mainFrame || string(r.requestID) != string(r.loaderID) {
+			continue
+		}
+		if _, arrived := ev.documents[r.loaderID]; !arrived {
+			return &PendingNavigation{Method: r.Method, URL: r.URL}
+		}
+	}
+	return nil
+}
+
+func ofDocument[T any](items []recorded[T], document *pageDocument) []recorded[T] {
+	var out []recorded[T]
+	for _, item := range items {
+		if item.document == document {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// report projects selected entries. dropped counts the entries the selection covers that
+// retention no longer holds.
+func (ev *pageEvidence) report(
+	console []recorded[consoleRecord], network []recorded[NetworkRecord], errs []recorded[PageError], dropped pageDocument,
+) PageEvidence {
+	out := PageEvidence{LogTruncated: dropped.droppedConsole > 0, PendingNavigation: ev.pendingDocument()}
+	var shownLines []string
+	for _, line := range console {
+		out.LogTruncated = out.LogTruncated || line.value.clipped
+		if line.document == ev.shown {
+			shownLines = append(shownLines, line.value.line)
+		} else {
+			out.Log = append(out.Log, line.value.line)
+		}
+	}
+	out.LogEarlierLines = len(out.Log)
+	out.Log = append(out.Log, shownLines...)
+
+	requests := make([]NetworkRecord, len(network))
+	for i, r := range network {
+		requests[i] = r.value
+		requests[i].AtMS = roundTenth(r.value.wallMS - r.document.startedWallMS)
+		requests[i].EarlierDocument = r.document != ev.shown
+	}
+	out.Network, out.NetworkOmitted = reportNetwork(requests)
+	out.NetworkOmitted += dropped.droppedNetwork
+
+	out.ErrorsOmitted = dropped.droppedErrors
+	if extra := len(errs) - MaxReportedErrors; extra > 0 {
+		out.ErrorsOmitted += extra
+		errs = errs[extra:]
+	}
 	for _, e := range errs {
-		e.AtMS = roundTenth(e.wallMS - ev.openedWallMS)
-		out.Errors = append(out.Errors, e)
+		e.value.AtMS = roundTenth(e.value.wallMS - e.document.startedWallMS)
+		e.value.EarlierDocument = e.document != ev.shown
+		out.Errors = append(out.Errors, e.value)
 	}
 	return out
 }
@@ -389,13 +572,19 @@ type timedLine struct {
 func (ev *pageEvidence) recordedSince(m evidenceMark) ([]timedLine, []NetworkRecord, []PageError) {
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
-	lines := tail(ev.console, ev.consoleSeq-m.console)
-	walls := tail(ev.consoleWallMS, ev.consoleSeq-m.console)
-	console := make([]timedLine, len(lines))
-	for i := range lines {
-		console[i] = timedLine{wallMS: walls[i], line: lines[i]}
+	var console []timedLine
+	for _, line := range tail(ev.console, ev.consoleSeq-m.console) {
+		console = append(console, line.value.timedLine)
 	}
-	return console, tail(ev.network, ev.networkSeq-m.network), tail(ev.errors, ev.errorsSeq-m.errors)
+	var network []NetworkRecord
+	for _, r := range tail(ev.network, ev.networkSeq-m.network) {
+		network = append(network, r.value)
+	}
+	var errs []PageError
+	for _, e := range tail(ev.errors, ev.errorsSeq-m.errors) {
+		errs = append(errs, e.value)
+	}
+	return console, network, errs
 }
 
 // tail returns the last n items still retained; items dropped from retention are gone.
@@ -410,9 +599,9 @@ func tail[T any](items []T, n int) []T {
 }
 
 // reportNetwork keeps every failure it can, then the most recent successes, in request order.
-func reportNetwork(records []NetworkRecord, baseWallMS float64) ([]NetworkRecord, int) {
+func reportNetwork(records []NetworkRecord) ([]NetworkRecord, int) {
 	if len(records) <= MaxReportedNetwork {
-		return stamp(records, baseWallMS), 0
+		return records, 0
 	}
 	keep := make([]int, 0, MaxReportedNetwork)
 	for i := len(records) - 1; i >= 0 && len(keep) < MaxReportedNetwork; i-- {
@@ -430,14 +619,7 @@ func reportNetwork(records []NetworkRecord, baseWallMS float64) ([]NetworkRecord
 	for _, i := range keep {
 		out = append(out, records[i])
 	}
-	return stamp(out, baseWallMS), len(records) - len(keep)
-}
-
-func stamp(records []NetworkRecord, baseWallMS float64) []NetworkRecord {
-	for i := range records {
-		records[i].AtMS = roundTenth(records[i].wallMS - baseWallMS)
-	}
-	return records
+	return out, len(records) - len(keep)
 }
 
 // projectEvidence screens URLs, messages, and stack frames before they leave the host.
@@ -448,7 +630,7 @@ func projectEvidence(ctx context.Context, projector *captureprojection.Projector
 	for _, field := range []struct {
 		channel string
 		value   any
-	}{{"capture.browser.network", &ev.Network}, {"capture.browser.errors", &ev.Errors}} {
+	}{{"capture.browser.network", &ev.Network}, {"capture.browser.errors", &ev.Errors}, {"capture.browser.navigation", &ev.PendingNavigation}} {
 		raw, err := literaljson.Marshal(field.value)
 		if err != nil {
 			return PageEvidence{}, err

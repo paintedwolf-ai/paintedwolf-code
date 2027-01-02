@@ -111,7 +111,7 @@ func TestLoadBindingMintedForValidation(t *testing.T) {
 		tool    string
 		wantErr bool
 	}{
-		{name: "declared tool loads and mints", tool: "watch", wantErr: false},
+		{name: "declared tool loads and mints", tool: "command", wantErr: false},
 		{name: "unknown tool rejected", tool: "not_a_declared_tool", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

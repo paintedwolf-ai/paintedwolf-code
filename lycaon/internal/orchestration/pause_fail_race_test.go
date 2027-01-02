@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -188,7 +190,8 @@ func (w *supervisorPauseWorkers) DispatchUnit(ctx context.Context, batchID, unit
 }
 
 func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
 	f := newReworkFixture(t)
 	run, err := f.wfMgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "rework-flow", WorkflowVersion: "1.0.0",
@@ -220,7 +223,7 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 	pauseOnCreate := true
 	pauseAfterFirst := true
 
-	makeOrch := func() *orchestration.OrchestratorImpl {
+	makeOrch := func(stop context.CancelFunc) *orchestration.OrchestratorImpl {
 		_, topoRuntime := f.newOrchestrator(t)
 		agentReg := orchestration.NewMemoryAgentRegistry()
 		testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
@@ -236,6 +239,9 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 				if pauseOnCreate {
 					pauseOnCreate = false
 					_, pErr := f.wfMgr.Controls.Pause(cCtx, run.ID, "paused before worker start")
+					if pErr == nil {
+						stop()
+					}
 					return pErr
 				}
 				return nil
@@ -247,8 +253,9 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 					return nil, uErr
 				}
 				settled, sErr := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
-					Status:  "complete",
-					Summary: u.WorkID + " summary",
+					Status:           "complete",
+					Summary:          u.WorkID + " summary",
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 				})
 				if sErr != nil {
 					return nil, sErr
@@ -258,6 +265,7 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 					if _, pErr := f.wfMgr.Controls.Pause(dCtx, run.ID, "paused after supervisor finished"); pErr != nil {
 						return nil, pErr
 					}
+					stop()
 				}
 				return settled, nil
 			},
@@ -275,11 +283,13 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 		})
 	}
 
-	// 1. Run creates the supervisor batch, pauses before first worker dispatch.
-	orch1 := makeOrch()
-	_, err = orch1.Run(ctx, req)
-	if _, ok := runstate.IsNotRunnable(err); !ok {
-		t.Fatalf("first run err = %v, want NotRunnableError", err)
+	// A pause keeps the orchestration alive. Stop its context after the
+	// pause is durable to simulate losing the process at that point.
+	before1, stop1 := context.WithCancel(ctx)
+	defer stop1()
+	_, err = makeOrch(stop1).Run(before1, req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("first run err = %v, want cancellation", err)
 	}
 	if len(initialIDs) != 2 {
 		t.Fatalf("initial supervisor units = %d, want 2", len(initialIDs))
@@ -292,10 +302,11 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 	//    reuses same batch/workers, dispatches Supervisor once, then pauses before worker 2.
 	_, err = f.wfMgr.Controls.Resume(ctx, run.ID)
 	testutil.FailErr(t, "resume after create pause", err)
-	orch2 := makeOrch()
-	_, err = orch2.Run(ctx, req)
-	if _, ok := runstate.IsNotRunnable(err); !ok {
-		t.Fatalf("second run err = %v, want NotRunnableError", err)
+	before2, stop2 := context.WithCancel(ctx)
+	defer stop2()
+	_, err = makeOrch(stop2).Run(before2, req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("second run err = %v, want cancellation", err)
 	}
 	if dispatchCounts[initialIDs[0]] != 1 || dispatchCounts[initialIDs[1]] != 0 {
 		t.Fatalf("after first worker pause dispatches = %v, want [1, 0]", dispatchCounts)
@@ -305,7 +316,7 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 	//    Supervisor is NOT re-dispatched, worker 2 runs once, both results count.
 	_, err = f.wfMgr.Controls.Resume(ctx, run.ID)
 	testutil.FailErr(t, "resume after first worker pause", err)
-	orch3 := makeOrch()
+	orch3 := makeOrch(cancel)
 	res, err := orch3.Run(ctx, req)
 	testutil.FailErr(t, "final supervisor run", err)
 	if dispatchCounts[initialIDs[0]] != 1 || dispatchCounts[initialIDs[1]] != 1 {
@@ -405,6 +416,7 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 
 				// Pre-create only the first stopAfter units to simulate a crash mid-CreateBatch.
 				initialRuntime := workertopology.New(f.records, f.queue, f.tasks)
+				initialRuntime.Coordination = admissiontest.Allow()
 				_, createdSeed, err := initialRuntime.CreateBatch(ctx, orchestration.TopologyBatch{
 					SessionID:       f.sess.ID,
 					ProjectID:       f.sess.ProjectID,
@@ -420,6 +432,7 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 
 				// Fresh runtime + orchestrator simulates restart.
 				restartedRuntime := workertopology.New(f.records, f.queue, f.tasks)
+				restartedRuntime.Coordination = admissiontest.Allow()
 				var mu sync.Mutex
 				dispatchedByWorkID := map[string]int{}
 				var createdLater []orchestration.TopologyUnit
@@ -440,8 +453,9 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 						dispatchedByWorkID[u.WorkID]++
 						mu.Unlock()
 						return workertopologytest.DispatchAndSettle(dCtx, restartedRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
-							Status:  "complete",
-							Summary: u.WorkID + " done",
+							Status:           "complete",
+							Summary:          u.WorkID + " done",
+							CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 						})
 					},
 				}
@@ -526,7 +540,8 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 			name = "restart"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
 			sqlDB := testdbfixture.Open(t, "sup-flow-"+name+".db")
 			dir := t.TempDir()
 			testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
@@ -577,9 +592,12 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 			var mu sync.Mutex
 			dispatchCount := map[string]int{}
 			pauseOnce := withRestart
+			before, stop := context.WithCancel(ctx)
+			defer stop()
 
 			newOrch := func() *orchestration.OrchestratorImpl {
 				topoRuntime := workertopology.New(records, services.Queue, services.Tasks)
+				topoRuntime.Coordination = admissiontest.Allow()
 				w := &supervisorPauseWorkers{
 					TopologyWorkers: topoRuntime,
 					onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
@@ -591,8 +609,9 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 						dispatchCount[u.WorkID]++
 						mu.Unlock()
 						settled, sErr := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, services.Queue, services.Tasks, batchID, unitID, api.WorkerResult{
-							Status:  "complete",
-							Summary: u.WorkID + " finished",
+							Status:           "complete",
+							Summary:          u.WorkID + " finished",
+							CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 						})
 						if sErr != nil {
 							return nil, sErr
@@ -602,6 +621,7 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 							if _, pErr := wfMgr.Controls.Pause(dCtx, run.ID, "paused mid-supervisor"); pErr != nil {
 								return nil, pErr
 							}
+							stop()
 						}
 						return settled, nil
 					},
@@ -636,9 +656,9 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 			}
 
 			if withRestart {
-				_, err = newOrch().Run(ctx, req)
-				if _, ok := runstate.IsNotRunnable(err); !ok {
-					t.Fatalf("first run before restart err = %v, want NotRunnableError", err)
+				_, err = newOrch().Run(before, req)
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("first run before restart err = %v, want cancellation", err)
 				}
 				_, err = wfMgr.Controls.Resume(ctx, run.ID)
 				testutil.FailErr(t, "resume before restart", err)

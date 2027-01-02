@@ -29,14 +29,15 @@ type ChangedWorkingFile struct {
 }
 
 // PreserveChangedWorkingFiles retains the changed paths of a canceled materialized worker in
-// its view's quarantine, under the same record and inventory as interrupted mounted work.
+// its view's quarantine, under the same record as interrupted mounted work.
 // Nothing else holds a materialized worker's unpromoted bytes once its tree is deleted.
-func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
-	if len(changed) == 0 {
+// repositories names the folders of its repositories whose state no checkpoint holds.
+func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round RoundID, viewID, diag string, changed []ChangedWorkingFile, repositories map[string]string) (*InterruptedWorkingRecord, error) {
+	if len(changed) == 0 && len(repositories) == 0 {
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
 		room := measureCopyRoom(staging)
 		work := salvagedWork{op: "cancel", paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
@@ -53,15 +54,29 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 				return work, err
 			}
 		}
-		return work, nil
+		return work, copyRepositories(staging, repositories)
 	})
+}
+
+// RecordUnkeptSpecials names the pipes and sockets of a canceled copied worker whose other changes
+// checkpointID holds. Nothing can keep them, so without the record they would vanish unnamed.
+func (c *Coordinator) RecordUnkeptSpecials(workspace WorkspaceID, round RoundID, viewID, checkpointID string, specials []layeredfs.QualifiedPath) error {
+	if len(specials) == 0 {
+		return nil
+	}
+	_, err := preserveInQuarantine(c, InterruptedWorkingRecord{
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, BaseCheckpointID: checkpointID, InterruptedPhase: PhaseRelease, Diagnostic: onlySpecialsDiagnostic,
+	}, func(string) (salvagedWork, error) {
+		return salvagedWork{op: "cancel", paths: specials, unkept: specials}, nil
+	})
+	return err
 }
 
 // PreserveWholeWorkingTree retains a canceled tree whose changes cannot be listed, so nothing
 // can say which paths matter. The record says the scope is unknown.
-func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveWholeWorkingTree(workspace WorkspaceID, round RoundID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
 		room := measureCopyRoom(staging)
 		work := salvagedWork{op: "cancel", unknownScope: true}
@@ -110,8 +125,7 @@ func retainEntry(c *Coordinator, room *copyRoom, work *salvagedWork, path layere
 		_, err = fseffect.Link(fseffect.LinkRequest{Location: fseffect.Location{Root: staging, Rel: rel}, Target: link})
 		return err
 	case info.Mode().IsRegular():
-		written, linked, err := retainRegularFile(c, room, src, staging, rel, info)
-		work.bytes += written
+		linked, err := retainRegularFile(c, room, src, staging, rel, info)
 		if linked {
 			work.linked = append(work.linked, path)
 		}
@@ -164,26 +178,25 @@ func (r *copyRoom) take(size int64) bool {
 // retainRegularFile copies, so a later write to the working file cannot change the retained record. A
 // full disk or an unreadable file must not stop a cancel. There it links the file and reports linked: that
 // needs neither room nor read permission but shares any later write in place.
-func retainRegularFile(c *Coordinator, room *copyRoom, src, staging, rel string, info fs.FileInfo) (size int64, linked bool, err error) {
+func retainRegularFile(c *Coordinator, room *copyRoom, src, staging, rel string, info fs.FileInfo) (linked bool, err error) {
 	copyErr := error(syscall.ENOSPC)
 	if room.take(info.Size()) {
-		var written int64
-		written, copyErr = copyRetainedFile(c, src, staging, rel, info)
+		copyErr = copyRetainedFile(c, src, staging, rel, info)
 		if copyErr == nil || !copyImpossible(copyErr) {
-			return written, false, copyErr
+			return false, copyErr
 		}
 		// What a failed copy wrote holds the name the link needs.
 		if err := os.Remove(filepath.Join(staging, rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, false, errors.Join(copyErr, err)
+			return false, errors.Join(copyErr, err)
 		}
 	}
 	if err := injectFault(c, PhaseRelease, "link_changed_file"); err != nil {
-		return 0, false, errors.Join(copyErr, err)
+		return false, errors.Join(copyErr, err)
 	}
 	if err := fseffect.LinkIntoStaging(fseffect.PathLocation(src), fseffect.Location{Root: staging, Rel: rel}); err != nil {
-		return 0, false, errors.Join(copyErr, err)
+		return false, errors.Join(copyErr, err)
 	}
-	return info.Size(), true, nil
+	return true, nil
 }
 
 // copyImpossible reports a full disk or a file that cannot be read.
@@ -196,17 +209,16 @@ func copyImpossible(err error) bool {
 	return false
 }
 
-func copyRetainedFile(c *Coordinator, src, staging, rel string, info fs.FileInfo) (int64, error) {
+func copyRetainedFile(c *Coordinator, src, staging, rel string, info fs.FileInfo) error {
 	if err := injectFault(c, PhaseRelease, "copy_changed_file"); err != nil {
-		return 0, err
+		return err
 	}
 	dst := filepath.Join(staging, rel)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return 0, err
+		return err
 	}
-	written, err := copyWorkingFile(src, dst)
-	if err != nil {
-		return written, err
+	if _, err := copyWorkingFile(src, dst); err != nil {
+		return err
 	}
-	return written, os.Chmod(dst, info.Mode().Perm())
+	return os.Chmod(dst, info.Mode().Perm())
 }

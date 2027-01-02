@@ -5,19 +5,20 @@ id: APPROVAL_RULE_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.command, paintedwolf.rejection_code, paintedwolf.rule_category, paintedwolf.rule_pack_id, paintedwolf.rule_pattern, paintedwolf.rule_scope, paintedwolf.rule_unit_id]
+requires_facts: [paintedwolf.command, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rule_category, paintedwolf.rule_file, paintedwolf.rule_message, paintedwolf.rule_pack_id, paintedwolf.rule_paths, paintedwolf.rule_pattern, paintedwolf.rule_scope, paintedwolf.rule_unit_id, paintedwolf.rule_unread, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "APPROVAL_RULE_DENIED"
 effect: block
 x-paintedwolf-category: blocked
+x-paintedwolf-decided-by: outside
 message: Approval rule denied this action
 what: >-
-  {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by an approval rule before it ran.
+  {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by {% if paintedwolf.rule_file %}a rule of this project{% else %}an approval rule before it ran{% endif %}.
 cause: >-
-  {% if paintedwolf.rule_unit_id %}Rule `{{ paintedwolf.rule_unit_id }}`{% if paintedwolf.rule_pack_id %} from pack `{{ paintedwolf.rule_pack_id }}`{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }} scope){% endif %} matches {{ paintedwolf.rule_category }} `{{ paintedwolf.rule_pattern }}` with effect deny.{% else %}An approval rule denied this action.{% endif %}
+  {% if paintedwolf.rule_unit_id %}Rule `{{ paintedwolf.rule_unit_id }}`{% if paintedwolf.rule_pack_id %} from pack `{{ paintedwolf.rule_pack_id }}`{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }} scope){% endif %} matches {{ paintedwolf.rule_category }} `{{ paintedwolf.rule_pattern }}` with effect deny.{% else %}{% if paintedwolf.rule_file %}The project's own rule `{{ paintedwolf.rule_pattern }}` in `{{ paintedwolf.rule_file }}` {% if paintedwolf.rule_unread %}may forbid it, but the host could not read what the rule depends on, so it could not tell whether the rule applies{% else %}{% if paintedwolf.rule_paths %}forbids changing {{ paintedwolf.rule_paths }}{% else %}forbids it{% endif %}{% endif %}{% if paintedwolf.rule_message %}: "{{ paintedwolf.rule_message }}"{% endif %}.{% else %}{% if paintedwolf.rule_pattern %}The {{ paintedwolf.rule_category }} rule `{{ paintedwolf.rule_pattern }}` in the approval settings denies it.{% else %}An approval rule denied this action.{% endif %}{% endif %}{% endif %}{% if paintedwolf.path %}{% if paintedwolf.rule_file %}{% else %} The rule covers `{{ paintedwolf.path }}`.{% endif %}{% endif %}
 why: >-
   A deny is enforcement, not a question. There is no card and no grant that clears it — the person who installed the rule decided this action does not run here.
 fix: >-
-  Do not retry this call, and do not reach for a different tool to do the same thing. Report that the action is denied by policy and name the rule. If the work genuinely needs it, ask the user to change the rule.
+  Do not retry this call, and do not reach for a different tool to do the same thing. Report that the action is denied by policy and name the rule. If the work genuinely needs it, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.
 instead: >-
   Branch on Code APPROVAL_RULE_DENIED. Say what was denied and which rule denied it, then continue with the part of the task that does not need this action.
 x-paintedwolf-scenarios:
@@ -31,3 +32,46 @@ x-paintedwolf-scenarios:
       rule_scope: device
       rule_category: command
       rule_pattern: npm publish*
+  - id: worker_leg
+    vars:
+      tool: command
+      profile: implement
+      command: npm publish
+      rule_unit_id: approvals/rules/deny-npm-publish
+      rule_pack_id: foxden/watchdog
+      rule_scope: device
+      rule_category: command
+      rule_pattern: npm publish*
+      worker_leg: true
+  - id: file_in_a_folder
+    vars:
+      tool: command
+      profile: implement
+      path: /work/project/box/private/key.txt
+      rule_category: path
+      rule_pattern: box/private
+  - id: project_rule
+    vars:
+      tool: command
+      profile: implement
+      path: /work/project/main.go
+      rule_category: project
+      rule_pattern: PROJECT_DENY_WRITE
+      rule_message: This project is read-only.
+      rule_file: /work/project/.paintedwolf/rules/house.yaml
+      rule_paths: [/work/project/main.go]
+  - id: project_rule_call
+    vars:
+      tool: capture_page
+      profile: implement
+      rule_category: project
+      rule_pattern: PROJECT_NO_PAGES
+      rule_file: /work/project/.paintedwolf/rules/house.yaml
+  - id: project_rule_unread
+    vars:
+      tool: command
+      profile: implement
+      rule_category: project
+      rule_pattern: PROJECT_DENY_WRITE
+      rule_file: /work/project/.paintedwolf/rules/house.yaml
+      rule_unread: true

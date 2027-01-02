@@ -22,8 +22,8 @@ const (
 	PlatformTools       = Platform + "/tools"
 	NativeTools         = PlatformTools + "/native-tools.yaml"
 	NativeOperations    = PlatformTools + "/native-operations.yaml"
-	LycaonTools         = PlatformTools + "/lycaon-tools.yaml"
 	RecordRelations     = PlatformTools + "/record-relations.yaml"
+	ConditionKinds      = PlatformTools + "/condition-kinds.yaml"
 	ToolSchemasDir      = PlatformTools + "/schemas"
 	ToolProfilesDir     = PlatformTools + "/profiles"
 	PlatformShared      = Platform + "/shared"
@@ -54,8 +54,10 @@ const (
 	Compaction          = PlatformHost + "/compaction.yaml"
 	ComposePolicy       = PlatformHost + "/compose-policy.yaml"
 	CoordinatorFlow     = PlatformHost + "/coordinator-flow.yaml"
+	VerdictMembers      = PlatformHost + "/verdict-members.yaml"
 	ContentAuthority    = PlatformHost + "/content-authority.yaml"
 	DesignKitUsage      = PlatformHost + "/design-kit-usage.yaml"
+	SecretUsage         = PlatformHost + "/secret-usage.yaml"
 	CoordinatorSurface  = PlatformHost + "/coordinator-surfaces.yaml"
 	Decisions           = PlatformHost + "/decisions.yaml"
 	DecisionRelease     = PlatformHost + "/decision-release.json"
@@ -85,7 +87,6 @@ const (
 	Review              = PlatformHost + "/review.yaml"
 	FileBriefing        = PlatformHost + "/file-briefing.yaml"
 	ReaderFreeTemplates = PlatformHost + "/reader-free-templates.yaml"
-	Summarize           = PlatformHost + "/summarize.yaml"
 	AnchorsDir          = PlatformHost + "/anchors"
 	AnchorCatalog       = AnchorsDir + "/catalog.yaml"
 	OARProfile          = AnchorsDir + "/oar-profile.yaml"
@@ -213,8 +214,10 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	Compaction:               {},
 	ComposePolicy:            {},
 	CoordinatorFlow:          {},
+	VerdictMembers:           {},
 	ContentAuthority:         {},
 	DesignKitUsage:           {},
+	SecretUsage:              {},
 	CoordinatorSurface:       {},
 	Decisions:                {},
 	SurfaceProfiles:          {},
@@ -242,7 +245,6 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	Review:                   {},
 	FileBriefing:             {},
 	ReaderFreeTemplates:      {},
-	Summarize:                {},
 	AnchorCatalog:            {},
 	OARProfile:               {},
 	SecurityApprovals:        {},

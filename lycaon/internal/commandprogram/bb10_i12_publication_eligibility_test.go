@@ -299,7 +299,7 @@ func TestAbandonedRedirectReportsReasonToStderr(t *testing.T) {
 		f := newEvalFixture(t)
 		var errBuf bytes.Buffer
 		f.ports.Streams.Error = &errBuf
-		f.ports.ShellVariables = map[string]string{"target": "bad\nname\x1b"}
+		f.ports.Environment = []string{"target=bad\nname\x1b"}
 		out, err := f.run(t, t.Context(), `{ fail 1 || echo none; } > "$target"`)
 		if err != nil || out.Stop != nil || out.Status != 0 {
 			t.Fatalf("outcome=%+v err=%v", out, err)

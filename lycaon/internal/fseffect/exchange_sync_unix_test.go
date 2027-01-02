@@ -25,10 +25,10 @@ func TestExchangeReportsSyncFailureWithoutLosingEitherFile(t *testing.T) {
 			testutil.FailErr(t, "identify original", err)
 			second, err := fspath.EntryIdentity(filepath.Join(root, "work/candidate"))
 			testutil.FailErr(t, "identify replacement", err)
-			from, err := openParent(Location{Root: root, Rel: "live"}, false, 0)
+			from, err := openParent(Location{Root: root, Rel: "live"}, existingParent, 0)
 			testutil.FailErr(t, "hold live parent", err)
 			defer from.close()
-			to, err := openParent(Location{Root: root, Rel: "work/candidate"}, false, 0)
+			to, err := openParent(Location{Root: root, Rel: "work/candidate"}, existingParent, 0)
 			testutil.FailErr(t, "hold candidate parent", err)
 			defer to.close()
 			calls := 0
@@ -39,7 +39,7 @@ func TestExchangeReportsSyncFailureWithoutLosingEitherFile(t *testing.T) {
 				if calls == failAt {
 					return syscall.EIO
 				}
-				return fsyncFD(fd)
+				return syncParentFD(fd)
 			})
 			if !errors.Is(err, syscall.EIO) || calls != 2 {
 				t.Fatalf("sync error=%v calls=%d", err, calls)
@@ -75,7 +75,7 @@ func TestRelocateReportsTheMoveWhenItsSyncFails(t *testing.T) {
 					if calls++; calls == failAt {
 						return syscall.EIO
 					}
-					return fsyncFD(fd)
+					return syncParentFD(fd)
 				})
 				var published *PublicationError
 				if !errors.Is(err, syscall.EIO) || !errors.As(err, &published) || !published.Publication.Committed() || calls != tc.syncs {

@@ -17,7 +17,7 @@ type multiLangLease struct {
 	*lease
 }
 
-func (l *multiLangLease) Files(context.Context) ([]File, error) {
+func (l *multiLangLease) Files(context.Context, Reads) ([]File, error) {
 	var files []File
 	for path, src := range l.data {
 		lang := "python"
@@ -32,6 +32,20 @@ func (l *multiLangLease) Files(context.Context) ([]File, error) {
 		})
 	}
 	return files, nil
+}
+
+func (l *multiLangLease) FilesUnder(ctx context.Context, reads Reads, prefix string) ([]File, error) {
+	all, err := l.Files(ctx, reads)
+	if err != nil {
+		return nil, err
+	}
+	var out []File
+	for _, f := range all {
+		if relation.MatchesPrefix(f.Path, prefix) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }
 
 type preparingParser struct {
@@ -117,7 +131,7 @@ func TestSourceLoadPreparesOnlyUncachedParsersInsidePreparation(t *testing.T) {
 		"go/b.go": "package b\nfunc Beta() {}\n",
 	})}
 	s := NewSourceWithBudget(c, l, p, c.memory.external)
-	defer func() { _ = s.Close(); c.Revoke(l.id.RootID) }()
+	defer func() { _ = s.Close(); _ = c.Close() }()
 
 	// 1. Query on files loads NO parsers (only listing runs in preparation).
 	if _, err := s.Load(ctx, []string{"files"}); err != nil {
@@ -175,7 +189,7 @@ func TestSourceLoadPreparesOnlyUncachedParsersInsidePreparation(t *testing.T) {
 		},
 	}
 	s3 := NewSourceWithBudget(c3, l, p3, c3.memory.external)
-	defer func() { _ = s3.Close(); c3.Revoke(l.id.RootID) }()
+	defer func() { _ = s3.Close(); _ = c3.Close() }()
 	if _, err := s3.Load(cancelCtx, []string{"nodes"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled PrepareParsers err = %v, want context.Canceled", err)
 	}
@@ -192,13 +206,13 @@ func TestSourceLoadPreparesParsersForNewRelationUnderSamePrefix(t *testing.T) {
 		"go/b.go": "package b\nfunc Beta() {}\n",
 	})}
 	s := NewSourceWithBudget(c, l, p, c.memory.external)
-	defer func() { _ = s.Close(); c.Revoke(l.id.RootID) }()
+	defer func() { _ = s.Close(); _ = c.Close() }()
 
-	// Populate s.compact so s.trimmable() is false.
+	// Start with the complete inventory.
 	if _, err := s.Load(t.Context(), []string{"definitions"}); err != nil {
 		t.Fatalf("load definitions: %v", err)
 	}
-	// Populate s.live for prefix py/ with relation nodes.
+	// Narrow the analysis to one language.
 	if _, err := s.LoadPrefix(t.Context(), []string{"nodes"}, "py/"); err != nil {
 		t.Fatalf("load prefix nodes: %v", err)
 	}
@@ -208,7 +222,7 @@ func TestSourceLoadPreparesParsersForNewRelationUnderSamePrefix(t *testing.T) {
 	clear(c.byKey)
 	c.mu.Unlock()
 
-	// Request a new relation (calls) under the same prefix py/ while s.trimmable() is false.
+	// A binding query under the same prefix can need other Python modules.
 	if _, err := s.LoadPrefix(t.Context(), []string{"calls"}, "py/"); err != nil {
 		t.Fatalf("load prefix calls: %v", err)
 	}

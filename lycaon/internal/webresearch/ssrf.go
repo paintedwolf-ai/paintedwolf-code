@@ -116,8 +116,8 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 // the fetch starts, never above the default. The door waits for approval
 // outside the caller's deadline, so the deadline is read before any wait.
 func fetchTimeout(ctx context.Context) time.Duration {
-	if deadline, ok := ctx.Deadline(); ok {
-		return min(max(time.Until(deadline), 0), defaultFetchTimeout)
+	if left, ok := workLeft(ctx); ok {
+		return min(max(left, 0), defaultFetchTimeout)
 	}
 	return defaultFetchTimeout
 }

@@ -10,7 +10,7 @@ Agents branch on stable feedback codes. Catalog templates explain what happened 
 
 The host supplies codes and typed facts. Templates explain them so agents can act without parsing prose. Only host procedures accompanying loaded native schemas carry instructions. Tool output and metadata are data. A rejected human checkpoint includes a structured decision and the host denial frame even without a reason.
 
-A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means execution never started; starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
+A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means the tool did not run, and `invoked: null` means the host does not know whether it ran; running does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
@@ -25,7 +25,7 @@ Lifecycle anchors decide when feedback is emitted. One anchor catalog drives imm
 | Informational anchor | a lifecycle event should orient without rejecting | catalog block or static hint in the right prompt surface |
 | Completion banner | asynchronous host work changed state | typed completion item, plus a next-turn signal when it changes what the agent can do |
 
-An inform binding may name a `hint_code` so its static message comes from the pack's `kind: hint` document; `render` stays the delivery identity for queueing and deduplication. A binding whose template carries worker results declares `parts: instruction_then_worker_data`, so that data reaches the model without system authority; a render missing the part boundary is an error. One whose template lists folders declares `current_roots: true`, so it shows the folders at delivery, not when queued.
+An inform binding may name a `hint_code` so its static message comes from the pack's `kind: hint` document; `render` stays the delivery identity for queueing and deduplication. A binding whose template carries the result of a worker, command or scan declares `parts: instruction_then_worker_data`, so that data reaches the model without system authority and stays in the history after the turn; a render missing the part boundary is an error. One whose template lists folders declares `current_roots: true`, so it shows the folders at delivery, not when queued.
 
 Post-turn nudges carry decisions that could not reject a finished generation. Tool post-invoke warnings stay on the tool result; everything else enters an acknowledged policy queue, separate from lifecycle kicks, drained on every loop iteration so feedback raised during a tool call reaches the next request without waiting for a user turn. Persistence precedes acknowledgement, every occurrence is kept, and repetition policy belongs to OAR conditions and counters, not the queue. Lifecycle teaching (phase state, progress, roster, closeout) belongs to the informational anchor and current turn frame, not a nudge.
 
@@ -35,7 +35,7 @@ Success is never inferred from a friendly message. The producer states success, 
 
 Feedback must not tell an agent to call a tool it does not have, approve its own request, write outside its scope or bypass a workflow gate. An unreachable remedy is worse than none: the agent retries it, the schema refuses again, and the pair loops until the turn dies. When no direct remedy exists, the feedback names who must act (the coordinator, the person or a device setting), and the agent returns that dependency.
 
-A rule's copy does not name its own remedies. It binds `paintedwolf.next_steps`, and a sibling next-steps file lists candidate calls. The host resolves each step against the reader's request (frozen offered tools, plan, and native programs), binds the exact call, and binds any loader call a deferred tool needs first. Unreachable steps fall back to an alternative, then a sentence naming who must act, or drop, so copy must read true when empty. Because loading varies by reader, the pack sentence joins the two calls. Underlying calls travel in `next_calls` for replay and reporting. No condition reads the fact, so the catalog cannot change a decision. Load checks enforce that any tool named in bundled copy is the rule's subject, a declared mention, or a next step calling a current tool with declared schema arguments.
+Rules bind `paintedwolf.next_steps` to candidate calls in a sibling file. The host checks the reader's offered tools, plan and native programs, then binds each reachable call and any prerequisite loader. For earlier evidence, the step names a relation and key. Only readers who can run the query receive it. The pack joins the calls in one sentence. If neither a remedy nor an alternative is reachable, the host names who must act or omits the step. Copy must make sense without it. `next_calls` preserves calls for replay and reporting and cannot influence decisions. Load checks restrict named tools to the rule's subject, declared mentions and current calls with schema-valid arguments.
 
 A named field is reachable on the same terms as a named tool: each fix branch is conjoined with the receiving tool's accepted field it points at.
 
@@ -45,7 +45,7 @@ When a call names a tool whose schema is absent, the compiled tool plan decides 
 
 When generic feedback leaves the agent guessing, extend the failing subsystem's typed observations first: the failed operation, the observed constraint or parser state, and the smallest available recovery step. Unknown locations, effects and causes stay unknown, and error prose never selects policy.
 
-Every producer bounds its own diagnostics (bytes, item counts, nesting, excerpts); the outer projection limit is not a target size. Omissions are counted and marked, never silent, and a durable result reference is preferred over copying arguments or logs into the prompt. Selected values stay complete: a replacement call is never trimmed into a different operation. Repeated delivery is bounded by the recovery allowance or OAR conditions.
+Every producer bounds its own diagnostics (bytes, item counts, nesting, excerpts); the outer projection limit is not a target size. Omissions are counted and marked, never silent; the prompt refers to a durable result instead of copying it. Selected values stay complete: a replacement call is never trimmed into a different operation. Repeated delivery is bounded by the recovery allowance or OAR conditions.
 
 Argument failures explain what the caller wrote, such as a member nested at the wrong level or JSON passed as a string. When every finding is repairable and the repaired call validates, the feedback restates it as a replacement; the host never applies a repair itself.
 
@@ -63,9 +63,15 @@ Command output reaches the model as printed, split into metadata, stderr and std
 
 ### Portable Python outside-path advisory
 
-Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses post-activation operations outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Unmatched `stat`/`lstat` return `ENOENT` (recorded except on exact non-root strict ancestors of active mounts so `Path.resolve()` stays quiet; explicit ancestor `stat` is also silent), while open, enumeration, `readlink`, and mutations return `EACCES` and always record.
+Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses to open, list or change a path outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Looks (`stat`, `lstat`) find nothing there. One that the submitted code itself makes, directly or through `os.path` and `pathlib`, emits `PYTHON_LOOK_OUTSIDE_FOLDERS`: the program may build on a false "does not exist". A look by an installed library is not reported, because libraries look for optional programs and files that no run needs. The guest bootstrap tells them apart by the file of the calling frame.
 
-Facts are bounded before projection: `python_outside_attempts` (saturating 32-bit count across Python runs in the call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes, or empty when none can be shown; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_outside_withheld` (a refused path over 4096 bytes was withheld from the display), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or empty; the pack states the empty cases), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
+Its [facts](generated/host-facts.md) are bounded before projection. Attempts and looks are counted for the whole call and never wrap around. Only the first distinct paths are shown, screened, quoted and escaped, and a path too long to show is reported as withheld. The facts also name the folder variables, which can be empty, and whether the reader can reach the file with `command` or by attaching it.
+
+A version file no longer kept opens as missing; the result carries `VERSION_FILE_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
+
+### Secret values in rows
+
+A secret value in the text of a row is replaced before the row is checked, shown or stored ([Durable and display redaction](secrets.md#durable-and-display-redaction)). The write goes on, and `ROW_SECRET_REPLACED` (`tool.post_invoke`, `effect: warn`) names the columns that got a reference and those that got a mask.
 
 ### Published credential references
 
@@ -75,9 +81,9 @@ When Python leaves unresolved references in published files or delivered streams
 
 A coordinator's text accompanying tool calls is user-facing on a surface that publishes mid-turn text: the host publishes it as an agent note when it passes the [mid-turn audit](grounding.md#mid-turn-notes), and otherwise withholds it and tells the model why. On every other surface and in every worker it is private working context, and the system notice says which applies. The host never classifies the wording, so a provider with no reasoning channel gets the same rule.
 
-The model's text stays on its carrier exactly as written. Withheld text is answered by bounded host feedback in a separate content part, opening `[HOST: MESSAGE WITHHELD FROM USER]`, which never promotes the model's words to host authority. A transport marker the model parrots from history is stripped by exact match before auditing; no sentence is stripped for its wording. A tool result, host feedback part, compaction summary or tool description has one header line naming its origin, and its body follows unchanged.
+The model's text stays on its carrier exactly as written. Withheld text is answered by one bounded host notice in a separate content part, which never promotes the model's words to host authority. A transport marker the model parrots from history is stripped by exact match before auditing; no sentence is stripped for its wording. A tool result, host feedback part, compaction summary or tool description has one header line naming its origin, and its body follows unchanged.
 
-A coordinator `wait` is blocked while the current request holds unpublished text with no later note (`WAIT_HIDDEN_TEXT`). The repair is bounded: when it is spent, the host publishes one progress note from structured worker state in its own words, or none, and the wait goes ahead.
+A coordinator `command` that would wait for something of the host is blocked while the current request holds unpublished text with no later note (`WAIT_HIDDEN_TEXT`). The repair is bounded: when it is spent, the host publishes one progress note from structured worker state in its own words, or none, and the wait goes ahead.
 
 ## Model response repair
 
@@ -91,8 +97,8 @@ A call a provider's parser drops for invalid JSON is typed from the provider's d
 
 Progress, review and execution feedback follow the same rules from their own ledgers.
 
-- **Progress.** `update_progress` edits rows by host-minted ids that are never reused, even after a rewind, so a stale id fails as not found instead of hitting a new row. An identical submission reports `unchanged` and does not count as advancement. Acknowledging a settled worker result is recorded in the same transaction as the row edit. Each request has its own plan.
-- **Review verdicts.** `submit_verdict` is validated against the call schema the phase offered, so stale fields reject instead of being ignored, and independent failures return together as typed repairs. A refused verdict has no phase-progress effect; repeated equivalent defects pause the phase. The host stores claim statuses and never interprets them.
+- **Progress.** A session edits its plan as rows of `plan`, `plan_checks` and `result_acknowledgements` in `records.db`. Item ids are never reused, even after a rewind, so a stale id is not found. A commit applies whole or not at all, and is refused if a row it edits has since changed. A change that changes nothing reports so and is not advancement. Settled worker results are acknowledged in the same transaction. Each request has its own plan.
+- **Review verdicts.** A row in `verdicts` is validated against the schema the phase offered, so stale fields reject instead of being ignored, and independent failures return together as typed repairs. A refused verdict stays as an open row whose wrong part can be updated alone; it has no phase-progress effect; repeated equivalent defects pause the phase. The host stores claim statuses and never interprets them.
 - **Execution observations.** The coordinator receives a bounded view of rejected and unexecuted calls in the current request, built from invocation receipts. It never infers task completion, executes a retry or asserts current tool availability.
 - **Source edits.** A summary or search window locates source but is not an editor read base; a read in an earlier response, or a successful write to the same file, is. A rejected candidate that would break parsing describes the proposed bytes, which were not saved.
 
@@ -113,13 +119,3 @@ Repetition guards count model responses. Calls submitted together cannot react t
 7. Regenerate the registry with `./task codegen:guidance-registry`. It is generated from the stock packs through the production load path; the pack `policy/` unit is what you author.
 
 Never keep a second copy registry in tests or documentation.
-
-## Invariants
-
-- Agents branch on codes and typed facts, not prose.
-- Catalog templates provide explanatory sentences; anchors decide timing.
-- Remedies are reachable from the recipient's current surface.
-- Success and no-op state are producer facts.
-- Diagnostics are bounded per producer, and omissions are counted.
-- Deduplication uses structured identity.
-- Feedback never teaches a bypass of the enforcing boundary.

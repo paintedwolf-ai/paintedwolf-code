@@ -1,5 +1,6 @@
 // Package pathglob defines the repo-relative glob vocabulary shared by task
 // scopes, sandbox profiles, workspace snapshots, and overlay promotion.
+// Spaces are part of file names. Callers clean authored patterns at input.
 package pathglob
 
 import (
@@ -44,13 +45,6 @@ func Compile(patterns []string) RuleSet {
 }
 
 func compilePattern(raw string) (compiledRule, bool) {
-	return compilePatternWithTrim(raw, true)
-}
-
-func compilePatternWithTrim(raw string, trimSpaces bool) (compiledRule, bool) {
-	if trimSpaces {
-		raw = strings.TrimSpace(raw)
-	}
 	pattern := filepath.ToSlash(raw)
 	if pattern == "" {
 		return compiledRule{}, false
@@ -69,14 +63,10 @@ func compilePatternWithTrim(raw string, trimSpaces bool) (compiledRule, bool) {
 
 // PrepareCandidate normalizes and splits relPath once for evaluation across rule sets.
 func PrepareCandidate(relPath string) Candidate {
-	relPath = filepath.ToSlash(strings.TrimSpace(relPath))
+	relPath = filepath.ToSlash(relPath)
 	if relPath == "" {
 		return Candidate{}
 	}
-	return splitCandidate(relPath)
-}
-
-func splitCandidate(relPath string) Candidate {
 	return Candidate{segments: strings.Split(relPath, "/")}
 }
 
@@ -104,27 +94,19 @@ func Match(pattern, relPath string) bool {
 // Covers matches a scope pattern against a recorded name, including any
 // surrounding spaces. A non-glob path also covers its descendants.
 func Covers(pattern, relPath string) bool {
-	return coversWithTrim(pattern, relPath, true, false)
-}
-
-// CoversRecorded reports scope coverage while preserving spaces on both the
-// pattern and the recorded relative path.
-func CoversRecorded(pattern, relPath string) bool {
-	return coversWithTrim(pattern, relPath, false, false)
-}
-
-func coversWithTrim(pattern, relPath string, trimPattern, trimRel bool) bool {
-	pattern = normalizePatternWithTrim(pattern, trimPattern)
-	relPath = normalizeRelWithTrim(relPath, trimRel)
-	if pattern == "" || relPath == "" {
+	relPath = NormalizeRel(relPath)
+	if relPath == "" {
 		return false
 	}
-	if pattern == "." {
+	if pattern == "." || filepath.ToSlash(pattern) == "./" {
 		return true
 	}
+	pattern = NormalizeRel(pattern)
+	if pattern == "" {
+		return false
+	}
 	if strings.ContainsAny(pattern, "*?[") {
-		rule, ok := compilePatternWithTrim(pattern, trimPattern)
-		return ok && rule.match(splitCandidate(relPath))
+		return Match(pattern, relPath)
 	}
 	return relPath == pattern || strings.HasPrefix(relPath, pattern+"/")
 }
@@ -132,17 +114,22 @@ func coversWithTrim(pattern, relPath string, trimPattern, trimRel bool) bool {
 // NormalizeRel returns a clean slash-form relative path. Paths that are empty,
 // name the root, or escape it return empty.
 func NormalizeRel(value string) string {
-	return normalizeRelWithTrim(value, true)
+	value = filepath.ToSlash(value)
+	value = strings.TrimPrefix(value, "./")
+	value = strings.Trim(value, "/")
+	if value == "" || value == "." || value == ".." || strings.HasPrefix(value, "../") {
+		return ""
+	}
+	return value
 }
 
 // EscapeLiteral returns a portable glob pattern that matches only relPath
 // literally across POSIX and Windows filepath.Match semantics. It uses bracket
-// character classes rather than backslashes because normalizePattern applies
+// character classes rather than backslashes because matching applies
 // filepath.ToSlash and Windows filepath.Match does not treat backslash as an
-// escape. Paths with leading/trailing whitespace, backslashes, or empty
-// segments return ok=false so callers can fail closed rather than widen.
+// escape. Backslashes and empty segments cannot be represented.
 func EscapeLiteral(relPath string) (string, bool) {
-	if relPath == "" || strings.TrimSpace(relPath) != relPath {
+	if relPath == "" {
 		return "", false
 	}
 	if strings.ContainsRune(relPath, '\\') ||
@@ -164,41 +151,6 @@ func EscapeLiteral(relPath string) (string, bool) {
 		}
 	}
 	return out.String(), true
-}
-
-// NormalizeRecordedRel returns a clean slash-form relative path without
-// trimming spaces from recorded file names.
-func NormalizeRecordedRel(value string) string {
-	return normalizeRelWithTrim(value, false)
-}
-
-func normalizeRelWithTrim(value string, trimSpaces bool) string {
-	if trimSpaces {
-		value = strings.TrimSpace(value)
-	}
-	value = filepath.ToSlash(value)
-	value = strings.TrimPrefix(value, "./")
-	value = strings.Trim(value, "/")
-	if value == "" || value == "." || value == ".." || strings.HasPrefix(value, "../") {
-		return ""
-	}
-	return value
-}
-
-func normalizePatternWithTrim(value string, trimSpaces bool) string {
-	if trimSpaces {
-		value = strings.TrimSpace(value)
-	}
-	value = filepath.ToSlash(value)
-	if value == "." || value == "./" {
-		return "."
-	}
-	value = strings.TrimPrefix(value, "./")
-	value = strings.Trim(value, "/")
-	if value == "" || value == ".." || strings.HasPrefix(value, "../") {
-		return ""
-	}
-	return value
 }
 
 func matchSegments(pattern, path []string) bool {

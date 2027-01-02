@@ -132,8 +132,8 @@ describe("the worker drawer's Activity section", () => {
           worker_summary: { worker_id: "job-2", agent_type: "implement", status: "complete" as const, envelope: "", grounding: grounding("two") } },
       ];
       const messages = [
-        { seq: 3, sender_role: "worker" as const, body: "A note", delivered: true, created_at: AT },
-        { seq: 4, sender_role: "coordinator" as const, round_ordinal: 2, body: "Now cover the edge cases", delivered: true, created_at: AT },
+        { seq: 3, sender_role: "worker" as const, body: "A note", read: true, read_state: "read" as const, read_at: AT, created_at: AT },
+        { seq: 4, sender_role: "coordinator" as const, round_ordinal: 2, body: "Now cover the edge cases", read: true, read_state: "read" as const, read_at: AT, created_at: AT },
       ];
       return {
         worker_id: "rec-1", name: "implementer", agent_type: "implement", state: "delivered", brief: "Charter for the first round",

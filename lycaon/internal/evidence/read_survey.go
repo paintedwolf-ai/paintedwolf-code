@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -26,7 +25,7 @@ func ReadEvidenceSurvey(args map[string]any, content string) bool {
 		return false
 	}
 	var wire readWireResponse
-	if err := json.Unmarshal([]byte(stripToolHostSuffix(content)), &wire); err != nil {
+	if err := json.Unmarshal([]byte(content), &wire); err != nil {
 		return ActiveBinding().IsSurveyKind("read")
 	}
 	if strings.EqualFold(strings.TrimSpace(wire.Mode), "outline") {
@@ -61,7 +60,7 @@ func ReadHighlightRecords(roots CitationRoots, content string) []Record {
 
 func highlightRecords(roots CitationRoots, sourceTool, content string) []Record {
 	var wire readWireResponse
-	if err := json.Unmarshal([]byte(stripToolHostSuffix(content)), &wire); err != nil {
+	if err := json.Unmarshal([]byte(content), &wire); err != nil {
 		return nil
 	}
 	if len(wire.Highlights) == 0 {
@@ -208,217 +207,6 @@ type summarizeWireAnchor struct {
 	Excerpt string `json:"excerpt"`
 }
 
-type summarizeWireResponse struct {
-	Anchors []summarizeWireAnchor `json:"anchors"`
-	Pack    summarizePackWire     `json:"pack"`
-}
-
-// SummarizeAnchorHighlightRecords builds one evidence record per summarize anchor,
-// or from pack material when anchors[] is empty.
-func SummarizeAnchorHighlightRecords(roots CitationRoots, content string) []Record {
-	obj, ok := jsonToolPayload(content)
-	if !ok {
-		return nil
-	}
-	raw, err := json.Marshal(obj)
-	if err != nil {
-		return nil
-	}
-	var wire summarizeWireResponse
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return nil
-	}
-	if len(wire.Anchors) == 0 {
-		return SummarizePackHighlightRecords(roots, content)
-	}
-	binding := ActiveBinding()
-	var out []Record
-	for idx, a := range wire.Anchors {
-		path := strings.TrimSpace(a.Path)
-		excerpt := strings.TrimSpace(a.Excerpt)
-		if path == "" || a.Line <= 0 || excerpt == "" {
-			continue
-		}
-		kind := binding.ToolKind("summarize")
-		rec := Record{
-			Kind:       kind,
-			Shape:      binding.ShapeForToolKind("summarize", kind),
-			SourceTool: "summarize",
-			Survey:     false,
-			Path:       path,
-			LineRanges: []LineRange{{Start: a.Line, End: a.Line}},
-			Body:       []string{excerpt},
-			Fidelity:   FidelityStructured,
-		}
-		rec.setSourceRowIndex(idx)
-		rel := path
-		if id := ResolvePathIdentity(roots, path); id.ScopeRel != "" {
-			rec.Path = id.ScopeRel
-			rec.RootID = id.RootID
-			rel = id.ScopeRel
-		}
-		rec.addGrepLine(rel, a.Line, excerpt)
-		for _, window := range wire.Pack.Substance {
-			if window.Path != a.Path || (a.Line < window.StartLine || a.Line > window.EndLine) {
-				continue
-			}
-			rec.LineRanges = []LineRange{{Start: window.StartLine, End: max(window.StartLine, window.EndLine)}}
-			for _, line := range substanceBodyLines(window.Body) {
-				if line.line < window.StartLine || line.line > window.EndLine {
-					continue
-				}
-				rec.addGrepLine(rel, line.line, line.content)
-				rec.Body = append(rec.Body, line.content)
-			}
-		}
-		out = append(out, rec)
-	}
-	return out
-}
-
-func stampAnchorHandle(obj map[string]any, m map[string]any, handle string) {
-	m["handle"] = handle
-	if pack, ok := obj["pack"].(map[string]any); ok {
-		if windows, ok := pack["substance"].([]any); ok {
-			for _, item := range windows {
-				if window, ok := item.(map[string]any); ok && window["path"] == m["path"] && windowContainsAnchor(window, m) {
-					window["handle"] = handle
-				}
-			}
-		}
-	}
-}
-
-// PatchSummarizeAnchorRecords rewrites summarize JSON using each record's original anchor position.
-func PatchSummarizeAnchorRecords(content string, records []Record) (string, error) {
-	prefix, body, suffix := splitToolPayloadEnvelope(content)
-	obj, ok := jsonToolPayload(body)
-	if !ok {
-		return content, nil
-	}
-	rawAnchors, _ := obj["anchors"].([]any)
-	byPos := make(map[int]string, len(records))
-	handles := make([]string, 0, len(records))
-	for _, rec := range records {
-		h := strings.TrimSpace(rec.Handle)
-		if h == "" {
-			continue
-		}
-		handles = append(handles, h)
-		if idx, hasPos := rec.SourceRowIndex(); hasPos {
-			byPos[idx] = h
-		}
-	}
-	if len(rawAnchors) > 0 {
-		if len(byPos) == 0 {
-			return PatchSummarizeAnchorHandles(content, handles)
-		}
-		for idx, h := range byPos {
-			if idx < 0 || idx >= len(rawAnchors) {
-				continue
-			}
-			m, ok := rawAnchors[idx].(map[string]any)
-			if !ok {
-				continue
-			}
-			stampAnchorHandle(obj, m, h)
-			rawAnchors[idx] = m
-		}
-		obj["anchors"] = rawAnchors
-	} else if len(handles) > 0 {
-		patchSummarizePackHandles(obj, handles)
-	}
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(obj); err != nil {
-		return content, err
-	}
-	return prefix + strings.TrimSuffix(out.String(), "\n") + suffix, nil
-}
-
-// PatchSummarizeAnchorHandles rewrites summarize JSON with minted anchor handles.
-func PatchSummarizeAnchorHandles(content string, handles []string) (string, error) {
-	prefix, body, suffix := splitToolPayloadEnvelope(content)
-	obj, ok := jsonToolPayload(body)
-	if !ok {
-		return content, nil
-	}
-	rawAnchors, _ := obj["anchors"].([]any)
-	hi := 0
-	for i, item := range rawAnchors {
-		m, ok := item.(map[string]any)
-		if !ok || !validWireRow(m, "excerpt") {
-			continue
-		}
-		if hi >= len(handles) {
-			break
-		}
-		if strings.TrimSpace(handles[hi]) == "" {
-			hi++
-			continue
-		}
-		stampAnchorHandle(obj, m, handles[hi])
-		rawAnchors[i] = m
-		hi++
-	}
-	if len(rawAnchors) > 0 {
-		obj["anchors"] = rawAnchors
-	} else if len(handles) > 0 {
-		patchSummarizePackHandles(obj, handles)
-	}
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(obj); err != nil {
-		return content, err
-	}
-	return prefix + strings.TrimSuffix(out.String(), "\n") + suffix, nil
-}
-
-func patchSummarizePackHandles(obj map[string]any, handles []string) {
-	hi := 0
-	if pack, ok := obj["pack"].(map[string]any); ok {
-		if callSites, ok := pack["call_sites"].([]any); ok {
-			for i, item := range callSites {
-				m, ok := item.(map[string]any)
-				if !ok || hi >= len(handles) {
-					continue
-				}
-				if strings.TrimSpace(handles[hi]) != "" {
-					m["handle"] = handles[hi]
-					callSites[i] = m
-					hi++
-				}
-			}
-			pack["call_sites"] = callSites
-		}
-		if skeleton, ok := pack["skeleton"].([]any); ok {
-			for i, item := range skeleton {
-				m, ok := item.(map[string]any)
-				if !ok || hi >= len(handles) {
-					continue
-				}
-				kind, _ := m["kind"].(string)
-				name, _ := m["name"].(string)
-				line, _ := m["line"].(float64)
-				if !summarizeSkeletonCitable(summarizePackSymbolWire{Kind: kind, Name: name, Line: int(line)}) {
-					continue
-				}
-				if strings.TrimSpace(handles[hi]) != "" {
-					m["handle"] = handles[hi]
-					skeleton[i] = m
-					hi++
-				}
-			}
-			pack["skeleton"] = skeleton
-		}
-	}
-	if hi == 0 && len(handles) > 0 {
-		obj["highlight_handles"] = handles
-	}
-}
-
 // ExtractEmbeddedHandles returns child evidence handles stamped inside a host-enveloped tool JSON payload.
 func ExtractEmbeddedHandles(content string, parentHandles ...string) []string {
 	prefix, body, _, ok := hostmarker.SplitToolJSONBody(content)
@@ -557,17 +345,4 @@ func splitToolPayloadEnvelope(content string) (prefix, body, suffix string) {
 		return p, b, s
 	}
 	return "", content, ""
-}
-
-func windowContainsAnchor(window, anchor map[string]any) bool {
-	start, ok := window["start_line"].(float64)
-	if !ok {
-		return false
-	}
-	end, ok := window["end_line"].(float64)
-	if !ok {
-		return false
-	}
-	line, ok := anchor["line"].(float64)
-	return ok && line >= start && line <= end
 }

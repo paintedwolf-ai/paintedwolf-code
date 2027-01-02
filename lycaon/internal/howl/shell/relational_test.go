@@ -20,8 +20,9 @@ import (
 // hand SQLite all the fixtures and infer which inputs it needed from output.
 type queryLedger struct {
 	*testHost
-	loads []string
-	rows  int64
+	loads  []string
+	rows   int64
+	onLoad func(context.Context)
 }
 type querySource struct {
 	ledger *queryLedger
@@ -39,6 +40,9 @@ func (h *queryLedger) Open(ctx context.Context, path string, ro bool) (*Lease, e
 func (q querySource) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
 	h := q.ledger
 	h.loads = append(h.loads, q.root+"."+strings.Join(names, "+"))
+	if h.onLoad != nil {
+		h.onLoad(ctx)
+	}
 	tables := map[string][][]any{}
 	for _, name := range names {
 		rows, ok := h.facts[name]
@@ -56,9 +60,9 @@ func measuredSession(t *testing.T) (*session, *queryLedger, *strings.Builder) {
 	h := &queryLedger{testHost: graphHost(t)}
 	h.facts["calls"] = append(h.facts["calls"], []any{"work", "done", "a.py", int64(7), int64(1), "t", "w", "d", int64(1), "returned", "python"})
 	h.facts["definitions"] = [][]any{
-		{"x", "x", "a.x", "function", "a.py", int64(2), int64(0), "python"},
-		{"w", "work", "a.work", "function", "a.py", int64(6), int64(0), "python"},
-		{"d", "done", "a.done", "function", "a.py", int64(9), int64(0), "python"},
+		{"x", "x", "a.x", "function", "a.py", int64(2), int64(0), "python", nil, "v1"},
+		{"w", "work", "a.work", "function", "a.py", int64(6), int64(0), "python", nil, "v1"},
+		{"d", "done", "a.done", "function", "a.py", int64(9), int64(0), "python", nil, "v1"},
 	}
 	var out strings.Builder
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, Stdout: &out, Stderr: io.Discard}, mainPath, true)

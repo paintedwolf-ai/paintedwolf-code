@@ -6,14 +6,18 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // helperRefusalFDArg is the refusal pipe this helper was given, or -1.
@@ -44,7 +48,7 @@ func (w *refusalWatchT) feedFor(tag string) *refusalFeed {
 // pipe of its own.
 func supervisedRefusalReports() bool { return true }
 
-func newRefusalSource(string, ProcessTracker) refusalSource { return nil }
+func newRefusalSource(string, ProcessCustody) refusalSource { return nil }
 
 // refusalReport opens the pipe a launch's supervising helper reports on and
 // reads it into the action's feed until the helper exits. The returned
@@ -65,8 +69,13 @@ func refusalReport(c Confinement) (*os.File, func()) {
 		defer func() { _ = read.Close() }()
 		scanner := bufio.NewScanner(read)
 		for scanner.Scan() {
-			var r linuxsandbox.Refusal
-			if json.Unmarshal(scanner.Bytes(), &r) != nil || r.Unexamined || r.Operation == "" {
+			var r linuxsandbox.ReportLine
+			malformed := json.Unmarshal(scanner.Bytes(), &r) != nil
+			if !malformed && r.Listening != 0 {
+				feed.listens(r.Listening)
+				continue
+			}
+			if malformed || r.Unexamined || r.Operation == "" {
 				feed.degrade(WitnessIncomplete)
 				continue
 			}
@@ -138,53 +147,94 @@ func bindSettlePipe(cmd *exec.Cmd, pipe *settlementPipe) func() {
 
 const settledCountUnavailable uint32 = 0xffffffff
 
-// SettledProcesses reads the count of live processes the Linux launch helper
+// SettledProcesses reads the live processes the Linux launch helper
 // ended when the launch's PID namespace tore down. Call only after cmd.Wait
 // returns so every child copy of the write end is closed.
-func SettledProcesses(cmd *exec.Cmd) int {
+func SettledProcesses(cmd *exec.Cmd) osprocess.Ended {
 	if cmd == nil {
-		return 0
+		return osprocess.Ended{}
 	}
 	raw, ok := settlePipes.LoadAndDelete(cmd)
 	if !ok {
-		return 0
+		return osprocess.Ended{}
 	}
 	pipe := raw.(*settlementPipe)
-	var count int
+	var ended osprocess.Ended
 	pipe.once.Do(func() {
 		if pipe.write != nil {
 			_ = pipe.write.Close()
 		}
 		if pipe.read != nil {
-			var buf [4]byte
-			if _, err := io.ReadFull(pipe.read, buf[:]); err == nil {
+			var buf [maxSettlement]byte // written at once, so read at once
+			if n, err := pipe.read.Read(buf[:]); err == nil && n >= 4 {
 				value := binary.LittleEndian.Uint32(buf[:])
 				if value == settledCountUnavailable {
 					slog.Warn("confined launch settled process count unavailable", "component", "sandbox")
 				} else {
-					count = int(value)
+					ended = osprocess.Ended{Count: int(value), Names: linuxsandbox.SplitNames(buf[4:n])}
 				}
 			}
 			_ = pipe.read.Close()
 		}
 	})
-	return count
+	return ended
 }
 
-func writeSettledCount(count int) {
-	if helperSettleFDArg < 0 {
+// maxSettlement is what one atomic pipe write can hold.
+const maxSettlement = 4096
+
+func writeSettlement(fd int, ended osprocess.Ended, code int, sig syscall.Signal) {
+	if fd < 0 {
 		return
 	}
-	syscall.CloseOnExec(helperSettleFDArg)
-	f := os.NewFile(uintptr(helperSettleFDArg), "settle-report")
+	syscall.CloseOnExec(fd)
+	f := os.NewFile(uintptr(fd), "settle-report")
 	defer func() { _ = f.Close() }()
-	var value uint32
-	if count < 0 {
-		value = settledCountUnavailable
-	} else {
-		value = uint32(count) // #nosec G115 -- count >= 0
+	value := settledCountUnavailable
+	if ended.Count >= 0 {
+		value = uint32(ended.Count) // #nosec G115 -- count >= 0
 	}
-	var buf [4]byte
-	binary.LittleEndian.PutUint32(buf[:], value)
-	_, _ = f.Write(buf[:])
+	buf := make([]byte, 6, maxSettlement)
+	binary.LittleEndian.PutUint32(buf, value)
+	buf[4], buf[5] = byte(code), byte(sig) // #nosec G115 -- the kernel supplies an eight-bit status and a signal in 0..64
+	_, _ = f.Write(append(buf, linuxsandbox.JoinNames(ended.Names)...))
+}
+
+// ReportsSettlement identifies the launch by the host's pipe binding. A
+// command's own arguments cannot opt in to reporting its wait status.
+func ReportsSettlement(cmd *exec.Cmd) bool {
+	_, ok := settlePipes.Load(cmd)
+	return ok
+}
+
+// RelaySettlement lets the supervisor distinguish the sandboxed target's
+// exit from a later signal to its helper. Only the helper holds the writer.
+// The engine still receives what was ended through its original pipe.
+func RelaySettlement(cmd *exec.Cmd) (func(int, syscall.Signal) (int, syscall.Signal), error) {
+	const slot = helperSettleFD - helperProfileFD
+	if !IsHelperInvocation(cmd.Args) || len(cmd.ExtraFiles) <= slot || cmd.ExtraFiles[slot] == nil {
+		return nil, errors.New("missing sandbox settlement descriptor")
+	}
+	engine := cmd.ExtraFiles[slot]
+	syscall.CloseOnExec(int(engine.Fd()))
+	var ends [2]int
+	if err := unix.Pipe2(ends[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+		return nil, err
+	}
+	cmd.ExtraFiles[slot] = os.NewFile(uintptr(ends[1]), "helper-settlement")
+	return func(code int, sig syscall.Signal) (int, syscall.Signal) {
+		defer func() {
+			_ = engine.Close()
+			_ = unix.Close(ends[0])
+		}()
+		// An incomplete stop can leave the helper alive. Never wait for
+		// its writer. A complete frame fits in one atomic pipe write.
+		var frame [maxSettlement]byte
+		n, err := unix.Read(ends[0], frame[:])
+		if err != nil || n < 6 {
+			return code, sig
+		}
+		_, _ = engine.Write(append(slices.Clone(frame[:4]), frame[6:n]...))
+		return int(frame[4]), syscall.Signal(frame[5])
+	}, nil
 }

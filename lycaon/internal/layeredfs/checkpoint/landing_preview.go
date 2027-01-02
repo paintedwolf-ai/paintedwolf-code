@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -33,7 +34,7 @@ type landingPreview struct {
 }
 
 func (pr *Promoter) previewLanding(m Manifest, choices map[layeredfs.QualifiedPath]ConflictResolution) (*landingPreview, error) {
-	plan := newTargetPlan(pr.targets)
+	plan := newTargetPlan(pr.targets, pr.cfg.ApprovedWritePaths)
 	l := &landingPreview{
 		pr: pr, entries: m.Entries, choices: choices, plan: plan,
 		project:   &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
@@ -80,6 +81,42 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	if !respelled {
 		origin = entry
 	}
+	resolution, resolved, split := entryChoice(l.choices, origin, entry)
+	dropped := !split && (l.kept.left[entry.Path] || (resolved && resolution.Choice == ResolutionKeepTarget))
+	if dropped {
+		l.dropped = append(l.dropped, entry.Path)
+		if respelled && origin.Path != entry.Path {
+			l.dropped = append(l.dropped, origin.Path)
+		}
+		l.verify = true
+		cur := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
+		if originTarget, err := l.project.now.resolve(origin.Path); err == nil &&
+			l.project.now.targetDenial(originTarget, false) == confine.LandingTargetAllowed {
+			if fresh, err := l.plan.replacesLinkAbove(origin.Path); err == nil && !fresh {
+				if observed, err := l.project.observe(origin.Path); err == nil {
+					observed.Path = entry.Path
+					l.observed[pathKey(entry.Path)] = observed
+					cur = observed
+				}
+			}
+		}
+		l.evaluated[entry.Path], l.evaluated[origin.Path] = evaluatedEntry{entry, cur}, evaluatedEntry{origin, cur}
+		return nil
+	}
+	if !split {
+		mkdirOnly := !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
+			entry.Kind == layeredfs.EntryDirectory && resolution.Choice != ResolutionManualBytes
+		denial, err := l.entryTargetDenial(entry, origin, respelled, mkdirOnly)
+		if err != nil {
+			return err
+		}
+		if denial != confine.LandingTargetAllowed {
+			absent := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
+			l.evaluated[entry.Path], l.evaluated[origin.Path] = evaluatedEntry{entry, absent}, evaluatedEntry{origin, absent}
+			l.conflicts = append(l.conflicts, forbiddenTargetConflict(entry, absent, denial))
+			return nil
+		}
+	}
 	cur := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
 	fresh, err := l.plan.replacesLinkAbove(origin.Path)
 	if err != nil {
@@ -93,17 +130,14 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		l.observed[pathKey(entry.Path)] = cur
 	}
 	l.evaluated[entry.Path], l.evaluated[origin.Path] = evaluatedEntry{entry, cur}, evaluatedEntry{origin, cur}
-	resolution, resolved, split := entryChoice(l.choices, origin, entry)
 	switch {
 	case split:
 		l.conflicts = append(l.conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, l.evaluated)...)
 		return nil
-	case l.kept.left[entry.Path] || (resolved && resolution.Choice == ResolutionKeepTarget):
-		l.dropped = append(l.dropped, entry.Path)
-		if respelled && origin.Path != entry.Path {
-			l.dropped = append(l.dropped, origin.Path)
-		}
-		l.verify = true
+	case cur.Unreadable:
+		conflict := newConflict(entry, cur, ConflictUnreadableTarget, CauseNotPermitted)
+		conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
+		l.conflicts = append(l.conflicts, *conflict)
 		return nil
 	}
 
@@ -112,10 +146,11 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
-		(entry.Final.SHA256 != origin.Base.SHA256 || entry.Final.Mode.Perm() != origin.Base.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, origin.Base.Xattrs)) &&
-		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
-	if !resolved || mergeRegular {
+	// A choice settles what both changed. What the worker left as it was stays the project's.
+	sameKind := !entry.Deleted && !entry.DirectoryReplaced && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0
+	joins := resolution.Choice == ResolutionApplyWorker && sameKind &&
+		(entry.Kind == layeredfs.EntrySymlink || entry.Kind == layeredfs.EntryRegular && origin.Base.SHA256 != "")
+	if !resolved || joins {
 		var merged bool
 		change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur)
 		if err != nil {
@@ -125,15 +160,20 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	}
 	if resolved {
 		l.verify = true
-		if !mergeRegular || conflict != nil && conflict.Kind == ConflictContentOverlap {
+		// Text that does not join leaves only the whole version, whatever the worker started from.
+		if !joins || conflict != nil {
 			change, err = resolvedChange(entry, cur, resolution)
 			if err != nil {
 				return err
 			}
 			conflict = nil
 		}
-	} else if conflict == nil && overlap {
-		conflict = newConflict(raw, cur, ConflictContentOverlap, overlapMessage)
+	} else if overlap {
+		if conflict == nil {
+			conflict = newConflict(raw, cur, ConflictContentOverlap, CauseAttributesOverlap)
+		} else {
+			conflict.AttributesOverlap = true
+		}
 	}
 	if conflict != nil {
 		conflict.WorkerFinal = raw.Final
@@ -155,9 +195,22 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		l.conflicts = append(l.conflicts, *conflict)
 		return nil
 	}
+	if change.Action != ActionNoop && change.Action != ActionMkdir {
+		denial, err := l.entryTargetDenial(entry, origin, respelled, false)
+		if err != nil {
+			return err
+		}
+		if denial != confine.LandingTargetAllowed {
+			l.conflicts = append(l.conflicts, forbiddenTargetConflict(entry, cur, denial))
+			return nil
+		}
+	}
 	switch {
 	case respelled:
 		return l.land(PlannedChange{Path: origin.Path, Action: ActionDelete}, change)
+	case change.Action == ActionNoop && cur.Kind != entry.Kind && !entry.Deleted,
+		change.Action == ActionNoop && leavesLink(entry):
+		return l.plan.place(change)
 	case change.Action == ActionNoop:
 		return l.plan.place(keptChange(entry))
 	default:
@@ -184,9 +237,9 @@ func (l *landingPreview) takeFolder(entry, origin ManifestEntry, cur TargetObser
 	if err != nil {
 		return nil, err
 	}
-	var message string
+	cause, other := CauseFolderHoldsMore, layeredfs.QualifiedPath{}
 	if kept, holds := l.kept.holds.find(l.plan, place); holds {
-		message = fmt.Sprintf("this takes away the folder that %s is in, which stays", kept.Rel)
+		cause, other = CauseTakesKeptFolder, kept
 	} else {
 		observed, err := l.observeRemovedDirectory(origin.Path)
 		if err != nil {
@@ -196,9 +249,9 @@ func (l *landingPreview) takeFolder(entry, origin ManifestEntry, cur TargetObser
 			maps.Copy(l.observed, observed)
 			return nil, nil
 		}
-		message = "directory contains target entries without matching deleted checkpoint bases"
 	}
-	conflict := newConflict(entry, cur, ConflictDirectoryReplaced, message)
+	conflict := newConflict(entry, cur, ConflictDirectoryReplaced, cause)
+	conflict.Other = other
 	conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 	return conflict, nil
 }
@@ -223,7 +276,8 @@ func (l *landingPreview) refuseTogether() error {
 		_, chosen := l.choices[placed.asked]
 		otherSpelling := respells(kept, placed.asked) && l.plan.names.samePlace(l.plan.rooted(kept), l.plan.rooted(placed.asked))
 		if isKept && kept != placed.asked && (!chosen || otherSpelling) {
-			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, fmt.Sprintf("in the project this is the same place as %s, which is kept", kept.Rel))
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, CauseSamePlaceKept)
+			conflict.Other = kept
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			refused = append(refused, *conflict)
 			continue
@@ -236,7 +290,8 @@ func (l *landingPreview) refuseTogether() error {
 			return err
 		}
 		if keptOut {
-			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, fmt.Sprintf("%s, which this is in, is kept as it is, and the project does not have it", absent.Rel))
+			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, CauseInAbsentFolder)
+			conflict.Other = absent
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 			refused = append(refused, *conflict)
 			continue
@@ -246,7 +301,8 @@ func (l *landingPreview) refuseTogether() error {
 			return err
 		}
 		if blocked && !l.refusedAt(folder) {
-			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, fmt.Sprintf("%s, which this is in, is not a folder in the project", folder.Rel))
+			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, CauseInNoFolder)
+			conflict.Other = folder
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 			refused = append(refused, *conflict)
 		}
@@ -267,10 +323,37 @@ func (l *landingPreview) refuse(conflicts ...PromotionConflict) {
 	l.planned = slices.DeleteFunc(l.planned, func(change PlannedChange) bool { return refused[change.Path] })
 }
 
+func (l *landingPreview) entryTargetDenial(entry, origin ManifestEntry, respelled, allowAncestorMkdir bool) (confine.LandingTargetDenial, error) {
+	originTarget, err := l.plan.resolve(origin.Path)
+	if err != nil {
+		return confine.LandingTargetAllowed, err
+	}
+	if denial := l.plan.targetDenial(originTarget, allowAncestorMkdir); denial != confine.LandingTargetAllowed {
+		return denial, nil
+	}
+	if respelled {
+		entryTarget, err := l.plan.resolve(entry.Path)
+		if err != nil {
+			return confine.LandingTargetAllowed, err
+		}
+		if denial := l.plan.targetDenial(entryTarget, false); denial != confine.LandingTargetAllowed {
+			return denial, nil
+		}
+	}
+	return confine.LandingTargetAllowed, nil
+}
+
+func forbiddenTargetConflict(entry ManifestEntry, cur TargetObservation, denial confine.LandingTargetDenial) PromotionConflict {
+	conflict := newConflict(entry, cur, ConflictUnreadableTarget, CauseNotPermitted)
+	conflict.DeniedTargetKind = denial
+	conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
+	return *conflict
+}
+
 // refusedAt reports that the choice for a place is still open.
 func (l *landingPreview) refusedAt(place layeredfs.QualifiedPath) bool {
 	return slices.ContainsFunc(l.conflicts, func(conflict PromotionConflict) bool {
-		at, err := l.project.now.locate(conflict.Path)
+		at, err := l.project.now.resolve(conflict.Path)
 		return err == nil && l.plan.names.samePlace(at, place)
 	})
 }
@@ -283,7 +366,7 @@ type projectObserver struct {
 }
 
 func (project *projectObserver) observe(path layeredfs.QualifiedPath) (TargetObservation, error) {
-	target, err := project.now.locate(path)
+	target, err := project.now.resolve(path)
 	if err != nil {
 		return TargetObservation{}, err
 	}

@@ -246,6 +246,10 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		if err != nil {
 			return err
 		}
+		reportHelpers, err := launchHelperReport()
+		if err != nil {
+			return err
+		}
 		args, inherited, err := pinnedNamespaceTransport(os.Args[1:])
 		if err != nil {
 			return err
@@ -262,11 +266,13 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		if marker != nil {
 			defer func() { _ = marker.Close() }()
 		}
-		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, marker, helperRefusalFile(), inherited)
+		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, linuxsandbox.Channels{
+			Marker: marker, Refusals: helperRefusalFile(), Inherited: inherited, Helpers: reportHelpers,
+		})
 		if err != nil {
 			return err
 		}
-		writeSettledCount(ended)
+		writeSettlement(helperSettleFDArg, ended, code, sig)
 		if sig != 0 {
 			linuxsandbox.ExitWithSignal(sig)
 		}
@@ -303,7 +309,7 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 	if err != nil {
 		return ClassifyExecError(resolved, err)
 	}
-	if ended < 0 {
+	if ended.Count < 0 {
 		linuxsandbox.ReportSettledUnavailable()
 	} else {
 		linuxsandbox.ReportSettled(ended)
@@ -362,10 +368,15 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		view:        rules.view,
 		loaderFiles: map[string][]string{},
 	}
+	for _, rule := range rules.pathRules {
+		pc.fs.PathRules = append(pc.fs.PathRules, rule.Rule)
+	}
 	for _, rule := range rules.rules {
 		switch rule.op {
 		case opRead:
 			pc.readRule(rule)
+		case opReadData:
+			pc.closeFolders(rule)
 		case opWrite, opWriteData:
 			if rule.controlPlaneWrite {
 				for _, match := range rule.matches {
@@ -379,9 +390,14 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 				lastPlanReadDirs.Store(pc.readDirs)
 				return linuxsandbox.Filesystem{}, err
 			}
+		case opStart: // The path rules above decide starts.
 		case opUnlink:
 			for _, match := range rule.matches {
-				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
+				if match.byName {
+					pc.fs.HeldEntries = append(pc.fs.HeldEntries, match.literal)
+				} else {
+					pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
+				}
 			}
 		case opCreate:
 			for _, match := range rule.matches {
@@ -441,6 +457,17 @@ func (pc *planCompiler) readRule(rule fsRule) {
 		lift(pc.hidden, path, m.subpath != "")
 		if coveredBy(pc.hidden, path) {
 			pc.restored[path] = true
+		}
+	}
+}
+
+// closeFolders hides what the folders hold, with what stays open there restored.
+func (pc *planCompiler) closeFolders(rule fsRule) {
+	for _, m := range rule.matches {
+		pc.hidden[m.subpath] = true
+		pc.fs.Closed = append(pc.fs.Closed, m.subpath)
+		for _, open := range slices.Concat(m.except, slices.DeleteFunc(slices.Clone(m.exceptEntries), func(entry string) bool { return !opensWhole(entry) })) {
+			pc.restored[open] = true
 		}
 	}
 }
@@ -714,8 +741,7 @@ func namedFilesBelow(root string, names ...string) []string {
 // basename folds to any of names, tracking actual OS directory reads and
 // reporting Complete=false if any directory cannot be read or budget is exhausted.
 func namedFilesBelowInventory(root string, budget int, names ...string) PolicyFileInventory {
-	root = strings.TrimSpace(root)
-	if root == "" || len(names) == 0 {
+	if strings.TrimSpace(root) == "" || len(names) == 0 {
 		return PolicyFileInventory{Complete: true}
 	}
 	if budget <= 0 {

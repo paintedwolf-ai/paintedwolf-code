@@ -3,18 +3,23 @@ id: TOOL_ARGS_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.tool_is_python, paintedwolf.argument_schema_matches_tool, paintedwolf.belongs_under, paintedwolf.close_before, paintedwolf.conflict_keys, paintedwolf.expected_type, paintedwolf.found_under, paintedwolf.inapplicable_fields, paintedwolf.json_encoded, paintedwolf.json_malformed, paintedwolf.json_open_paths, paintedwolf.json_trailing_belongs_under, paintedwolf.json_trailing_members, paintedwolf.json_trailing_text_at, paintedwolf.json_unexpected_token_at, paintedwolf.json_unterminated_string_at, paintedwolf.misplaced_fields, paintedwolf.missing_required_arguments, paintedwolf.missing_required_paths, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.replacement_args_json, paintedwolf.unsupported_property_paths]
+requires_facts: [paintedwolf.tool_is_python, paintedwolf.argument_schema_matches_tool, paintedwolf.belongs_under, paintedwolf.brief_characters, paintedwolf.brief_limit, paintedwolf.close_before, paintedwolf.column_forms, paintedwolf.conflict_keys, paintedwolf.database_allowed_values, paintedwolf.database_row, paintedwolf.expected_type, paintedwolf.found_under, paintedwolf.inapplicable_fields, paintedwolf.json_encoded, paintedwolf.json_malformed, paintedwolf.json_open_paths, paintedwolf.json_trailing_belongs_under, paintedwolf.json_trailing_members, paintedwolf.json_trailing_text_at, paintedwolf.json_unexpected_token_at, paintedwolf.json_unterminated_string_at, paintedwolf.misplaced_fields, paintedwolf.missing_required_arguments, paintedwolf.missing_required_paths, paintedwolf.record_columns, paintedwolf.record_relation, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.read_worker_with_base, paintedwolf.rejection_reason, paintedwolf.replacement_args_json, paintedwolf.row_faults, paintedwolf.unsupported_property_paths, paintedwolf.workflow_allowed_agents]
 when: paintedwolf.rejection_code == "TOOL_ARGS_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-review-identity: [field, field_path, expected_type, json_malformed, json_encoded, did_you_mean, schema_issues, conflict_keys]
+x-paintedwolf-review-identity: [field, field_path, expected_type, json_malformed, json_encoded, did_you_mean, schema_issues, conflict_keys, row_faults]
 x-paintedwolf-emit: guard:tool_args
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [invalid_arguments, verdict_repairable]
-message: '{% if paintedwolf.json_malformed %}Argument `{{ paintedwolf.rejection_field }}` is not valid JSON, so it arrived as text instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.json_encoded %}Argument `{{ paintedwolf.rejection_field }}` was passed as a JSON string instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.misplaced_fields %}Arguments `{{ paintedwolf.misplaced_fields }}` were placed under {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}; they belong under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}{% else %}{% if paintedwolf.conflict_keys %}Conflicting arguments provided: pass only one of {{ paintedwolf.conflict_keys }}{% else %}Tool arguments failed validation{% if paintedwolf.rejection_field %} at `{{ paintedwolf.rejection_field }}`{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
-what: '{% if paintedwolf.json_malformed %}Argument `{{ paintedwolf.rejection_field }}` is not valid JSON, so it arrived as text instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.json_encoded %}Argument `{{ paintedwolf.rejection_field }}` was passed as a JSON string instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.misplaced_fields %}Arguments `{{ paintedwolf.misplaced_fields }}` were placed under {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}; they belong under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}{% else %}{% if paintedwolf.conflict_keys %}Conflicting arguments provided: pass only one of {{ paintedwolf.conflict_keys }}{% else %}Tool arguments failed validation{% if paintedwolf.rejection_field %} at `{{ paintedwolf.rejection_field }}`{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
-cause: '{% if paintedwolf.json_malformed %}{% if paintedwolf.json_open_paths %}The JSON value has unclosed containers{% else %}{% if paintedwolf.json_unterminated_string_at %}The string starting at byte {{ paintedwolf.json_unterminated_string_at }} is never closed{% else %}{% if paintedwolf.json_trailing_text_at %}{% if paintedwolf.json_trailing_members %}`{{ paintedwolf.rejection_field }}` closes at byte {{ paintedwolf.json_trailing_text_at }}; the text continues with `{{ paintedwolf.json_trailing_members }}`, which the schema declares under {% if paintedwolf.json_trailing_belongs_under %}`{{ paintedwolf.json_trailing_belongs_under }}`{% else %}the top level{% endif %}{% else %}Text continues after the complete value, at byte {{ paintedwolf.json_trailing_text_at }}{% endif %}{% else %}Parsing stops at byte {{ paintedwolf.json_unexpected_token_at }} on a token JSON does not allow there{% endif %}{% endif %}{% endif %}.{% if paintedwolf.misplaced_fields %} As written, `{{ paintedwolf.misplaced_fields }}` sit inside {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}; the schema declares them under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}.{% endif %}{% else %}{% if paintedwolf.json_encoded %}The tool schema expects a structured JSON {{ paintedwolf.expected_type }}, but received a string literal containing escaped JSON.{% if paintedwolf.misplaced_fields %} The schema also declares `{{ paintedwolf.misplaced_fields }}` under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}, not {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}.{% endif %}{% else %}{% if paintedwolf.misplaced_fields %}The schema declares `{{ paintedwolf.misplaced_fields }}` under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %} and does not accept them under {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}.{% else %}{% if paintedwolf.conflict_keys %}The supplied arguments violate mutual exclusivity.{% else %}Tool arguments failed validation{% if paintedwolf.rejection_field %} at `{{ paintedwolf.rejection_field }}`{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
-why: The published tool schema defines field names, types, required values, and structure. Intrinsic diagnostics identify the violated field, misplaced nesting, or conflicting parameters.
-fix: '{% if paintedwolf.argument_schema_matches_tool %}{% if paintedwolf.missing_required_paths %}Supply the required fields {{ paintedwolf.missing_required_paths }} using the published tool schema.{% else %}{% if paintedwolf.missing_required_arguments %}Required argument observations: {{ paintedwolf.missing_required_arguments }}
+message: '{% if paintedwolf.json_malformed %}Argument `{{ paintedwolf.rejection_field }}` is not valid JSON, so it arrived as text instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.json_encoded %}Argument `{{ paintedwolf.rejection_field }}` was passed as a JSON string instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.misplaced_fields %}Arguments `{{ paintedwolf.misplaced_fields }}` were placed under {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}; they belong under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}{% else %}{% if paintedwolf.conflict_keys %}Conflicting arguments provided: pass only one of {{ paintedwolf.conflict_keys }}{% else %}{% if paintedwolf.record_relation %}Row {{ paintedwolf.database_row }} for `{{ paintedwolf.record_relation }}` was refused{% else %}Tool arguments failed validation{% endif %}{% if not paintedwolf.row_faults %}{% if paintedwolf.rejection_field %} at `{{ paintedwolf.rejection_field }}`{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
+what: '{% if paintedwolf.json_malformed %}Argument `{{ paintedwolf.rejection_field }}` is not valid JSON, so it arrived as text instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.json_encoded %}Argument `{{ paintedwolf.rejection_field }}` was passed as a JSON string instead of a native {{ paintedwolf.expected_type }}{% else %}{% if paintedwolf.misplaced_fields %}Arguments `{{ paintedwolf.misplaced_fields }}` were placed under {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}; they belong under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}{% else %}{% if paintedwolf.conflict_keys %}Conflicting arguments provided: pass only one of {{ paintedwolf.conflict_keys }}{% else %}{% if paintedwolf.record_relation %}Row {{ paintedwolf.database_row }} for `{{ paintedwolf.record_relation }}` was refused{% else %}Tool arguments failed validation{% endif %}{% if not paintedwolf.row_faults %}{% if paintedwolf.rejection_field %} at `{{ paintedwolf.rejection_field }}`{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
+cause: '{% if paintedwolf.row_faults %}{{ paintedwolf.row_faults }}{% else %}{% if paintedwolf.json_malformed %}{% if paintedwolf.json_open_paths %}The JSON value has unclosed containers{% else %}{% if paintedwolf.json_unterminated_string_at %}The string starting at byte {{ paintedwolf.json_unterminated_string_at }} is never closed{% else %}{% if paintedwolf.json_trailing_text_at %}{% if paintedwolf.json_trailing_members %}`{{ paintedwolf.rejection_field }}` closes at byte {{ paintedwolf.json_trailing_text_at }}; the text continues with `{{ paintedwolf.json_trailing_members }}`, which the schema declares under {% if paintedwolf.json_trailing_belongs_under %}`{{ paintedwolf.json_trailing_belongs_under }}`{% else %}the top level{% endif %}{% else %}Text continues after the complete value, at byte {{ paintedwolf.json_trailing_text_at }}{% endif %}{% else %}Parsing stops at byte {{ paintedwolf.json_unexpected_token_at }} on a token JSON does not allow there{% endif %}{% endif %}{% endif %}.{% if paintedwolf.misplaced_fields %} As written, `{{ paintedwolf.misplaced_fields }}` sit inside {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}; the schema declares them under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}.{% endif %}{% else %}{% if paintedwolf.json_encoded %}The tool schema expects a structured JSON {{ paintedwolf.expected_type }}, but received a string literal containing escaped JSON.{% if paintedwolf.misplaced_fields %} The schema also declares `{{ paintedwolf.misplaced_fields }}` under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}, not {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}.{% endif %}{% else %}{% if paintedwolf.misplaced_fields %}The schema declares `{{ paintedwolf.misplaced_fields }}` under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %} and does not accept them under {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %}.{% else %}{% if paintedwolf.conflict_keys %}The supplied arguments violate mutual exclusivity.{% else %}{% if paintedwolf.record_relation %}Row {{ paintedwolf.database_row }} for `{{ paintedwolf.record_relation }}` was refused{% else %}Tool arguments failed validation{% endif %}{% if not paintedwolf.row_faults %}{% if paintedwolf.rejection_field %} at `{{ paintedwolf.rejection_field }}`{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
+why: '{% if paintedwolf.record_relation %}One refused row refuses its whole transaction, so none of its rows are stored.{% else %}The published tool schema defines field names, types, required values, and structure. Intrinsic diagnostics identify the violated field, misplaced nesting, or conflicting parameters.{% endif %}'
+fix: '{% if paintedwolf.record_columns %}`{{ paintedwolf.record_relation }}` takes only the columns {{ paintedwolf.record_columns }}.
+
+  {% endif %}{% if paintedwolf.column_forms %}{{ paintedwolf.column_forms }}
+
+  {% endif %}{% if paintedwolf.brief_limit %}The texts of the brief have {{ paintedwolf.brief_characters }} characters together; the limit is {{ paintedwolf.brief_limit }}. Move detail into `shared_context`, or into a file that `files` names, and start the worker again.{% endif %}{% if paintedwolf.database_allowed_values %}Set `{{ paintedwolf.rejection_field }}` to one of these values: {{ paintedwolf.database_allowed_values }}.{% endif %}{% if paintedwolf.workflow_allowed_agents %}{% if paintedwolf.missing_required_paths %}Supply {{ paintedwolf.missing_required_paths }}. Agents you can start now: {{ paintedwolf.workflow_allowed_agents }}.{% else %}Workers that can open files here: {{ paintedwolf.workflow_allowed_agents }}.{% endif %}{% endif %}{% if paintedwolf.argument_schema_matches_tool %}{% if paintedwolf.missing_required_paths %}Supply the required fields {{ paintedwolf.missing_required_paths }} using the published tool schema.{% else %}{% if paintedwolf.missing_required_arguments %}Required argument observations: {{ paintedwolf.missing_required_arguments }}
 
   Supply these missing arguments for the refused operation using its schema.
 
@@ -33,8 +38,15 @@ fix: '{% if paintedwolf.argument_schema_matches_tool %}{% if paintedwolf.missing
   {% else %}{% if paintedwolf.json_malformed %}{% if paintedwolf.json_trailing_members %}Move `{{ paintedwolf.json_trailing_members }}` under {% if paintedwolf.json_trailing_belongs_under %}`{{ paintedwolf.json_trailing_belongs_under }}`{% else %}the top level{% endif %}, then resend `{{ paintedwolf.rejection_field }}` as a native {{ paintedwolf.expected_type }}.{% else %}{% if paintedwolf.close_before %}Close {% if paintedwolf.found_under %}`{{ paintedwolf.found_under }}`{% else %}the top level{% endif %} before `{{ paintedwolf.close_before }}`, then resend `{{ paintedwolf.rejection_field }}` as a native {{ paintedwolf.expected_type }}.{% else %}{% if paintedwolf.misplaced_fields %}Move `{{ paintedwolf.misplaced_fields }}` under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %}, then resend `{{ paintedwolf.rejection_field }}` as a native {{ paintedwolf.expected_type }}.{% else %}Resend `{{ paintedwolf.rejection_field }}` as one complete native {{ paintedwolf.expected_type }}.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.json_encoded %}Resend `{{ paintedwolf.rejection_field }}` as a native {{ paintedwolf.expected_type }}, not a string.{% else %}{% if paintedwolf.misplaced_fields %}Move `{{ paintedwolf.misplaced_fields }}` under {% if paintedwolf.belongs_under %}`{{ paintedwolf.belongs_under }}`{% else %}the top level{% endif %} and submit only the remaining operation.{% else %}{% if paintedwolf.conflict_keys %}Supply only one of {{ paintedwolf.conflict_keys }}.{% else %}{% if paintedwolf.unsupported_property_paths %}Remove the unsupported properties at the JSON pointers {{ paintedwolf.unsupported_property_paths }}.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 
   {% endif %}'
-instead: '{% if paintedwolf.tool_is_python %}Supply exactly one of code, script, or module. Pass optional arguments as a list of strings.{% endif %}'
+instead: '{% if paintedwolf.tool_is_python %}Supply exactly one of code, script, or module. Pass optional arguments as a list of strings.{% endif %}{% if paintedwolf.read_worker_with_base %}Only a write worker can start from scope.base_overlay_id. To read the sealed result, pass its handle in review_of instead.{% endif %}'
 x-paintedwolf-scenarios:
+  - id: read-worker-with-base
+    vars:
+      tool: command
+      argument_schema_tool: command
+      rejection_field: scope.base_overlay_id
+      rejection_reason: base_overlay_requires_write_scope
+      read_worker_with_base: true
   - id: default
     vars:
       detail: bad args
@@ -44,13 +56,13 @@ x-paintedwolf-scenarios:
       argument_schema_tool: read
   - id: mutation-sibling
     vars:
-      detail: missing old_string
+      detail: missing content
       path: ntp_check.py
       profile: implement
       suggested_tool: write
-      tool: edit
-      argument_schema_tool: edit
-      reason: missing old_string
+      tool: write
+      argument_schema_tool: write
+      reason: missing content
   - id: misplaced-field
     vars:
       tool: command
@@ -75,24 +87,22 @@ x-paintedwolf-scenarios:
       argument_schema_tool: http_request
   - id: malformed-json
     vars:
-      tool: submit_verdict
+      tool: command
       profile: coordinator
-      rejection_field: verdict
+      rejection_field: capability_request
       json_malformed: true
       json_open_paths:
-        - verdict
+        - capability_request
       expected_type: object
       misplaced_fields:
-        - set_asides
-        - threat_model
-        - verdict
-      found_under: verdict.coverage
-      belongs_under: verdict
-      close_before: set_asides
-      argument_schema_tool: submit_verdict
+        - host_resources
+      found_under: capability_request.network
+      belongs_under: capability_request
+      close_before: host_resources
+      argument_schema_tool: command
   - id: malformed-json-closed-early
     vars:
-      tool: task
+      tool: command
       profile: coordinator
       rejection_field: brief
       json_malformed: true
@@ -101,30 +111,70 @@ x-paintedwolf-scenarios:
         - files
         - scope
       expected_type: object
-      argument_schema_tool: task
+      argument_schema_tool: command
   - id: unplanned-work-id
     vars:
-      tool: task
+      tool: command
       profile: coordinator
       rejection_field: workflow_work_id
       rejection_reason: not_a_planned_fanout_phase
       inapplicable_fields:
         - workflow_work_id
-      argument_schema_tool: task
+      argument_schema_tool: command
   - id: missing-required-arguments
     vars:
-      tool: update_progress
-      missing_required_arguments: '{"missing_required":["replace"],"expected_types":{"replace":"array","add":"array","update":"array","remove":"array","acknowledge_results":"array"},"received_keys":[]}'
-      argument_schema_tool: update_progress
+      tool: capture_page
+      missing_required_arguments: '{"missing_required":["url"],"expected_types":{"url":"string"},"received_keys":[]}'
+      argument_schema_tool: capture_page
 
-  - id: missing-required-path
+  - id: value-not-allowed
     vars:
-      tool: ask_user
-      argument_schema_tool: ask_user
-      missing_required_paths: [prompt]
-      rejection_field: prompt
+      tool: command
+      rejection_field: state
+      rejection_reason: value_not_allowed
+      database_allowed_values: [pending, done, na, optional]  # codegen:ProgressItemState
+  - id: missing-agent-type
+    vars:
+      tool: command
+      missing_required_paths: [agent_type]
+      rejection_field: agent_type
+      workflow_allowed_agents: [implementer, repo-researcher]
+  - id: worker-cannot-open-files
+    vars:
+      tool: command
+      record_relation: workers
+      database_row: 1
+      rejection_field: files
+      rejection_reason: worker_cannot_open_files
+      workflow_allowed_agents: [implementer, path-explorer, repo-researcher]
+  - id: row-with-two-faults
+    vars:
+      tool: command
+      record_relation: deliveries
+      database_row: 1
+      rejection_field: coverage_gaps[0]
+      rejection_reason: type
+      row_faults: "- `coverage_gaps[0]` is string, not object.\n- The row lacks `leg_status`."
+      column_forms: "- `coverage_gaps` takes [{id: text, reason: text, subject: text, paths?: [text]}]\n- `leg_status` takes complete|partial|blocked"
+  - id: row-with-unknown-column
+    vars:
+      tool: command
+      record_relation: notes
+      database_row: 1
+      rejection_reason: unknown
+      row_faults: "- The row does not take `topic`."
+      record_columns: [reply_to, text]
+  - id: brief-too-long
+    vars:
+      tool: command
+      record_relation: workers
+      database_row: 2
+      rejection_field: brief
+      rejection_reason: brief_too_long
+      brief_characters: 9120
+      brief_limit: 8192
   - id: unsupported-nested-property
     vars:
-      tool: promote_overlay
-      argument_schema_tool: promote_overlay
+      tool: command
+      argument_schema_tool: command
       unsupported_property_paths: ['"/resolutions/0/unexpected"']

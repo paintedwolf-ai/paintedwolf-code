@@ -8,7 +8,7 @@ Instead, native apps provide grounded visual receipts through **in-process headl
 
 ## Universal snapshot contract
 
-* **Trigger**: Detect `APP_SNAPSHOT` in process environment arguments or flags.
+* **Trigger**: Read `APP_SNAPSHOT` from the environment of the process.
 * **Optional controls**:
   * `APP_SNAPSHOT_SCALE`: Display scale factor (default: `2.0` for retina quality).
   * `APP_SNAPSHOT_VIEW`: Optional view, route, or screen identifier.
@@ -25,23 +25,42 @@ Instead, native apps provide grounded visual receipts through **in-process headl
 
 ### 1. Swift & SwiftUI (macOS 13+)
 
+Host the SwiftUI root view inside an offscreen `NSWindow` via `NSHostingView` and capture with `cacheDisplay` after layout. Do not use `ImageRenderer` for full screens: it cannot draw AppKit-backed controls (`List`, `Button`, `HSplitView`, `NavigationSplitView`, `TabView`, or `NSViewRepresentable`) and replaces them with placeholder symbols.
+
 In your `App` or `NSApplicationDelegate`:
 
 ```swift
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let out = ProcessInfo.processInfo.environment["APP_SNAPSHOT"] {
-            Task { @MainActor in
-                let scale = Double(ProcessInfo.processInfo.environment["APP_SNAPSHOT_SCALE"] ?? "2.0") ?? 2.0
-                let view = ContentView()
-                    .frame(width: 1024, height: 768)
+            let scale = CGFloat(Double(ProcessInfo.processInfo.environment["APP_SNAPSHOT_SCALE"] ?? "2.0") ?? 2.0)
+            let viewName = ProcessInfo.processInfo.environment["APP_SNAPSHOT_VIEW"] ?? "main"
+            let size = NSSize(width: 1024, height: 768)
+            let hosting = NSHostingView(rootView: ContentView(initialView: viewName).frame(width: size.width, height: size.height))
+            hosting.frame = NSRect(origin: .zero, size: size)
 
-                let renderer = ImageRenderer(content: view)
-                renderer.scale = scale
-                if let img = renderer.nsImage,
-                   let tiff = img.tiffRepresentation,
-                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: out))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = hosting
+            window.appearance = NSAppearance(named: .aqua)
+            window.orderBack(nil)
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                hosting.layoutSubtreeIfNeeded()
+                hosting.displayIfNeeded()
+                if let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: Int(size.width * scale),
+                    pixelsHigh: Int(size.height * scale),
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                ) {
+                    rep.size = size
+                    hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: out))
+                    }
                 }
                 NSApp.terminate(nil)
             }
@@ -55,11 +74,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 ### 2. AppKit (macOS NSView)
 
-For pure `NSView` hierarchies:
+For pure `NSView` hierarchies, attach the view to an offscreen `NSWindow` and run layout before capturing so controls (`NSTableView`, `NSSplitView`, `NSTextField`) draw their content:
 
 ```swift
 if let out = ProcessInfo.processInfo.environment["APP_SNAPSHOT"] {
-    let targetView = MyRootView(frame: NSRect(x: 0, y: 0, width: 1024, height: 768))
+    let viewName = ProcessInfo.processInfo.environment["APP_SNAPSHOT_VIEW"] ?? "main"
+    let size = NSSize(width: 1024, height: 768)
+    let targetView = MyRootView(frame: NSRect(origin: .zero, size: size), initialView: viewName)
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = targetView
+    window.appearance = NSAppearance(named: .aqua)
+    window.orderBack(nil)
+    targetView.layoutSubtreeIfNeeded()
+    targetView.displayIfNeeded()
+
     if let rep = targetView.bitmapImageRepForCachingDisplay(in: targetView.bounds) {
         targetView.cacheDisplay(in: targetView.bounds, to: rep)
         if let png = rep.representation(using: .png, properties: [:]) {
@@ -98,8 +126,8 @@ void main() async {
 ```cpp
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    const char *snapshotPath = qgetenv("APP_SNAPSHOT");
-    if (snapshotPath && *snapshotPath) {
+    const QByteArray snapshotPath = qgetenv("APP_SNAPSHOT");
+    if (!snapshotPath.isEmpty()) {
         MainWindow window;
         window.resize(1024, 768);
         QPixmap pixmap = window.grab();
@@ -116,19 +144,20 @@ int main(int argc, char *argv[]) {
 
 ## Execution options
 
-{% if profile_command_external_exec %}1. **One-shot via `command`**:
+{% if profile_command_external_exec %}1. **One-shot via `command`** (capture one picture per main view by passing `view`, which sets `APP_SNAPSHOT_VIEW`):
    ```json
    {
      "name": "command",
      "args": {
        "command": "build/MyApp.app/Contents/MacOS/MyApp",
        "snapshot_capture": {
+         "view": "main",
          "caption": "Main window layout"
        }
      }
    }
    ```
-   The host injects `APP_SNAPSHOT`, runs the command, verifies zero exit, screens the image, and attaches visual perception immediately.
+   Repeat with another `view` name (for example `"settings"` or `"detail"`) to capture each main view. The host injects `APP_SNAPSHOT` and `APP_SNAPSHOT_VIEW`, runs the command, and attaches the image once the program has exited with status 0. A program that does not exit by itself returns a running result without an image.
 
 2. **Standalone run + `view_image`**:
    ```bash

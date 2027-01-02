@@ -22,6 +22,9 @@ type CollectedBatch struct {
 	Overflow       *OverflowSummary             `json:"overflow,omitempty"`
 	ActiveHandles  []string                     `json:"active_handles,omitempty"`
 	DecisionStatus map[string]map[string]string `json:"decision_status,omitempty"`
+	// QueryFires marks a wake for fires of query subscriptions. The opening of
+	// its turn tells of them.
+	QueryFires bool `json:"query_fires,omitempty"`
 }
 
 type redactedMatchEvidence struct {
@@ -47,6 +50,9 @@ func redactRecordedMatch(m RecordedMatch, watchID string, reason AuthorityReason
 		raw = []byte(`{"outcome":"redacted","restricted":true}`)
 	}
 	m.Outcome = string(awaitstore.OutcomeRevoked)
+	if reason == AuthorityReasonSourceUnchecked {
+		m.Outcome = string(awaitstore.OutcomeUnavailable)
+	}
 	m.Restricted = true
 	m.RetainedRef = ref
 	m.Evidence = raw
@@ -82,7 +88,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, owner.SessionID); err != nil || stopped || isTreeStopping(s, owner.SessionID) {
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, owner.SessionID); err != nil || stopped {
 		return CollectedBatch{}, false, err
 	}
 	if existing, ok, err := findRequestBatchTx(ctx, tx, owner, requestKey); err != nil || ok {
@@ -104,75 +110,28 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	var claimed []RecordedMatch
-	var matchIDs, watchIDs []string
-	var overflow *OverflowSummary
-	var decisionStatus map[string]map[string]string
-	retiredAdmitted := false
-	usedBytes := 0
-
-	for _, reg := range regs {
-		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		allowed, revokeReason, err := checkWatchAuthority(s, ctx, reg)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if allowed && overflow != nil && reg.Lifecycle.Overflow != nil {
-			continue
-		}
-		tookFromWatch := false
-		for _, m := range pending {
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
-			if err != nil {
-				return CollectedBatch{}, false, err
-			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
-					return CollectedBatch{}, false, err
-				}
-				retiredAdmitted = true
-				continue
-			}
-			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
-			if !allowed || m.Restricted {
-				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
-			}
-			entryBytes := len(m.Evidence) + 64
-			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
-				break
-			}
-			claimed = append(claimed, m)
-			matchIDs = append(matchIDs, m.MatchID)
-			usedBytes += entryBytes
-			tookFromWatch = true
-		}
-		if tookFromWatch {
-			if allowed && reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
-			}
-			watchIDs = append(watchIDs, reg.WatchID)
-			if ds := extractDecisionStatusMap(reg.Cursors); allowed && len(ds) > 0 {
-				if decisionStatus == nil {
-					decisionStatus = make(map[string]map[string]string)
-				}
-				decisionStatus[reg.Handle] = ds
-			}
-		}
+	taken, err := takePendingTx(ctx, s, tx, owner, regs, false, nowStr)
+	if err != nil {
+		return CollectedBatch{}, false, err
 	}
+	claimed := taken.matches
 	if len(claimed) == 0 {
-		if retiredAdmitted {
+		if taken.retired {
 			if err := tx.Commit(); err != nil {
 				return CollectedBatch{}, false, err
 			}
 		}
 		return CollectedBatch{}, false, nil
+	}
+	matchIDs := taken.matchIDs()
+	var decisionStatus map[string]map[string]string
+	for _, w := range taken.watches {
+		if ds := extractDecisionStatusMap(w.reg.Cursors); len(ds) > 0 && w.may("").allowed {
+			if decisionStatus == nil {
+				decisionStatus = make(map[string]map[string]string)
+			}
+			decisionStatus[w.reg.Handle] = ds
+		}
 	}
 	if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, owner.ProjectID, claimed); err != nil {
 		return CollectedBatch{}, false, err
@@ -190,7 +149,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		DeliveryID:     deliveryID,
 		RequestKey:     requestKey,
 		Matches:        claimed,
-		Overflow:       overflow,
+		Overflow:       taken.overflow,
 		ActiveHandles:  activeHandleNames(regs),
 		DecisionStatus: decisionStatus,
 	}
@@ -198,7 +157,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	wJSON, err := json.Marshal(watchIDs)
+	wJSON, err := json.Marshal(taken.watchIDs())
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
@@ -213,13 +172,6 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		deliveryID, owner.SessionID, owner.WorkerJobID, requestKey, attemptID, iteration,
 		string(mJSON), string(wJSON), string(pJSON), nowStr); err != nil {
 		return CollectedBatch{}, false, err
-	}
-	for _, m := range claimed {
-		if m.SharedPresentation {
-			if err := promoteExistingPresentationClaimTx(ctx, tx, owner, m.OccurrenceID, ClaimCollectedFrame, deliveryID); err != nil {
-				return CollectedBatch{}, false, err
-			}
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return CollectedBatch{}, false, err
@@ -239,7 +191,7 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped || isTreeStopping(s, sessionID) {
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, sessionID); err != nil || stopped {
 		return err
 	}
 	var watchIDsJSON, payloadJSON, workerJobID, state string
@@ -289,10 +241,6 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 			}
 		}
 	}
-	owner := SessionOwner(sessionID)
-	if workerJobID != "" {
-		owner = JobOwner(sessionID, workerJobID)
-	}
 	var batch CollectedBatch
 	if err := json.Unmarshal([]byte(payloadJSON), &batch); err != nil {
 		return err
@@ -300,10 +248,8 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	if err := acknowledgeOverflowTx(ctx, tx, batch.Overflow); err != nil {
 		return err
 	}
-	for _, m := range batch.Matches {
-		if err := admitPresentation(ctx, tx, owner, m.OccurrenceID, deliveryID); err != nil {
-			return err
-		}
+	if err := closeOwedByDeliveryTx(ctx, tx, strings.TrimSpace(sessionID), strings.TrimSpace(deliveryID)); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -349,18 +295,36 @@ func ReleaseCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID st
 
 // HasActionableWatches reports whether owner still has live watches or undrained matches after any active reservation.
 func HasActionableWatches(ctx context.Context, s *Store, owner Owner) (bool, error) {
+	handles, err := ActionableHandles(ctx, s, owner)
+	return len(handles) > 0, err
+}
+
+// ActionableHandles lists owner's live watches and those with undrained matches.
+func ActionableHandles(ctx context.Context, s *Store, owner Owner) (_ []string, err error) {
 	if !s.Configured() {
-		return false, nil
+		return nil, nil
 	}
 	owner = owner.Normalized()
-	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_registrations wr
+	rows, err := s.db.QueryContext(ctx, `SELECT wr.handle FROM watch_registrations wr
 		WHERE wr.session_id = ? AND wr.owner_kind = ? AND COALESCE(wr.worker_job_id, '') = ?
 		  AND (wr.state = 'live' OR EXISTS (
 		      SELECT 1 FROM watch_matches wm WHERE wm.watch_id = wr.watch_id AND wm.reservation_state = 'pending'
-		  ))`,
-		owner.SessionID, string(owner.Kind), owner.WorkerJobID).Scan(&count)
-	return count > 0, err
+		  ))
+		ORDER BY wr.handle`,
+		owner.SessionID, string(owner.Kind), owner.WorkerJobID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	var handles []string
+	for rows.Next() {
+		var handle string
+		if err := rows.Scan(&handle); err != nil {
+			return nil, err
+		}
+		handles = append(handles, handle)
+	}
+	return handles, rows.Err()
 }
 
 // presentMatches returns consumer-facing observations from matches, collapsing

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func isAlpha(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
@@ -222,6 +225,13 @@ func runTr(inv *invocation) error {
 			squeezed[c] = true
 		}
 	}
+	breaks := ""
+	if del && !squeeze && !slices.ContainsFunc(sets[0], func(c byte) bool { return c != '\n' && c != '\r' }) {
+		breaks = string(sets[0])
+	}
+	if done, err := inv.trMarked(breaks, operands[0].Value); done || err != nil {
+		return err
+	}
 	return transformBytes(inv, func(in []byte, out []byte, last *int) []byte {
 		for _, c := range in {
 			if deleted[c] {
@@ -236,6 +246,28 @@ func runTr(inv *invocation) error {
 		}
 		return out
 	})
+}
+
+// trMarked deletes the bytes of breaks around and inside secrets. Every other
+// tr with a secret in its input stops: it would change or measure the value.
+func (inv *invocation) trMarked(breaks, set string) (bool, error) {
+	marks := inv.request.Marks
+	if marks == nil {
+		return false, nil
+	}
+	operation := "tr"
+	if inv.flag("-d") {
+		operation = "tr -d '" + set + "'"
+	}
+	refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": operation})
+	if breaks == "" {
+		inv.streams = marks.GuardInput(inv.streams, refusal)
+		return false, nil
+	}
+	if err := inv.reserve(64 << 10); err != nil {
+		return false, err
+	}
+	return true, marks.MapText(inv.out, inv.streams.Input, func(text string) string { return marks.DeleteBreaks(text, breaks, refusal) })
 }
 
 // complementBytes is every byte not in set, in ascending order.

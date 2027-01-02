@@ -2,20 +2,27 @@ package workeroutcomes
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workerSummaryDraft struct {
 	input         SummaryInput
+	parent        *api.Session
 	task          *api.WorkerTask
 	childMessages []api.Message
 	report        workercompletion.WorkerCompletionReport
@@ -24,6 +31,10 @@ type workerSummaryDraft struct {
 	hintCode      string
 	status        string
 	body          string
+	maxChars      int
+	// notice is the host's account of a check the report failed.
+	notice   string
+	rejected *workercompletion.RejectedReferences
 }
 
 // Append adds a terminal worker row to the parent transcript.
@@ -34,12 +45,16 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	in.JobID = strings.TrimSpace(in.JobID)
 	in.ChildSessionID = strings.TrimSpace(in.ChildSessionID)
 	in.AgentType = strings.TrimSpace(in.AgentType)
-	if in.JobID == "" || in.ChildSessionID == "" || in.AgentType == "" {
+	if in.JobID == "" || in.AgentType == "" {
 		return "", fmt.Errorf("worker summary identity required")
 	}
-	childMessages, err := m.transcriptStore.GetWorkerJobMessages(ctx, in.ChildSessionID, in.JobID)
-	if err != nil {
-		return "", fmt.Errorf("load worker summary transcript: %w", err)
+	var childMessages []api.Message
+	if in.ChildSessionID != "" {
+		var err error
+		childMessages, err = m.transcriptStore.GetWorkerJobMessages(ctx, in.ChildSessionID, in.JobID)
+		if err != nil {
+			return "", fmt.Errorf("load worker summary transcript: %w", err)
+		}
 	}
 	var task *api.WorkerTask
 	if strings.TrimSpace(in.JobID) != "" && m.tasks != nil {
@@ -66,6 +81,11 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
+	// The check of the report and the card it is shown on keep to one limit.
+	maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, parent)
+	if err != nil {
+		return "", err
+	}
 	var proof workercompletion.WorkerCompletionProof
 	var changes workercompletion.WorkspaceChangeObservation
 	if status == string(api.WorkerSummaryStatusNeedsDecision) {
@@ -81,8 +101,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		if report.Brief == "" {
 			report.Brief = summary
 		}
-		maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
-		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceCheck: m.workspaceCheck, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), Pipeline: m.oarPipeline})
+		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), SessionLedger: m.evidenceStore, Pipeline: m.oarPipeline})
 		if err != nil {
 			return "", err
 		}
@@ -98,23 +117,18 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		}
 		summary = eval.Summary
 	}
-	body := ""
-	if feedback != nil {
-		rendered, err := guidance.RenderPolicyCopy(ctx, feedback.Code, feedback.Effect, feedback.Copy, feedback.Details)
-		if err != nil {
-			return "", fmt.Errorf("render frozen worker policy feedback: %w", err)
-		}
-		summary = strings.TrimSpace(rendered)
-	} else if summary == "" && hintCode != "" && m.workflowHints != nil {
-		formatted, err := guidance.FormatWorkerSummaryFeedback(m.workflowHints, hintCode, nil)
+	notice := ""
+	var check reportCheck
+	if feedback != nil || summary == "" && hintCode != "" {
+		check = reportCheckFor(ctx, m.workflowHints, hintCode, feedback)
+		notice, err = check.notice(ctx, strings.TrimSpace(report.Brief) != "")
 		if err != nil {
 			return "", err
 		}
-		body = strings.TrimSpace(formatted)
 	}
 	return m.completeWorkerSummary(ctx, parentID, workerSummaryDraft{
-		input: in, task: task, childMessages: childMessages, report: report, proof: proof,
-		summary: summary, hintCode: hintCode, status: status, body: body,
+		input: in, parent: parent, task: task, childMessages: childMessages, report: report, proof: proof,
+		summary: summary, hintCode: hintCode, status: status, maxChars: maxChars, notice: notice, rejected: check.rejected,
 	})
 }
 
@@ -163,10 +177,27 @@ func (m *Summaries) completeWorkerSummary(
 			return "", fmt.Errorf("suspended worker decision missing")
 		}
 		draft.status = string(api.WorkerSummaryStatusNeedsDecision)
-		draft.hintCode = ""
-		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
+		draft.hintCode, draft.notice, draft.rejected = "", "", nil
+		var err error
+		if draft.summary, draft.body, err = FormatWorkerDecision(ctx, draft.input.AgentType, *decisionReq); err != nil {
+			return "", err
+		}
 	}
 	proof := draft.proof
+	// The round's programs end before its record is written, which names what is left.
+	ending := bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted)
+	// A repeated delivery has nothing to stop any more, so the folder's record is asked too.
+	stopErr := m.resources.StopPrograms(ending, draft.input.ChildSessionID)
+	if stopErr == nil && draft.task != nil && m.programsLeft != nil && m.programsLeft(draft.task) {
+		stopErr = exec.ErrStopIncomplete
+	}
+	if stopErr != nil {
+		risk, err := m.programsLeftRisk(stopErr)
+		if err != nil {
+			return "", err
+		}
+		draft.report.RemainingRisk = append(slices.Clone(draft.report.RemainingRisk), risk)
+	}
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)
 	if decisionReq == nil {
 		draft.status = string(m.overlayStatus(
@@ -174,11 +205,15 @@ func (m *Summaries) completeWorkerSummary(
 		))
 	}
 	worker := m.names.Name(ctx, draft.input.JobID)
-	digest := workercompletion.FormatWorkerDigest(
-		draft.input.AgentType, worker, draft.status, draft.summary, proof, draft.report,
-	)
-	if decisionReq != nil {
-		digest = workercompletion.AppendWorkerDecisionDigest(digest, *decisionReq)
+	nextRound := draft.input.NextRound
+	nextRefused := draft.input.NextRefused
+	if draft.task != nil && draft.task.Result != nil {
+		if nextRound == 0 && draft.task.Result.NextRound > 0 {
+			nextRound = draft.task.Result.NextRound
+		}
+		if nextRefused == "" && draft.task.Result.NextRefused != "" {
+			nextRefused = draft.task.Result.NextRefused
+		}
 	}
 	env := workercompletion.WorkerCompletionEnvelope{
 		Worker:          worker,
@@ -187,9 +222,12 @@ func (m *Summaries) completeWorkerSummary(
 		AgentType:       draft.input.AgentType,
 		State:           draft.status,
 		HintCode:        draft.hintCode,
+		NextRound:       nextRound,
+		NextRefused:     string(nextRefused),
+		PolicyNotice:    draft.notice,
 		Summary:         draft.summary,
 		Body:            draft.body,
-		Digest:          digest,
+		Rejected:        draft.rejected,
 		Proof:           proof,
 		Report:          draft.report,
 		DecisionRequest: decisionReq,
@@ -206,18 +244,15 @@ func (m *Summaries) completeWorkerSummary(
 		return "", err
 	}
 	env = delivery.Envelope
-	draft.status, digest = env.State, env.Digest
+	draft.status = env.State
 	if delivery.Blocked {
 		draft.input.GroundingOut = nil
 		draft.childMessages = nil
 	}
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(env)
 	if strings.TrimSpace(draft.input.JobID) != "" {
-		if strings.TrimSpace(digest) != "" {
-			m.digests.Put(draft.input.JobID, digest)
-		}
 		if summary := env.Proof.EffectiveChangedSummary(); summary != nil {
-			m.digests.PutChangedSummary(draft.input.JobID, *summary)
+			m.changed.Put(draft.input.JobID, *summary)
 		}
 	}
 	var childAreas projectroot.SessionAreas
@@ -233,6 +268,11 @@ func (m *Summaries) completeWorkerSummary(
 		SourceContext:  sourceref.ForResponseWithAreas(draft.childMessages, envelope, childAreas, areasForSession),
 		DelegationID:   draft.input.DelegationID,
 		LegID:          draft.input.LegID,
+		WorkerRecordID: draft.input.WorkerRecordID,
+		Round:          draft.input.Round,
+		NextRound:      nextRound,
+		NextRefused:    nextRefused,
+		ResultHandle:   draft.input.ResultHandle,
 		WorkerID:       draft.input.JobID,
 		ChildSessionID: draft.input.ChildSessionID,
 		AgentType:      draft.input.AgentType,
@@ -247,7 +287,12 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
-	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
+	dataDir := ""
+	if m.dataDir != nil {
+		dataDir = m.dataDir()
+	}
+	budget := workerresults.WithReportBudget(draft.maxChars, project.HostDataDir(dataDir, draft.parent.ProjectID))
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, budget); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {
@@ -256,13 +301,30 @@ func (m *Summaries) completeWorkerSummary(
 	if err := MergeWorkerSecretExposureIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {
 		return "", fmt.Errorf("merge worker secret-exposure state: %w", err)
 	}
-	// Completed child transcripts remain durable; turn state does not.
-	_ = m.resources.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID)
+	// Completed child transcripts remain durable; turn state and background
+	// processes reset at each round boundary while leaving the child scope open.
+	// The worker's record already names a program that could not be stopped.
+	if err := m.resources.ResetRuntime(ending, draft.input.ChildSessionID); err != nil && !exec.OnlyProgramsLeft(err) {
+		return "", fmt.Errorf("reset worker runtime: %w", err)
+	}
 	// Worker events refresh the parent without a session-status edge.
 	if m.grounding != nil && draft.input.DelegationID != "" {
 		m.grounding.Reset(parentID)
 	}
 	return draft.status, nil
+}
+
+// programsLeftRisk is what the worker's record says about an incomplete stop. An
+// error that is no such stop is returned.
+func (m *Summaries) programsLeftRisk(stopErr error) (string, error) {
+	if !errors.Is(stopErr, exec.ErrStopIncomplete) {
+		return "", fmt.Errorf("stop the worker's programs: %w", stopErr)
+	}
+	code := policycode.WorkerProgramsLeftRunning.String()
+	if m.workflowHints == nil {
+		return "", fmt.Errorf("copy for %s unavailable: %w", code, stopErr)
+	}
+	return guidance.NormalizeRejectCodeView(code, m.workflowHints.HintCodes[code]).What, nil
 }
 
 // Tags returns tagged worker summaries without prose for grounding.

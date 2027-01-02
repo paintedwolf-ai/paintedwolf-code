@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -50,10 +51,12 @@ type statementFrameState struct {
 	start          *statementStart
 	rest           *[]commandsurface.Statement
 	errexitIgnored bool
+	failureHandled bool
 	procSubst      *procSubstScope
 	inStatement    bool
 	io             descriptorFrame
 	publish        *eligibility
+	taken          ContentOrigins
 }
 
 func saveStatementState(f *frame) statementFrameState {
@@ -61,10 +64,12 @@ func saveStatementState(f *frame) statementFrameState {
 		start:          f.start,
 		rest:           f.rest,
 		errexitIgnored: f.errexitIgnored,
+		failureHandled: f.failureHandled,
 		procSubst:      f.procSubst,
 		inStatement:    f.inStatement,
 		io:             f.io,
 		publish:        f.publish,
+		taken:          f.state.vars.taken,
 	}
 }
 
@@ -72,10 +77,12 @@ func restoreStatementState(f *frame, saved statementFrameState) {
 	f.start = saved.start
 	f.rest = saved.rest
 	f.errexitIgnored = saved.errexitIgnored
+	f.failureHandled = saved.failureHandled
 	f.procSubst = saved.procSubst
 	f.inStatement = saved.inStatement
 	f.io = saved.io
 	f.publish = saved.publish
+	f.state.vars.taken = saved.taken
 }
 
 // statement charges the visit before expanding or admitting anything inside it,
@@ -83,6 +90,11 @@ func restoreStatementState(f *frame, saved statementFrameState) {
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
 func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig signal, err error) {
 	defer func() { err = f.state.latch.withRecordingError(err) }()
+	if f.resumable {
+		inner, leave := f.atRootCommand(s)
+		defer leave()
+		f = inner
+	}
 	if ctx.Err() != nil {
 		return signal{}, f.interrupt(ctx)
 	}
@@ -125,9 +137,11 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	}
 	f.start = start
 	f.errexitIgnored = saved.errexitIgnored || s.Negated
+	f.failureHandled = saved.failureHandled || s.Negated
 	var procSubst procSubstScope
 	f.procSubst = &procSubst
 	f.inStatement = true
+	f.state.vars.taken = f.written
 	var descriptors *descriptorScope
 	prevented := false
 	if len(s.Redirects) > 0 {
@@ -181,6 +195,9 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err == nil && s.Negated {
 		f.state.control.Negate()
 	}
+	if err == nil && sig.kind == signalNext {
+		f.noteFailure(s)
+	}
 	if err == nil && sig.kind == signalNext && f.exitsOnError(s) {
 		return signal{}, f.state.control.Exit(f.state.control.Status())
 	}
@@ -190,7 +207,11 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 // exitsOnError applies set -e after a statement: a nonzero status outside an
 // ignored context exits. An && or || list is judged by its final command.
 func (f *frame) exitsOnError(s commandsurface.Statement) bool {
-	if !f.state.options.errexit || f.errexitIgnored || s.Negated || f.state.control.Exited() || f.state.control.Status() == 0 {
+	return f.state.options.errexit && !f.errexitIgnored && f.failedStatement(s)
+}
+
+func (f *frame) failedStatement(s commandsurface.Statement) bool {
+	if s.Negated || f.state.control.Exited() || f.state.control.Status() == 0 {
 		return false
 	}
 	if binary, ok := s.Command.(commandsurface.BinaryCommand); ok && binary.Operator != "|" {
@@ -221,7 +242,7 @@ func (f *frame) command(ctx context.Context, s commandsurface.Statement) (signal
 	case commandsurface.CaseStatement:
 		return (controlFlow{frame: f}).caseStatement(ctx, s, c)
 	case commandsurface.FunctionDeclaration:
-		f.state.functions[c.Name] = declaredFunction{decl: c, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
+		f.state.functions[c.Name] = declaredFunction{decl: c, written: f.written, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
 		return signal{}, f.state.compoundStatus(s.SyntaxLocation, "function", 0)
 	case commandsurface.TestExpression:
 		return (&evaluatorOperation{frame: f, statement: s, fields: Fields{{Value: "[[", Span: s.Span}}, body: func(ctx context.Context, g *frame) (signal, error) { return signal{}, g.testExpression(ctx, s, c) }}).invoke(ctx)
@@ -252,7 +273,7 @@ func (f *frame) binary(ctx context.Context, s commandsurface.Statement, c comman
 		return signal{}, f.refuse(c.SyntaxLocation, policycode.CommandSyntaxUnsupported, "|, && or ||", nil)
 	}
 	left := *f
-	left.errexitIgnored = true
+	left.errexitIgnored, left.failureHandled = true, true
 	sig, err := left.statement(ctx, c.Left)
 	if err != nil || sig.kind != signalNext {
 		return sig, err
@@ -309,6 +330,10 @@ func (s *frameState) setPipeStatus(status int) {
 // invokes no operation (assignments, builtin usage errors). It is not a child
 // execution and adds no trace event.
 func (f *frame) builtinStatus(loc commandsurface.SyntaxLocation, command string, status int) error {
+	if status != 0 && !f.failureHandled && !f.errexitIgnored {
+		f.e.unrecordedLostFailure.Store(true)
+	}
+	f.work.note(false)
 	f.state.setPipeStatus(status)
 	return f.state.compoundStatus(loc, command, status)
 }

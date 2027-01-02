@@ -5,8 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/documentcore"
-
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -27,8 +25,8 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 			},
 		},
 	})
-	base := tools.ToolContext{Source: tools.InvocationSource{EditorReadBases: tools.NewAgentReadBases(map[string]documentcore.ReadBasis{"document": {Revision: 7, Whole: true}})}, Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate,
-		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "verify"}),
+	base := tools.ToolContext{Source: tools.InvocationSource{EditorReadBases: tools.NewAgentReadBases(map[string]int64{"document": 7})}, Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate,
+		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "web_search"}),
 		TurnOfferedToolNames: []string{"read"},
 		TurnWritePinRootID:   "root-2",
 		TurnWritePinGlobs:    []string{"src/**", "README.md"}},
@@ -53,68 +51,8 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 	}
 }
 
-func TestReorderToolBatchExecutionUsesCatalogOrder(t *testing.T) {
-	calls := []api.ToolCall{
-		{Name: "summarize", Args: map[string]any{"path": "a.go"}},
-		{Name: "read", Args: map[string]any{"path": "b.go"}},
-		{Name: "summarize", Args: map[string]any{"path": "c.go"}},
-	}
-	got := reorderToolBatchExecution(batchTestRegistry(t, "summarize", "read"), calls)
-	want := []string{"read", "summarize", "summarize"}
-	if len(got) != len(want) {
-		t.Fatalf("len = %d want %d", len(got), len(want))
-	}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("got[%d] = %q want %q", i, got[i].Name, name)
-		}
-	}
-}
-
-func TestReorderToolBatchExecution_summarizeBeforeWait(t *testing.T) {
-	calls := []api.ToolCall{
-		{Name: "wait", Args: map[string]any{"timeout_ms": 60_000}},
-		{Name: "summarize", Args: map[string]any{"path": "a.go"}},
-		{Name: "read", Args: map[string]any{"path": "b.go"}},
-	}
-	got := reorderToolBatchExecution(batchTestRegistry(t, "wait", "summarize", "read"), calls)
-	want := []string{"read", "summarize", "wait"}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("got[%d] = %q want %q (full=%v)", i, got[i].Name, name, toolCallNames(got))
-		}
-	}
-}
-
-func TestPartitionToolBatchRuns_summarizeIsolatedFromReads(t *testing.T) {
-	calls := []api.ToolCall{
-		{Name: "read", Args: map[string]any{"path": "a.go"}},
-		{Name: "grep", Args: map[string]any{"pattern": "foo"}},
-		{Name: "summarize", Args: map[string]any{"path": "pkg/"}},
-		{Name: "summarize", Args: map[string]any{"path": "README.md"}},
-	}
-	runs := partitionToolBatchRuns(batchTestRegistry(t, "read", "grep", "summarize"), calls)
-	if len(runs) != 2 {
-		t.Fatalf("runs = %d want 2 (%v)", len(runs), runs)
-	}
-	if !slices.Equal(toolCallNames(runs[0]), []string{"read", "grep"}) {
-		t.Fatalf("run0 = %v want [read grep]", toolCallNames(runs[0]))
-	}
-	if !slices.Equal(toolCallNames(runs[1]), []string{"summarize", "summarize"}) {
-		t.Fatalf("run1 = %v want [summarize summarize]", toolCallNames(runs[1]))
-	}
-}
-
-func TestConcurrentRunLimit_summarizeCapped(t *testing.T) {
-	run := []api.ToolCall{
-		{Name: "summarize"},
-		{Name: "summarize"},
-		{Name: "summarize"},
-	}
-	reg := batchTestRegistry(t, "summarize", "read", "grep")
-	if got := concurrentRunLimit(reg, run); got != 4 {
-		t.Fatalf("summarize concurrency = %d want 4", got)
-	}
+func TestConcurrentRunLimit_readGrepUncapped(t *testing.T) {
+	reg := batchTestRegistry(t, "read", "grep")
 	if got := concurrentRunLimit(reg, []api.ToolCall{{Name: "read"}, {Name: "grep"}}); got != spawn.MaxConcurrentToolCalls {
 		t.Fatalf("read/grep concurrency = %d want %d", got, spawn.MaxConcurrentToolCalls)
 	}
@@ -145,32 +83,18 @@ func TestConcurrentRunLimitUsesTightestContract(t *testing.T) {
 	}
 }
 
-func TestPartitionToolBatchRuns_webResearchRequiresExplicitOptIn(t *testing.T) {
-	reg := batchTestRegistry(t, "web_search", "fetch_url")
-	serial := []api.ToolCall{
-		{Name: "web_search", Args: map[string]any{"query": "one"}},
-		{Name: "web_search", Args: map[string]any{"query": "two"}},
-	}
-	if runs := partitionToolBatchRuns(reg, serial); len(runs) != 2 {
-		t.Fatalf("serial runs = %v want two singleton runs", runs)
-	}
-	parallel := []api.ToolCall{
-		{Name: "web_search", Args: map[string]any{"query": "one", "parallel": true}},
-		{Name: "web_search", Args: map[string]any{"query": "two", "parallel": true}},
-	}
-	runs := partitionToolBatchRuns(reg, parallel)
-	if len(runs) != 1 || len(runs[0]) != 2 {
-		t.Fatalf("parallel runs = %v want one two-call run", runs)
+// Calls of one response cannot read each other's results, so reads of the web
+// run together with any other reads.
+func TestPartitionToolBatchRunsReadsTheWebTogether(t *testing.T) {
+	reg := batchTestRegistry(t, "web_search", "fetch_url", "read", "write")
+	runs := partitionToolBatchRuns(reg, []api.ToolCall{
+		{Name: "web_search"}, {Name: "web_search"}, {Name: "fetch_url"}, {Name: "read"}, {Name: "write"},
+	})
+	if len(runs) != 2 || len(runs[0]) != 4 {
+		t.Fatalf("runs = %v, want the four reads together", runs)
 	}
 	if got := concurrentRunLimit(reg, runs[0]); got != 4 {
-		t.Fatalf("web_search concurrency = %d want 4", got)
-	}
-	fetches := []api.ToolCall{
-		{Name: "fetch_url", Args: map[string]any{"url": "https://example.test/a", "parallel": true}},
-		{Name: "fetch_url", Args: map[string]any{"url": "https://example.test/b", "parallel": true}},
-	}
-	if runs := partitionToolBatchRuns(reg, fetches); len(runs) != 1 {
-		t.Fatalf("independent fetch runs = %v want one parallel run", runs)
+		t.Fatalf("concurrency = %d, want 4", got)
 	}
 }
 
@@ -204,7 +128,7 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 		ch <- modelcall.StreamChunk{
 			ToolCalls: []api.ToolCall{{
 				ID:   "tc-surface-1",
-				Name: "recall",
+				Name: "skills_read",
 				Args: map[string]any{"query": "status"},
 			}},
 			Done: true,
@@ -236,7 +160,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		var observedToolSurface string
 		var pinnedSurfaces []string
 		reg := toolstest.NewRegistry()
-		testutil.FailErr(t, "register recall", reg.Register("recall", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 			observedToolSurface = tctx.Turn.TurnSurfaceID
 			return `{"ok":true}`, nil
 		}))
@@ -245,14 +169,14 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		loop := NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
 				Tools:  reg,
-				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}}},
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.DefaultSessionLimits()
+				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}}},
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
 				},
 				BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					return append([]api.Message(nil), history...), nil
 				},
-				ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+				ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 				ContextSurfaceDeps: ContextSurfaceDeps{
 					CoordinatorFrame: frameSrc,
 					SetPromptTurnSurface: func(_ string, surfaceID string) {

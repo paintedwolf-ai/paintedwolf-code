@@ -3,15 +3,18 @@ package runstate
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"strings"
 	"time"
 
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
+
 	"github.com/google/uuid"
+
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,6 +23,10 @@ type CommandReceipts interface {
 	ReplayCommand(context.Context, string, int64, string, string) (*api.WorkflowRun, bool, error)
 	ReplayCommandOperation(context.Context, string, string, string) (*api.WorkflowRun, bool, error)
 	CommitCommand(context.Context, *api.WorkflowRun, CommandMutation) error
+	// CommitCommandTx commits in the caller's transaction, and Announce delivers
+	// it once that has committed.
+	CommitCommandTx(context.Context, *sql.Tx, *api.WorkflowRun, CommandMutation) error
+	Announce()
 }
 
 type ScaffoldReader interface {
@@ -223,21 +230,37 @@ func (m *Journal) Commit(ctx context.Context, run *api.WorkflowRun, kind string,
 }
 
 func (m *Journal) CommitMessages(ctx context.Context, run *api.WorkflowRun, kind string, payload any, vars map[string]any, messages []api.Message, posture api.SessionPosture, workers WorkerMutation, teardown *TeardownIntent) error {
-	digest, err := CommandDigest(kind, payload)
+	return m.CommitMutation(ctx, run, kind, payload, CommandMutation{
+		Vars: vars, Messages: messages, Posture: posture, Workers: workers, Teardown: teardown,
+	})
+}
+
+// CommitMutation commits mutation as the command kind and payload identify it.
+func (m *Journal) CommitMutation(ctx context.Context, run *api.WorkflowRun, kind string, payload any, mutation CommandMutation) error {
+	mutation, err := m.Mutation(ctx, run, kind, payload, mutation)
 	if err != nil {
 		return err
 	}
-	if run.Status.IsTerminal() && vars == nil {
-		vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
+	return m.Commands.CommitCommand(ctx, run, mutation)
+}
+
+// Mutation completes mutation as the command kind and payload identify it,
+// without committing it.
+func (m *Journal) Mutation(ctx context.Context, run *api.WorkflowRun, kind string, payload any, mutation CommandMutation) (CommandMutation, error) {
+	digest, err := CommandDigest(kind, payload)
+	if err != nil {
+		return CommandMutation{}, err
+	}
+	if run.Status.IsTerminal() && mutation.Vars == nil {
+		mutation.Vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
-			return err
+			return CommandMutation{}, err
 		}
 	}
-	return m.Commands.CommitCommand(ctx, run, CommandMutation{
-		OperationID: CommandOperationID(ctx, run), Kind: kind, InputDigest: digest,
-		ProjectDir: m.Directories.ProjectDirForRun(ctx, run), Vars: vars,
-		Messages: messages, Posture: MutationPosture(run, vars, posture), Workers: workers, Teardown: teardown,
-	})
+	mutation.OperationID, mutation.Kind, mutation.InputDigest = CommandOperationID(ctx, run), kind, digest
+	mutation.ProjectDir = m.Directories.ProjectDirForRun(ctx, run)
+	mutation.Posture = MutationPosture(run, mutation.Vars, mutation.Posture)
+	return mutation, nil
 }
 
 func (m *Journal) CommitRejected(

@@ -8,7 +8,8 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:extract_archive
-message: extract_archive path matches deny glob
+x-paintedwolf-decided-by: host
+message: archive entry names a protected path
 what: Archive extraction is denied for protected path {{ paintedwolf.path }}.
 cause: The destination or entry crosses a host write-protection boundary.
 why: Archive content cannot grant permission to write protected paths.

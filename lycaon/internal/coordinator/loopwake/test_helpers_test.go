@@ -2,12 +2,17 @@ package loopwake
 
 import (
 	"context"
-	"strings"
+	"testing"
+	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,36 +22,15 @@ func HostTurnFacts() TurnSettlementFacts { return TurnSettlementFacts{Origin: Tu
 // UserTurnFacts constructs baseline settlement facts for a user-originated turn.
 func UserTurnFacts() TurnSettlementFacts { return TurnSettlementFacts{Origin: TurnOriginUser} }
 
-func (l *Nudges) readRetryArmed(sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
-	if !ok {
-		return false
-	}
-	st := &val.(*sessionNudgeQueue).retry
-	st.mu.Lock()
-	armed := st.armed
-	st.mu.Unlock()
-	return armed
-}
-
 // loopDepsForTest returns idle coordinator defaults.
 func loopDepsForTest() LoopDeps {
 	return LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		ParentWorkerReading:  idleParentReading,
-		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
-	}
-}
-
-// observeOwed stubs the completion observation with an owed predicate.
-func observeOwed(owed func(context.Context, string, string) (bool, error)) func(context.Context, string, string) (workeroutcomes.CompletionObservation, error) {
-	return func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error) {
-		isOwed, err := owed(ctx, sessionID, jobID)
-		return workeroutcomes.CompletionObservation{Owed: isOwed}, err
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		ParentWorkerReading: idleParentReading,
+		QueueInform:         func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 }
 
@@ -58,7 +42,7 @@ func idleParentReading(context.Context, *api.Session) (workeroutcomes.ParentRead
 func busyParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 	return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{{
 		Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w-busy", WorkerName: "busy", JobID: "job-busy"},
-		State: workerstate.Working,
+		State: api.WorkerStateWorking,
 	}}}, nil
 }
 
@@ -117,7 +101,6 @@ func loopDepsSnapshotForTest(l *LoopEngine) LoopDeps {
 	deps.GetSession = l.Subscriptions.loopDeps().GetSession
 	deps.HostWakeOverlayPromoteDue = l.Subscriptions.loopDeps().HostWakeOverlayPromoteDue
 	deps.ProcessReport = l.Subscriptions.loopDeps().ProcessReport
-	deps.ObserveProcess = l.Subscriptions.loopDeps().ObserveProcess
 	deps.ProcessRunning = l.Subscriptions.loopDeps().ProcessRunning
 	deps.ProcessState = l.Subscriptions.loopDeps().ProcessState
 	deps.ProcessSubject = l.Subscriptions.loopDeps().ProcessSubject
@@ -141,4 +124,36 @@ func loopDepsSnapshotForTest(l *LoopEngine) LoopDeps {
 	deps.IsCoordinatorSession = l.Admission.loopDeps().IsCoordinatorSession
 	deps.IsEscalated = l.Admission.loopDeps().IsEscalated
 	return deps
+}
+
+// waitOn is a stored condition of kind that names handles.
+func waitOn(kind WaitTrigger, handles ...string) awaitstore.Condition {
+	return awaitstore.Condition{Kind: string(kind), Handles: handles}
+}
+
+// takeUpWait stores a wait of sessionID as an earlier build left it, and has
+// loop take it up as a starting host does. It returns the wait's lease.
+func takeUpWait(t *testing.T, loop *LoopEngine, store *awaitstore.Store, sessionID string, conditions ...awaitstore.Condition) string {
+	t.Helper()
+	return takeUpLease(t, loop, store, awaitstore.Lease{
+		SessionID: sessionID, Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: conditions,
+	})
+}
+
+func takeUpLease(t *testing.T, loop *LoopEngine, store *awaitstore.Store, lease awaitstore.Lease) string {
+	t.Helper()
+	lease.ProjectID, lease.ProfileID, lease.Reason = testdbseed.DefaultProjectID, orchestration.ProfileCoordinator, "wait"
+	armed, err := store.Arm(t.Context(), lease)
+	testutil.FailErr(t, "store the wait", err)
+	loop.Subscriptions.SetWaitStore(store)
+	testutil.FailErr(t, "take up the wait", RecoverWaitLeases(t.Context(), loop.Subscriptions, store))
+	return armed.ID
+}
+
+// waitStoreFor is a store that holds sessionID.
+func waitStoreFor(t *testing.T, sessionID string) *awaitstore.Store {
+	t.Helper()
+	database := testdbfixture.Open(t, "waits.db")
+	testdbseed.InsertSession(t, database, sessionID, testdbseed.DefaultProjectID)
+	return &awaitstore.Store{DB: database}
 }

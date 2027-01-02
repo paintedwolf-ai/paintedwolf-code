@@ -3,26 +3,31 @@ package coordinationrecords
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type stubWorkerSource struct {
+	stops        map[string]*workerrecords.JobStop
 	workers      []api.BoardWorker
 	tasks        []api.WorkerTask
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
 	touches      *workerworkspace.TouchLedger
+	states       map[string]map[int64]workerrecords.MessageState
 	reservations []api.BoardReservationEntry
 }
 
@@ -32,6 +37,10 @@ func (s *stubWorkerSource) BoardWorkers(_ context.Context, _ string) ([]api.Boar
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
 }
+func (s *stubWorkerSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return s.stops[jobID], nil
+}
+
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
@@ -44,6 +53,9 @@ func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) (
 	}
 	paths, complete := s.touches.Lookup(jobID)
 	return paths, complete, nil
+}
+func (s *stubWorkerSource) MessageStates(_ context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	return s.states[workerID], nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
@@ -209,11 +221,11 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 		t.Fatalf("asking worker missing reason: got state=%q reason=%v", rows[0].State, rows[0].Reason)
 	}
 
-	// A reply names the message it answers as a JSON array.
+	// A reply names every message it answers as a JSON array.
 	src.rounds["w-01"] = []workerrecords.Round{{Ordinal: 1}}
 	src.messages["w-01"] = []workerrecords.Message{
 		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
-		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "a", ReplyToSeq: 4, CreatedAt: "2026-12-22T00:01:00Z"},
+		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "a", ReplyTo: []int64{3, 4}, CreatedAt: "2026-12-22T00:01:00Z"},
 	}
 	roundRows, _, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}})
 	if err != nil || len(roundRows) != 2 {
@@ -222,8 +234,55 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	if roundRows[0].ReplyTo != nil {
 		t.Fatalf("non-reply message reply_to = %v, want nil", *roundRows[0].ReplyTo)
 	}
-	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[4]" {
-		t.Fatalf("singleton reply_to = %v, want \"[4]\"", roundRows[1].ReplyTo)
+	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[3,4]" {
+		t.Fatalf("reply_to = %v, want \"[3,4]\"", roundRows[1].ReplyTo)
+	}
+}
+
+// The declaration that an agent reads shows how to find the answers to a message, and that condition finds
+// each answer once, whichever of its messages is asked for.
+func TestAnswersAreFoundAsTheDeclarationShows(t *testing.T) {
+	src := build45WorkerFixture()
+	src.rounds["w-01"] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages["w-01"] = []workerrecords.Message{
+		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
+		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "both", ReplyTo: []int64{3, 4}, CreatedAt: "2026-12-22T00:01:00Z"},
+		{Seq: 6, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "other", ReplyTo: []int64{40}, CreatedAt: "2026-12-22T00:02:00Z"},
+	}
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
+	conn, err := shell.OpenReader(t.Context(), shell.Invocation{Args: []string{"records.db"}, Broker: recordsBroker{readers}, Budget: noBudget{}})
+	testutil.FailErr(t, "open records reader", err)
+	defer func() { _ = conn.Close() }()
+
+	objects, err := schema.Records()
+	testutil.FailErr(t, "read the declarations", err)
+	i := slices.IndexFunc(objects, func(o schema.Object) bool { return o.Qualified() == "records.worker_rounds" })
+	if i < 0 {
+		t.Fatal("worker_rounds has no declaration")
+	}
+	// Run the example in reply_to's column comment, independent of the prose around it.
+	example := regexp.MustCompile(`(?is)\breply_to\s+TEXT\s*/\*[^*]*?\b(EXISTS\s*\([^*]*\))`).FindStringSubmatch(objects[i].SQL)
+	if example == nil {
+		t.Fatal("reply_to has no example condition")
+	}
+	sequence := regexp.MustCompile(`\b4\b`)
+	for asked, want := range map[string][]int64{"4": {5}, "3": {5}, "40": {6}, "5": nil} {
+		cur, err := conn.Execute("SELECT seq FROM worker_rounds WHERE "+sequence.ReplaceAllString(example[1], asked)+" ORDER BY seq", shell.Parameters{})
+		testutil.FailErr(t, "ask for the answers to "+asked, err)
+		var got []int64
+		for {
+			row, err := cur.Next()
+			testutil.FailErr(t, "read the answers to "+asked, err)
+			if row == nil {
+				break
+			}
+			got = append(got, row[0].(int64))
+		}
+		testutil.FailErr(t, "close", cur.Close())
+		if !slices.Equal(got, want) {
+			t.Errorf("answers to %s = %v, want %v", asked, got, want)
+		}
 	}
 	src.messages["w-01"][0].RoundOrdinal = 2
 	if _, _, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}}); err == nil {
@@ -326,10 +385,10 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	}
 	var closedRank, workingRank *int64
 	for _, r := range rawRows {
-		if r.State == string(api.WorkerStateClosed) && closedRank == nil {
+		if r.State == api.WorkerStateClosed && closedRank == nil {
 			closedRank = r.AttentionRank
 		}
-		if r.State == string(api.WorkerStateWorking) && workingRank == nil {
+		if r.State == api.WorkerStateWorking && workingRank == nil {
 			workingRank = r.AttentionRank
 		}
 	}
@@ -613,5 +672,56 @@ func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 	}
 	if len(oRows) != 1 || len(oGaps) != 1 || oGaps[0].Reason != recordrelations.ReasonUnreadable {
 		t.Fatalf("OverlayPaths = (%d rows, gaps=%+v), want 1 row and 1 unreadable gap", len(oRows), oGaps)
+	}
+}
+
+func TestWorkerAssignmentUsesTheLastRound(t *testing.T) {
+	src := &stubWorkerSource{
+		workers: []api.BoardWorker{{WorkerID: "worker"}},
+		records: []workerrecords.Worker{{ID: "worker", Files: []string{"plan.go"}}},
+	}
+	d := Deps{Workers: src}
+	check := func(want string) {
+		t.Helper()
+		rows, _, err := d.readWorkers(t.Context(), recordrelations.Request{})
+		if err != nil || len(rows) != 1 || rows[0].Files == nil || *rows[0].Files != want {
+			t.Fatalf("read %+v, %v, want files %s", rows, err, want)
+		}
+	}
+	check(`["plan.go"]`)
+	src.workers[0].LatestJobID = "last"
+	if rows, _, err := d.readWorkers(t.Context(), recordrelations.Request{}); err == nil || len(rows) != 0 {
+		t.Errorf("missing job supplied a worker assignment: %+v, %v", rows, err)
+	}
+	src.tasks = []api.WorkerTask{{ID: "last", Files: []string{"chosen.go"}}}
+	check(`["chosen.go"]`)
+	src.tasks[0].Files = []string{}
+	check(`[]`)
+	src.tasks[0].Files = nil
+	check(`[]`)
+}
+
+func TestStoppedJobCannotReadSuccessorInstructions(t *testing.T) {
+	src := build45WorkerFixture()
+	const wid = "w-01"
+	src.stops = map[string]*workerrecords.JobStop{"old": {MessageSeq: 1}}
+	src.rounds[wid] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages[wid] = []workerrecords.Message{
+		{Seq: 1, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "first"},
+		{Seq: 2, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "second"},
+	}
+	src.states = map[string]map[int64]workerrecords.MessageState{wid: {1: {Read: api.WorkerMessageReadStateUnread}, 2: {Read: api.WorkerMessageReadStateUnread}}}
+	for _, tc := range []struct {
+		job  string
+		want int
+	}{{"old", 1}, {"new", 2}} {
+		d := Deps{SessionID: "child", RootSessionID: "root", Workers: src, IsWorker: true, WorkerID: wid, WorkerJobID: tc.job}
+		rows, _, err := d.readWorkerRounds(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "rounds", err)
+		count, err := d.unreadForReader(t.Context(), wid)
+		testutil.FailErr(t, "unread", err)
+		if count != int64(tc.want) || len(rows) != tc.want || *rows[tc.want-1].Seq != int64(tc.want) {
+			t.Fatalf("%s saw unread=%d rows=%+v", tc.job, count, rows)
+		}
 	}
 }

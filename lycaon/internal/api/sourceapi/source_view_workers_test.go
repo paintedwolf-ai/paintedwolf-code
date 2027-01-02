@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -21,8 +22,56 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestWorkerNoticeUsesOnlyTheNamedFolderOrItsActualJob(t *testing.T) {
+	workers := []wire.WorkerWorkspaceDescriptor{
+		{WorkspaceKey: "first"},
+		{WorkspaceKey: "job-folder", BindingJobID: "job"},
+		{WorkspaceKey: "second"},
+	}
+	if keys := noticeWorkspaces(workers, "", []string{""}); len(keys) != 0 {
+		t.Fatalf("an empty job reached %v", keys)
+	}
+	for _, key := range []string{"first", "second"} {
+		if got := noticeWorkspaces(workers, key, []string{"job"}); len(got) != 1 || got[0] != key {
+			t.Fatalf("notice for %s reached %v", key, got)
+		}
+	}
+	if got := noticeWorkspaces(workers, "project", []string{"", "job", "job"}); len(got) != 1 || got[0] != "job-folder" {
+		t.Fatalf("job notice reached %v", got)
+	}
+	next := workers[0]
+	next.BindingJobID = "bound"
+	if workerDescriptorsEqual(workers[:1], []wire.WorkerWorkspaceDescriptor{next}) {
+		t.Fatal("a new job binding did not update the folder")
+	}
+}
+
 func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
-	// workersource.Descriptor with nil, ready, and unavailable marks
+	// workerDescriptorsEqual
+	d1 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateReady}
+	d2 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i2", State: wire.WorkerWorkspaceStateReady}
+	d3 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateCleared}
+	if !workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d1}) {
+		t.Fatal("expected identical descriptor slices to be equal")
+	}
+	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, nil) {
+		t.Fatal("expected different lengths to be unequal")
+	}
+	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d2}) {
+		t.Fatal("expected different incarnations to be unequal")
+	}
+	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d3}) {
+		t.Fatal("expected different states to be unequal")
+	}
+
+	cleared := workerworkspace.Descriptor{WorkspaceKey: "k1", Preparation: 2, State: workerworkspace.StateCleared}
+	before := workersource.Descriptor(cleared, nil)
+	cleared.Preparation++
+	after := workersource.Descriptor(cleared, nil)
+	if after.Preparation != cleared.Preparation || workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{before}, []wire.WorkerWorkspaceDescriptor{after}) {
+		t.Fatalf("cleared workspace replacement lost in projection: %+v -> %+v", before, after)
+	}
+
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",
 		WorkerRecordID: "rec-1",
@@ -115,10 +164,10 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	t.Cleanup(view.close)
 
 	// Identical (empty outside, empty workers) -> returns nil and updates ChatID.
-	err = server.Trees.selectTreeChat(t.Context(), view, "")
+	err = server.Trees.selectTreeChat(t.Context(), view, "", nil)
 	testutil.FailErr(t, "selectTreeChat identical", err)
 
-	// Seed a worker on the view, then switch to empty chat -> clears workers.
+	// Seed a worker on the view, then switch to empty chat -> hits !workersSame and clears workers.
 	key1 := uuid.NewString()
 	view.mu.Lock()
 	view.navigation.workers = []wire.WorkerWorkspaceDescriptor{
@@ -131,12 +180,12 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	testutil.FailErr(t, "seed worker on tree", err)
 
 	// Exercise worker notice & lifecycle handlers directly while worker is present.
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
 		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "src/a.go"}},
 	})
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
 	})
@@ -149,7 +198,7 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 		Status:   wire.WorkerStatusComplete,
 	})
 
-	err = server.Trees.selectTreeChat(t.Context(), view, "")
+	err = server.Trees.selectTreeChat(t.Context(), view, "", nil)
 	testutil.FailErr(t, "selectTreeChat clear workers", err)
 	view.mu.Lock()
 	remaining := len(view.navigation.workers)
@@ -178,7 +227,7 @@ type testStaticWorkerResolver struct {
 	resolves    atomic.Int64
 }
 
-func (r *testStaticWorkerResolver) ResolveLive(context.Context, pagedview.Scope, string, sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
+func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _ pagedview.Scope, _ string, _ sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	r.resolves.Add(1)
 	return &sourcetree.MountedWorkerWorkspace{
 		BranchRoot:  r.branchRoot,
@@ -251,7 +300,7 @@ func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerations(t *testing.T) 
 	})
 
 	// 3. Second chat's worker-kind source notice must do zero descriptor reads or refreshes.
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-chat2"},
 		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "other.go"}},
@@ -398,4 +447,109 @@ func TestShellWriteWithoutSourceNoticeAppearsAfterRoundFinishedEvent(t *testing.
 		}
 		return false
 	})
+}
+
+func TestSavedChatDisclosuresApplyOnlyForUnsetFoldersAndNeverOverwriteUserClose(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	p := sourceViewFixtureProject(t, server)
+	owner := testutil.HostOwner()
+	scope := pagedview.Scope{Person: owner.ID, Project: p.ID}
+
+	chatID := uuid.NewString()
+	wsKey1 := uuid.NewString()
+	wsKey2 := uuid.NewString()
+	rootID := p.Roots[0].ID
+
+	// Create view with saved disclosures for wsKey1 (already listed) and wsKey2 (not listed yet).
+	saved := []wire.SourceTreeDisclosure{
+		{Address: wire.SourceTreeAddress{WorkspaceKey: wsKey1, RootID: wsKey1, Path: "."}, Open: true},
+		{Address: wire.SourceTreeAddress{WorkspaceKey: wsKey2, RootID: wsKey2, Path: "."}, Open: true},
+	}
+	workers1 := workerWorkspaceProjection{
+		details: []wire.WorkerWorkspaceDescriptor{
+			{WorkspaceKey: wsKey1, BindingJobID: "job-1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
+		},
+		tree: []sourcetree.WorkerWorkspace{
+			{
+				WorkspaceKey: wsKey1,
+				BindingJobID: "job-1",
+				Label:        "worker-1",
+				State:        workerworkspace.StateReady,
+				Incarnation:  "inc-1",
+				Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+			},
+		},
+		familySessions: map[string]struct{}{chatID: {}},
+	}
+	known, pending, err := partitionChatDisclosures(rootIDsOfProject(p), nil, workers1.tree, saved)
+	testutil.FailErr(t, "partition saved disclosures", err)
+	if len(known) != 1 || known[0].Address.WorkspaceKey != wsKey1 || len(pending) != 1 || pending[0].Address.WorkspaceKey != wsKey2 {
+		t.Fatalf("partition = (known=%+v, pending=%+v), want wsKey1 known and wsKey2 pending", known, pending)
+	}
+
+	req := wire.SourceTreeViewCreate{
+		Kind:        "tree",
+		OperationID: uuid.NewString(),
+		ClientID:    "window:saved-disclosures",
+		WorkspaceID: p.WorkspaceID(),
+		Intent:      wire.SourceTreeIntent{ChatID: chatID, IncludeWorkers: true, Disclosures: known},
+	}
+	view := server.Trees.newTreeView(scope, p, req, chatLocationProjection{}, workers1)
+	t.Cleanup(view.close)
+	view.navigation.pendingSavedDisclosures = pending
+	testutil.FailErr(t, "apply initial disclosures", view.navigation.tree.Disclose(t.Context(), nil, treeDisclosures(known)...))
+
+	isOpen := func(wsKey string) bool {
+		want := sourcetree.Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}
+		for _, entry := range view.navigation.tree.Intent() {
+			if entry.Address == want {
+				return entry.Disclosure.Open
+			}
+		}
+		return false
+	}
+
+	// wsKey1 is open from creation.
+	if !isOpen(wsKey1) {
+		t.Fatal("expected wsKey1 to be open from initial disclosures")
+	}
+
+	// User closes wsKey1.
+	testutil.FailErr(t, "user closes wsKey1", view.navigation.tree.Disclose(t.Context(), nil, sourcetree.IntentEntry{
+		Address:    sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."},
+		Disclosure: sourcetree.Disclosure{Open: false},
+	}))
+
+	// Now wsKey2 appears on a same-chat refresh. wsKey2 opens (it had no rule), while wsKey1 stays closed.
+	workers2 := workerWorkspaceProjection{
+		details: append(workers1.details, wire.WorkerWorkspaceDescriptor{
+			WorkspaceKey: wsKey2, BindingJobID: "job-2", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-2",
+		}),
+		tree: append(workers1.tree, sourcetree.WorkerWorkspace{
+			WorkspaceKey: wsKey2,
+			BindingJobID: "job-2",
+			Label:        "worker-2",
+			State:        workerworkspace.StateReady,
+			Incarnation:  "inc-2",
+			Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+		}),
+		familySessions: map[string]struct{}{chatID: {}},
+	}
+	testutil.FailErr(t, "install updated workers", view.installTreeChat(t.Context(), chatID, chatLocationProjection{}, workers2, nil))
+
+	if isOpen(wsKey1) {
+		t.Fatal("user-closed wsKey1 was reopened")
+	}
+	if !isOpen(wsKey2) {
+		t.Fatal("newly listed wsKey2 did not receive its pending saved open disclosure")
+	}
+
+	// DiscloseIfUnset never overwrites the user's explicit close on wsKey1.
+	testutil.FailErr(t, "DiscloseIfUnset on closed wsKey1", view.navigation.tree.DiscloseIfUnset(t.Context(), sourcetree.IntentEntry{
+		Address:    sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."},
+		Disclosure: sourcetree.Disclosure{Open: true},
+	}))
+	if isOpen(wsKey1) {
+		t.Fatal("DiscloseIfUnset overwrote an explicit user close")
+	}
 }

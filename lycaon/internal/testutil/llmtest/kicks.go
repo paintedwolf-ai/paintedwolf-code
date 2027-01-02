@@ -34,6 +34,9 @@ type KickHandler func(ctx context.Context, snap Snapshot) modelcall.Completion
 type Snapshot struct {
 	// Host wakes can be the latest user-role message.
 	LastUserMessage string
+	// Worker reports that the request is a worker's: its latest user message
+	// is an assignment.
+	Worker bool
 	// Empty when the prompt contains no worker summary.
 	LastWorkerSummary string
 	// Durable identity lets fixtures consume each worker outcome once across wake types.
@@ -114,6 +117,7 @@ func buildSnapshot(messages []api.Message) Snapshot {
 		}
 		if snap.LastUserMessage == "" && msg.Role == api.MessageRoleUser {
 			snap.LastUserMessage = msg.Content
+			snap.Worker = msg.Kind == api.MessageKindWorkerAssignment
 		}
 		if snap.KickID == "" && msg.Kind == api.MessageKindHostKick && msg.HostSignalID != "" {
 			snap.KickID = anchor.ID(strings.TrimSpace(msg.HostSignalID))

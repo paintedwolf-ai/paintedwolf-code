@@ -14,9 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -71,7 +73,10 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 
 			jobCtx := workercontext.WithJob(t.Context(), id)
 			workspaces := h.Sessions.Manager.Workers.Workspaces
-			preclaim := workspaces.PythonSource(jobCtx, &wire.Session{ParentSessionID: parent.ID})
+			preview := &wire.Session{ParentSessionID: parent.ID}
+			job, err := workspaces.PromptJob(jobCtx, preview)
+			testutil.FailErr(t, "observe worker before claim", err)
+			_, preclaim := workerworkspace.PromptSource(preview, job)
 			if !preclaim.Worker || preclaim.OnBranch || preclaim.ReadOnly == writable {
 				t.Fatalf("source before branch claim = %+v", preclaim)
 			}
@@ -92,7 +97,7 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 				wiring.CitableStep{Tool: "python", Args: map[string]any{"module": "portablepython.help", "args": []any{"requests"}}, Text: func(req modelcall.CompletionRequest) string {
 					sess, err := h.Store.Sessions.Get(jobCtx, req.Debug.SessionID)
 					testutil.FailErr(t, "read worker prompt session", err)
-					obs, err := h.Sessions.Manager.ReaderFacts.Observe(jobCtx, sess)
+					obs, err := h.Sessions.Manager.ReaderFacts.Observe(jobCtx, sess, req.Debug.ProfileID)
 					testutil.FailErr(t, "observe worker reader facts", err)
 					readerSource = obs.PythonSource
 					prompt = req.SystemPrompt()
@@ -111,12 +116,15 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 			)
 			_, err = wiring.WiringWorkerExecutor(h).Execute(t.Context(), *claimed, worker.RunContextForTask(*claimed, dir))
 			testutil.FailErr(t, "execute worker", err)
-			secretClause := configuredPythonSecretClause(t)
+			secretClause := configuredPythonClause(t, toolschema.PythonSecretClause)
 			if description == "" || prompt == "" || managementCount != 0 {
 				t.Fatalf("issued Python description=%t prompt=%t management tools=%d", description != "", prompt != "", managementCount)
 			}
 			if strings.Contains(description, secretClause) != writable {
 				t.Fatalf("worker python schema clause=%t differs from writable authority=%t", strings.Contains(description, secretClause), writable)
+			}
+			if strings.Contains(description, configuredPythonClause(t, toolschema.MutationClause)) != writable {
+				t.Fatalf("worker python write clause differs from writable authority=%t", writable)
 			}
 			if len(calls) != 2 {
 				t.Fatalf("Python calls = %d, want help and one request", len(calls))

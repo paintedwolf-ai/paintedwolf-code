@@ -13,15 +13,15 @@ import (
 func TestProgramFrameRetainsActualModelArgumentsAndSharedLifetime(t *testing.T) {
 	parent, tc := frameFixture(t)
 	memory := stageMemory(t, 64<<20)
-	submitted := map[string]any{"command": "cat 'original'", "progress_update": map[string]any{"replace": []any{map[string]any{"label": "Actual submitted work"}}}}
+	submitted := map[string]any{"command": "cat 'original'", "terminal_capture": map[string]any{"winsize": map[string]any{"cols": "80"}}}
 	frame, err := FreezeProgramFrame(t.Context(), parent, tc, ProgramModelInvocation{ToolName: "command", Arguments: submitted}, memory)
 	testutil.FailErr(t, "capture actual model invocation", err)
 	defer frame.Close()
 	submitted["command"] = "caller changed"
-	submitted["progress_update"].(map[string]any)["replace"].([]any)[0].(map[string]any)["label"] = "caller changed"
+	submitted["terminal_capture"].(map[string]any)["winsize"].(map[string]any)["cols"] = "caller changed"
 	observed, err := frame.ModelInvocation(t.Context())
 	testutil.FailErr(t, "observe submitted input", err)
-	if observed.ToolName != "command" || observed.ToolCallID != tc.Identity.ToolCallID || observed.CanonicalArguments != `{"command":"cat 'original'","progress_update":{"replace":[{"label":"Actual submitted work"}]}}` || memory.InUse().State == 0 {
+	if observed.ToolName != "command" || observed.ToolCallID != tc.Identity.ToolCallID || observed.CanonicalArguments != `{"command":"cat 'original'","terminal_capture":{"winsize":{"cols":"80"}}}` || memory.InUse().State == 0 {
 		t.Fatalf("actual model observation lost: %+v", observed)
 	}
 	copied := frame
@@ -159,24 +159,5 @@ func TestProgramFrameRetainsSupplementalFactsOnCapturedLedger(t *testing.T) {
 	}
 	if err := frame.retainProgramFacts(t.Context(), 1); err == nil {
 		t.Fatal("closed frame retained new facts")
-	}
-}
-
-func TestVerifyProgramFrameRetainsSelectedCheckInvocation(t *testing.T) {
-	parent, tc := frameFixture(t)
-	memory := stageMemory(t, 64<<20)
-	frame, err := FreezeProgramFrame(t.Context(), parent, tc, ProgramModelInvocation{ToolName: "verify", Arguments: map[string]any{}}, memory)
-	testutil.FailErr(t, "capture selected-check invocation", err)
-	defer frame.Close()
-	model, err := frame.ModelInvocation(t.Context())
-	testutil.FailErr(t, "observe selected-check invocation", err)
-	if model.ToolName != "verify" || model.CanonicalArguments != "{}" {
-		t.Fatalf("model invocation=%+v", model)
-	}
-	_, observation, release, err := prepareProgramPolicyObservation(t.Context(), frame, memory, tc, nil)
-	testutil.FailErr(t, "observe verify policy", err)
-	defer release()
-	if len(observation.submitted) != 0 {
-		t.Fatalf("policy received generated arguments: %+v", observation.submitted)
 	}
 }

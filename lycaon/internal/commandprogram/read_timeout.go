@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/personwait"
 )
 
 var errReadTimedOut = errors.New("read timer expired")
@@ -22,15 +24,14 @@ func readTimeoutDuration(bound BoundArgv) (time.Duration, bool, bool) {
 }
 
 // readWithin reads the record until the duration ends; what came by then is the
-// record.
-func (f *frame) readWithin(ctx context.Context, reader recordReader, duration time.Duration, command Fields) (inputRecord, error) {
-	until := f.e.clock().Now().Add(duration)
+// record. Time the input waits on a person does not count.
+func (reader recordReader) readWithin(ctx context.Context, duration time.Duration, source string, option, command Fields, clock Clock, wait *ExecutionWait) (inputRecord, error) {
 	readCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	restore := f.wait.Deadline(until, strings.Join(command.Values(), " "))
-	defer restore()
-	stop := f.e.clock().AfterFunc(duration, func() { cancel(errReadTimedOut) })
-	defer stop()
+	readCtx, budget := personwait.Limit(readCtx, clock, duration, func() { cancel(errReadTimedOut) })
+	defer budget.Close()
+	defer wait.Deadline(budget.End, strings.Join(command.Values(), " "))()
+	defer wait.holdDuration(source, option, budget.End, "")()
 	record, err := reader.read(readCtx)
 	if errors.Is(context.Cause(readCtx), errReadTimedOut) {
 		record.timedOut, err = true, nil

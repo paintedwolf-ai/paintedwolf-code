@@ -159,7 +159,8 @@ func (f *refusalFeed) recordOwnSocketPeerRefusal(path string, reason socketref.P
 		return
 	}
 	f.mu.Lock()
-	f.addLocked(SandboxRefusal{
+	defer f.mu.Unlock()
+	f.ledger.add(SandboxRefusal{
 		Operation:   "network-outbound",
 		Target:      path,
 		Count:       1,

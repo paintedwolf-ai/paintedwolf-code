@@ -4,8 +4,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 type collectionRole struct {
@@ -74,23 +75,13 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	link(collectionRole{stockPacks + "platform/host/user-notices/root_busy.yaml", "/context_schema/optional", "sequence"},
 		goTable("session/projectcontrol/root_dependents", "RootDependents.Details", "map"))
 	link(property("operation-schemas/jq", "format"),
-		property("operation-schemas/jq_edit", "format"),
 		goTable("tools/native/jq/decode", "=documentFormats", "map"))
 	link(property("operation-schemas/git_merge", "mode"),
 		goTable("git/operation_plan", "*operationPlan.merge=flags", "map"))
 	link(property("schemas/render_view", "theme"),
 		goTable("browser/designkit/viewport", "=themes", "slice"))
-	link(property("schemas/ask_user", "purpose"),
-		goTable("workflow/inputs/asks", "=askUserPurposes", "slice"),
-		collectionRole{stockPacks + "hitl/policy/ASK_USER_PURPOSE_INVALID.yaml", "/x-paintedwolf-scenarios/0/vars/ask_purposes", "sequence"})
-	link(property("schemas/update_progress", "objective/properties/artifact/properties/kind"),
-		goTable("progress/verification", "=verificationArtifactKinds", "slice"))
-	link(property("schemas/update_progress", "objective/properties/predicate/properties/kind"),
-		goTable("progress/verification", "=verificationPredicates", "map"))
 	link(collectionRole{platformTools + "schemas/view_video.yaml", "/schema/properties/crop/required", "sequence"},
 		goTable("browser/video_decode", "*Pool.DecodeVideo=crop", "map"))
-	link(collectionRole{platformTools + "schemas/watch.yaml", "/schema/properties/conditions/items/properties/calendar/properties/days/items/enum", "sequence"},
-		collectionRole{"lycaon-den/src/watches/watch-format.ts", "DAY_LABELS", "typed-record"})
 	link(collectionRole{"lycaon/config/runtime/ocrengine/pin.yaml", "/recognition_languages", "sequence"},
 		collectionRole{"scripts/linux_release/installed_cases/document_suite/rasters/generate.py", "=LANGUAGES/dictionary", "dict"})
 }

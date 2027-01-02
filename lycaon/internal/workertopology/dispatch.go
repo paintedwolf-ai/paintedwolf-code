@@ -8,8 +8,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,13 +37,16 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	r.mu.Unlock()
 	if !ok || !foundUnit {
-		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
+		return nil, fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 	}
 
 	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
-	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp.ID); err != nil {
-		return nil, err
+	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp); err != nil {
+		if errors.Is(err, workerrecords.ErrOperationConflict) || errors.Is(err, workerrecords.ErrInvalidActor) {
+			return nil, err
+		}
+		return nil, runstate.NotWritten(err)
 	} else if exists {
 		if kind != "admit_round" {
 			return nil, workerrecords.ErrOperationConflict
@@ -52,10 +58,13 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		if receipt.WorkerID != unitCopy.WorkerID {
 			return nil, workerrecords.ErrOperationConflict
 		}
-		unit := r.recordDispatchedUnit(batchID, unitID, receipt.JobID, "", batchCopy.WorkspacePath)
+		unit := r.recordDispatchedUnit(batchID, unitID, receipt.JobID)
 		return &unit, nil
 	}
 
+	if err := r.Coordination.Check(ctx, batchCopy.SessionID, "", unitCopy.AgentType); err != nil {
+		return nil, err
+	}
 	stored, err := r.Queue.EnqueueWithTx(ctx, batchCopy.ProjectID, buildDispatchTask(batchCopy, unitCopy), func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
 		res, err := r.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
 			Actor:            actor,
@@ -79,15 +88,11 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	if err != nil {
 		return nil, err
 	}
-	wsRoot := stored.WorkspaceRoot
-	if wsRoot == "" {
-		wsRoot = stored.WorkspacePath
-	}
-	unit := r.recordDispatchedUnit(batchID, unitID, stored.ID, stored.WorkspaceRootID, wsRoot)
+	unit := r.recordDispatchedUnit(batchID, unitID, stored.ID)
 	return &unit, nil
 }
 
-func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID, wsID, wsRoot string) orchestration.TopologyUnit {
+func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID string) orchestration.TopologyUnit {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i := range r.units[batchID] {
@@ -95,18 +100,12 @@ func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID, wsID, wsRoot stri
 			continue
 		}
 		r.units[batchID][i].JobID = jobID
-		if wsID != "" {
-			r.units[batchID][i].WorkspaceID = wsID
-		}
-		if wsRoot != "" {
-			r.units[batchID][i].WorkspaceRoot = wsRoot
-		}
 		if !r.units[batchID][i].Status.IsTerminal() {
 			r.units[batchID][i].Status = api.LegStatusDispatched
 		}
 		return r.units[batchID][i]
 	}
-	return orchestration.TopologyUnit{ID: unitID, JobID: jobID, WorkspaceID: wsID, WorkspaceRoot: wsRoot, Status: api.LegStatusDispatched}
+	return orchestration.TopologyUnit{ID: unitID, JobID: jobID, Status: api.LegStatusDispatched}
 }
 
 func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestration.TopologyUnit) api.WorkerTask {
@@ -172,7 +171,7 @@ func (r *Runtime) WorkflowWorkStatuses(
 		if w.WorkflowWorkID == "" || w.ClosedReason == workerrecords.CloseSuperseded {
 			continue
 		}
-		status, _, _, _, _, pErr := r.projectWorkerUnit(ctx, w)
+		status, _, _, pErr := r.projectWorkerUnit(ctx, w)
 		if pErr != nil {
 			return nil, pErr
 		}
@@ -184,55 +183,128 @@ func (r *Runtime) WorkflowWorkStatuses(
 func (r *Runtime) projectWorkerUnit(
 	ctx context.Context,
 	w workerrecords.Worker,
-) (status api.LegStatus, summary, jobID, wsID, wsRoot string, err error) {
+) (status api.LegStatus, summary, jobID string, err error) {
 	actor := coordinatorActorForSession(w.SessionID)
-	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
+	stateSummary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
-		return "", "", "", "", "", err
+		return "", "", "", err
 	}
-	if len(rounds) == 0 {
-		if w.ClosedAt != "" {
-			return api.LegStatusCanceled, "", "", "", "", nil
-		}
-		return api.LegStatusPending, "", "", "", "", nil
+	obs, err := workeroutcomes.StateReader{
+		Jobs:      r.Tasks,
+		Decisions: r.Decisions,
+	}.Observe(ctx, actor, w, stateSummary, nil)
+	if err != nil {
+		return "", "", "", err
 	}
-	latest := rounds[len(rounds)-1]
-	jobID = latest.JobID
-	if jobID != "" {
-		task, ok, err := r.Tasks.ReadTask(ctx, jobID)
-		if err != nil {
-			return "", "", "", "", "", err
+	if stateSummary.LatestRound == nil {
+		return legStatusFromView(obs.View, obs.Facts, false, nil), "", "", nil
+	}
+	jobID = stateSummary.LatestRound.JobID
+	if obs.LatestJob == nil {
+		// Only the job says how its round ended; a failed one has a result too.
+		return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
+	}
+	status = legStatusFromView(obs.View, obs.Facts, true, obs.LatestJob)
+	switch status {
+	case api.LegStatusComplete:
+		if obs.LatestJob.Result != nil {
+			summary = strings.TrimSpace(obs.LatestJob.Result.Summary)
 		}
-		if ok {
-			wsID = task.WorkspaceRootID
-			wsRoot = task.WorkspaceRoot
-			if wsRoot == "" {
-				wsRoot = task.WorkspacePath
+	case api.LegStatusFailed:
+		summary = unitFailureSummary(obs.LatestJob)
+	}
+	return status, summary, jobID, nil
+}
+
+func unitFailureSummary(job *api.WorkerTask) string {
+	if job == nil {
+		return ""
+	}
+	if job.Result != nil {
+		if s := strings.TrimSpace(job.Result.Summary); s != "" {
+			return s
+		}
+		if cr := job.Result.CompletionReport; cr != nil {
+			if b := strings.TrimSpace(cr.Brief); b != "" {
+				return b
 			}
-			switch task.Status {
-			case api.WorkerStatusPending, api.WorkerStatusHeld:
-				return api.LegStatusDispatched, "", jobID, wsID, wsRoot, nil
-			case api.WorkerStatusRunning, api.WorkerStatusWaiting:
-				return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
-			case api.WorkerStatusComplete:
-				if task.Result != nil {
-					summary = strings.TrimSpace(task.Result.Summary)
+			var risks []string
+			for _, risk := range cr.RemainingRisk {
+				if trimmed := strings.TrimSpace(risk); trimmed != "" {
+					risks = append(risks, trimmed)
 				}
-				return api.LegStatusComplete, summary, jobID, wsID, wsRoot, nil
-			case api.WorkerStatusFailed:
-				return api.LegStatusFailed, "", jobID, wsID, wsRoot, nil
-			case api.WorkerStatusCanceled:
-				return api.LegStatusCanceled, "", jobID, wsID, wsRoot, nil
+			}
+			if len(risks) > 0 {
+				return strings.Join(risks, "; ")
+			}
+			var gaps []string
+			for _, gap := range cr.CoverageGaps {
+				if reason := strings.TrimSpace(gap.Reason); reason != "" {
+					gaps = append(gaps, reason)
+				} else if subj := strings.TrimSpace(gap.Subject); subj != "" {
+					gaps = append(gaps, subj)
+				}
+			}
+			if len(gaps) > 0 {
+				return strings.Join(gaps, "; ")
 			}
 		}
-	}
-	if latest.SettledAt != "" {
-		if latest.ResultID != "" {
-			return api.LegStatusComplete, "", jobID, wsID, wsRoot, nil
+		if r := strings.TrimSpace(job.Result.Response); r != "" {
+			return r
 		}
-		return api.LegStatusCanceled, "", jobID, wsID, wsRoot, nil
 	}
-	return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
+	return strings.TrimSpace(job.Error)
+}
+
+func settledRoundLegStatus(latest *workerstate.Round, job *api.WorkerTask) api.LegStatus {
+	if job != nil && workeroutcomes.TaskResultStanding(job).CarriesOn() {
+		return api.LegStatusDispatched
+	}
+	if latest != nil && latest.Reported {
+		if job != nil && api.WorkerTaskLegStatus(*job) == string(api.CompletionLegStatusBlocked) {
+			return api.LegStatusFailed
+		}
+		return api.LegStatusComplete
+	}
+	if job != nil && job.Status == api.WorkerStatusCanceled {
+		return api.LegStatusCanceled
+	}
+	return api.LegStatusFailed
+}
+
+func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound bool, job *api.WorkerTask) api.LegStatus {
+	switch view.State {
+	case api.WorkerStateClosed:
+		if hasRound && facts.Latest != nil && facts.Latest.Settled {
+			return settledRoundLegStatus(facts.Latest, job)
+		}
+		return api.LegStatusCanceled
+	case api.WorkerStatePlanned:
+		return api.LegStatusPending
+	case api.WorkerStateWaiting, api.WorkerStateAsking:
+		return api.LegStatusHeld
+	case api.WorkerStateWorking:
+		if view.Reason == workerstate.ReasonQueued {
+			return api.LegStatusDispatched
+		}
+		return api.LegStatusRunning
+	case api.WorkerStateDelivered:
+		return settledRoundLegStatus(facts.Latest, job)
+	case api.WorkerStateIdle:
+		if !hasRound {
+			return api.LegStatusPending
+		}
+		return settledRoundLegStatus(facts.Latest, job)
+	case api.WorkerStateFailed:
+		return settledRoundLegStatus(facts.Latest, job)
+	case api.WorkerStateRecovering:
+		if !hasRound {
+			return api.LegStatusPending
+		}
+		return api.LegStatusHeld
+	default:
+		return api.LegStatusPending
+	}
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {

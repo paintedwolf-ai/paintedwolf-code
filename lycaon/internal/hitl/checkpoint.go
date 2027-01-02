@@ -16,6 +16,19 @@ type ContentApplyPayload struct {
 	Path       string
 	Before     *string
 	After      string
+	Target     ContentReviewTarget
+	// Workflow names the workflow whose review asks, if one does.
+	Workflow string
+	// Uncompared replaces Before and After for content without a comparison.
+	Uncompared *UncomparedContent
+}
+
+// UncomparedContent is a change that a person decides as a whole. The hashes
+// identify its exact bytes; an empty BeforeSHA256 creates the file.
+type UncomparedContent struct {
+	api.ContentApplyUncompared
+	BeforeSHA256 string `json:"before_sha256,omitempty"`
+	AfterSHA256  string `json:"after_sha256"`
 }
 
 // ContentApplyResolve captures human resolution for content_apply.
@@ -24,6 +37,10 @@ type ContentApplyResolve struct {
 	ApprovedHunks []string                 `json:"approved_hunks,omitempty"`
 	// FinalAfter is composed from the immutable plan.
 	FinalAfter string `json:"final_after"`
+	// SkipReview leaves the reviewed file out of later reviews; it accompanies an approval.
+	SkipReview api.ContentReviewSkipDuration `json:"skip_review,omitempty"`
+	// skip is stored in the transaction that records the decision.
+	skip *ContentReviewSkip
 	// Guidance accompanies a rejection.
 	Guidance string `json:"guidance,omitempty"`
 }
@@ -114,6 +131,7 @@ type CheckpointManager interface {
 	ResolveCheckpoint(ctx context.Context, sessionID, checkpointID string, kind api.CheckpointKind, toolResult *DecisionResult, contentResult *ContentApplyResolve) (*CheckpointResponse, error)
 	ListPendingForParent(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]api.CheckpointEvent, error)
 	ListPending(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]api.CheckpointEvent, error)
+	HasPending(ctx context.Context, sessionID string, kind api.CheckpointKind) (bool, error)
 	// OldestPendingCheckpoints reports each session scope’s oldest live checkpoint,
 	// including worker children, for the cross-project attention view.
 	OldestPendingCheckpoints(ctx context.Context) (map[string]time.Time, error)

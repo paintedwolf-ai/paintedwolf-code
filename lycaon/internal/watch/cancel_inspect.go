@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -43,8 +44,10 @@ type InspectView struct {
 	LastDeliveryRef string            `json:"last_delivery_ref,omitempty"`
 	RetainedRefs    []string          `json:"retained_refs,omitempty"`
 	DecisionStatus  map[string]string `json:"decision_status,omitempty"`
-	FinalReceiptID  string            `json:"final_receipt_id,omitempty"`
-	Revision        int               `json:"revision"`
+	// UncheckedConditions see nothing until their folder can be checked again.
+	UncheckedConditions []string `json:"unchecked_conditions,omitempty"`
+	FinalReceiptID      string   `json:"final_receipt_id,omitempty"`
+	Revision            int      `json:"revision"`
 }
 
 // Cancel fences observations, frees capacity immediately and returns one idempotent final receipt.
@@ -76,7 +79,7 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 			return CancelReceipt{}, err
 		}
 	}
-	stopped, err := isStoppedTx(ctx, tx, reg.Owner.SessionID)
+	stopped, err := isStoppedOrStopping(ctx, tx, s, reg.Owner.SessionID)
 	if err != nil {
 		return CancelReceipt{}, err
 	}
@@ -90,7 +93,6 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 	if err := WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID); err != nil {
 		slog.WarnContext(ctx, "withdraw ambient wake after watch cancel failed", "session_id", reg.Owner.SessionID, "error", err)
 	}
-	stopped = stopped || isTreeStopping(s, reg.Owner.SessionID)
 	for _, w := range woke {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		if !stopped {
@@ -127,36 +129,53 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 	if err != nil {
 		return InspectView{}, err
 	}
-	if allowed, reason, err := checkWatchAuthority(s, ctx, reg); err != nil {
+	may := matchAuthority(ctx, s, reg)
+	allowed, unchecked, err := everyCondition(reg, may)
+	if err != nil {
 		return InspectView{}, err
-	} else if !allowed && latest != nil {
-		redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
-		latest = &redacted
-		refs = []string{redacted.RetainedRef}
+	}
+	if !allowed {
+		// References and compacted matches can rest on any condition.
+		refs, reg.Lifecycle.Overflow = nil, nil
+		if latest != nil {
+			reason, err := may(latest.SourceKind).withheld()
+			if err != nil {
+				return InspectView{}, err
+			}
+			if reason != "" {
+				redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
+				latest = &redacted
+			}
+			if latest.RetainedRef != "" {
+				refs = []string{latest.RetainedRef}
+			}
+		}
+	}
+	if !may("").allowed {
 		reg.Cursors = nil
-		reg.Lifecycle.Overflow = nil
 	}
 	sourceStatus := ""
 	if reg.Lifecycle.State.IsWatching() {
 		sourceStatus = reg.Cursors[sourceStatusCursorKey]
 	}
 	return InspectView{
-		WatchID:         reg.WatchID,
-		Handle:          reg.Handle,
-		State:           reg.Lifecycle.State,
-		Outcome:         reg.Lifecycle.Outcome,
-		SourceStatus:    sourceStatus,
-		Delivery:        reg.Lifecycle.Delivery,
-		Destination:     reg.Owner.Destination(),
-		ExpiresAt:       reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		PendingMatches:  pendingCount,
-		LatestMatch:     latest,
-		Overflow:        reg.Lifecycle.Overflow,
-		LastDeliveryRef: lastDelivery,
-		RetainedRefs:    refs,
-		DecisionStatus:  extractDecisionStatusMap(reg.Cursors),
-		FinalReceiptID:  reg.Lifecycle.FinalReceiptID,
-		Revision:        reg.Lifecycle.Revision,
+		WatchID:             reg.WatchID,
+		Handle:              reg.Handle,
+		State:               reg.Lifecycle.State,
+		Outcome:             reg.Lifecycle.Outcome,
+		SourceStatus:        sourceStatus,
+		Delivery:            reg.Lifecycle.Delivery,
+		Destination:         reg.Owner.Destination(),
+		ExpiresAt:           reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
+		PendingMatches:      pendingCount,
+		LatestMatch:         latest,
+		Overflow:            reg.Lifecycle.Overflow,
+		LastDeliveryRef:     lastDelivery,
+		RetainedRefs:        refs,
+		DecisionStatus:      extractDecisionStatusMap(reg.Cursors),
+		UncheckedConditions: unchecked,
+		FinalReceiptID:      reg.Lifecycle.FinalReceiptID,
+		Revision:            reg.Lifecycle.Revision,
 	}, nil
 }
 
@@ -281,35 +300,33 @@ func recoverStore(ctx context.Context, s *Store) error {
 	s.heap.Reset()
 	s.sampler = newSampler()
 	s.manifests = newManifestStore()
-	if err := recoverStoppedSessions(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverRequests(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverLiveWatches(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverArmedLeases(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverWakeRetries(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverStandingWatches(ctx, s.Standing(), s.clock.Now()); err != nil {
-		return err
+	var unsettled []error
+	for _, step := range []func(context.Context, *Store) error{
+		recoverStoppedSessions, recoverRequests, recoverLiveWatches, recoverArmedLeases, recoverWakeRetries,
+		func(ctx context.Context, s *Store) error {
+			return recoverStandingWatches(ctx, s.Standing(), s.clock.Now())
+		},
+	} {
+		err := step(ctx, s)
+		unsettled = append(unsettled, err)
+		if _, fault := bootrecovery.SplitItems(err); fault != nil {
+			return errors.Join(unsettled...)
+		}
 	}
 	// Deadline errors are reported and rearmed per key. Recovery of
 	// unrelated waits must continue even when a gate is unavailable.
 	if err := s.AdvanceDue(ctx); err != nil {
-		return ctx.Err()
+		unsettled = append(unsettled, ctx.Err())
 	}
-	return nil
+	return errors.Join(unsettled...)
 }
 
+// stoppedSessionsSQL lists the chats a stop has fenced. Recovery arms nothing
+// of theirs, also when canceling their watches and waits failed.
+const stoppedSessionsSQL = `SELECT session_id FROM watch_session_state WHERE stopped_at != ''`
+
 func recoverStoppedSessions(ctx context.Context, s *Store) error {
-	stoppedRows, err := s.db.QueryContext(ctx,
-		`SELECT session_id FROM watch_session_state WHERE stopped_at IS NOT NULL AND stopped_at != ''`)
+	stoppedRows, err := s.db.QueryContext(ctx, stoppedSessionsSQL)
 	if err != nil {
 		return err
 	}
@@ -326,33 +343,18 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 		return err
 	}
 	_ = stoppedRows.Close()
-	if len(stoppedIDs) > 0 {
-		if _, err := s.ReconcileStoppedSessions(ctx, stoppedIDs...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return bootrecovery.Each(ctx, "chat", stoppedIDs, bootrecovery.Self, func(ctx context.Context, id string) error {
+		_, err := s.ReconcileStoppedSessions(ctx, id)
+		return err
+	})
 }
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
 	now := s.clock.Now()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
+	liveRegs, err := queryRegistrations(ctx, s, s.db, `SELECT `+registrationColumns+` FROM watch_registrations WHERE (state='live' AND COALESCE(session_id, '') NOT IN (`+stoppedSessionsSQL+`)) OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var liveRegs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		liveRegs = append(liveRegs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
 	for _, reg := range liveRegs {
 		if reg.Lifecycle.State == StateTerminal {
 			replayAfterSubscription(ctx, s, reg)
@@ -377,7 +379,7 @@ func recoverArmedLeases(ctx context.Context, s *Store) error {
 	leaseRows, err := s.db.QueryContext(ctx, `SELECT wl.id, COALESCE(wl.deadline_at, ''), COALESCE(MIN(wws.expires_at), '')
 		FROM wait_leases wl
 		LEFT JOIN watch_wait_selections wws ON wws.lease_id = wl.id
-		WHERE wl.status = 'armed'
+		WHERE wl.status = 'armed' AND wl.session_id NOT IN (`+stoppedSessionsSQL+`)
 		GROUP BY wl.id, wl.deadline_at`)
 	if err != nil {
 		return err

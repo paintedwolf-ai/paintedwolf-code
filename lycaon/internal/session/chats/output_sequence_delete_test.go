@@ -43,7 +43,7 @@ func TestOutputSequenceFollowsStoredTreeDeletion(t *testing.T) {
 				testutil.FailErr(t, "start command", err)
 				_, _, err = jobs.Lifecycle.Wait(ctx, chat.ID, handle)
 				testutil.FailErr(t, "finish command", err)
-				last := jobs.Output.LastNumber(chat.ID)
+				last := lastOutput(jobs, chat.ID)
 				if last == 0 {
 					t.Fatal("command produced no numbered output")
 				}
@@ -68,7 +68,7 @@ func TestOutputSequenceFollowsStoredTreeDeletion(t *testing.T) {
 			for id, want := range map[string]uint64{root.ID: rootEnd, child.ID: childEnd} {
 				_, err := db.Sessions.Get(ctx, id)
 				testutil.FailErr(t, "chat survived rollback", err)
-				if got := jobs.Output.LastNumber(id); got != want {
+				if got := lastOutput(jobs, id); got != want {
 					t.Errorf("output position after rollback for %s = %d, want %d", id, got, want)
 				}
 			}
@@ -83,13 +83,22 @@ func TestOutputSequenceFollowsStoredTreeDeletion(t *testing.T) {
 				if _, err := db.Sessions.Get(ctx, id); !errors.Is(err, store.ErrSessionNotFound) {
 					t.Fatalf("deleted session %s lookup = %v", id, err)
 				}
-				if jobs.Output.LastNumber(id) != 0 || len(jobs.Output.Forgotten(id)) != 0 || len(jobs.Output.List(ctx, id)) != 0 {
+				if len(jobs.Output.Window(id, nil, 0).Placed) != 0 || len(jobs.Output.List(ctx, id)) != 0 {
 					t.Errorf("deleted chat %s retained output history or handles", id)
 				}
 			}
-			if got := jobs.Output.LastNumber(keep.ID); got != keepEnd {
+			if got := lastOutput(jobs, keep.ID); got != keepEnd {
 				t.Errorf("unrelated output position = %d, want %d", got, keepEnd)
 			}
 		})
 	}
+}
+
+// lastOutput is the number of the last output any job of the chat wrote.
+func lastOutput(jobs *bgprocess.Registry, chat string) uint64 {
+	var last uint64
+	for _, end := range jobs.Output.Window(chat, nil, 0).Placed {
+		last = max(last, end)
+	}
+	return last
 }

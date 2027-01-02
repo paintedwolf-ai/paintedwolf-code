@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -13,15 +14,17 @@ import (
 
 // TurnAssemblyScratch holds ephemeral prompt assembly state for one Prompt turn.
 type TurnAssemblyScratch struct {
-	Iteration                  int
-	PromptTurnSeq              int
-	SurfaceID                  string
-	Reader                     prompts.Reader
-	PendingKickIDs             []string
-	PendingMessages            MessageDelivery
-	PendingWatches             inject.WatchDelivery
-	StablePrompt               string
-	StablePromptKey            string
+	Iteration       int
+	PromptTurnSeq   int
+	SurfaceID       string
+	Reader          prompts.Reader
+	PendingKickIDs  []string
+	PendingMessages []PendingMessageRead
+	PendingWatches  inject.WatchDelivery
+	StablePrompt    string
+	StablePromptKey string
+	// PrefixInputs digests, by name, the facts the system prefix was rendered from.
+	PrefixInputs               map[string]string
 	BoardBlock                 string
 	BoardKey                   string
 	BoardSurfaceID             string
@@ -40,12 +43,10 @@ type TurnAssemblyScratch struct {
 	PromptSurfaceLoaded        bool
 	// ProcessSteps is the process list of the worker persona rendered this turn.
 	ProcessSteps []string
-	// SourceBriefBlocks holds each turn's rendered source-change brief, keyed
-	// by the message that opened the turn.
+	// SourceBriefBlocks holds each turn's source-change brief, keyed by the
+	// message that opened the turn.
 	SourceBriefBlocks  map[string]string
 	SourceBriefsLoaded bool
-	// SourceBriefsKey is the reader capability signature those blocks were rendered with.
-	SourceBriefsKey string
 	// agentsMDIndex is the published AGENTS.md index pinned at first use.
 	agentsMDIndex *AgentsMDIndex
 	// projection marks an idle prefix projection, which reads published state
@@ -69,6 +70,9 @@ type SessionPromptCache struct {
 	turns scopedstore.LRU[*TurnAssemblyScratch]
 	// Bounded by session and consumed at BeginTurn.
 	pendingModeCauses scopedstore.LRU[[]surface.ModeTransitionCause]
+	// Bounded by session; eviction places only the current turn's skill rows again.
+	delivered   scopedstore.LRU[*deliveredRows]
+	deliveredMu sync.Mutex
 }
 
 // BeginTurn starts a turn that delivers pendingKickIDs.

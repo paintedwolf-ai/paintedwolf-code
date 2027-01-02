@@ -1,3 +1,0 @@
-steps:
-  - tool: "submit_verdict"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with the current phase schema and observed review evidence."

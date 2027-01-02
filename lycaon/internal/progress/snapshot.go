@@ -1,8 +1,11 @@
 package progress
 
 import (
+	"fmt"
+	"math"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/db"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,6 +31,7 @@ type Snapshot struct {
 	version         string
 	documentVersion uint64
 	nextItemSeq     uint64
+	nextCheckSeq    uint64
 }
 
 // NewSnapshot constructs an in-memory snapshot with cloned rows.
@@ -42,6 +46,15 @@ func NewSnapshot(runID string, rows ...Row) Snapshot {
 // DocumentVersion returns the committed monotonic document version.
 func (s Snapshot) DocumentVersion() uint64 { return s.documentVersion }
 
+// StoredVersion returns the document version as the store holds it. A version
+// that no store can hold is a damaged value.
+func (s Snapshot) StoredVersion() (int64, error) {
+	if s.documentVersion > math.MaxInt64 {
+		return 0, fmt.Errorf("progress version %d: %w", s.documentVersion, db.ErrDamaged)
+	}
+	return int64(s.documentVersion), nil
+}
+
 // WithDocumentVersion returns a copy with the committed document version attached.
 func (s Snapshot) WithDocumentVersion(version uint64) Snapshot {
 	s.documentVersion = version
@@ -54,6 +67,12 @@ func (s Snapshot) NextItemSeq() uint64 {
 		return 1
 	}
 	return s.nextItemSeq
+}
+
+func (s Snapshot) nextCheck() uint64 { return max(s.nextCheckSeq, 1) }
+
+func (s Snapshot) plan() plan {
+	return plan{rows: slices.Clone(s.Rows), nextItem: s.NextItemSeq(), nextCheck: s.nextCheck()}
 }
 
 // Missing reports whether the snapshot has zero rows.
@@ -73,9 +92,6 @@ func (s Snapshot) Summary() Summary { return Summarize(s.Rows) }
 
 // VisibleSteps returns display-clamped non-optional steps.
 func (s Snapshot) VisibleSteps() []api.ProgressStep { return VisibleSteps(s.Rows) }
-
-// Derive projects up to limit non-optional steps.
-func (s Snapshot) Derive(limit int) ProgressResult { return DeriveProgress(s.Rows, limit) }
 
 // RenderMarkdown formats the snapshot rows as checklist lines.
 func (s Snapshot) RenderMarkdown() string { return RenderMarkdown(s.Rows) }
@@ -99,48 +115,13 @@ func reconciliationEqual(a, b *Reconciliation) bool {
 		slices.Equal(a.Unaccounted, b.Unaccounted)
 }
 
-func snapshotFromDB(runID string, rows []Row, updatedAt string, docVersion, nextSeq uint64) Snapshot {
+func snapshotFromDB(runID string, rows []Row, updatedAt string, docVersion, nextSeq, nextCheck uint64) Snapshot {
 	if nextSeq < 1 {
 		nextSeq = 1
 	}
 	snap := NewSnapshot(runID, rows...)
 	snap.version = updatedAt
 	snap.documentVersion = docVersion
-	snap.nextItemSeq = nextSeq
+	snap.nextItemSeq, snap.nextCheckSeq = nextSeq, nextCheck
 	return snap
-}
-
-// Transitions distinguish deliverable state changes from non-state edits.
-type Transitions struct {
-	Changed          bool
-	ClosedItemIDs    []string
-	CompletedItemIDs []string
-}
-
-// ClassifyTransitions compares rows sharing the same ID across snapshots.
-func ClassifyTransitions(before, after Snapshot) Transitions {
-	if len(before.Rows) == 0 || len(after.Rows) == 0 {
-		return Transitions{}
-	}
-	prevByID := make(map[string]Row, len(before.Rows))
-	for _, r := range before.Rows {
-		if r.ID != "" {
-			prevByID[r.ID] = r
-		}
-	}
-	var out Transitions
-	for _, next := range after.Rows {
-		prev, ok := prevByID[next.ID]
-		if !ok || prev.State == next.State {
-			continue
-		}
-		out.Changed = true
-		if prev.State == ProgressStatePending && (next.State == ProgressStateDone || next.State == ProgressStateNA) {
-			out.ClosedItemIDs = append(out.ClosedItemIDs, next.ID)
-			if next.State == ProgressStateDone {
-				out.CompletedItemIDs = append(out.CompletedItemIDs, next.ID)
-			}
-		}
-	}
-	return out
 }

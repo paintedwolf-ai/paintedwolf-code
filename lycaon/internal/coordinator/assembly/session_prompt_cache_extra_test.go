@@ -59,6 +59,7 @@ func TestStablePromptKeyFollowsEveryRenderedRoot(t *testing.T) {
 			SessionScratchDir:     scratch,
 			ReviewsConfinedWrites: reviewsConfinedWrites,
 			CommandExternalHidden: externalHidden,
+			SessionMode:           "agent",
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "implement_routing",
@@ -126,6 +127,7 @@ func TestStandingPromptRenderAndCacheKeyEnforceSameBoundaryOnMove(t *testing.T) 
 		RootCount:         2,
 		WebSearch:         true,
 		SessionScratchDir: "/scratch/s1",
+		SessionMode:       "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",

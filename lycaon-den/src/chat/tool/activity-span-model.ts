@@ -104,7 +104,6 @@ export function detectCompositeHeadline(
 
   let hasInterfaceTest = false;
   let hasLocalEndpoint = false;
-  let hasAutomatedTest = false;
   let hasInspection = false;
   let hasCommand = false;
 
@@ -113,19 +112,14 @@ export function detectCompositeHeadline(
     if (candidate.headline === "testing endpoints") {
       hasLocalEndpoint = true;
     }
-    if (candidate.role === TOOL_ACTIVITY_ROLE.AUTOMATED_TEST) hasAutomatedTest = true;
     if (candidate.role === TOOL_ACTIVITY_ROLE.INSPECTION) hasInspection = true;
     if (candidate.role === TOOL_ACTIVITY_ROLE.COMMAND) hasCommand = true;
   }
 
   if (
     hasInterfaceTest &&
-    (hasLocalEndpoint || hasAutomatedTest || hasCommand || hasInspection)
+    (hasLocalEndpoint || hasCommand || hasInspection)
   ) {
-    return "testing the application";
-  }
-
-  if (hasAutomatedTest && (hasLocalEndpoint || hasInterfaceTest)) {
     return "testing the application";
   }
 

@@ -14,7 +14,9 @@ import (
 )
 
 type WaitsDeps struct {
-	PublishWaitLease func(ctx context.Context, sessionID string, lease WaitLease)
+	PublishWaitLease     func(ctx context.Context, sessionID string, lease WaitLease)
+	CheckProcessRefusals func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
+	RefusedWhileRunning  func(sessionID string, handles []string, anyProcess bool) string
 }
 type Waits struct {
 	depsMu        sync.RWMutex
@@ -57,21 +59,27 @@ func (l *Waits) loopDeps() WaitsDeps {
 	return l.deps
 }
 
-// InterruptSleep ends the session's wait for a turn that supersedes it. A
-// parked program stops at its waiting statement, and the turn receives its
-// result.
+// InterruptSleep ends the session's wait for a user message that supersedes it.
+// A parked program keeps running in the background and the turn opens with its
+// handle and output so far.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, false)
-	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted)
+	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted, true, true)
 }
 func (l *Waits) StopSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, true)
-	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped)
+	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped, true, false)
 }
+
+// RewindSleep drops the waits a rewind removed from the chat. Their calls are
+// gone, so no turn receives a result of theirs; the rewind itself ended them in
+// the store.
 func (l *Waits) RewindSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, false)
-	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound)
+	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound, false, false)
+	l.Deliveries.forgetEndedWaits(sessionID)
 }
+
 func (l *Waits) setExplicitlyStopped(sessionID string, stopped bool) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -81,18 +89,23 @@ func (l *Waits) setExplicitlyStopped(sessionID string, stopped bool) {
 	st.explicitlyStopped = stopped
 	st.mu.Unlock()
 }
-func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason) {
+func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason, deliver, detachProgram bool) {
 	if cr := l.cacheRefreshManager(); cr != nil {
 		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
-	_, interruptErr := l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
-	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
-	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	if detachProgram {
+		l.Subscriptions.detachParkedProgram(ctx, sessionID, deliver)
+	} else {
+		l.Subscriptions.interruptParkedProgram(ctx, sessionID, deliver)
+	}
+	l.Subscriptions.retireWaits(ctx, sessionID, "interrupted", cause)
+	if deliver {
+		l.Deliveries.stopWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	} else if winner := l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason); winner != nil {
+		l.Deliveries.WaitTold(winner.LeaseID)
+	}
 	l.BreakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
-	if interruptErr != nil {
-		l.Subscriptions.deferParkedProgramSettleRetry(ctx, sessionID, interruptErr)
-	}
 }
 func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover, kind SleepHoldKind) {
 	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover, holdKind: kind})
@@ -115,7 +128,7 @@ func (l *Waits) parkForActiveHoldWithMeta(ctx context.Context, sessionID string,
 		return true
 	}
 	maxSleep := l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
 		l.enterSleep(ctx, sessionID, sleepArm{
 			until:    maxSleep,
@@ -221,17 +234,6 @@ func (l *Waits) IsSleeping(sessionID string) bool {
 	return sleepArmedLocked(st, l.nowUTC())
 }
 
-// HasInterruptedWait reports whether sessionID has an unconsumed interrupted
-// wait deadline that wait(resume=true) can legitimately resume.
-func (l *Waits) HasInterruptedWait(sessionID string) bool {
-	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return !st.interruptedUntil.IsZero() && st.interruptedUntil.After(time.Now().UTC())
-}
 func (l *Waits) clearCompletedWorkflowWait(ctx context.Context, sessionID string) {
 	l.BreakSleep(ctx, sessionID, "workflow_complete", false)
 	st := l.sleep.state(sessionID)
@@ -282,77 +284,12 @@ func (l *Waits) disarmTimerOnClosedBatch(ctx context.Context, sessionID string, 
 	l.DisarmTimerBackstop(ctx, sessionID)
 	l.Policy.dropClosedBatchPendingKicks(ctx, sessionID, live)
 }
-func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, bool) {
-	value, found := l.sleep.Load(sessionID)
-	if !found {
-		return waitSubscription{}, false
-	}
-	state := value.(*sessionSleep)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if len(state.watchHandles) > 0 {
-		return waitSubscription{}, false
-	}
-	if len(state.waitTriggers) == 0 {
-		return waitSubscription{}, false
-	}
-	for _, trigger := range state.waitTriggers {
-		// Readiness parameters are retained only in the durable lease.
-		if trigger == WaitTriggerHTTPReady || trigger == WaitTriggerPortReady {
-			return waitSubscription{}, false
-		}
-	}
-	subscription := waitSubscription{
-		UntilComplete:  state.untilComplete,
-		Triggers:       append([]WaitTrigger(nil), state.waitTriggers...),
-		ProcessHandles: append([]string(nil), state.processHandles...),
-		WorkerHandles:  append([]string(nil), state.workerHandles...),
-	}
-	if len(state.conditions) > 0 {
-		subscription.Conditions = cloneConditions(state.conditions)
-	} else {
-		subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
-	}
-	return subscription, true
-}
-func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
-	if l == nil {
-		return nil
-	}
-	now := time.Now()
-	var out []string
-	l.sleep.Range(func(key, value any) bool {
-		sessionID, ok := key.(string)
-		if !ok {
-			return true
-		}
-		st, ok := value.(*sessionSleep)
-		if !ok || st == nil {
-			return true
-		}
-		st.mu.Lock()
-		sleeping := sleepArmedLocked(st, now)
-		subscribed := false
-		for _, t := range st.waitTriggers {
-			if t == trigger {
-				subscribed = true
-				break
-			}
-		}
-		st.mu.Unlock()
-		if sleeping && subscribed {
-			out = append(out, sessionID)
-		}
-		return true
-	})
-	return out
-}
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false
 	}
 	if conditions := l.sleep.activeConditions(sessionID); len(conditions) > 0 {
-		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
+		return processConditionsMatch(conditions, handle)
 	}
 	triggers := l.Triggers(sessionID)
 	if !waitSubscribesProcessDone(triggers) {
@@ -361,8 +298,19 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	return handleMatches(l.ActiveProcessHandles(sessionID), handle)
 }
 
-// SessionSleepingOnRefusal reports whether a refusal by handle ends the
-// session's wait: a wait on the process, or a watch on it.
+// sleepsUnstored reports whether the session sleeps without a stored wait.
+func (l *Waits) sleepsUnstored(sessionID string) bool {
+	if !l.IsSleeping(sessionID) {
+		return false
+	}
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.leaseID == ""
+}
+
+// SessionSleepingOnRefusal reports whether a failed refused program of handle
+// ends the session's wait: a wait on the process, or a watch on it.
 func (l *Waits) SessionSleepingOnRefusal(sessionID, handle string) bool {
 	if l.SessionSleepingOnProcess(sessionID, handle) {
 		return true
@@ -407,9 +355,6 @@ func (l *Waits) StopSleepTimers() {
 	l.sleep.mu.Lock()
 	l.sleep.stopTimers()
 	l.sleep.mu.Unlock()
-	if l.Nudges != nil {
-		l.Nudges.stopRetryTimers()
-	}
 }
 func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	if l == nil {
@@ -494,7 +439,7 @@ func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 	if sessionID == "" || !l.Facts.sessionHostObligationHeld(ctx, sessionID) {
 		return
 	}
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	l.enterSleep(ctx, sessionID, sleepArm{
 		until:    l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
 		reason:   l.Facts.hostObligationParkReason(ctx, sessionID),

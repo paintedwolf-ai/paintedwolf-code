@@ -62,7 +62,7 @@ class TestTB10NativeRunner(unittest.TestCase):
                 {
                     "request_id": "req-1",
                     "session_id": "sess-tb10-1",
-                    "offered_tools": ["command", "promote_overlay", "task", "update_progress", "wait"],
+                    "offered_tools": ["command", "python"],
                     "message_count": 3,
                     "request_bytes": 4200,
                     "request_sha256": "c" * 64,

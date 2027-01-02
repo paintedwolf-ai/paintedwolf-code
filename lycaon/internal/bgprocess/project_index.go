@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -102,6 +101,7 @@ type ProjectProcess struct {
 	RootSessionID     string
 	Command           string
 	Cwd               string
+	RootID            string
 	Ports             []string
 	StartedAt         time.Time
 	EndedAt           *time.Time
@@ -112,7 +112,7 @@ type ProjectProcess struct {
 	TerminationReason TerminationReason
 }
 
-func (r *processTable) checkAdmissionLocked(projectID, sessionID, rootSessionID, workDir string) (TerminationReason, bool) {
+func (r *processTable) checkAdmissionLocked(projectID, sessionID, rootSessionID string, place Folder) (TerminationReason, bool) {
 	if projectID != "" && (r.deletingProjects[projectID] || r.fencedProjects[projectID] > 0) {
 		return TerminationProjectDeleted, false
 	}
@@ -123,11 +123,11 @@ func (r *processTable) checkAdmissionLocked(projectID, sessionID, rootSessionID,
 		return TerminationChatDeleted, false
 	}
 	if projectID != "" {
-		for _, rootPath := range r.detachingRoots[projectID] {
-			if rootPath == "" {
+		for _, folder := range r.detachingRoots[projectID] {
+			if folder.isZero() {
 				return TerminationProjectDeleted, false
 			}
-			if workDir != "" && projectroot.PathWithinRoot(rootPath, workDir) {
+			if folder.holds(place) {
 				return TerminationRootDetached, false
 			}
 		}
@@ -137,7 +137,7 @@ func (r *processTable) checkAdmissionLocked(projectID, sessionID, rootSessionID,
 
 // Recheck teardown after native launch, before publishing the registered process.
 func (r *processTable) revalidateStartedProcessLocked(proc *Process, workDir string) bool {
-	if reason, admitted := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !admitted && !proc.stopped {
+	if reason, admitted := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, Folder{RootID: proc.rootID, Dir: workDir}); !admitted && !proc.stopped {
 		proc.stopped = true
 		proc.reason = reason
 	}
@@ -372,6 +372,7 @@ func snapshotProjectRowLocked(r *processTable, proc *Process) pendingProjectRow 
 			SessionID:         proc.SessionID,
 			RootSessionID:     ownerSession,
 			Cwd:               r.workDirs[proc.Handle],
+			RootID:            proc.rootID,
 			Ports:             ports,
 			StartedAt:         proc.startedAt,
 			EndedAt:           endedAt,
@@ -470,30 +471,28 @@ func (r *Registry) AllRunningBackgroundProcesses(ctx context.Context) []ProjectP
 	return finalizeProjectRows(ctx, projector, pending)
 }
 
-// ProjectProcessesUnderRoot returns live background commands under rootPath with command and port metadata.
+// ProjectProcessesUnderRoot returns live background commands that work in folder with command and port metadata.
 func (r *Registry) ProjectProcessesUnderRoot(
 	ctx context.Context,
 	projectID string,
 	sessionIDs map[string]struct{},
-	rootPath string,
+	folder Folder,
 ) []ProjectProcess {
 	if r == nil || r.jobs == nil {
 		return nil
 	}
 	projectID = strings.TrimSpace(projectID)
-	rootPath = strings.TrimSpace(rootPath)
 	r.jobs.mu.Lock()
 	var pending []pendingProjectRow
 	for sessionID, procs := range r.jobs.sessions {
-		for handle, proc := range procs {
+		for _, proc := range procs {
 			if !isLiveVisibleBackgroundProcess(proc) {
 				continue
 			}
 			if !matchesProjectOrSessions(proc, sessionID, projectID, sessionIDs) {
 				continue
 			}
-			workDir := r.jobs.workDirs[handle]
-			if rootPath != "" && !projectroot.PathWithinRoot(rootPath, workDir) {
+			if !r.jobs.worksInLocked(proc, folder) {
 				continue
 			}
 			pending = append(pending, snapshotProjectRowLocked(r.jobs, proc))
@@ -631,18 +630,17 @@ func (r *ProcessLifecycle) FenceProject(projectID string) func() {
 	}
 }
 
-// FenceRoot blocks new background command starts under rootPath in projectID until the returned release function runs.
-func (r *ProcessLifecycle) FenceRoot(projectID, rootPath string) func() {
+// FenceRoot blocks new background command starts in folder in projectID until the returned release function runs.
+func (r *ProcessLifecycle) FenceRoot(projectID string, folder Folder) func() {
 	if r == nil || r.jobs == nil {
 		return func() {}
 	}
 	projectID = strings.TrimSpace(projectID)
-	rootPath = strings.TrimSpace(rootPath)
-	if projectID == "" || rootPath == "" {
+	if projectID == "" || folder.isZero() {
 		return func() {}
 	}
 	r.jobs.mu.Lock()
-	r.jobs.detachingRoots[projectID] = append(r.jobs.detachingRoots[projectID], rootPath)
+	r.jobs.detachingRoots[projectID] = append(r.jobs.detachingRoots[projectID], folder)
 	r.jobs.mu.Unlock()
 	var once sync.Once
 	return func() {
@@ -650,7 +648,7 @@ func (r *ProcessLifecycle) FenceRoot(projectID, rootPath string) func() {
 			r.jobs.mu.Lock()
 			roots := r.jobs.detachingRoots[projectID]
 			for i, candidate := range roots {
-				if candidate == rootPath {
+				if candidate == folder {
 					r.jobs.detachingRoots[projectID] = append(roots[:i], roots[i+1:]...)
 					break
 				}

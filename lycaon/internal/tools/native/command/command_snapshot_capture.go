@@ -3,27 +3,29 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/hostcmd"
+
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SnapshotCaptureResult describes a captured native GUI application screenshot.
@@ -36,147 +38,165 @@ type SnapshotCaptureResult struct {
 	Caption   string `json:"caption,omitempty"`
 }
 
-func runCommandSnapshotCapture(
-	ctx context.Context,
-	registry *bgprocess.Registry,
-	tracker *CommandFailureTracker,
-	runner *hostcmd.Runner,
-	boundary *sandbox.Boundary,
-	args map[string]any,
-	tctx tools.ToolContext,
-	extraWriteRoots []string,
-	toolName string,
-) (RunOutcome, error) {
-	if toolName != toolcontract.ToolCommand {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_is_command_only"})
-	}
-	if field := tools.CommandCaptureConflict(args, tools.CommandSnapshotCapture); field != "" {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": field})
-	}
+const (
+	snapshotEnvScale = "APP_SNAPSHOT_SCALE"
+	snapshotEnvView  = "APP_SNAPSHOT_VIEW"
+)
 
-	cfg, _ := args["snapshot_capture"].(map[string]any)
-	envVar := "APP_SNAPSHOT"
-	if v, ok := cfg["env_var"].(string); ok && strings.TrimSpace(v) != "" {
-		envVar = strings.TrimSpace(v)
+// snapshotCapture is one run whose program draws its own picture: the host
+// names the file in the program's environment and attaches what it finds there.
+type snapshotCapture struct {
+	envVar, path, caption string
+	environment           []string
+}
+
+func newSnapshotCapture(args map[string]any, scratch string) (snapshotCapture, error) {
+	if field := tools.CommandCaptureConflict(args, tools.CommandSnapshotCapture); field != "" {
+		return snapshotCapture{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": field})
+	}
+	text := func(config map[string]any, key, fallback string) string {
+		if value, _ := config[key].(string); strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+		return fallback
+	}
+	config, _ := args[tools.CommandSnapshotCapture].(map[string]any)
+	shot := snapshotCapture{envVar: text(config, "env_var", "APP_SNAPSHOT"), caption: text(config, "caption", "Native app snapshot")}
+	if shot.envVar == snapshotEnvScale || shot.envVar == snapshotEnvView {
+		return snapshotCapture{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
+			"reason":  "snapshot_capture_reserved_env_var",
+			"field":   "snapshot_capture.env_var",
+			"env_var": shot.envVar,
+		})
 	}
 	scale := 2.0
-	if v, ok := cfg["scale"].(float64); ok && v > 0 {
-		scale = v
+	if value, ok := config["scale"].(float64); ok && value > 0 {
+		scale = value
 	}
-	view, _ := cfg["view"].(string)
-	caption, _ := cfg["caption"].(string)
-	caption = strings.TrimSpace(caption)
-	if caption == "" {
-		caption = "Native app snapshot"
+	shot.path = filepath.Join(scratch, fmt.Sprintf("snapshot-%s.png", uuid.NewString()))
+	variables := map[string]string{shot.envVar: shot.path, snapshotEnvScale: fmt.Sprintf("%.1f", scale)}
+	if view := text(config, "view", ""); view != "" {
+		variables[snapshotEnvView] = view
 	}
+	if err := lycexec.ValidateInlineEnv(variables); err != nil {
+		return snapshotCapture{}, toolrejection.RejectInvalidArguments(policycode.EnvKeyInvalid, map[string]any{"reason": err.Error()})
+	}
+	for _, name := range slices.Sorted(maps.Keys(variables)) {
+		shot.environment = append(shot.environment, name+"="+variables[name])
+	}
+	return shot, nil
+}
 
-	scratchDir := strings.TrimSpace(tctx.Host.SessionScratchDir)
-	tempScratch := scratchDir == ""
-	if tempScratch {
-		scratchDir = os.TempDir()
+// runSnapshot runs the command like any other and attaches the picture that it
+// left at the host's path when it ended with status 0.
+func (t *CommandTool) runSnapshot(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	scratch := strings.TrimSpace(tctx.Host.SessionScratchDir)
+	if scratch == "" {
+		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$scratch"})
 	}
-	outFileName := fmt.Sprintf("snapshot-%s.png", uuid.NewString())
-	outPath := filepath.Join(scratchDir, outFileName)
-	if tempScratch {
-		// Session scratch already rides its dedicated confinement lane.
-		extraWriteRoots = append(extraWriteRoots, filepath.Dir(outPath))
+	shot, err := newSnapshotCapture(args, scratch)
+	if err != nil {
+		return "", err
 	}
-
-	childEnv := make(map[string]any)
-	if existingEnv, ok := args["env"].(map[string]any); ok {
-		for k, v := range existingEnv {
-			childEnv[k] = v
+	program := maps.Clone(args)
+	delete(program, tools.CommandSnapshotCapture)
+	// A call asking for a snapshot never parks; until_complete has no effect beside it.
+	delete(program, "until_complete")
+	out, err := t.runProgram(ctx, program, tctx, shot.environment)
+	if err != nil {
+		return out, err
+	}
+	var ended struct {
+		State  api.CommandProgramState `json:"state"`
+		Handle string                  `json:"handle"`
+		Status int                     `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(out), &ended); err != nil {
+		return "", fmt.Errorf("read snapshot program result: %w", err)
+	}
+	if ended.State != api.CommandProgramStateCompleted {
+		if ended.Handle != "" {
+			shot.noteRunning(tctx, ended.Handle)
+		} else {
+			shot.noteNotCaptured(tctx, ended.State == api.CommandProgramStateInterrupted)
 		}
+		return out, nil
 	}
-	childEnv[envVar] = outPath
-	childEnv["APP_SNAPSHOT_SCALE"] = fmt.Sprintf("%.1f", scale)
-	if strings.TrimSpace(view) != "" {
-		childEnv["APP_SNAPSHOT_VIEW"] = strings.TrimSpace(view)
+	if ended.Status != 0 {
+		shot.noteNotCaptured(tctx, false)
+		return out, nil
 	}
-
-	argsCopy := make(map[string]any, len(args))
-	for k, v := range args {
-		argsCopy[k] = v
-	}
-	argsCopy["env"] = childEnv
-	delete(argsCopy, "snapshot_capture")
-
-	outcome, err := runCommandForeground(
-		ctx, registry, tracker, runner, boundary, argsCopy, tctx,
-		WaitBudget(argsCopy), true, extraWriteRoots, toolName,
-	)
+	picture, err := shot.attach(tctx)
 	if err != nil {
-		return RunOutcome{}, err
+		return out, err
 	}
-	if !outcome.Finished {
-		return outcome, nil
-	}
-	if outcome.Snapshot.ExitCode != 0 || outcome.Snapshot.TerminationReason != bgprocess.TerminationExited {
-		return outcome, nil
-	}
-
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(outPath), Rel: filepath.Base(outPath)})
+	encoded, err := literaljson.Marshal(picture)
 	if err != nil {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
-			"path":    outPath,
-			"env_var": envVar,
-			"reason":  "snapshot_file_missing_on_zero_exit",
-		})
+		return "", fmt.Errorf("snapshot encode: %w", err)
+	}
+	return strings.TrimSuffix(out, "}") + `,"snapshot_capture":` + string(encoded) + "}", nil
+}
+
+// noteNotCaptured reports that a snapshot run ended or was interrupted without
+// producing an attached picture.
+func (s snapshotCapture) noteNotCaptured(tctx tools.ToolContext, interrupted bool) {
+	if tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.SnapshotNotCaptured, map[string]any{
+			"snapshot_not_captured": true, "snapshot_interrupted": interrupted, "env_var": s.envVar, "path": s.path,
+		}, nil)
+	})
+}
+
+// noteRunning says what a snapshot program that has not exited has left at the
+// path it was given.
+func (s snapshotCapture) noteRunning(tctx tools.ToolContext, handle string) {
+	if tctx.Effects.Out == nil {
+		return
+	}
+	info, err := os.Stat(s.path)
+	written := err == nil && info.Size() > 0
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
+			"snapshot_program_running": true, "snapshot_written": written, "env_var": s.envVar, "path": s.path, "live_command_handles": []string{handle},
+		}, nil)
+	})
+}
+
+// attach puts the picture at the host's path on the call's result.
+func (s snapshotCapture) attach(tctx tools.ToolContext) (*SnapshotCaptureResult, error) {
+	missing := toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
+		"path": s.path, "env_var": s.envVar, "reason": "snapshot_file_missing_on_zero_exit",
+	})
+	f, err := projectpaths.OpenForHost(filepath.Dir(s.path), filepath.Base(s.path))
+	if err != nil {
+		return nil, missing
 	}
 	defer func() { _ = f.Close() }()
-
-	rawBytes, err := io.ReadAll(io.LimitReader(f, visual.MaxRasterBytes().Int64()))
-	if err != nil || len(rawBytes) == 0 {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
-			"path":    outPath,
-			"env_var": envVar,
-			"reason":  "snapshot_file_missing_on_zero_exit",
-		})
+	raw, err := io.ReadAll(io.LimitReader(f, visual.MaxRasterBytes().Int64()))
+	if err != nil || len(raw) == 0 {
+		return nil, missing
 	}
-
-	cfgImg, format, err := image.DecodeConfig(bytes.NewReader(rawBytes))
+	size, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil {
 		format = "png"
 	}
-
-	mime := "image/" + format
-	if format == "jpg" {
-		mime = "image/jpeg"
-	}
-	norm, err := providerwire.NormalizeImageBytes(rawBytes, mime, visual.MaxRasterBytes())
+	norm, err := providerwire.NormalizeImageBytes(raw, "image/"+format, visual.MaxRasterBytes())
 	if err != nil {
-		return RunOutcome{}, &toolrejection.ToolReject{
+		return nil, &toolrejection.ToolReject{
 			Code: policycode.ImageCorrupted,
-			Data: map[string]any{
-				"path":             outPath,
-				"format":           format,
-				"rejection_reason": err.Error(),
-			},
+			Data: map[string]any{"path": s.path, "format": format, "rejection_reason": err.Error()},
 		}
 	}
-
-	if tctx.Effects.Out == nil {
-		tctx.Effects.Out = &tools.ToolInvocationOut{}
+	if out := tctx.Effects.Out; out != nil {
+		out.Visual = &tools.VisualCapture{
+			Mime: norm.Mime, Bytes: norm.Bytes, Source: api.VisualArtifactSourceCapture, Caption: s.caption,
+			Width: size.Width, Height: size.Height, Perceive: true, Projected: true,
+		}
 	}
-	tctx.Effects.Out.Visual = &tools.VisualCapture{
-		Mime:      norm.Mime,
-		Bytes:     norm.Bytes,
-		Source:    api.VisualArtifactSourceCapture,
-		Caption:   caption,
-		Width:     cfgImg.Width,
-		Height:    cfgImg.Height,
-		Perceive:  true,
-		Projected: true,
-	}
-
-	outcome.SnapshotCapture = &SnapshotCaptureResult{
-		Surface:   "gui",
-		Format:    format,
-		Width:     cfgImg.Width,
-		Height:    cfgImg.Height,
-		SizeBytes: int64(len(rawBytes)),
-		Caption:   caption,
-	}
-
-	return outcome, nil
+	return &SnapshotCaptureResult{
+		Surface: "gui", Format: format, Width: size.Width, Height: size.Height, SizeBytes: int64(len(raw)), Caption: s.caption,
+	}, nil
 }

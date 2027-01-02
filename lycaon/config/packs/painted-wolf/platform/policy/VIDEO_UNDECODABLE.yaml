@@ -5,17 +5,28 @@ on: tool.rejected
 selector:
   tools:
     - view_video
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.path, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "VIDEO_UNDECODABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: outside
 message: view_video could not decode the video
-what: '{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
-cause: The managed browser has no decoder for this file's codec, or the file is truncated. H.264, VP8, VP9, and AV1 decode; HEVC does not.
+what: '{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}The managed browser has no decoder for this file''s codec, or the file is truncated. H.264, VP8, VP9, and AV1 decode; HEVC does not.'
 why: Frames come from the browser's own decoders, so a video it cannot play has no frames to show.
 fix: Ask for the recording in MP4 (H.264) or WebM, or re-encode it with a tool in the project, then view the new file.
-instead: Branch on Code VIDEO_UNDECODABLE; view a re-encoded file
+instead: View a re-encoded file
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [media_error, no_duration, no_video_track]
+  words:
+    media_error:
+      cause: The browser's media decoder reported an error reading this file.
+    no_duration:
+      cause: The recording has no finite duration.
+    no_video_track:
+      cause: The file has no decodable video track.
 x-paintedwolf-scenarios:
   - id: default
     vars:

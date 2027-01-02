@@ -43,13 +43,14 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "no_editable_file" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "recovery_snapshot_unusable" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
   approval_capacity_exceeded: [],
+  approval_setup_failed: [],
   source_view_not_found: ["notice_rail_suppressed", "source_view_moved", "source_view_reopen"],
-  source_view_revision_changed: ["source_view_moved", "source_view_retryable"],
+  source_view_revision_changed: ["notice_rail_suppressed", "source_view_moved", "source_view_retryable"],
   source_view_capacity: ["source_interest_backoff"],
   source_view_frame_too_large: [],
   source_view_preparing: ["source_view_moved", "source_view_retryable"],
@@ -66,10 +67,14 @@ export const API_ERROR_CODE_GROUPS = {
   diagnostics_export_failed: [],
   pricing_no_source: [],
   backup_invalid: [],
+  backup_storage_failed: [],
+  backup_upload_incomplete: [],
+  recovery_snapshot_not_found: ["recovery_snapshot_unusable"],
   backup_incomplete: [],
-  backup_incompatible: [],
+  backup_incompatible: ["recovery_snapshot_unusable"],
   backup_unavailable: [],
   store_incompatible: [],
+  history_integrity_failed: [],
   export_format_invalid: [],
   checkpoint_not_found: [],
   approval_grant_not_found: [],
@@ -102,6 +107,9 @@ export const API_ERROR_CODE_GROUPS = {
   file_briefing_not_found: [],
   file_briefing_unavailable: [],
   source_version_unavailable: [],
+  root_without_repository: [],
+  git_comparison_failed: [],
+  git_movement_commit_unrecorded: [],
   choice_transition_not_found: [],
   choice_transition_actor_denied: [],
   choice_transition_not_armed: ["stale_review"],
@@ -120,8 +128,16 @@ export const API_ERROR_CODE_GROUPS = {
   git_stash_failed: [],
   worktree_not_bound: [],
   worktree_already_bound: [],
+  session_has_worktree: [],
   worktree_branch_exists: [],
   worktree_dirty: [],
+  worktree_save_pending: [],
+  worktree_save_conflict: [],
+  worktree_unsaved_edits: [],
+  worktree_unmanaged: [],
+  worktree_replaced: [],
+  worktree_branch_changed: [],
+  worktree_damaged: [],
   worktree_stale: [],
   worktree_land_blocked: [],
   worktree_not_found: ["worktree_missing"],
@@ -154,6 +170,7 @@ export const API_ERROR_CODE_GROUPS = {
   event_replay_unavailable: [],
   invalid_request: ["document_update_refusal", "mode_upgrade_refusal", "refused_before_write"],
   provider_catalog_unavailable: [],
+  model_assignment_refused: [],
   invalid_workflow_transition: ["stale_review"],
   invalid_workflow_target: [],
   invalid_workflow_revision: [],
@@ -180,12 +197,14 @@ export const API_ERROR_CODE_GROUPS = {
   overlay_format_unsupported: [],
   overlay_format_invalid: [],
   project_settings_need_repair: ["refused_before_write"],
+  device_settings_need_repair: ["refused_before_write"],
   project_limits_device_only: ["refused_before_write"],
   project_spend_looser: ["refused_before_write"],
   project_spend_ceiling_required: ["refused_before_write"],
   project_approvals_need_repair: [],
   root_not_found: [],
   root_busy: [],
+  local_data_in_use: [],
   duplicate_root: [],
   duplicate_root_label: [],
   project_removal_assessment_changed: [],
@@ -218,16 +237,16 @@ export const API_ERROR_CODE_GROUPS = {
   reference_out_of_jail: [],
   attachment_scanned_no_text: [],
   no_project_root: [],
-  source_path_denied: [],
+  source_path_denied: ["no_editable_file"],
   source_path_protected: [],
   source_move_incomplete: [],
   source_path_busy: ["file_changed"],
   source_trash_recovery_unavailable: [],
   source_recovery_failed: [],
-  source_not_found: ["file_changed"],
+  source_not_found: ["file_changed", "no_editable_file"],
   source_binary_denied: [],
   source_read_only: ["source_only_document"],
-  source_binary: ["source_only_document"],
+  source_binary: ["no_editable_file", "source_only_document"],
   unsupported_encoding: [],
   source_raw_not_image: [],
   source_raw_too_large: [],
@@ -237,9 +256,13 @@ export const API_ERROR_CODE_GROUPS = {
   editor_revision_conflict: ["file_changed", "source_write_conflict"],
   editor_replica_epoch: [],
   editor_replica_identity: [],
+  window_identity_mismatch: [],
+  python_activity_ambiguous: [],
+  python_activity_not_visible: [],
   editor_root_detached: [],
   source_presentation_effect_changed: ["source_presentation_history_stale", "source_presentation_stale"],
   source_already_exists: ["file_changed"],
+  source_has_unsaved_text: ["file_changed"],
   source_cross_root: [],
   source_not_empty: ["file_changed"],
   source_inventory_pending: [],
@@ -351,6 +374,7 @@ export const API_ERROR_CODE_GROUPS = {
   workflow_not_found: [],
   workflow_not_runnable: [],
   workflow_version_unavailable: [],
+  workflow_phase_missing: [],
   workflow_run_not_found: [],
   report_not_found: [],
   managed_secret_revoked: [],
@@ -363,9 +387,9 @@ export const API_ERROR_CODE_GROUPS = {
   managed_secret_value_changed: [],
   managed_secret_value_unavailable: [],
   auth_unavailable: [],
-  recovery_snapshot_invalid: [],
+  recovery_snapshot_invalid: ["recovery_snapshot_unusable"],
   source_text_too_large: ["document_too_large", "document_update_refusal"],
-  source_content_too_large: ["document_too_large", "document_update_refusal", "source_only_document"],
+  source_content_too_large: ["document_too_large", "document_update_refusal", "no_editable_file", "source_only_document"],
   source_version_changed: ["file_changed"],
   source_path_ambiguous: [],
   file_operation_unavailable: [],
@@ -390,7 +414,9 @@ export const API_ERROR_CODE_GROUPS = {
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
-  source_history_not_found: ["file_changed", "source_observation_missing", "source_presentation_history_stale"],
+  source_history_not_found: ["file_changed", "source_presentation_history_stale"],
+  source_location_not_found: [],
+  command_observation_not_found: ["source_observation_missing"],
   source_presentation_not_found: ["source_presentation_stale"],
   source_pin_not_found: [],
   source_effect_not_found: [],
@@ -398,7 +424,7 @@ export const API_ERROR_CODE_GROUPS = {
   source_commit_not_found: [],
   source_file_not_found: ["file_changed"],
   git_movement_not_found: [],
-  editor_document_not_found: ["document_update_refusal", "source_only_document"],
+  editor_document_not_found: ["document_update_refusal", "no_editable_file", "source_only_document"],
   file_operation_not_found: [],
   research_provider_not_found: [],
   research_credential_not_found: [],
@@ -509,6 +535,13 @@ export function isApiErrorCodeModeUpgradeRefusal(value: string | undefined): boo
 }
 
 /**
+ * no_editable_file: No file that can be edited is at the requested path.
+ */
+export function isApiErrorCodeNoEditableFile(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("no_editable_file");
+}
+
+/**
  * notice_rail_suppressed: API error codes handled inline rather than published
  * to the notice rail.
  */
@@ -530,6 +563,14 @@ export function isApiErrorCodeProjectRemovalUnconfirmed(value: string | undefine
  */
 export function isApiErrorCodeProviderTransient(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("provider_transient");
+}
+
+/**
+ * recovery_snapshot_unusable: The retained recovery snapshot cannot be
+ * restored; only a backup archive can.
+ */
+export function isApiErrorCodeRecoverySnapshotUnusable(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("recovery_snapshot_unusable");
 }
 
 /**
@@ -581,8 +622,8 @@ export function isApiErrorCodeSourceInterestBackoff(value: string | undefined): 
 }
 
 /**
- * source_observation_missing: The command observation, its session, or its
- * source history no longer exists.
+ * source_observation_missing: The command observation or its session no longer
+ * exists.
  */
 export function isApiErrorCodeSourceObservationMissing(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_observation_missing");
@@ -1074,13 +1115,13 @@ export function isEventTopicPromptAffecting(value: string | undefined): boolean 
   return isEventTopic(value) && (EVENT_TOPIC_GROUPS[value] as readonly EventTopicGroup[]).includes("prompt_affecting");
 }
 
-export type FeedbackResponseTypeGroup = "artifact_compatible" | "choice";
+export type FeedbackResponseTypeGroup = "artifact_compatible" | "choice" | "visible";
 
 /** The groups each FeedbackResponseType value belongs to. */
 export const FEEDBACK_RESPONSE_TYPE_GROUPS = {
-  text: ["artifact_compatible"],
-  single_choice: ["choice", "artifact_compatible"],
-  multi_choice: ["choice"],
+  text: ["visible", "artifact_compatible"],
+  single_choice: ["visible", "choice", "artifact_compatible"],
+  multi_choice: ["visible", "choice"],
   secret: [],
 } as const satisfies Record<FeedbackResponseType, readonly FeedbackResponseTypeGroup[]>;
 
@@ -1101,6 +1142,13 @@ export function isFeedbackResponseTypeArtifactCompatible(value: string | undefin
  */
 export function isFeedbackResponseTypeChoice(value: string | undefined): boolean {
   return isFeedbackResponseType(value) && (FEEDBACK_RESPONSE_TYPE_GROUPS[value] as readonly FeedbackResponseTypeGroup[]).includes("choice");
+}
+
+/**
+ * visible: The answer is no secret, so it is kept with the question.
+ */
+export function isFeedbackResponseTypeVisible(value: string | undefined): boolean {
+  return isFeedbackResponseType(value) && (FEEDBACK_RESPONSE_TYPE_GROUPS[value] as readonly FeedbackResponseTypeGroup[]).includes("visible");
 }
 
 export type FindingLedgerStateGroup = "absent" | "open" | "present" | "recorded";
@@ -1367,7 +1415,10 @@ export const MESSAGE_KIND_GROUPS = {
   host_secret_redaction_notice: [],
   user_continuation: [],
   worker_assignment: [],
+  worker_card: [],
+  worker_continuation: [],
   worker_decision_answer: [],
+  person_decision: [],
   closeout_blocked: ["structured_host_remedy"],
   prompt_not_restored: [],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;
@@ -1867,17 +1918,17 @@ export function isVerificationRunDispositionBound(value: string | undefined): bo
   return isVerificationRunDisposition(value) && (VERIFICATION_RUN_DISPOSITION_GROUPS[value] as readonly VerificationRunDispositionGroup[]).includes("bound");
 }
 
-export type WorkerMergeStatusGroup = "in_flight" | "refused" | "unclaimed" | "unlanded";
+export type WorkerMergeStatusGroup = "available" | "in_flight" | "refused" | "unclaimed";
 
 /** The groups each WorkerMergeStatus value belongs to. */
 export const WORKER_MERGE_STATUS_GROUPS = {
   pending: ["in_flight", "unclaimed"],
   applying: ["in_flight"],
-  merged: [],
+  merged: ["available"],
   rebasing: ["in_flight", "unclaimed"],
-  orphaned: ["unlanded", "refused"],
-  rejected: ["unlanded", "refused"],
-  aborted: ["unlanded"],
+  orphaned: ["refused"],
+  rejected: ["refused"],
+  aborted: ["available"],
 } as const satisfies Record<WorkerMergeStatus, readonly WorkerMergeStatusGroup[]>;
 
 /** Whether value is a WorkerMergeStatus this build knows. */
@@ -1886,16 +1937,25 @@ export function isWorkerMergeStatus(value: string | undefined): value is WorkerM
 }
 
 /**
+ * available: The overlay landed or changed nothing, so nothing in it waits to
+ * land and work waiting on it can proceed.
+ */
+export function isWorkerMergeStatusAvailable(value: string | undefined): boolean {
+  return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("available");
+}
+
+/**
  * in_flight: The overlay still has a merge to run or one under way, so its
- * project is busy and the overlay stays live.
+ * project is busy and the overlay stays live, whatever became of its worker.
+ * This is what an open change means.
  */
 export function isWorkerMergeStatusInFlight(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("in_flight");
 }
 
 /**
- * refused: The overlay's changes were rejected or lost, so a worker's later
- * rounds cannot build on them.
+ * refused: The overlay's changes were rejected or lost, so nothing can build
+ * on them.
  */
 export function isWorkerMergeStatusRefused(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("refused");
@@ -1907,14 +1967,6 @@ export function isWorkerMergeStatusRefused(value: string | undefined): boolean {
  */
 export function isWorkerMergeStatusUnclaimed(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("unclaimed");
-}
-
-/**
- * unlanded: The overlay's merge ended without landing, so work waiting on its
- * changes cannot proceed.
- */
-export function isWorkerMergeStatusUnlanded(value: string | undefined): boolean {
-  return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("unlanded");
 }
 
 export type WorkerStatusGroup = "contends" | "executing" | "in_progress" | "started_unsettled" | "terminal" | "unleased" | "unsettled" | "unsuccessful";
@@ -1996,17 +2048,17 @@ export function isWorkerStatusUnsuccessful(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unsuccessful");
 }
 
-export type WorkerSummaryStatusGroup = "finished" | "job_final" | "reactable" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
+export type WorkerSummaryStatusGroup = "finished" | "job_final" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
 
 /** The groups each WorkerSummaryStatus value belongs to. */
 export const WORKER_SUMMARY_STATUS_GROUPS = {
-  complete: ["satisfies_dependents", "succeeded", "finished", "reactable", "job_final"],
-  partial: ["finished", "reactable", "job_final", "unfinished"],
-  failed: ["reactable", "job_final"],
+  complete: ["satisfies_dependents", "succeeded", "finished", "job_final"],
+  partial: ["finished", "job_final", "unfinished"],
+  failed: ["job_final"],
   canceled: ["job_final"],
   held: ["resumable"],
-  open: ["satisfies_dependents", "succeeded", "reactable", "resumable", "job_final"],
-  needs_decision: ["reactable", "resumable", "unfinished"],
+  open: ["satisfies_dependents", "succeeded", "resumable", "job_final"],
+  needs_decision: ["resumable", "unfinished"],
 } as const satisfies Record<WorkerSummaryStatus, readonly WorkerSummaryStatusGroup[]>;
 
 /** Whether value is a WorkerSummaryStatus this build knows. */
@@ -2028,13 +2080,6 @@ export function isWorkerSummaryStatusFinished(value: string | undefined): boolea
  */
 export function isWorkerSummaryStatusJobFinal(value: string | undefined): boolean {
   return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("job_final");
-}
-
-/**
- * reactable: A result in this state wakes the coordinator.
- */
-export function isWorkerSummaryStatusReactable(value: string | undefined): boolean {
-  return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("reactable");
 }
 
 /**

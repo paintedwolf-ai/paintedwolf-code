@@ -8,13 +8,14 @@ when: paintedwolf.rejection_code == "SANDBOX_EXECUTION_AUTHORIZATION_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:execution_capability
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
-message: An execution authorization was no longer valid at spawn.
-what: An execution authorization was no longer valid at spawn.
-cause: The current-call permit was missing, already consumed, or did not match the approved action and confinement boundary.
-why: Execution authority must remain bound to the exact action through the moment of spawn.
-fix: Re-request the capability for the current action.
-instead: Branch on Code; re-request the capability for the current action.
+message: A program was not started because no approval covered its start.
+what: A program was not started because no approval covered its start.
+cause: The approval of this call does not cover what the program would reach now, or this start already used it.
+why: A program starts only within what was approved for its call.
+fix: Call the tool again with the programs that have not run and the same capability_request. A person is asked where approval is needed.
+instead: Call the tool again with the programs that have not run.
 x-paintedwolf-scenarios:
   - id: default
     vars: {}

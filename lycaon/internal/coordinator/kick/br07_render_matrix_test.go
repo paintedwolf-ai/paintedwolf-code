@@ -21,18 +21,13 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 
-	tools := []string{"promote_overlay", "reject_overlay", "instruct_worker", "update_progress", "wait"}
-	loaded := map[string]bool{}
-	for _, name := range tools {
-		loaded[name] = true
-	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, tools, loaded),
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader", err)
@@ -121,7 +116,6 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 					"disposition":   row.disposition,
 					"acknowledged":  row.acknowledged,
 					"changed":       row.changed,
-					"not_applied":   []string(nil),
 				},
 			})
 			testutil.FailErr(t, "RenderPendingNudgeParts", err)
@@ -153,16 +147,12 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 			if !strings.Contains(dataPart, "builder") || !strings.Contains(dataPart, "result-1") {
 				t.Fatalf("%s: data part missing worker or handle:\n%s", row.name, dataPart)
 			}
-			// Never prescribe wait(resume=true) when no interrupted wait exists.
-			if strings.Contains(instPart, "wait(resume=true)") {
-				t.Fatalf("%s: must not prescribe wait(resume=true) without can_resume_wait:\n%s", row.name, instPart)
-			}
 			// Offered action alignment per disposition.
-			if row.disposition == "pending" && !strings.Contains(instPart, "`promote_overlay`") {
-				t.Fatalf("%s: pending disposition should offer promote_overlay:\n%s", row.name, instPart)
+			if row.disposition == "pending" && !strings.Contains(instPart, "INTO landings") {
+				t.Fatalf("%s: pending disposition should state the landing:\n%s", row.name, instPart)
 			}
-			if row.disposition != "pending" && !row.acknowledged && !strings.Contains(instPart, `update_progress(acknowledge_results=["result-1"])`) {
-				t.Fatalf("%s: unacknowledged non-pending disposition should offer exact acknowledge_results call:\n%s", row.name, instPart)
+			if row.disposition != "pending" && !row.acknowledged && !strings.Contains(instPart, "INTO result_acknowledgements(result_ref) VALUES ('result-1')") {
+				t.Fatalf("%s: unacknowledged non-pending disposition should offer exact acknowledgement:\n%s", row.name, instPart)
 			}
 			if row.decisionPending && !strings.Contains(dataPart, "blocker_class") {
 				t.Fatalf("%s: decision_pending row missing structured blocker_class in data part:\n%s", row.name, dataPart)
@@ -172,22 +162,17 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	}
 }
 
-func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
+func TestBR07KickExplicitNoneDispositionRender(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	tools := []string{"promote_overlay", "reject_overlay", "instruct_worker", "update_progress", "wait"}
-	loaded := map[string]bool{}
-	for _, name := range tools {
-		loaded[name] = true
-	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, tools, loaded),
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader", err)
@@ -220,29 +205,13 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			"disposition":   "none",
 			"acknowledged":  false,
 			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
 		})
-		if strings.Contains(out, "promote_overlay") {
+		if strings.Contains(out, "INTO landings") {
 			t.Fatalf("explicit disposition=none must not instruct landing:\n%s", out)
 		}
-		if !strings.Contains(out, `update_progress(acknowledge_results=["result-1"])`) {
+		if !strings.Contains(out, "INTO result_acknowledgements(result_ref) VALUES ('result-1')") {
 			t.Fatalf("explicit disposition=none missing acknowledge instruction:\n%s", out)
 		}
 		t.Logf("\n--- explicit none with changed ---\n%s\n", out)
-	})
-
-	t.Run("legacy omitted disposition with changed sample", func(t *testing.T) {
-		out := render(t, map[string]any{
-			"worker":        "builder",
-			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"acknowledged":  false,
-			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
-		})
-		if !strings.Contains(out, "`promote_overlay`") {
-			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)
-		}
-		t.Logf("\n--- legacy omitted disposition with changed ---\n%s\n", out)
 	})
 }

@@ -59,7 +59,7 @@ func TestSkillAdmissionFollowsHeldToolsAndProjectedSchemas(t *testing.T) {
 	cmdSkill := skills.Parse("command-skill", []byte(
 		"---\nname: command-skill\ndescription: Names command.\n---\nRun it in `command`.\n",
 	)).Skill
-	if skillOffered(t, cmdSkill, map[string]bool{"recall": true}) {
+	if skillOffered(t, cmdSkill, map[string]bool{"skills_read": true}) {
 		t.Fatal("skill naming `command` admitted without `command` held")
 	}
 	readOnlyCommandHeld := map[string]bool{"command": true}
@@ -71,29 +71,16 @@ func TestSkillAdmissionFollowsHeldToolsAndProjectedSchemas(t *testing.T) {
 		t.Fatal("missing command schema")
 	}
 	roCmdSchema := toolschema.PruneCommandReadOnlySchema(cmdMeta.ArgsSchema)
-	for _, prunedField := range []string{"capability_request", "capability_request.host_resources", "secret_use", "socks_proxy", "snapshot_capture", "terminal_capture", "verification"} {
+	for _, prunedField := range []string{"capability_request", "capability_request.host_resources", "secret_use", "socks_proxy", "snapshot_capture", "terminal_capture"} {
 		if toolschema.SchemaAcceptsField(roCmdSchema, prunedField) {
 			t.Fatalf("read-only projected command schema accepted %q", prunedField)
 		}
 	}
 
-	verifySkill := skills.Parse("verify-skill", []byte(
-		"---\nname: verify-skill\ndescription: Names verify.\n---\nCall `verify`.\n",
-	)).Skill
-	if skillOffered(t, verifySkill, readOnlyCommandHeld) {
-		t.Fatal("skill naming `verify` admitted without `verify` held")
-	}
-	if !skillOffered(t, verifySkill, map[string]bool{"verify": true}) {
-		t.Fatal("skill naming `verify` rejected with `verify` held")
-	}
-	verifyMeta, ok := s.Schemas.ToolMeta("verify")
-	if !ok {
-		t.Fatal("missing verify schema")
-	}
-	projVerify := toolschema.ProjectToolArgsSchema("verify", verifyMeta.ArgsSchema, toolschema.ProjectOptions{})
+	projected := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{})
 	for _, keptField := range []string{"capability_request", "capability_request.host_resources", "secret_use", "socks_proxy"} {
-		if !toolschema.SchemaAcceptsField(projVerify, keptField) {
-			t.Fatalf("projected verify schema missing %q", keptField)
+		if !toolschema.SchemaAcceptsField(projected, keptField) {
+			t.Fatalf("projected command schema missing %q", keptField)
 		}
 	}
 }
@@ -114,7 +101,7 @@ func TestPromptInputs(t *testing.T) {
 	const manifest = "id: demo\nversion: 1.0.0\nrequest: {question: Start}\nphases:\n  - id: work\n    activity_label: Working\n    surface_template: agents/coordinator-surface-orchestrate.md\n    coordinator_surface: "
 	const surfaces = cfg + "host/coordinator-surfaces.yaml"
 	const kick = guidanceDir + "coordinator-roots-changed.md"
-	const card = "tools: [ask_user]\nwhat: 'Call `ask_user(prompt=question"
+	const card = "tools: [web_search]\nwhat: 'Call `web_search(query=question"
 	for _, tc := range []struct {
 		rule, file, key string
 		line            int
@@ -130,9 +117,12 @@ func TestPromptInputs(t *testing.T) {
 		{"phase-exits-are-callable-on-their-surface", workflow, "demo@1.0.0", 1,
 			manifest + "implement_routing\n", manifest + "orchestrate_plan\n", map[string]string{
 				"lycaon/internal/workflow/definition/manifest.go": "package definition\nfunc ResolveSurfaceBinding(){}\n",
+				surfaces: "implement_routing:\n  floor: [web_search]\norchestrate_plan:\n  floor: [command]\n",
 			}},
 		{"coordinator-modes-have-shipped-templates", surfaces, "implement_routing", 2,
 			"implement_routing:\n  mode_ref: retired\n", "implement_routing:\n  mode_ref: implement-routing\n", nil},
+		{"packs-name-no-literal-database-namespace", kick, "config/packs/painted-wolf/platform/guidance/coordinator-roots-changed.md", 2,
+			"Read\n`sqlite3 \"$db/records.db\" 'SELECT 1'`\n", "Read\n`sqlite3 {{ session_records }} 'SELECT 1'`\n", nil},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()

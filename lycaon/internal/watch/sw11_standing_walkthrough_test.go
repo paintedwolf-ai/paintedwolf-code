@@ -2,7 +2,7 @@ package watch_test
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +12,8 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,35 +28,11 @@ func TestSW11StandingWatchesEndToEndWalkthrough(t *testing.T) {
 	ctx := t.Context()
 
 	// 1. Agent creates weekday 09:00 watch with standing draft; person chooses Edit and keep adding git_ref gate.
-	rawOut, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{
-			map[string]any{
-				"kind": "timer",
-				"calendar": map[string]any{
-					"days":  []any{"weekdays"},
-					"times": []any{"09:00"},
-				},
-				"time_zone": "America/New_York",
-			},
-		},
-		"standing": map[string]any{
-			"name":   "Main commit review",
-			"prompt": "Review new commits on main and summarize risks.",
-		},
-	}, "call-sw11-draft-1")
-	testutil.FailErr(t, "agent watch with standing draft", err)
-
-	var draftReceipt struct {
-		Handle        string `json:"handle"`
-		StandingDraft bool   `json:"standing_draft"`
-	}
-	testutil.FailErr(t, "decode draft receipt", json.Unmarshal([]byte(rawOut), &draftReceipt))
-	if !draftReceipt.StandingDraft || draftReceipt.Handle == "" {
-		t.Fatalf("expected standing_draft receipt, got %s", rawOut)
-	}
+	draft, err := h.propose(ctx, "Main commit review", "Review new commits on main and summarize risks.", "", watch.OnWeekdays("09:00", "America/New_York"))
+	testutil.FailErr(t, "propose the watch", err)
 
 	gateRef := awaitstore.Condition{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}
-	kept, keepRec, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", draftReceipt.Handle, watch.StandingWatchInput{
+	kept, keepRec, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", draft.Handle, watch.StandingWatchInput{
 		Gate:     &gateRef,
 		TimeZone: "America/New_York",
 	}, 0)
@@ -130,7 +108,7 @@ func TestSW11StandingWatchesEndToEndWalkthrough(t *testing.T) {
 	catchupSessionID := runsCatchup[0].SessionID
 
 	// 5. Hold catch-up run on an approval (waiting_for_owner) while Mon 09:00 arrives -> skipped_overlap.
-	testutil.FailErr(t, "mark waiting_for_owner", restartedEngine.MarkWaitingForOwner(ctx, catchupSessionID))
+	testutil.FailErr(t, "mark waiting_for_owner", restartedEngine.MarkWaitingForOwnerByID(ctx, runsCatchup[0].RunID, catchupSessionID, ""))
 	testutil.FailErr(t, "advance main oid during approval hold", os.WriteFile(
 		filepath.Join(h.rootDir, ".git", "refs", "heads", "main"),
 		[]byte("4444444444444444444444444444444444444444\n"),
@@ -214,34 +192,20 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 	}
 
 	// 7. Dismissing a draft sets outcome dismissed, refuses identical draft, and accepts a changed timer.
-	rawDismissDraft, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 1800000}},
-		"repeat":     true,
-		"standing":   map[string]any{"name": "Dismiss me", "prompt": "Check logs"},
-	}, "call-sw11-dismiss-1")
-	testutil.FailErr(t, "register draft to dismiss", err)
-	var dismissRec struct {
-		Handle string `json:"handle"`
-	}
-	testutil.FailErr(t, "decode dismiss draft", json.Unmarshal([]byte(rawDismissDraft), &dismissRec))
-	dismissedReceipt, err := h.engine.CancelByPerson(ctx, "chat-1", dismissRec.Handle)
+	after := func(ms int) map[string]any { return map[string]any{"kind": "timer", "delay_ms": ms} }
+	declined, err := h.propose(ctx, "Dismiss me", "Check logs", "", after(1800000))
+	testutil.FailErr(t, "propose a watch to dismiss", err)
+	dismissedReceipt, err := h.engine.CancelByPerson(ctx, "chat-1", declined.Handle)
 	testutil.FailErr(t, "dismiss draft", err)
 	if dismissedReceipt.Outcome != watch.OutcomeDismissed {
 		t.Fatalf("expected dismissed outcome, got %+v", dismissedReceipt)
 	}
-	if _, dupErr := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 1800000}},
-		"repeat":     true,
-		"standing":   map[string]any{"name": "Reworded title", "prompt": "Reworded prompt"},
-	}, "call-sw11-dismiss-dup"); dupErr == nil || !strings.Contains(dupErr.Error(), "WATCH_DRAFT_DISMISSED") {
-		t.Fatalf("expected WATCH_DRAFT_DISMISSED, got %v", dupErr)
+	var refused *recordrelations.RequestRefusedError
+	if _, err := h.propose(ctx, "Reworded title", "Reworded prompt", "", after(1800000)); !errors.As(err, &refused) || refused.Code != policycode.WatchDraftDismissed {
+		t.Fatalf("expected WATCH_DRAFT_DISMISSED, got %v", err)
 	}
-	if _, diffErr := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 3600000}},
-		"repeat":     true,
-		"standing":   map[string]any{"name": "Hourly logs", "prompt": "Check logs"},
-	}, "call-sw11-dismiss-diff"); diffErr != nil {
-		t.Fatalf("expected different timer draft to succeed, got %v", diffErr)
+	if _, err := h.propose(ctx, "Hourly logs", "Check logs", "", after(3600000)); err != nil {
+		t.Fatalf("expected different timer draft to succeed, got %v", err)
 	}
 
 	// 8. Create up to 100 standing watches in one project without artificial cap refusal.

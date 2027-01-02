@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,10 +45,14 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		{Label: "Filter", Files: map[string]string{"catalog.py": "value = 'filter'\n"}},
 		{Label: "Page", ResultStatus: "partial", Files: map[string]string{"catalog.py": "value = 'page'\n"}},
 	}, IntegrationFiles: map[string]string{"preferences.json": "violet"}}
-	evidence, err := Prepare(t.Context(), queue, queue.TaskReads, queue.Branches, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil)
+	records := workerrecords.New(database)
+	evidence, err := Prepare(t.Context(), queue, queue.TaskReads, queue.Branches, records, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare overlays", err)
 	if queue.pendingOutcomes != 0 {
 		t.Fatal("fixture exposed outcomes to the automatic coordinator wake path")
+	}
+	if owed, err := owedresults.Open(t.Context(), database, parent.ID); err != nil || len(owed) != 0 {
+		t.Fatalf("the parent is owed results its first prompt already holds: %+v, %v", owed, err)
 	}
 	if len(evidence.Overlays) != 2 || evidence.Overlays[0].BaselineSHA256 != evidence.Overlays[1].BaselineSHA256 {
 		t.Fatalf("baseline evidence: %+v", evidence)
@@ -67,6 +73,11 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		testutil.FailErr(t, "get child", err)
 		if child.ParentSessionID != parent.ID {
 			t.Fatalf("child parent: %s", child.ParentSessionID)
+		}
+		round, ok, err := records.RoundByJob(t.Context(), prepared.JobID)
+		testutil.FailErr(t, "round by job", err)
+		if !ok || round.SettledAt == "" || round.ResultID == "" {
+			t.Fatalf("prepared overlay missing settled worker round: ok=%v round=%+v", ok, round)
 		}
 	}
 	service := &worker.MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, Projects: projects, Workspace: manager, DataDir: t.TempDir(), SourceLedger: ledger, SourceHistory: ledger.Walk}
@@ -99,7 +110,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 	if string(body) != "violet" {
 		t.Fatalf("user edit lost: %q", body)
 	}
-	if _, err := Prepare(t.Context(), queue, queue.TaskReads, queue.Branches, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil); err == nil {
+	if _, err := Prepare(t.Context(), queue, queue.TaskReads, queue.Branches, records, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil); err == nil {
 		t.Fatal("fixture reused an existing project")
 	}
 }
@@ -119,8 +130,8 @@ type fixtureQueue struct {
 	pendingOutcomes int
 }
 
-func (q *fixtureQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
-	completed, err := q.SQLQueue.Complete(ctx, claimed, result)
+func (q *fixtureQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+	completed, err := q.SQLQueue.CompleteDelivered(ctx, claimed, result)
 	if err != nil {
 		return completed, err
 	}

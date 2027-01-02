@@ -1,17 +1,16 @@
 package gitcmd
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -73,8 +72,11 @@ func resolveCommandRepo(ctx context.Context, p Prepared, tc tools.ToolContext, s
 	if err != nil || status != 0 {
 		return "", gitrepo.Repo{}, status, err
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil && !errors.Is(err, gitrepo.ErrNotRepository) {
+		return "", gitrepo.Repo{}, 0, err
+	}
+	if err != nil {
 		if !write && tc.Effects.GitNoRepository != nil && strings.TrimSpace(tc.Source.WorkerBranchRoot) != "" {
 			tc.Effects.GitNoRepository.Store(true)
 		}
@@ -117,55 +119,33 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 	return out, nil
 }
 
-func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string, source string) ([]string, error) {
-	rels, err := repoRelPaths(ctx, p, dir, repoRoot, rawPaths)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(rel string) {
-		rel = filepath.ToSlash(rel)
-		if rel != "" && rel != "." && !seen[rel] {
-			seen[rel] = true
-			out = append(out, rel)
-		}
-	}
-	for _, rel := range rels {
-		full := filepath.Join(repoRoot, filepath.FromSlash(rel))
-		info, statErr := os.Stat(full)
-		if rel != "." && (statErr != nil || !info.IsDir()) {
-			add(rel)
+// restorePaths also accepts a file whose folder a file or link replaced: the
+// restore removes that entry, so the path is admitted through it.
+func restorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string) ([]string, error) {
+	out := make([]string, 0, len(rawPaths))
+	for _, raw := range rawPaths {
+		named, err := repoRelPaths(ctx, p, dir, repoRoot, []string{raw})
+		if err == nil {
+			out = append(out, named...)
 			continue
 		}
-		if err := p.prepareWorktree(ctx); err != nil {
+		target := raw
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		rel, relErr := filepath.Rel(repoRoot, target)
+		if relErr != nil || sandbox.HasParentTraversal(rel) {
 			return nil, err
 		}
-		changed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
-		if err != nil {
+		blocker, blockerErr := fspath.FolderBlocker(repoRoot, rel)
+		if blockerErr != nil || blocker == "" {
 			return nil, err
 		}
-		for _, c := range changed {
-			if matchesDirPrefix(c, rel) {
-				add(c)
-			}
+		if _, err := repoRelPaths(ctx, p, dir, repoRoot, []string{filepath.Join(repoRoot, blocker)}); err != nil {
+			return nil, err
 		}
-		if strings.TrimSpace(source) != "" {
-			for _, diffArgs := range [][]string{{"diff", "--name-only", source}, {"diff", "--cached", "--name-only", source}} {
-				var buf bytes.Buffer
-				args := append([]string{}, diffArgs...)
-				if rel != "." {
-					args = append(args, "--", rel)
-				}
-				if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err == nil && code == 0 {
-					for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-						add(strings.TrimSpace(line))
-					}
-				}
-			}
-		}
+		out = append(out, filepath.ToSlash(rel))
 	}
-	sort.Strings(out)
 	return out, nil
 }
 
@@ -233,19 +213,25 @@ func matchesDirPrefix(path, dirRel string) bool {
 	return path == dirRel || strings.HasPrefix(path, dirRel+"/")
 }
 
-func withRepoRoot(tc tools.ToolContext, repoRoot string) tools.ToolContext {
+func withRepoRoot(tc tools.ToolContext, repoRoot string) (tools.ToolContext, error) {
 	cleanRepo := filepath.Clean(repoRoot)
-	if filepath.Clean(tc.ActiveRootPath()) == cleanRepo {
-		return tc
+	if tc.Source.WorkerBranchRoot != "" {
+		// Policy and history use the original project roots. Select the project
+		// without replacing its path with the worker's private directory.
+		root, rel, ok := tc.SourceLocation(cleanRepo)
+		if !ok || rel != "." {
+			return tc, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": repoRoot, "tool": "git"}}
+		}
+		tc.Source.ActiveRootID = root.ID
+		return tc, nil
 	}
-	// An attached repository already has a workspace identity. Keep that
-	// identity when the Git owner binds its paths to the delivered policy.
-	if tc.Source.WorkerBranchRoot == "" {
-		for _, root := range tc.Source.Roots {
-			if !root.External && !root.Outside && filepath.Clean(root.Path) == filepath.Clean(repoRoot) {
-				tc.Source.ActiveRootID = root.ID
-				return tc
-			}
+	if filepath.Clean(tc.ActiveRootPath()) == cleanRepo {
+		return tc, nil
+	}
+	for _, root := range tc.Source.Roots {
+		if !root.External && !root.Outside && filepath.Clean(root.Path) == cleanRepo {
+			tc.Source.ActiveRootID = root.ID
+			return tc, nil
 		}
 	}
 	roots := append([]projectroot.RootRef(nil), tc.Source.Roots...)
@@ -264,20 +250,10 @@ func withRepoRoot(tc tools.ToolContext, repoRoot string) tools.ToolContext {
 		roots[matchIdx].Path = cleanRepo
 		tc.Source.ActiveRootID = roots[matchIdx].ID
 	} else {
-		updated := false
-		for i := range roots {
-			if roots[i].ID == tc.Source.ActiveRootID || (tc.Source.ActiveRootID == "" && roots[i].IsPrimary) {
-				roots[i].Path = cleanRepo
-				updated = true
-			}
-		}
-		if !updated && len(roots) > 0 {
-			roots[0].Path = cleanRepo
-		}
+		// A repository in scratch or an approved folder is not the project's.
+		roots = append(roots, projectroot.RootRef{ID: projectroot.OutsideRepositoryRootID, Path: cleanRepo, External: true})
+		tc.Source.ActiveRootID = projectroot.OutsideRepositoryRootID
 	}
 	tc.Source.Roots = roots
-	if tc.Source.WorkerBranchRoot != "" {
-		tc.Source.WorkerBranchRoot = cleanRepo
-	}
-	return tc
+	return tc, nil
 }

@@ -38,9 +38,11 @@ func makeBoardScanReader(t *testing.T, mutate func(p *sandbox.ToolProfile), acti
 		}
 	}
 	r, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: len(refs),
-		HasGit:    true,
+		Profiles:       profiles,
+		RootCount:      len(refs),
+		FolderDatabase: len(refs) > 0,
+		HasGit:         true,
+		SessionMode:    "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

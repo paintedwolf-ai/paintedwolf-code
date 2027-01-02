@@ -42,8 +42,9 @@ func retireObservedStreams(t *testing.T, dir string) {
 func TestGitCommitStagesWhatTheSessionsProgramGeneratedACCW10(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
+	f.Runtime.Clock = programtest.NewHeldClock()
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	gittest.Init(t, f.Dir)
 	testutil.FailErr(t, "write tracked file", os.WriteFile(filepath.Join(f.Dir, "README"), []byte("seed\n"), 0o644))
@@ -95,12 +96,12 @@ func TestGitCommitStagesWhatTheSessionsProgramGeneratedACCW10(t *testing.T) {
 func TestBulkCommitLeavesAnOutsideEditMadeBetweenProcessesOfAProgram(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
-	f.Runtime.ParkThreshold = time.Hour
+	f.Runtime.Clock, f.Runtime.ParkThreshold = programtest.NewHeldClock(), time.Hour
 	gate := make(chan time.Time)
 	endSettlePeriod := sync.OnceFunc(func() { close(gate) })
 	defer endSettlePeriod()
 	ledger := f.AttachLedger(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	seedRepository(t, f.Dir)
 
@@ -110,7 +111,7 @@ func TestBulkCommitLeavesAnOutsideEditMadeBetweenProcessesOfAProgram(t *testing.
 	f.AwaitIdleWindow(t, ledger.Commands, done)
 	testutil.FailErr(t, "outside edit", os.WriteFile(filepath.Join(f.Dir, "notes.md"), []byte("a person's note\n"), 0o644))
 	testutil.FailErr(t, "pass during the gap", ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
-		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true, Wait: true,
+		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true,
 	}))
 	testutil.FailErr(t, "end the program", os.WriteFile(filepath.Join(f.Dir, "done.flag"), nil, 0o644))
 	_, err := done.Result(t)
@@ -128,8 +129,9 @@ func TestBulkCommitLeavesAnOutsideEditMadeBetweenProcessesOfAProgram(t *testing.
 func TestBulkCommitLeavesDriftObservedWhileTwoSessionsWereActive(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
+	f.Runtime.Clock = programtest.NewHeldClock()
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	seedRepository(t, f.Dir)
 	_, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo generated > gen.txt'`)
@@ -170,8 +172,9 @@ func TestBulkCommitLeavesDriftObservedWhileTwoSessionsWereActive(t *testing.T) {
 func TestBulkCommitLeavesAPersonsEditToAFileAWindowClaimed(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
+	f.Runtime.Clock = programtest.NewHeldClock()
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	seedRepository(t, f.Dir)
 	_, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo generated > gen.txt; echo generated > kept.txt'`)
@@ -179,7 +182,7 @@ func TestBulkCommitLeavesAPersonsEditToAFileAWindowClaimed(t *testing.T) {
 
 	testutil.FailErr(t, "outside edit", os.WriteFile(filepath.Join(f.Dir, "gen.txt"), []byte("a person's edit\n"), 0o644))
 	testutil.FailErr(t, "pass after the edit", ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
-		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true, Wait: true,
+		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true,
 	}))
 
 	_, staging, err := commitSession(t, manager, commitContext(f, ledger, f.Session), GitCommitRequest{Message: "Generate"})
@@ -239,7 +242,7 @@ func TestBulkCommitWaitsForItsSessionsClosingWindow(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	gate := make(chan time.Time)
 	ledger := f.AttachLedger(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	seedRepository(t, f.Dir)
 	repochangetest.Watch(t, f.Dir)
@@ -266,7 +269,7 @@ func TestBulkCommitReportsWhatAWindowStillSettlingLeftOut(t *testing.T) {
 	ledger := f.AttachLedger(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time {
 		return *activeGate.Load()
 	}})
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	seedRepository(t, f.Dir)
 	repochangetest.Watch(t, f.Dir)

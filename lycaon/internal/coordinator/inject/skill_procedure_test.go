@@ -17,10 +17,11 @@ func TestRenderSkillProcedureBlockGatesResourceInstructionOnResources(t *testing
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	coordReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
@@ -42,13 +43,13 @@ func TestRenderSkillProcedureBlockGatesResourceInstructionOnResources(t *testing
 	withResources, err := inject.RenderSkillProcedureBlock(t.Context(), renderer, coordReader, "s1", "coordinator", turnload.SkillPreload{
 		Name:      "verify-a-change",
 		Body:      "Run the checks.",
-		Tool:      "verify",
+		Tool:      "command",
 		Resources: []string{"references/failure-triage.md", "scripts/check.sh"},
 	})
 	testutil.FailErr(t, "render resource-bearing skill procedure", err)
 	for _, want := range []string{
-		"when `verify` was first called",
-		`skills_read({"need":"verify-a-change","resource":"relative/path"})`,
+		"`command`",
+		"`resource` of `verify-a-change`",
 		"references/failure-triage.md, scripts/check.sh",
 	} {
 		if !strings.Contains(withResources, want) {

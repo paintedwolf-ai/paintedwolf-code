@@ -91,9 +91,6 @@ func (c *StatusCache) RegisterRepochangeObserver() (release func()) {
 		return func() {}
 	}
 	return repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind != repochange.HeadMoved && ev.Kind != repochange.WorktreeChanged && ev.Kind != repochange.IndexChanged {
-			return
-		}
 		c.invalidate(ev.ProjectDir, ev.Sources())
 	})
 }
@@ -154,6 +151,7 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string) (CachedStatus, 
 			if hit, ok := c.lookup(key); ok {
 				return hit, nil
 			}
+			repochange.CompareUnwatchedGit(ctx, key)
 			c.mu.Lock()
 			generation := c.generations[key]
 			c.mu.Unlock()
@@ -288,7 +286,7 @@ func cacheKey(dir string) string {
 	if abs == "" {
 		return ""
 	}
-	if repo, ok := gitrepo.Discover(abs); ok {
+	if repo, _ := gitrepo.Discover(abs); repo.Root != "" {
 		return repo.Root
 	}
 	return abs

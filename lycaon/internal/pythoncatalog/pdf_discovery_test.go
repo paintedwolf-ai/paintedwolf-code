@@ -17,7 +17,7 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 	}{
 		{
 			query:     "make a PDF report",
-			wantMatch: []string{"(fpdf2)", "DejaVuSans.ttf"},
+			wantMatch: []string{"(fpdf2)", "(reportlab)", "DejaVuSans.ttf"},
 			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)", "(python-pptx)"},
 		},
 		{
@@ -120,12 +120,18 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 		}
 	}
 
-	// Unrelated, overbroad, partial-token, and cross-phrase queries.
+	// Words that the query adds do not hide what it asks for.
+	for _, query := range []string{"--help-topic make a PDF report", "make a one-page PDF report with fpdf2", "generate fpdf2"} {
+		got := RenderTargetedHelp(m, query, false)
+		if !strings.Contains(got, "(fpdf2)") || strings.Contains(got, "(python-pptx)") {
+			t.Errorf("RenderTargetedHelp(%q) does not lead to fpdf2 alone:\n%s", query, got)
+		}
+	}
+
+	// Unrelated and partial words share nothing that tells.
 	noMatchQueries := []string{
 		"kubernetes deploy",
 		"pd rep",
-		"merge report",
-		"generate fpdf2",
 	}
 	for _, query := range noMatchQueries {
 		got := RenderTargetedHelp(m, query, false)
@@ -145,7 +151,7 @@ func TestPDFTargetedHelpRetainsManifestFilter(t *testing.T) {
 
 	for _, query := range []string{"make a PDF report", "make a report in PDF", "PDF report", "inspect PDF links", "verify PDF report", "merge PDF", "PDF merge", "reportlab", "Platypus"} {
 		got := RenderTargetedHelp(filtered, query, false)
-		if !strings.HasPrefix(got, "No matching Portable Python package or example.") {
+		if strings.Contains(got, "(fpdf2)") || strings.Contains(got, "(pypdf-") || strings.Contains(got, "(reportlab)") {
 			t.Errorf("RenderTargetedHelp(without pdf pkgs, %q) leaked unavailable package:\n%s", query, got)
 		}
 	}

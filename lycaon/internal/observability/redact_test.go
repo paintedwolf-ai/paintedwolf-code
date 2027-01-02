@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 )
 
 func TestShortSessionID(t *testing.T) {
@@ -135,6 +138,59 @@ func TestNativeTokenCountersPreserveCredentialScreening(t *testing.T) {
 	for _, secret := range []string{`"processed_prompt_tokens":"credential-canary"`, `"generated_tokens":65537`, `"access_token":9871`, `"prompt_tokens":9872`, `"prompt_tokens":9873`} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("leaked protected field value %q", secret)
+		}
+	}
+}
+
+// A location the host wrote is not a credential, whatever its file is called, and a
+// credential beside it or in a similar shape is still removed.
+func TestRedactStringKeepsCitedLocations(t *testing.T) {
+	const secret = "hunter2-hunter2-hunter2"
+	for _, location := range []string{
+		"[read#3 conf/app_secrets.yml:3-14]",
+		"[leg-a:read#3 token.go:7]",
+		"[conf/app_secrets.yml:3-14]",
+		"[api_token.go:9](api_token.go#L9)",
+		"[app_secrets.yml:3-14](app_secrets.yml#L3-L14)",
+	} {
+		for _, text := range []string{location, "password=" + secret + " " + location, location + " client_secret: " + secret} {
+			got := RedactString(text)
+			if !strings.Contains(got, location) || strings.Contains(got, secret) {
+				t.Errorf("%q became %q", text, got)
+			}
+		}
+	}
+	for _, text := range []string{
+		"db_password:8841", "[db_password:8841]", "[conf/password:" + secret + "]",
+		"[conf/password:8841-1234]", "[conf/password:12345678]",
+		"[password:8841](other.go#L8841)", "[password:8841](password#L9)",
+	} {
+		if got := RedactString(text); got == text {
+			t.Errorf("%q passed as a location", text)
+		}
+	}
+}
+
+// Every location the host writes stays whole, whatever the file is called: what the
+// screen leaves alone is the form those functions write.
+func TestRedactStringKeepsWhatTheLocationWritersWrite(t *testing.T) {
+	for _, folder := range []string{"conf/", "a_b/c-d/"} {
+		for _, name := range []string{"password", "app_secrets.yml", "api_token.go", "__token__.py", "client-secret.json"} {
+			for _, lines := range [][2]int{{1, 1}, {7, 7}, {3, 14}, {120, 9999999}} {
+				path := folder + name
+				citation := citationmd.Citation{Path: path, Line: lines[0], EndLine: lines[1]}
+				record := citation
+				record.Handle = "read#3"
+				for _, written := range []string{
+					"[read#3 " + hostmarker.FormatEvidenceCoverage(path, lines[0], lines[1]) + "]",
+					"[" + citation.Token() + "]", "[" + record.Token() + "]",
+					citationmd.FileLink(path, lines[0], lines[1]), citationmd.FileLink(name, lines[0], lines[1]),
+				} {
+					if got := RedactString(written); got != written {
+						t.Errorf("%q became %q", written, got)
+					}
+				}
+			}
 		}
 	}
 }

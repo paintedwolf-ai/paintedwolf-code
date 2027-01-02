@@ -58,6 +58,8 @@ type PTYCloseResult struct {
 	Running  bool
 	Liveness api.JobLiveness
 	ExitCode *int
+	// Failure names what the stop could not end.
+	Failure  *hostcmd.ExecFailure
 	Boundary confine.Boundary
 	Report   confine.Report
 	Network  []confine.EgressHost
@@ -131,6 +133,7 @@ func (r *Terminal) startPTY(
 		SessionID:     sessionID,
 		ProjectID:     strings.TrimSpace(projectID),
 		RootSessionID: strings.TrimSpace(rootSessionID),
+		rootID:        req.RootID,
 		kind:          processKindPTY,
 		mode:          mode,
 		running:       true,
@@ -141,7 +144,8 @@ func (r *Terminal) startPTY(
 			cancel:    cancel,
 		},
 		processIOState: processIOState{
-			buffer:        r.Output.newBuffer(sessionID),
+			// Terminals have their own cursor and no process task row.
+			buffer:        newRingBuffer(r.ringBufferBytes, &outputSequence{}, r.Output.mono),
 			ptyOutputDone: make(chan struct{}),
 			eventCtx:      detached,
 			screen:        newPTYScreen(int(size.Cols), int(size.Rows)),

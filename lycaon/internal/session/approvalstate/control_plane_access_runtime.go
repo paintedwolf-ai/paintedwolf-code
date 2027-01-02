@@ -52,16 +52,3 @@ func (r *SandboxPathGrantRuntime) ControlPlaneAccess(
 	}
 	return r.controlPlaneStore().ControlPlanePermit(identity, binding, digest)
 }
-
-// RevokeControlPlaneAccess rolls back only the permit installed by this checkpoint.
-func (r *SandboxPathGrantRuntime) RevokeControlPlaneAccess(identity confine.ControlPlaneInvocation, digest, checkpoint string) {
-	if r == nil {
-		return
-	}
-	key, err := hitl.ControlPlaneOncePermitKey(identity, digest)
-	if err != nil {
-		return
-	}
-	id := hitl.OnceGrantID(hitl.ApprovalGrantCategoryControlPlane, key)
-	_, _ = r.controlPlaneStore().RevokeGrantInstalledBy(id, strings.TrimSpace(checkpoint))
-}

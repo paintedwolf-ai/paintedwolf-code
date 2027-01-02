@@ -16,9 +16,6 @@ const wholeTranscriptBatch = 100
 // batches that all come from one moment. Tool arguments and results are whole.
 // visit runs at least once, so an empty chat still reports its watermark.
 func (m *Service) ReadWholeTranscript(ctx context.Context, id string, visit func(api.SessionTranscriptPage) error) error {
-	if m.reconcile != nil {
-		_ = m.reconcile.ReconcileOrphanedRuns(ctx, id)
-	}
 	return m.transcriptStore.ReadTranscriptSnapshot(ctx, id, func(snapshot store.TranscriptSnapshot) error {
 		after := int64(0)
 		for {

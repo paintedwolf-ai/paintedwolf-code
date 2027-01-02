@@ -139,7 +139,7 @@ func newHarnessWithBoundary(t testing.TB, files map[string]string, boundary *san
 // profile, so refusals in these tests come from scope and confinement.
 func mutationBoundary(writeGlobs ...string) *sandbox.Boundary {
 	allowed := map[string]bool{}
-	for _, name := range []string{"read", "write", "edit", "delete", "copy", "move", "mkdir", "chmod", "chown", "extract_archive", "stat", "list_dir"} {
+	for _, name := range []string{"read", "write", "delete", "copy", "move", "mkdir", "chmod", "chown", "extract_archive", "stat", "list_dir"} {
 		allowed[name] = true
 	}
 	return sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: allowed, WriteGlobs: writeGlobs}})

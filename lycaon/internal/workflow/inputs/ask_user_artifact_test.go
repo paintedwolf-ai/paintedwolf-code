@@ -23,9 +23,7 @@ func TestAskUserArtifactReviewAttach(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	run, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -42,7 +40,7 @@ func TestAskUserArtifactReviewAttach(t *testing.T) {
 		"artifacts": []any{art.ID},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent: orchestration.ProfileCoordinator}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -93,9 +91,7 @@ func TestAskUserArtifactRejects(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	_, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -159,9 +155,7 @@ func startWorkspaceAsk(t *testing.T) (*askUserFixture, *visual.MemoryStore) {
 	t.Helper()
 	fx := setupAskUserIntegration(t)
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	_, err := fx.wfMgr.Starts.StartHuman(context.Background(), fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -187,7 +181,7 @@ func TestAskUserWorkspaceFileArtifact(t *testing.T) {
 		"prompt":    "Approve authored SVG mockup?",
 		"artifacts": []any{"mockups/test-mockup.svg"},
 	}, workspaceAskContext(fx, "call_ws"))
-	testutil.FailErr(t, "ask_user with workspace SVG", err)
+	testutil.FailErr(t, "ask with workspace SVG", err)
 
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
@@ -279,7 +273,7 @@ func TestAskUserWorkspaceDotDotPrefixedName(t *testing.T) {
 	_, err := fx.runAskUser(context.Background(), map[string]any{
 		"prompt": "Review?", "artifacts": []any{"..mockup.svg"},
 	}, workspaceAskContext(fx, "call_dotdot"))
-	testutil.FailErr(t, "ask_user with ..-prefixed name", err)
+	testutil.FailErr(t, "ask with ..-prefixed name", err)
 }
 
 // An ask refused as already pending copies nothing into the store.

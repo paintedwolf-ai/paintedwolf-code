@@ -36,6 +36,9 @@ type Options struct {
 	// `[read#3]` is a citation and `[pr#123]` is prose. Nil accepts any kind the
 	// handle grammar allows.
 	KnownHandleKind func(kind string) bool
+	// KindNamesNoFile reports whether a kind's records never name a file, so that one
+	// word after such a handle is a remark. Nil means any record may name one.
+	KindNamesNoFile func(kind string) bool
 	// SourceRoot maps a source:// root id to the prefix its workspace paths
 	// carry, such as `@label/`. Nil means one root. An unknown id leaves the
 	// source URL as the path, which no observation matches.
@@ -46,12 +49,19 @@ type Options struct {
 	// CodeCitation reports whether the evidence supports a citation written as a
 	// standalone code span. Nil, or false, leaves the span literal code.
 	CodeCitation func(Citation) bool
+	// ReaderAddress reports whether a web destination is somewhere for the reader to
+	// go rather than a source. Nil means every web destination is a source.
+	ReaderAddress func(destination string) bool
 	// MaxSourceBytes and MaxOccurrences override the declared budgets.
 	MaxSourceBytes int
 	MaxOccurrences int
 }
 
 func (o Options) known(name string) bool { return o.KnownPath != nil && o.KnownPath(name) }
+
+func (o Options) namesNoFile(kind string) bool {
+	return o.KindNamesNoFile != nil && o.KindNamesNoFile(kind)
+}
 
 // claimsHandle reports whether the name before `#` claims the handle namespace:
 // a registered kind, or any name in the host's identifier shape, so that an
@@ -87,8 +97,10 @@ type Span struct {
 type NodeKind string
 
 const (
-	KindCitation      NodeKind = "citation"
-	KindWebLink       NodeKind = "web_link"
+	KindCitation NodeKind = "citation"
+	KindWebLink  NodeKind = "web_link"
+	// KindReaderAddress is a web link that cites nothing. See Options.ReaderAddress.
+	KindReaderAddress NodeKind = "reader_address"
 	KindWorkspaceLink NodeKind = "workspace_link"
 	KindArtifact      NodeKind = "artifact"
 	KindRepair        NodeKind = "repair"
@@ -102,6 +114,12 @@ type Citation struct {
 	Line    int
 	EndLine int
 	Excerpt string
+	// ArtifactRef is true when a handle citation also names a product of that
+	// call, as in `[command#31 artifact:<id>]`, `[command#31 artifact <id>]`, or
+	// `[command#31 artifact]`. Artifact holds the explicit full or shortened id
+	// when written, and is empty for bare `artifact`.
+	Artifact    string
+	ArtifactRef bool
 }
 
 // LinkForm is the Markdown syntax that produced a link.
@@ -139,6 +157,11 @@ type Occurrence struct {
 	Node     Span
 	Token    string
 	Citation *Citation
+	// Before and Words are remarks written on either side of the reference inside its
+	// bracket. They are the author's text, outside Span, and present whatever becomes
+	// of the citation.
+	Before   string
+	Words    string
 	Link     *Link
 	Artifact string
 	Repair   *Repair

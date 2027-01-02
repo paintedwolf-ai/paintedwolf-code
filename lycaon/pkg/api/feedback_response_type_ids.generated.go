@@ -14,7 +14,7 @@ const (
 	// FeedbackResponseMultiChoice is any number of options from the ask's options.
 	FeedbackResponseMultiChoice FeedbackResponseType = "multi_choice"
 	// FeedbackResponseSecret collects a value through the protected secret path.
-	// It is valid for coordinator ask_user only, never manifest feedback.
+	// Only the agent's own question can ask for it, never manifest feedback.
 	FeedbackResponseSecret FeedbackResponseType = "secret"
 )
 
@@ -58,4 +58,19 @@ func (v FeedbackResponseType) IsChoice() bool {
 // FeedbackResponseTypeChoiceValues returns the choice group in vocab order.
 func FeedbackResponseTypeChoiceValues() []FeedbackResponseType {
 	return []FeedbackResponseType{FeedbackResponseSingleChoice, FeedbackResponseMultiChoice}
+}
+
+// IsVisible reports whether the value is in the visible group: The answer is
+// no secret, so it is kept with the question.
+func (v FeedbackResponseType) IsVisible() bool {
+	switch v {
+	case FeedbackResponseText, FeedbackResponseSingleChoice, FeedbackResponseMultiChoice:
+		return true
+	}
+	return false
+}
+
+// FeedbackResponseTypeVisibleValues returns the visible group in vocab order.
+func FeedbackResponseTypeVisibleValues() []FeedbackResponseType {
+	return []FeedbackResponseType{FeedbackResponseText, FeedbackResponseSingleChoice, FeedbackResponseMultiChoice}
 }

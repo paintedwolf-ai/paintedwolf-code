@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,6 +24,9 @@ type Properties struct {
 	// PrerequisiteTool is the tool whose completed call clears this code's
 	// rejection, so the rejected call can be retried.
 	PrerequisiteTool string
+	// PrerequisiteRecord is the relation of the records database in which a
+	// change clears this code's rejection.
+	PrerequisiteRecord string
 	// Families are the declared code families; Family lists the closed set.
 	Families []Family
 	// UIVisibility is the result visibility the code's declared category,
@@ -31,6 +35,30 @@ type Properties struct {
 	// IsolationDisposition is the disposition the policy vocabulary gives the
 	// category of a code in FamilyIsolation.
 	IsolationDisposition string
+	// DecidedBy declares whether the refusal is decided only by host-visible
+	// facts ("host") or can depend on outside state ("outside", or "" unknown).
+	DecidedBy RefusalBasis
+}
+
+// RefusalBasis declares what facts decide a refusal code. An empty value means
+// unknown and is treated as outside-dependent so a call is never wrongly stopped.
+type RefusalBasis string
+
+const (
+	// RefusalBasisUnknown is the default when a code declares nothing.
+	RefusalBasisUnknown RefusalBasis = ""
+	// RefusalBasisHost means the refusal is decided only by facts the host
+	// sees (rules, mode, approvals, rows, attached folders, call arguments).
+	RefusalBasisHost RefusalBasis = "host"
+	// RefusalBasisOutside means the refusal can depend on outside state
+	// (a path outside attached folders, a program, a network address, or another service).
+	RefusalBasisOutside RefusalBasis = "outside"
+)
+
+// DecidedByHost reports whether the code explicitly declares that only
+// host-visible facts decide it. Undeclared and outside-dependent codes return false.
+func (p Properties) DecidedByHost() bool {
+	return p.DecidedBy == RefusalBasisHost
 }
 
 // Family names a group of codes that host code treats alike.
@@ -64,9 +92,6 @@ const (
 	FamilyGroundingFriction Family = "grounding_friction"
 	// FamilyHostBlock: a code whose `Code:` line marks host-written block text.
 	FamilyHostBlock Family = "host_block"
-	// FamilyProgressSnapshot: a progress rejection that carries the checklist
-	// snapshot it was judged against.
-	FamilyProgressSnapshot Family = "progress_snapshot"
 	// FamilySandboxPostInvoke: a code whose copy reads the post-invoke
 	// sandbox and transport observation.
 	FamilySandboxPostInvoke Family = "sandbox_post_invoke"
@@ -89,7 +114,7 @@ var families = []Family{
 	FamilyInvalidArguments, FamilyUndecodedArguments, FamilyRepeatedCall,
 	FamilyCitationsRequired, FamilyCitationRepair, FamilyReportDocument,
 	FamilyFatalReportDefect, FamilyPresentation, FamilyGroundingFriction,
-	FamilyHostBlock, FamilyProgressSnapshot, FamilySandboxPostInvoke,
+	FamilyHostBlock, FamilySandboxPostInvoke,
 	FamilyVerdictRepairable, FamilyPeerShared, FamilyPathNotFound,
 	FamilySpecPosture, FamilyIsolation,
 }
@@ -108,23 +133,28 @@ type propertyKeys struct {
 	SpecVersion          string   `yaml:"spec_version"`
 	PrerequisiteTool     string   `yaml:"x-paintedwolf-prerequisite-tool"`
 	Families             []Family `yaml:"x-paintedwolf-families"`
+	PrerequisiteRecord   string   `yaml:"x-paintedwolf-prerequisite-record"`
 	FlatPrerequisiteTool string   `yaml:"prerequisite_tool"`
 	FlatFamilies         []Family `yaml:"families"`
 	Category             string   `yaml:"x-paintedwolf-category"`
 	Severity             string   `yaml:"severity"`
 	Emit                 string   `yaml:"x-paintedwolf-emit"`
+	DecidedBy            string   `yaml:"x-paintedwolf-decided-by"`
 	FlatCategory         string   `yaml:"category"`
 	FlatEmit             string   `yaml:"emit"`
+	FlatDecidedBy        string   `yaml:"decided_by"`
 }
 
 // Sentinel errors returned when validating policy properties or rows.
 var (
-	ErrNonStockHostProperty    = errors.New("non-stock policy cannot declare stock selectors or host code families")
-	ErrUnknownCodeFamily       = errors.New("unknown code family")
-	ErrRetiredPrerequisiteTool = errors.New("prerequisite tool is retired")
-	ErrUnknownPrerequisiteTool = errors.New("prerequisite tool has no tool contract")
-	ErrMissingPolicyRows       = errors.New("codes with no policy registry row")
-	ErrIsolationDisposition    = errors.New("isolation code category declares no isolation disposition")
+	ErrNonStockHostProperty      = errors.New("non-stock policy cannot declare stock selectors or host code families")
+	ErrUnknownCodeFamily         = errors.New("unknown code family")
+	ErrRetiredPrerequisiteTool   = errors.New("prerequisite tool is retired")
+	ErrUnknownPrerequisiteTool   = errors.New("prerequisite tool has no tool contract")
+	ErrUnknownPrerequisiteRecord = errors.New("prerequisite record names no relation an agent can change")
+	ErrMissingPolicyRows         = errors.New("codes with no policy registry row")
+	ErrIsolationDisposition      = errors.New("isolation code category declares no isolation disposition")
+	ErrUnknownDecidedBy          = errors.New("unknown decided_by value")
 )
 
 // decodeProperties reads and validates one flat policy body's properties.
@@ -135,11 +165,25 @@ func decodeProperties(body []byte, allowFamilies bool) (Properties, error) {
 	if err := yaml.Unmarshal(body, &keys); err != nil {
 		return Properties{}, err
 	}
-	props := Properties{PrerequisiteTool: keys.FlatPrerequisiteTool, Families: keys.FlatFamilies}
+	props := Properties{
+		PrerequisiteTool: keys.FlatPrerequisiteTool,
+		Families:         keys.FlatFamilies,
+		DecidedBy:        RefusalBasis(strings.TrimSpace(keys.FlatDecidedBy)),
+	}
 	meta := policycode.Metadata{Category: keys.FlatCategory, Severity: keys.Severity, Emit: keys.FlatEmit}
 	if strings.TrimSpace(keys.SpecVersion) != "" {
-		props = Properties{PrerequisiteTool: keys.PrerequisiteTool, Families: keys.Families}
+		props = Properties{
+			PrerequisiteTool:   keys.PrerequisiteTool,
+			PrerequisiteRecord: strings.TrimSpace(keys.PrerequisiteRecord),
+			Families:           keys.Families,
+			DecidedBy:          RefusalBasis(strings.TrimSpace(keys.DecidedBy)),
+		}
 		meta = policycode.Metadata{Category: keys.Category, Severity: keys.Severity, Emit: keys.Emit}
+	}
+	switch props.DecidedBy {
+	case RefusalBasisUnknown, RefusalBasisHost, RefusalBasisOutside:
+	default:
+		return Properties{}, fmt.Errorf("%w: %q", ErrUnknownDecidedBy, props.DecidedBy)
 	}
 	vocabulary, err := policycode.LoadVocabulary()
 	if err != nil {
@@ -155,6 +199,11 @@ func decodeProperties(body []byte, allowFamilies bool) (Properties, error) {
 		}
 		if _, ok := toolcontract.Lookup(tool); !ok {
 			return Properties{}, fmt.Errorf("%w: %q", ErrUnknownPrerequisiteTool, tool)
+		}
+	}
+	if record := props.PrerequisiteRecord; record != "" {
+		if spec, ok := recordrelations.Lookup(record); !ok || spec.Write == nil {
+			return Properties{}, fmt.Errorf("%w: %q", ErrUnknownPrerequisiteRecord, record)
 		}
 	}
 	if len(props.Families) > 0 && !allowFamilies {

@@ -18,7 +18,7 @@ import (
 )
 
 // ErrSharedTarget refuses two different changes to one place in the target.
-var ErrSharedTarget = errors.New("checkpoint: two different changes to one target")
+const ErrSharedTarget Error = "checkpoint: two different changes to one target"
 
 // SharedTarget is one place in the target that two different changes reach by two paths.
 type SharedTarget struct {
@@ -27,15 +27,22 @@ type SharedTarget struct {
 	Inside bool
 }
 
-// Messages explain a shared target to whoever decides which change lands: at its first path, given
-// the second, and at its second path, given the first.
-func (target SharedTarget) Messages(first, second string) (atFirst, atSecond string) {
+// SharedTargetSide is a shared target as one of its two paths meets it.
+type SharedTargetSide struct {
+	Path, Other layeredfs.QualifiedPath
+	Cause       ConflictCause
+}
+
+// Sides gives both paths of a shared target, each with its cause and the other path.
+func (target SharedTarget) Sides() [2]SharedTargetSide {
+	atFirst, atSecond := CauseSamePlace, CauseSamePlace
 	if target.Inside {
-		return fmt.Sprintf("this takes away the folder that %s is in, which the result also changes", filepath.ToSlash(second)),
-			fmt.Sprintf("this is in the folder that the result takes away with %s", filepath.ToSlash(first))
+		atFirst, atSecond = CauseTakesFolder, CauseInTakenFolder
 	}
-	const same = "in the project this is the same place as %s, which the result changes differently"
-	return fmt.Sprintf(same, filepath.ToSlash(second)), fmt.Sprintf(same, filepath.ToSlash(first))
+	return [2]SharedTargetSide{
+		{Path: target.First, Other: target.Second, Cause: atFirst},
+		{Path: target.Second, Other: target.First, Cause: atSecond},
+	}
 }
 
 // FindSharedTargets reports the changes a transaction over roots would refuse with ErrSharedTarget.
@@ -43,7 +50,7 @@ func FindSharedTargets(roots map[string]string, changes []PlannedChange) ([]Shar
 	tree := &promotionTargets{roots: roots}
 	tree.holdRoots()
 	defer tree.releaseRoots()
-	plan := newTargetPlan(tree)
+	plan := newTargetPlan(tree, nil)
 	if err := plan.placeAll(changes); err != nil {
 		return nil, err
 	}
@@ -87,9 +94,9 @@ type currentFolder struct {
 }
 
 // newTargetPlan names each root by the first ID that names its folder.
-func newTargetPlan(tree *promotionTargets) *targetPlan {
+func newTargetPlan(tree *promotionTargets, approvedWritePaths []string) *targetPlan {
 	plan := &targetPlan{
-		plane: confine.CurrentControlPlane(), locations: map[string]string{},
+		plane: confine.CurrentControlPlane().WithApprovedWritePaths(approvedWritePaths), locations: map[string]string{},
 		tree: tree, names: newTargetNames(tree), rootIDs: map[string]string{}, outer: map[string]layeredfs.QualifiedPath{}, inner: places[string]{},
 		current: map[layeredfs.QualifiedPath]currentFolder{}, at: places[int]{}, removed: places[int]{},
 	}
@@ -221,11 +228,11 @@ func (p *targetPlan) place(change PlannedChange) error {
 	if change.Action == ActionDelete {
 		lookup = p.beforeChanges()
 	}
-	if change.Path, err = lookup.locate(asked); err != nil {
+	if change.Path, err = lookup.resolve(asked); err != nil {
 		return err
 	}
 	// Setting an existing folder's mode leaves its contents in place.
-	if change.Action != ActionMkdir && change.Action != ActionNoop && p.plane.Meets(filepath.Join(p.locations[change.Path.RootID], change.Path.Rel)) {
+	if change.Action != ActionNoop && p.targetDenial(change.Path, change.Action == ActionMkdir) != confine.LandingTargetAllowed {
 		return fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(asked))
 	}
 	originalSource := change.HardLinkSource
@@ -367,8 +374,31 @@ func (p *targetPlan) blocked(path layeredfs.QualifiedPath) (folder layeredfs.Qua
 	return path, false, nil
 }
 
-// locate follows the links among a path's folders. What does not exist yet keeps its spelling.
+// locate follows the links among a path's folders and refuses protected targets.
 func (p *targetPlan) locate(path layeredfs.QualifiedPath) (layeredfs.QualifiedPath, error) {
+	target, err := p.resolve(path)
+	if err != nil {
+		return path, err
+	}
+	// Folder links and changes earlier in this plan determine the actual
+	// destination. A final link is itself the entry being replaced.
+	if p.targetDenial(target, true) != confine.LandingTargetAllowed {
+		return path, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(path))
+	}
+	return target, nil
+}
+
+// targetDenial classifies whether writing to a resolved target entry is denied.
+func (p *targetPlan) targetDenial(target layeredfs.QualifiedPath, allowAncestorMkdir bool) confine.LandingTargetDenial {
+	root, ok := p.locations[target.RootID]
+	if !ok {
+		return confine.LandingTargetHostStorage
+	}
+	return p.plane.ClassifyLandingTarget(filepath.Join(root, target.Rel), allowAncestorMkdir)
+}
+
+// resolve follows the links among a path's folders. What does not exist yet keeps its spelling.
+func (p *targetPlan) resolve(path layeredfs.QualifiedPath) (layeredfs.QualifiedPath, error) {
 	rootID, known := p.rootIDs[path.RootID]
 	if !known {
 		return path, layeredfs.ErrInvalidRoot
@@ -413,10 +443,7 @@ func (p *targetPlan) locate(path layeredfs.QualifiedPath) (layeredfs.QualifiedPa
 		return path, err
 	}
 	target = p.innermost(target)
-	// Folder links and changes earlier in this plan determine the actual
-	// destination. A final link is itself the entry being replaced.
-	root, ok := p.locations[target.RootID]
-	if !ok || p.plane.Contains(filepath.Join(root, target.Rel)) {
+	if _, ok := p.locations[target.RootID]; !ok {
 		return path, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(path))
 	}
 	return target, nil
@@ -508,7 +535,8 @@ func (p *targetPlan) currentAt(path layeredfs.QualifiedPath) (currentFolder, err
 	var current currentFolder
 	info, err := root.Lstat(path.Rel)
 	switch {
-	case isAbsent(err):
+	case isAbsent(err), errors.Is(err, fs.ErrPermission):
+		// What is in a folder that this user cannot enter is unreadable, not a link to follow.
 	case err != nil:
 		return currentFolder{}, err
 	case info.Mode()&fs.ModeSymlink != 0:

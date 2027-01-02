@@ -74,6 +74,18 @@ func (q *Queries) CompleteSourceAgentPresentationsThrough(ctx context.Context, a
 	return err
 }
 
+const deleteInterruptedAttachedStarts = `-- name: DeleteInterruptedAttachedStarts :exec
+DELETE FROM source_command_window_starts
+WHERE path = '' AND window_id IN (SELECT id FROM source_command_windows WHERE state != 'running')
+`
+
+// The inventory answers for the attached roots, so an interrupted window's start
+// there has no further use.
+func (q *Queries) DeleteInterruptedAttachedStarts(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteInterruptedAttachedStarts)
+	return err
+}
+
 const deleteNamedSourceCheckpoint = `-- name: DeleteNamedSourceCheckpoint :execrows
 DELETE FROM source_checkpoints WHERE id = ? AND project_id = ? AND kind = 'named'
 `
@@ -85,19 +97,6 @@ type DeleteNamedSourceCheckpointParams struct {
 
 func (q *Queries) DeleteNamedSourceCheckpoint(ctx context.Context, arg DeleteNamedSourceCheckpointParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteNamedSourceCheckpoint, arg.ID, arg.ProjectID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const deleteSettledSourceCommandWindowObjects = `-- name: DeleteSettledSourceCommandWindowObjects :execrows
-DELETE FROM source_command_window_objects
-WHERE window_id IN (SELECT id FROM source_command_windows WHERE state != 'running')
-`
-
-func (q *Queries) DeleteSettledSourceCommandWindowObjects(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteSettledSourceCommandWindowObjects)
 	if err != nil {
 		return 0, err
 	}
@@ -139,14 +138,26 @@ func (q *Queries) DeleteSourceCommandWindowIfUnreferenced(ctx context.Context, i
 	return result.RowsAffected()
 }
 
-const deleteSourceCommandWindowObjects = `-- name: DeleteSourceCommandWindowObjects :exec
-DELETE FROM source_command_window_objects WHERE window_id = ?
+const deleteSourceCommandWindowStart = `-- name: DeleteSourceCommandWindowStart :exec
+DELETE FROM source_command_window_starts WHERE window_id = ? AND path = ?
 `
 
-// A window's retention outlives its start only until it settles; what it
-// admitted was copied into versions by then.
-func (q *Queries) DeleteSourceCommandWindowObjects(ctx context.Context, windowID string) error {
-	_, err := q.db.ExecContext(ctx, deleteSourceCommandWindowObjects, windowID)
+type DeleteSourceCommandWindowStartParams struct {
+	WindowID string `json:"window_id"`
+	Path     string `json:"path"`
+}
+
+func (q *Queries) DeleteSourceCommandWindowStart(ctx context.Context, arg DeleteSourceCommandWindowStartParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSourceCommandWindowStart, arg.WindowID, arg.Path)
+	return err
+}
+
+const deleteSourceCommandWindowStarts = `-- name: DeleteSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts WHERE window_id = ?
+`
+
+func (q *Queries) DeleteSourceCommandWindowStarts(ctx context.Context, windowID string) error {
+	_, err := q.db.ExecContext(ctx, deleteSourceCommandWindowStarts, windowID)
 	return err
 }
 
@@ -184,6 +195,10 @@ DELETE FROM source_command_windows
 WHERE state != 'running'
   AND NOT EXISTS (SELECT 1 FROM source_operations o WHERE o.command_window_id = source_command_windows.id)
   AND NOT EXISTS (SELECT 1 FROM source_git_transitions g WHERE g.command_window_id = source_command_windows.id)
+  AND NOT (
+    EXISTS (SELECT 1 FROM source_command_window_starts start WHERE start.window_id = source_command_windows.id)
+    AND (source_command_windows.session_id = '' OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id))
+  )
   AND NOT (
     EXISTS (SELECT 1 FROM source_command_window_coverage c WHERE c.window_id = source_command_windows.id AND c.coverage != 'complete')
     AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id)
@@ -1141,21 +1156,6 @@ func (q *Queries) InsertSourceCommandWindow(ctx context.Context, arg InsertSourc
 	return err
 }
 
-const insertSourceCommandWindowObject = `-- name: InsertSourceCommandWindowObject :exec
-INSERT INTO source_command_window_objects (window_id, sha256) VALUES (?, ?)
-ON CONFLICT(window_id, sha256) DO NOTHING
-`
-
-type InsertSourceCommandWindowObjectParams struct {
-	WindowID string `json:"window_id"`
-	Sha256   string `json:"sha256"`
-}
-
-func (q *Queries) InsertSourceCommandWindowObject(ctx context.Context, arg InsertSourceCommandWindowObjectParams) error {
-	_, err := q.db.ExecContext(ctx, insertSourceCommandWindowObject, arg.WindowID, arg.Sha256)
-	return err
-}
-
 const insertSourceEffect = `-- name: InsertSourceEffect :exec
 INSERT INTO source_effects (
     id, project_id, operation_id, file_id, before_version_id, after_version_id,
@@ -1636,6 +1636,58 @@ func (q *Queries) ListEffectsForContributions(ctx context.Context, contributionI
 	return items, nil
 }
 
+const listInterruptedSourceCommandWindowStarts = `-- name: ListInterruptedSourceCommandWindowStarts :many
+SELECT w.project_id, start.window_id, start.path, start.snapshot_id, start.exact_file,
+       start.file_sha256, start.file_size, start.session_scratch
+FROM source_command_window_starts start
+JOIN source_command_windows w ON w.id = start.window_id
+WHERE start.path != '' AND w.state = 'interrupted'
+ORDER BY w.ordinal, start.path
+`
+
+type ListInterruptedSourceCommandWindowStartsRow struct {
+	ProjectID      string         `json:"project_id"`
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
+}
+
+func (q *Queries) ListInterruptedSourceCommandWindowStarts(ctx context.Context) ([]ListInterruptedSourceCommandWindowStartsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInterruptedSourceCommandWindowStarts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInterruptedSourceCommandWindowStartsRow
+	for rows.Next() {
+		var i ListInterruptedSourceCommandWindowStartsRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.WindowID,
+			&i.Path,
+			&i.SnapshotID,
+			&i.ExactFile,
+			&i.FileSha256,
+			&i.FileSize,
+			&i.SessionScratch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJobChangedFiles = `-- name: ListJobChangedFiles :many
 SELECT e.file_id, e.root_id, e.path, e.op, MAX(e.ordinal) AS last_ordinal,
        MAX(e.created_ts) AS last_ts
@@ -1942,6 +1994,119 @@ func (q *Queries) ListSessionAuthoredFiles(ctx context.Context, arg ListSessionA
 	return items, nil
 }
 
+const listSessionEffectPathsUnder = `-- name: ListSessionEffectPathsUnder :many
+SELECT DISTINCT e.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+WHERE o.project_id = ?1 AND o.session_id = ?2 AND o.session_id != ''
+  AND o.branch_id = ?3 AND e.root_id = ?4 AND e.entry_kind = 'file'
+  AND (?5 = '' OR substr(e.path, 1, length(?5) + 1) = ?5 || '/')
+ORDER BY e.path
+`
+
+type ListSessionEffectPathsUnderParams struct {
+	ProjectID string      `json:"project_id"`
+	SessionID string      `json:"session_id"`
+	BranchID  string      `json:"branch_id"`
+	RootID    string      `json:"root_id"`
+	Folder    interface{} `json:"folder"`
+}
+
+// ListSessionEffectPathsUnder names the files in one folder that the session
+// changed on a branch. An empty folder is the whole root.
+func (q *Queries) ListSessionEffectPathsUnder(ctx context.Context, arg ListSessionEffectPathsUnderParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionEffectPathsUnder,
+		arg.ProjectID,
+		arg.SessionID,
+		arg.BranchID,
+		arg.RootID,
+		arg.Folder,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionStoredFiles = `-- name: ListSessionStoredFiles :many
+SELECT e.root_id, e.path, e.op, v.content_sha256
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions v ON v.id = e.after_version_id
+WHERE o.project_id = ?1 AND o.session_id = ?2 AND o.session_id != ''
+  AND o.origin = 'agent' AND o.capture_quality = 'exact' AND o.cause IN (
+    -- codegen:SourceOperationCause.agent_write:start
+    'agent_tool', 'agent_replacement'
+    -- codegen:SourceOperationCause.agent_write:end
+  )
+  AND e.op IN (
+    -- codegen:SourceChangeOp.write:start
+    'write', 'create', 'rename'
+    -- codegen:SourceChangeOp.write:end
+  ) AND e.entry_kind = 'file'
+  AND v.state = 'content' AND v.capture_state = 'stored' AND v.landing = 'working_file'
+ORDER BY v.seq
+`
+
+type ListSessionStoredFilesParams struct {
+	ProjectID string `json:"project_id"`
+	SessionID string `json:"session_id"`
+}
+
+type ListSessionStoredFilesRow struct {
+	RootID        string `json:"root_id"`
+	Path          string `json:"path"`
+	Op            string `json:"op"`
+	ContentSha256 string `json:"content_sha256"`
+}
+
+// ListSessionStoredFiles lists, in order, the file contents that the session's own
+// exact writes left in working files and that history holds. Git operations,
+// observed program changes, restores and edits held in an open document are not
+// among them.
+func (q *Queries) ListSessionStoredFiles(ctx context.Context, arg ListSessionStoredFilesParams) ([]ListSessionStoredFilesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionStoredFiles, arg.ProjectID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionStoredFilesRow
+	for rows.Next() {
+		var i ListSessionStoredFilesRow
+		if err := rows.Scan(
+			&i.RootID,
+			&i.Path,
+			&i.Op,
+			&i.ContentSha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceBlobGitOIDs = `-- name: ListSourceBlobGitOIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS shas
@@ -1990,8 +2155,6 @@ SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
            WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
        ) OR EXISTS (
            SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
        ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
@@ -2819,6 +2982,11 @@ func (q *Queries) ListSourceEffectsByIDs(ctx context.Context, arg ListSourceEffe
 }
 
 const listSourceEffectsForBriefClass = `-- name: ListSourceEffectsForBriefClass :many
+WITH engine_input AS (SELECT CAST(?7 AS TEXT) AS folders, CAST(?8 AS TEXT) AS workspaces), engine_folders AS (
+ SELECT CAST(f.value AS TEXT) AS folder FROM engine_input, json_each(folders) f
+), engine_workspaces AS (
+ SELECT CAST(w.value AS TEXT) AS folder FROM engine_input, json_each(workspaces) w
+)
 SELECT e.id AS effect_id, e.project_id, e.operation_id, e.file_id,
        COALESCE(e.before_version_id, '') AS before_version_id,
        e.after_version_id, e.root_id, e.path, e.from_root_id, e.from_path,
@@ -2834,16 +3002,21 @@ WHERE e.project_id = ?1 AND e.ordinal > ?2
   AND (o.branch_id = '' OR substr(o.branch_id, 1, 9) = 'worktree:')
   AND (o.origin != 'agent' OR o.session_id != ?4)
   AND (COALESCE(o.command_window_id, '') != '' AND o.session_id = ?4) = CAST(?5 AS INTEGER)
+  AND NOT (e.root_id IN (SELECT r.id FROM project_roots r WHERE r.project_id = e.project_id AND r.kind = 'outside')
+    AND EXISTS (SELECT 1 FROM engine_folders f WHERE e.path = f.folder OR substr(e.path, 1, length(f.folder) + 1) = f.folder || '/')
+    AND NOT EXISTS (SELECT 1 FROM engine_workspaces w WHERE e.path = w.folder OR substr(e.path, 1, length(w.folder) + 1) = w.folder || '/'))
 ORDER BY e.ordinal DESC LIMIT ?6
 `
 
 type ListSourceEffectsForBriefClassParams struct {
-	ProjectID       string `json:"project_id"`
-	Ordinal         int64  `json:"ordinal"`
-	ThroughOrdinal  int64  `json:"through_ordinal"`
-	ViewerSessionID string `json:"viewer_session_id"`
-	DuringCommand   int64  `json:"during_command"`
-	PageLimit       int64  `json:"page_limit"`
+	ProjectID        string `json:"project_id"`
+	Ordinal          int64  `json:"ordinal"`
+	ThroughOrdinal   int64  `json:"through_ordinal"`
+	ViewerSessionID  string `json:"viewer_session_id"`
+	DuringCommand    int64  `json:"during_command"`
+	PageLimit        int64  `json:"page_limit"`
+	EngineFolders    string `json:"engine_folders"`
+	EngineWorkspaces string `json:"engine_workspaces"`
 }
 
 type ListSourceEffectsForBriefClassRow struct {
@@ -2878,7 +3051,8 @@ type ListSourceEffectsForBriefClassRow struct {
 
 // One class of what a session's turn brief reads, so one class cannot fill the
 // other's page: the viewer's own command windows, or every other actor. Worker
-// branches and the viewer's own writes are in neither.
+// branches, the viewer's own writes and files in the engine's own folders, such
+// as a chat's scratch, are in neither.
 func (q *Queries) ListSourceEffectsForBriefClass(ctx context.Context, arg ListSourceEffectsForBriefClassParams) ([]ListSourceEffectsForBriefClassRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSourceEffectsForBriefClass,
 		arg.ProjectID,
@@ -2887,6 +3061,8 @@ func (q *Queries) ListSourceEffectsForBriefClass(ctx context.Context, arg ListSo
 		arg.ViewerSessionID,
 		arg.DuringCommand,
 		arg.PageLimit,
+		arg.EngineFolders,
+		arg.EngineWorkspaces,
 	)
 	if err != nil {
 		return nil, err
@@ -5158,6 +5334,35 @@ func (q *Queries) UpsertSourceCommandWindowCoverage(ctx context.Context, arg Ups
 		arg.Reason,
 		arg.BoundariesJson,
 		arg.OmittedBoundaries,
+	)
+	return err
+}
+
+const upsertSourceCommandWindowStart = `-- name: UpsertSourceCommandWindowStart :exec
+INSERT INTO source_command_window_starts (window_id, path, snapshot_id, exact_file, file_sha256, file_size, session_scratch)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(window_id, path) DO UPDATE SET snapshot_id = excluded.snapshot_id
+`
+
+type UpsertSourceCommandWindowStartParams struct {
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
+}
+
+func (q *Queries) UpsertSourceCommandWindowStart(ctx context.Context, arg UpsertSourceCommandWindowStartParams) error {
+	_, err := q.db.ExecContext(ctx, upsertSourceCommandWindowStart,
+		arg.WindowID,
+		arg.Path,
+		arg.SnapshotID,
+		arg.ExactFile,
+		arg.FileSha256,
+		arg.FileSize,
+		arg.SessionScratch,
 	)
 	return err
 }

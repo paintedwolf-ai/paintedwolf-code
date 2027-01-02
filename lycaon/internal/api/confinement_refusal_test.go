@@ -199,6 +199,8 @@ func setupConfinementRefusalCases(t *testing.T, notices *usernotice.Catalog, raw
 	for id, tc := range attachmentAndMCPRefusalCases(attachFixture, mcpFixture) {
 		cases[id] = tc
 	}
+	cases["restoreWorkerWorkspace"] = workerRestoreRefusalCase(t, notices, baseCause)
+	cases["exportBackup"] = backupRefusalCase(t, notices, baseCause)
 	return cases
 }
 

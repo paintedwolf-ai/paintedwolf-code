@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -190,8 +191,8 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 		Broker: broker,
 		Budget: unlimitedBudget{},
 	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "" {
-		t.Fatalf("pushed handle_id leaked row: status=%d err=%v out=%q", res.Status, err, out.String())
+	if err != nil || res.Status != 3 || !withheldIn(res.Coverage) || strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("another leg's handle_id: status=%d coverage=%+v err=%v out=%q, want no row and a gap that says withheld", res.Status, res.Coverage, err, out.String())
 	}
 
 	// Worker requesting scope = 'project' must be refused with RecordsNotAvailable.
@@ -232,10 +233,10 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 // reports partial overall while leaving the complete side's Source.Reason empty.
 func TestRecordsReachIndependentCoverage(t *testing.T) {
 	completeSrc := staticSource{rows: map[string][][]any{
-		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go"}},
+		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go", nil, "v1"}},
 	}}
 	partialSrc := staticSource{incomplete: true, rows: map[string][][]any{
-		"definitions": {{"d2", "f", "b.f", "function", "b.go", int64(1), int64(1), "go"}},
+		"definitions": {{"d2", "f", "b.f", "function", "b.go", int64(1), int64(1), "go", nil, "v1"}},
 	}}
 	reach := &recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true}
 	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
@@ -402,7 +403,7 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	}
 
 	kEmpty, dEmpty, mEmpty := probe(nil)
-	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: "running", Owned: 1, StartedAt: strPtr("2026-12-20T00:00:00Z")}})
+	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: strPtr("running"), Owned: new(int64(1)), StartedAt: strPtr("2026-12-20T00:00:00Z")}})
 	if kEmpty != shell.RecordsNotAvailable || kEmpty != kFull {
 		t.Fatalf("existence leaked via ErrorKind: empty=%q full=%q", kEmpty, kFull)
 	}
@@ -449,7 +450,7 @@ func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
 		LoopbackProbe: true,
 	}
 	rootSrc := staticSource{rows: map[string][][]any{
-		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go"}},
+		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go", nil, "v1"}},
 	}}
 	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
 		"records.db": newRecordsLease("records", readers, narrowReach),
@@ -581,10 +582,20 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 			LoopbackProbe:    true,
 			Topology:         recordrelations.Topology{IsWorker: true},
 		}},
+		{"reviewing_worker", recordrelations.Reach{
+			Kinds:            recordrelations.AllKinds(),
+			CommandExecution: true,
+			LoopbackProbe:    true,
+			Topology:         recordrelations.Topology{IsWorker: true, ReviewAssignments: map[string]bool{"assignment": true}},
+		}},
 	}
 
-	// Independent oracle derived directly from the five record-kind rules + catalog metadata.
+	// Independent oracle derived directly from the record-kind rules + catalog metadata.
 	oracleAllows := func(cell recordrelations.Reach, rel recordrelations.Relation, isRootDB bool) bool {
+		if cell.Topology.IsWorker && (rel.WorkerRows == recordrelations.WorkerRowsNone ||
+			rel.WorkerRows == recordrelations.WorkerRowsReviewAssignment && len(cell.Topology.ReviewAssignments) == 0) {
+			return false
+		}
 		if rel.ExecutionCapability == recordrelations.ExecutionCommand {
 			return cell.CommandExecution && cell.CommandScope != recordrelations.CommandScopeRecords
 		}
@@ -712,5 +723,33 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A relation without a reader is refused as not available, whatever part of a
+// statement reads it. An empty answer would settle a question about absence.
+func TestARelationWithoutAReaderIsNotAvailable(t *testing.T) {
+	reach := recordrelations.Reach{CommandExecution: true, LoopbackProbe: true}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", &recordrelations.Readers{}, &reach),
+	}}
+	for _, relation := range []recordrelations.Name{recordrelations.EndpointReadiness, recordrelations.CommandResults} {
+		for _, sql := range []string{
+			"SELECT * FROM %s",
+			"SELECT count(*) FROM %s",
+			"SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM %s)",
+		} {
+			var out bytes.Buffer
+			_, err := shell.Run(t.Context(), shell.Invocation{
+				Args:   []string{"records.db", fmt.Sprintf(sql, relation)},
+				Stdout: &out,
+				Broker: broker,
+				Budget: unlimitedBudget{},
+			})
+			denied, ok := shell.RecordsDenied(err)
+			if shell.Kind(err) != shell.RecordsNotAvailable || !ok || denied.Relation != relation || denied.Reason != recordrelations.WithoutReader || out.Len() != 0 {
+				t.Errorf("%s of %s: kind=%q err=%v out=%q", sql, relation, shell.Kind(err), err, out.String())
+			}
+		}
 	}
 }

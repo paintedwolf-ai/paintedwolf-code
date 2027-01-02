@@ -69,14 +69,16 @@ func TestCloseoutGatesPassedAnchoredSecurityEvidence(t *testing.T) {
 	_, err = sqlDB.ExecContext(
 		context.Background(),
 		`INSERT INTO worker_jobs (id, project_id, workspace_path, parent_session_id, child_session_id, agent_type, prompt, brief, execution_target, status, created_at)
-		 VALUES ('job-leg-1', ?, ?, 'sess-closeout', 'child-closeout', 'implementer', 'fixture', 'fixture', 'local', 'complete', ?)`,
+		 VALUES ('job-leg-1', ?, ?, 'sess-closeout', 'child-closeout', 'implementer', 'fixture', 'fixture', 'local', 'running', ?)`,
 		testdbseed.DefaultProjectID, projectDir, now,
 	)
-	testutil.FailErr(t, "insert settled plan job", err)
+	testutil.FailErr(t, "insert plan job", err)
 	_, err = records.AdmitRound(context.Background(), actor, workerrecords.Op{ID: "round-leg-1"}, planned.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-leg-1", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "AdmitRound", err)
+	_, err = sqlDB.ExecContext(context.Background(), `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = 'job-leg-1'`, now)
+	testutil.FailErr(t, "finish plan job", err)
 	_, err = sqlDB.ExecContext(context.Background(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-leg-1', 'job-leg-1', 'complete', ?)`, now)
 	testutil.FailErr(t, "insert worker_results", err)
 	_, err = db.New(sqlDB).SettleWorkerRoundByJob(context.Background(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: "job-leg-1"})
@@ -197,6 +199,7 @@ func commitRequiredSecurityLanding(
 		ID:     jobID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
 		ParentSessionID: "sess-closeout",
 		DelegationID:    delegationID, WorkflowRunID: "run-closeout", AgentType: "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
 		ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusComplete,
 	}))
 	branch := enginepaths.JobBranchDir(enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, sqlDB)), projectDir, jobID)
@@ -205,7 +208,7 @@ func commitRequiredSecurityLanding(
 	if !bound {
 		t.Fatal("worker workspace binding did not win")
 	}
-	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 	token, claimed, err := workerStore.BeginMergeApply(ctx, jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !claimed {

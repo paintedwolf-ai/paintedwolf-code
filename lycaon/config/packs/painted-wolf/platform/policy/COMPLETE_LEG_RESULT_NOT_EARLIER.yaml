@@ -2,20 +2,19 @@ spec_version: "1.0"
 id: COMPLETE_LEG_RESULT_NOT_EARLIER
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - complete_leg
+selector: {}
 requires_facts: [paintedwolf.earlier_results, paintedwolf.rejection_code, paintedwolf.unknown_cited_results]
 when: paintedwolf.rejection_code == "COMPLETE_LEG_RESULT_NOT_EARLIER"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: 'cited_results lists handles that are not results of your earlier rounds: {{ paintedwolf.unknown_cited_results }}'
-what: 'cited_results lists handles that are not results of your earlier rounds: {{ paintedwolf.unknown_cited_results }}'
-cause: 'cited_results takes only the results of your own settled rounds.'
+x-paintedwolf-decided-by: host
+message: '`cited_results` lists handles that are none of your results: {{ paintedwolf.unknown_cited_results }}'
+what: '`cited_results` lists handles that are none of your results: {{ paintedwolf.unknown_cited_results }}'
+cause: '`cited_results` takes the handles of results you delivered in earlier rounds.'
 why: 'A cited result is kept as the provenance of this report, so it must be one the host can trace to you.'
-fix: '{% if paintedwolf.earlier_results %}Your earlier results are {{ paintedwolf.earlier_results }}; cite only those{% else %}You have no earlier results yet; leave cited_results empty{% endif %}, keep the rest of the report, and send it again.'
-instead: 'Branch on Code; cite only results your round lists'
+fix: 'Take these handles out of `cited_results`.{% if paintedwolf.earlier_results %} Your earlier results are {{ paintedwolf.earlier_results }}.{% endif %} Evidence of this round belongs in `evidence` of a finding.'
+instead: 'Send the same row without them and everything else as it was.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

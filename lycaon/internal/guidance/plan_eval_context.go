@@ -20,7 +20,6 @@ type PlanProgress struct {
 	NextAction        string   `json:"next_action"`
 	PlanPath          string   `json:"plan_path,omitempty"`
 	ResearchDepth     string   `json:"research_depth,omitempty"`
-	ReviewDepth       string   `json:"review_depth,omitempty"`
 	ScopeDisplay      string   `json:"scope_display,omitempty"`
 	BreakingDisplay   string   `json:"breaking_display,omitempty"`
 	SkippedPhases     []string `json:"skipped_phases,omitempty"`
@@ -54,7 +53,7 @@ func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdow
 	if err != nil {
 		return PlanProgress{}, err
 	}
-	next, err := milestones.nextAction(ctx, phase, skipped)
+	next, err := conditions.RenderPlanCopy(ctx, milestones[phase].Next, "")
 	if err != nil {
 		return PlanProgress{}, err
 	}
@@ -67,9 +66,8 @@ func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdow
 		ChecklistHash:     hex.EncodeToString(sum[:]),
 		NextAction:        next,
 		ResearchDepth:     declaredResearchDepth(text),
-		ReviewDepth:       reviewDepthSection(text),
-		ScopeDisplay:      sectionSnippet(text, "## Scope", "## Plan implementation scope"),
-		BreakingDisplay:   sectionSnippet(text, "## Breaking changes", "## Breaking", "## Plan breaking changes"),
+		ScopeDisplay:      conditions.PlanScope.Content(text),
+		BreakingDisplay:   conditions.PlanBreaking.Content(text),
 		SkippedPhases:     milestones.skippedIDs(skipped),
 	}, nil
 }
@@ -115,11 +113,6 @@ func formatChecklist(items []checkItem) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func scopeOrBreakingMissing(text string) bool {
-	return conditions.PlanSectionMissing(text, "## Scope", "## Plan implementation scope") ||
-		conditions.PlanSectionMissing(text, "## Breaking changes", "## Breaking", "## Plan breaking changes")
-}
-
 // declaredResearchDepth returns the vocabulary member the blueprint declares, or
 // "" when it declares none. Display only, read from the field the gate reads.
 func declaredResearchDepth(text string) string {
@@ -130,19 +123,6 @@ func declaredResearchDepth(text string) string {
 	return declared.ID
 }
 
-func reviewDepthSection(text string) string {
-	return sectionSnippet(text, "## Plan review depth")
-}
-
-func sectionSnippet(text string, headings ...string) string {
-	for _, h := range headings {
-		if body := conditions.PlanSectionContent(text, h); body != "" {
-			return body
-		}
-	}
-	return ""
-}
-
 func (d PlanMilestones) skippedIDs(skipped SkippedPhases) []string {
 	var out []string
 	for i, m := range d {
@@ -151,19 +131,6 @@ func (d PlanMilestones) skippedIDs(skipped SkippedPhases) []string {
 		}
 	}
 	return out
-}
-
-func (d PlanMilestones) nextAction(ctx context.Context, phase int, skipped SkippedPhases) (string, error) {
-	m := d[phase]
-	text := m.Next
-	if m.SkippedNext != "" && skipped.has(m.SkippedBy) {
-		text = m.SkippedNext
-	}
-	next, err := renderPlanCopy(ctx, text)
-	if err != nil {
-		return "", fmt.Errorf("plan milestone %q: %w", m.ID, err)
-	}
-	return next, nil
 }
 
 func intVar(vars map[string]any, keys ...string) int {

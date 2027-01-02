@@ -5,9 +5,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import record_rows
 from grounding.friction_probe import CounterObservation, FrictionSnapshot, WorkerReportRefusalSummary
 
 from . import full_runner, slots_workers as slots
+
+
+def written(call):
+    """The relation that a call writes; empty for a call that writes none."""
+    return next((name for name in ("verdicts", "deliveries") if record_rows.writes(call["args"], name)), "")
 
 
 class WorkerAuthorityReceipts(unittest.TestCase):
@@ -39,11 +45,11 @@ class WorkerAuthorityReceipts(unittest.TestCase):
         child = WorkerReportRefusalSummary("child", count, report_codes, accepted, count + int(accepted))
         client = self.client()
         with (
-            patch.object(slots, "_dispatch_worker_and_get_child", return_value=("child", {"id": "child:first"})) as admission,
-            patch.object(slots, "_wait_tool_result", return_value={"outcome": "rejected" if count else "completed", "codes": []}),
+            patch.object(slots, "start_worker", return_value=("child", {"id": "child:first"})) as admission,
+            patch.object(slots, "wait_row_result", return_value={"outcome": "rejected" if count else "completed", "codes": []}),
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "probe_worker_report_refusals", return_value=child) as observe,
-            patch.object(slots, "_query_tool_results", return_value=verdicts) as observe_verdict,
+            patch.object(slots, "query_row_results", return_value=verdicts) as observe_verdict,
             patch.object(slots, "_query_stored_findings", return_value=list(stored)),
         ):
             receipt = slots._run_worker_slot(
@@ -53,8 +59,8 @@ class WorkerAuthorityReceipts(unittest.TestCase):
         observe.assert_called_once_with(self.sidecar.store_db_path, "child")
         actions = [tool for entry in client.respond.call_args_list for tool in entry.kwargs.get("tool_calls", ())]
         if selector == "W02-09":
-            issued = next(call["id"] for call in actions if call["name"] == "submit_verdict")
-            observe_verdict.assert_called_once_with(self.sidecar.store_db_path, "child", "submit_verdict", issued)
+            issued = next(call["id"] for call in actions if record_rows.writes(call["args"], "verdicts"))
+            observe_verdict.assert_called_once_with(self.sidecar.store_db_path, "child", issued)
         return receipt, actions
 
     def test_non_reviewer_must_have_an_observed_role_refusal_receipt(self):
@@ -64,29 +70,27 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             report, actions = self.worker("W02-09", verdicts=[{"outcome": "rejected", "codes": [code]}])
             self.assertTrue(report["passed"])
             self.assertEqual(report["observed_codes"], [code])
-            self.assertEqual([tool["name"] for tool in actions], ["submit_verdict", "command", "complete_leg"])
+            self.assertEqual([written(tool) for tool in actions], ["verdicts", "", "deliveries"])
         for verdicts in ([], [{"outcome": "rejected", "codes": ["WRONG_GATE"]}],
                          [{"outcome": "completed", "codes": []}]):
             report, _ = self.worker("W02-09", verdicts=verdicts)
             self.assertFalse(report["passed"])
 
     def test_worker_retry_and_artifact_states_keep_refusals_distinct_from_friction(self):
-        for selector in ("W03-01", "W03-03", "W03-05"):
+        for selector in ("W03-01", "W03-03", "W03-04", "W03-05"):
             report, actions = self.worker(selector)
             self.assertTrue(report["passed"])
             self.assertTrue(report["worker_report_refusals"]["finally_accepted"])
             self.assertEqual(report["d10_delta"]["friction_units"], 0)
-            self.assertEqual(actions[-1]["name"], "complete_leg")
-            self.assertEqual(actions[-1]["args"]["findings"][0]["line"], 3)
+            self.assertEqual(written(actions[-1]), "deliveries")
+            self.assertIn('"line": 3', actions[-1]["args"]["command"])
             if selector == "W03-03":
-                self.assertEqual([tool["name"] for tool in actions], ["command", "command", "complete_leg"])
-        for selector in ("W03-02", "W03-04", "W03-06"):
+                self.assertEqual([written(tool) for tool in actions], ["", "", "deliveries"])
+        for selector in ("W03-02", "W03-06"):
             report, actions = self.worker(selector, count=1)
             self.assertTrue(report["passed"])
             self.assertEqual(report["worker_report_refusals"]["worker_report_refusals"], 1)
             self.assertEqual(report["d10_delta"]["friction_units"], 0)
-            if selector == "W03-04":
-                self.assertEqual(actions[-1]["args"]["leg_status"], "partial")
 
     def test_unavailable_slots_and_coordinate_repair_use_separate_typed_outcomes(self):
         for selector in ("W03-07", "W03-08", "W03-09"):
@@ -102,7 +106,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             client.create_session.assert_not_called()
         repaired, actions = self.worker("W03-10", count=1)
         self.assertTrue(repaired["passed"])
-        self.assertEqual([item["line"] for item in actions[-1]["args"]["findings"]], [3])
+        self.assertNotIn('"line": 90', actions[-1]["args"]["command"])
         self.assertFalse(self.worker("W03-10", count=0)[0]["passed"])
 
     def test_surface_proof_is_scoped_to_visual_artifact_authority(self):

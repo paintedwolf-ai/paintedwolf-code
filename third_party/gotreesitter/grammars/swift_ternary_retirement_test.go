@@ -62,12 +62,7 @@ func TestSwiftTernaryRetirementRoutes(t *testing.T) {
 			wantDigest := requireSwiftTernaryRetirementTree(t, "production", production, language, source)
 			requireSwiftTernaryRetiredCensus(t, "production", production, true)
 			if rawInspection.SHA256 != wantDigest {
-				if test.Name != "compat-as-if-condition" {
-					t.Fatalf("raw digest = %s, want production %s", rawInspection.SHA256, wantDigest)
-				}
-				requireSwiftTernaryConditionsRewrite(t, production)
-			} else if test.Name == "compat-as-if-condition" {
-				t.Fatal("condition-recovery control no longer differs before compatibility")
+				t.Fatalf("raw digest = %s, want production %s", rawInspection.SHA256, wantDigest)
 			}
 
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
@@ -219,9 +214,7 @@ func requireSwiftTernaryRetiredCensus(
 		return
 	}
 	wantLive := map[string]bool{
-		"dispatch.swift.conditions": false,
-		"dispatch.swift.top-level":  false,
-		"dispatch.swift.control":    false,
+		"dispatch.swift.control": false,
 	}
 	for _, pass := range *runtime.NormalizationPasses {
 		if pass.Name == "dispatch.swift.ternary" {
@@ -236,20 +229,6 @@ func requireSwiftTernaryRetiredCensus(
 			t.Fatalf("%s route has no %s census", route, name)
 		}
 	}
-}
-
-func requireSwiftTernaryConditionsRewrite(t *testing.T, tree *gotreesitter.Tree) {
-	t.Helper()
-	runtime := tree.ParseRuntime()
-	if runtime.NormalizationPasses == nil {
-		t.Fatal("raw and production differ without a normalization census")
-	}
-	for _, pass := range *runtime.NormalizationPasses {
-		if pass.Name == "dispatch.swift.conditions" && pass.NodesRewritten > 0 {
-			return
-		}
-	}
-	t.Fatal("raw and production differ without a Swift conditions rewrite")
 }
 
 func swiftTernaryIncrementalBase(source []byte) ([]byte, gotreesitter.InputEdit) {

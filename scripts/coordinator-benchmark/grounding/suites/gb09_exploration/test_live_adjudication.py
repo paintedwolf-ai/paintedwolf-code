@@ -15,7 +15,7 @@ class RefusalAdjudicationTests(unittest.TestCase):
             "trust": "untrusted",
         }
         refusal = {
-            "tool": "complete_leg", "tool_call_id": "worker-report", "message_id": "outcome",
+            "tool": "command", "tool_call_id": "worker-report", "message_id": "outcome",
             "codes": ["WORKER_EVIDENCE_HANDLE_UNKNOWN"],
             "tool_args": {"findings": [{"evidence": cited_handle, "path": cited_path, "line": 6}]},
         }
@@ -97,7 +97,7 @@ class RefusalAdjudicationTests(unittest.TestCase):
                                  {"id": "root-call", "session_id": "root"}],
             "delivery_witness": {
                 "tools_by_session": {
-                    "worker": [{"call_id": "child-read", "tool": "inspect_source", "args": {},
+                    "worker": [{"call_id": "child-read", "tool": "command", "args": {},
                                 "handles": ["read#1"], "trust": "untrusted"}],
                     "root": [dispatch],
                 },

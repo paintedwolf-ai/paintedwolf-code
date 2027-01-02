@@ -11,7 +11,7 @@ import (
 )
 
 // ErrUnknownSpelling refuses a landing where it cannot be told whether two names are one file.
-var ErrUnknownSpelling = errors.New("checkpoint: cannot tell whether two names are one file")
+const ErrUnknownSpelling Error = "checkpoint: cannot tell whether two names are one file"
 
 // targetNames answers whether two spellings name one place in the target roots. A folder answers for
 // itself: what its volume says of how it compares names, and where the volume says nothing, what the

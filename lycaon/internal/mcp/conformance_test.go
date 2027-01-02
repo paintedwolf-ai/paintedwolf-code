@@ -129,26 +129,23 @@ func TestDeadTransportEvictsCachedSession(t *testing.T) {
 		return err
 	}())
 
-	// Take the server down behind the registry's back, the way a crashing or
-	// externally killed server does — the entry stays in r.sessions.
+	// Take the server down behind the registry's back before the request is
+	// written: the connection is already closed so nothing ran, and CallTool
+	// evicts the dead session, reconnects once, and succeeds.
 	dead, ok := reg.Connections.sessionFor("fixture").(*sdkSession)
 	if !ok {
 		t.Fatalf("session type %T", reg.Connections.sessionFor("fixture"))
 	}
 	_ = dead.Close()
 
-	if _, err := reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "echo", map[string]any{"message": "dead"}); err == nil {
-		t.Fatal("expected the call against the dead server to fail")
-	}
-	if reg.Connections.sessionFor("fixture") != nil {
-		t.Fatal("dead session stayed cached; later calls would fail against a corpse")
-	}
-
-	// The next call re-establishes rather than failing forever.
 	out, err := reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "echo", map[string]any{"message": "revived"})
-	testutil.FailErr(t, "call after eviction", err)
+	testutil.FailErr(t, "call after pre-write dead transport", err)
 	if !strings.Contains(out, "revived") {
-		t.Fatalf("call after eviction = %q", out)
+		t.Fatalf("call after pre-write dead transport = %q", out)
+	}
+	live := reg.Connections.sessionFor("fixture")
+	if live == nil || live == dead {
+		t.Fatal("dead session was not replaced by a fresh live session")
 	}
 }
 
@@ -213,7 +210,7 @@ func (r *ConnectionPool) sessionFor(providerID string) ProviderSession {
 	defer r.mu.RUnlock()
 	for ref, pooled := range r.sessions {
 		if ref.providerID == providerID {
-			return pooled.sess
+			return pooled.ProviderSession
 		}
 	}
 	return nil

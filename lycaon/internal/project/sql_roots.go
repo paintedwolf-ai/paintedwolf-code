@@ -3,14 +3,15 @@ package project
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/timelayout"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -19,7 +20,27 @@ import (
 
 // RootPaths returns the path of every root of every registered project.
 func (r *SQLRegistry) RootPaths(ctx context.Context) ([]string, error) {
-	rows, err := r.queries.ListAllProjectRoots(ctx)
+	return storedRootPaths(ctx, r.queries)
+}
+
+// HoldRoots calls fn with the path of every stored root, and no root is added,
+// moved or detached until fn returns. A project that had found its folder before
+// then is among them; a later one looks for its folder after fn.
+func (r *SQLRegistry) HoldRoots(ctx context.Context, fn func(paths []string) error) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	paths, err := storedRootPaths(ctx, r.queries.WithTx(tx))
+	if err != nil {
+		return err
+	}
+	return fn(paths)
+}
+
+func storedRootPaths(ctx context.Context, q *db.Queries) ([]string, error) {
+	rows, err := q.ListAllProjectRoots(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +137,8 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 	return change, nil
 }
 
+// detachRootLocked also takes a folder from a project that cannot be opened: the
+// folder can be the reason, and the project then opens again with its chats.
 func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (*RootChange, error) {
 	lock := r.folders.acquire(id)
 	defer lock.Unlock()
@@ -129,9 +152,12 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := r.loadProject(ctx, q, id)
+	before, err := r.loadProjectForRemoval(ctx, q, id)
 	if err != nil {
 		return nil, err
+	}
+	if before.Outside.ID == "" {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, id) // Its deletion has begun.
 	}
 	r.nameChats(before)
 	if before.IsDraft {
@@ -155,28 +181,28 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
+	var blockers int64
+	if len(allRoots) > 1 {
+		blockers, err = q.CountProjectBlockingDependents(ctx, id)
+	} else {
+		blockers, err = q.CountRootBlockingDependents(ctx, db.CountRootBlockingDependentsParams{
+			ProjectID: id,
+			RootID:    db.NullString(rootID),
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A forced removal discards unsaved edits, never work that still runs.
 	if !forcedLifecycle(ctx) {
-		var blockers int64
-		if len(allRoots) > 1 {
-			if err := tx.QueryRowContext(ctx, rootBlockersSQL, id, id).Scan(&blockers); err != nil {
-				return nil, err
-			}
-		} else {
-			blockers, err = q.CountRootBlockingDependents(ctx, db.CountRootBlockingDependentsParams{
-				ProjectID: id,
-				RootID:    db.NullString(rootID),
-			})
-			if err != nil {
-				return nil, err
-			}
-		}
-		var dirtyDocuments int64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM editor_documents WHERE project_id = ? AND root_id = ? AND dirty = 1`, id, rootID).Scan(&dirtyDocuments); err != nil {
+		var unsavedDocuments int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM editor_documents WHERE project_id = ? AND root_id = ? AND `+db.UnsavedEditorText, id, rootID).Scan(&unsavedDocuments); err != nil {
 			return nil, err
 		}
-		if blockers+dirtyDocuments > 0 {
-			return nil, ErrRootBusy
-		}
+		blockers += unsavedDocuments
+	}
+	if blockers > 0 {
+		return nil, ErrRootBusy
 	}
 	wasPrimary := rootRow.IsPrimary != 0
 	remaining := make([]db.ProjectRoots, 0, len(allRoots)-1)
@@ -232,7 +258,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := r.loadProject(ctx, q, id)
+	after, err := r.loadProjectForRemoval(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -406,14 +432,18 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
+	advance := func() {}
+	if current.Label != afterLabel(after, rootID) {
+		if advance, err = r.databases.advanceEpoch(ctx, tx, rootID); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	publish()
+	advance()
 	lock.changes.Add(1)
-	if current.Label != afterLabel(after, rootID) {
-		r.databases.advanceEpoch(rootID)
-	}
 	if retiredVar != "" {
 		r.retired.record(id, retiredVar)
 	}
@@ -514,12 +544,15 @@ func projectRootsByProjectID(all []db.ProjectRoots) map[string][]db.ProjectRoots
 	return out
 }
 
+// rootsFromRows returns every root, also one whose date it cannot read, beside the
+// error: a root left out would count as detached.
 func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 	out := make([]Root, 0, len(rows))
+	var faults []error
 	for _, row := range rows {
 		addedAt, err := db.ParseTime(row.AddedAt)
 		if err != nil {
-			return nil, err
+			faults = append(faults, fmt.Errorf("added_at of %s: %w", row.Path, err))
 		}
 		out = append(out, Root{
 			ID:            row.ID,
@@ -533,8 +566,5 @@ func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 			Kind:          RootKind(row.Kind),
 		})
 	}
-	return out, nil
+	return out, errors.Join(faults...)
 }
-
-//go:embed root_blockers.sql
-var rootBlockersSQL string

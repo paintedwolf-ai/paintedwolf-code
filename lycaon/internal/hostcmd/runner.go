@@ -17,8 +17,10 @@ import (
 // Request runs one or more host command stages in projectDir.
 type Request struct {
 	ProjectDir string
-	ProfileID  string
-	Stages     []exec.Stage
+	// RootID names the attached folder that ProjectDir lies in, if any.
+	RootID    string
+	ProfileID string
+	Stages    []exec.Stage
 	IOParams
 	// Launch is the mandatory process authority and confinement for every stage.
 	Launch exec.LaunchPlan
@@ -152,11 +154,7 @@ type Result struct {
 	Network []confine.EgressHost `json:"network,omitempty"`
 	// Report is the confinement summary every process-spawning tool states.
 	confine.Report
-	StdinProvided bool     `json:"stdin_provided,omitempty"`
-	StdinFrom     string   `json:"stdin_from,omitempty"`
-	StdoutTo      string   `json:"stdout_to,omitempty"`
-	StderrTo      string   `json:"stderr_to,omitempty"`
-	EnvKeys       []string `json:"env_keys,omitempty"`
+	EnvKeys []string `json:"env_keys,omitempty"`
 	// Cwd is relative to the process root.
 	Cwd string `json:"cwd,omitempty"`
 	// LeftRunning counts processes remaining after command termination.

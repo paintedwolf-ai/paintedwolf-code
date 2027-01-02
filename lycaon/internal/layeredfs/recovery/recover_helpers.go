@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,11 +68,20 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
+	if prevBacking != "" {
+		if err := layeredfs.CheckWorkingStorage(prevBacking, nil); errors.Is(err, layeredfs.ErrBackingUnavailable) {
+			return nil, err
+		}
+	}
 	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && inspection.leavesNothing() && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
-		if err != nil {
+		var unread *UnreadInterruptedRecordsError
+		if err != nil && !errors.As(err, &unread) {
 			return nil, err
 		}
 		if len(existing) > 0 {
@@ -98,6 +108,9 @@ func salvageIfInterruptedOrUnsealed(
 	}
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		paths, diagnostic = inspection.specials, onlySpecialsDiagnostic
+		if len(inspection.repositories) != 0 {
+			diagnostic = unsavedGitDiagnostic
+		}
 	} else if inspection.paths != nil {
 		// The view's working log names every path it changed, so the scope is known.
 		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), inspection.paths...), false
@@ -109,7 +122,7 @@ func salvageIfInterruptedOrUnsealed(
 		diagnostic, unknownScope = inspectionErr.Error(), true
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
-		j.WorkerID, prevViewID, manifest.CheckpointID, salvageFrom,
+		WorkspaceID(j.WorkerID), j.ActiveRoundID, prevViewID, manifest.CheckpointID, salvageFrom, inspection.repositories,
 		phase, j.ActiveOperation, paths, inspection.specials, unknownScope,
 		diagnostic,
 	)
@@ -118,7 +131,7 @@ func salvageIfInterruptedOrUnsealed(
 	}
 	if n := len(j.Transitions); n > 0 {
 		last := j.Transitions[n-1]
-		if last.State == StateInterrupted && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
+		if last.State == StateInterrupted && last.Phase == phase && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
 			return rec, nil
 		}
 	}
@@ -220,7 +233,7 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, view *adapter.P
 	if err != nil {
 		return err
 	}
-	if err := c.RecordMountIdentity(MountIdentityRecord{
+	return c.RecordMountIdentity(MountIdentityRecord{
 		ViewID:         view.ViewID,
 		WorkerID:       workerID,
 		AdapterID:      view.AdapterID,
@@ -230,16 +243,6 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, view *adapter.P
 		RuntimeViewDir: view.RuntimeViewDir,
 		BackingDir:     view.BackingDir,
 		BootID:         c.cfg.CurrentBootID,
-	}); err != nil {
-		return err
-	}
-	return c.UpsertInventoryEntry(InventoryEntry{
-		ID:       "inv-runtime-" + view.ViewID,
-		Bucket:   BucketDisposableRuntimeCache,
-		WorkerID: workerID,
-		ViewID:   view.ViewID,
-		Path:     view.RuntimeViewDir,
-		PinnedBy: []string{view.ViewID},
 	})
 }
 
@@ -252,14 +255,10 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 		slog.InfoContext(ctx, "worker working storage not resumed", append([]any{"worker_id", req.WorkerID, "reason", reason}, attrs...)...)
 		return nil, false, nil
 	}
-	switch {
-	case prevViewID == "" || prevBacking == "":
-		return notResumed("no_recorded_view")
-	case j.BootID != c.cfg.CurrentBootID:
-		return notResumed("other_boot")
-	case j.ActivePhase != "" && j.ActivePhase != PhaseActiveMutation:
-		return notResumed("lifecycle_operation", "phase", j.ActivePhase)
-	case req.Adapter == nil || req.Adapter.Facts().PreparationKind != adapter.PreparationMounted:
+	if reason := c.unresumable(j, prevViewID, prevBacking); reason != "" {
+		return notResumed(reason, "phase", j.ActivePhase)
+	}
+	if req.Adapter == nil || req.Adapter.Facts().PreparationKind != adapter.PreparationMounted {
 		return notResumed("not_mounted")
 	}
 	prepReq := req.PrepareReq
@@ -269,4 +268,31 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 		return notResumed("working_state_unusable", "error", err)
 	}
 	return view, err == nil, err
+}
+
+// unresumable names why the recorded state rules out reopening the view's working storage, or "".
+func (c *Coordinator) unresumable(j WorkerLifecycleJournal, viewID, backing string) string {
+	switch {
+	case viewID == "" || backing == "":
+		return "no_recorded_view"
+	case j.BootID != c.cfg.CurrentBootID:
+		return "other_boot"
+	case j.ActivePhase != "" && j.ActivePhase != PhaseActiveMutation, j.cutOffInLifecycle(viewID):
+		return "lifecycle_operation"
+	}
+	return ""
+}
+
+// cutOffInLifecycle reports whether viewID was interrupted in a lifecycle operation. Settling its
+// runtime ends that operation, and what it left half done stays.
+func (j WorkerLifecycleJournal) cutOffInLifecycle(viewID string) bool {
+	return slices.ContainsFunc(j.Transitions, func(tr LifecycleTransitionRecord) bool {
+		return tr.State == StateInterrupted && tr.ViewID == viewID && tr.Phase != PhaseActiveMutation
+	})
+}
+
+// ResumesWorkingStorage reports whether a mounted view can try to reopen the worker's recorded
+// working storage. Only reopening shows whether its log is usable.
+func (c *Coordinator) ResumesWorkingStorage(j WorkerLifecycleJournal) bool {
+	return c.unresumable(j, j.ViewID, j.BackingDir) == ""
 }

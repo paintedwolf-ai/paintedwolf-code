@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,15 +39,24 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			}
 			keep := func(name string, dir bool) bool { return name != "hidden.py" }
 			count := 0
-			var seenOID git.BlobID
-			err = tree.Walk(t.Context(), 10, keep, func(name string, oid git.BlobID, raw []byte) error {
+			var seenOID string
+			unexpected := func(name string) { t.Errorf("%s is missing", name) }
+			err = tree.Walk(t.Context(), 10, keep, func(name, blob string) error {
+				raw, err := tree.Blob(blob)
+				testutil.FailErr(t, "read "+name, err)
+				if size, err := tree.BlobSize(blob); err != nil || size != int64(len(raw)) {
+					t.Fatalf("size of %s: %d, %v", name, size, err)
+				}
 				if name != "a.py" || string(raw) != "old" {
 					t.Fatalf("unexpected entry %s=%q", name, raw)
 				}
-				seenOID = oid
+				if again, err := tree.Blob(blob); err != nil || string(again) != string(raw) {
+					t.Fatalf("read %s again: %q, %v", name, again, err)
+				}
+				seenOID = blob
 				count++
 				return nil
-			})
+			}, unexpected)
 			testutil.FailErr(t, "walk base", err)
 			if count != 1 {
 				t.Fatalf("incorrect selection of %d paths", count)
@@ -54,7 +64,10 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			// Including the oversized file must report ErrBlobTooLarge, proving
 			// the excluded walk above never opened hidden.py.
 			all := func(string, bool) bool { return true }
-			if err := tree.Walk(t.Context(), 10, all, func(string, git.BlobID, []byte) error { return nil }); !errors.Is(err, git.ErrBlobTooLarge) {
+			if err := tree.Walk(t.Context(), 10, all, func(_, blob string) error {
+				_, err := tree.Blob(blob)
+				return err
+			}, unexpected); !errors.Is(err, git.ErrBlobTooLarge) {
 				t.Fatalf("walk including oversized hidden.py = %v, want ErrBlobTooLarge", err)
 			}
 			gotBlob, err := tree.Blob(seenOID)
@@ -64,7 +77,7 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			if err := tree.Walk(ctx, 10, keep, nil); !errors.Is(err, context.Canceled) {
+			if err := tree.Walk(ctx, 10, keep, nil, nil); !errors.Is(err, context.Canceled) {
 				t.Fatalf("cancel: %v", err)
 			}
 			if packed {
@@ -130,12 +143,12 @@ func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
 	testutil.FailErr(t, "open", err)
 	all := func(string, bool) bool { return true }
 	visited := 0
-	if err := tree.Walk(t.Context(), 2, all, func(string, git.BlobID, []byte) error { visited++; return nil }); err == nil || visited != 2 {
+	if err := tree.Walk(t.Context(), 2, all, func(string, string) error { visited++; return nil }, nil); err == nil || visited != 2 {
 		t.Fatalf("walk past its entry bound: %d visited, %v", visited, err)
 	}
 	stop := errors.New("stop")
 	visited = 0
-	if err := tree.Walk(t.Context(), 10, all, func(string, git.BlobID, []byte) error { visited++; return stop }); !errors.Is(err, stop) || visited != 1 {
+	if err := tree.Walk(t.Context(), 10, all, func(string, string) error { visited++; return stop }, nil); !errors.Is(err, stop) || visited != 1 {
 		t.Fatalf("visit error not returned at once: %d visited, %v", visited, err)
 	}
 	_ = tree.Close()
@@ -172,5 +185,45 @@ func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
 	if tree, err := git.OpenLocalTree(root, 1<<20); err == nil {
 		_ = tree.Close()
 		t.Fatal("followed a symlinked HEAD outside the metadata directory")
+	}
+}
+
+func TestLocalTreeWalkContinuesPastDamagedFolder(t *testing.T) {
+	root := t.TempDir()
+	gittest.Init(t, root)
+	for _, name := range []string{"a/one.py", "b/damaged.py", "c/two.py"} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700))
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, name), []byte(name), 0o600))
+	}
+	gittest.CommitAll(t, root, "three folders")
+
+	// Remove the middle folder's tree object so b is unreadable between good folders a and c.
+	id := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD:b"))
+	object := filepath.Join(root, ".git", "objects", id[:2], id[2:])
+	testutil.FailErr(t, "remove folder object", os.Remove(object))
+
+	tree, err := git.OpenLocalTree(root, 1<<20)
+	testutil.FailErr(t, "open", err)
+	defer tree.Close()
+
+	var visited, missing []string
+	err = tree.Walk(t.Context(), 100, func(string, bool) bool { return true }, func(name, blob string) error {
+		raw, err := tree.Blob(blob)
+		testutil.FailErr(t, "read "+name, err)
+		if string(raw) != name {
+			t.Errorf("%s holds %q", name, raw)
+		}
+		visited = append(visited, name)
+		return nil
+	}, func(name string) {
+		missing = append(missing, name)
+	})
+	testutil.FailErr(t, "walk with damaged folder", err)
+	slices.Sort(visited)
+	if !slices.Equal(visited, []string{"a/one.py", "c/two.py"}) {
+		t.Fatalf("visited = %v, want [a/one.py c/two.py]", visited)
+	}
+	if !slices.Equal(missing, []string{"b"}) {
+		t.Fatalf("missing = %v, want [b]", missing)
 	}
 }

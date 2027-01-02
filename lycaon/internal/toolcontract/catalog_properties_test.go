@@ -26,10 +26,7 @@ func TestCatalogPropertiesMatchManifest(t *testing.T) {
 		if !slices.Equal(contract.DisplayOnlyArgs, cfg.Properties.DisplayOnlyArgs[name]) {
 			t.Errorf("%s DisplayOnlyArgs = %v, want %v", name, contract.DisplayOnlyArgs, cfg.Properties.DisplayOnlyArgs[name])
 		}
-		if contract.ProgramResultVersion != cfg.Properties.ProgramResultVersion[name] {
-			t.Errorf("%s ProgramResultVersion = %d, want %d", name, contract.ProgramResultVersion, cfg.Properties.ProgramResultVersion[name])
-		}
-		if got, want := ProgramResultTool(name), IsClass(name, ClassProgramExecution) || CommandFormTool(name); got != want {
+		if got, want := ProgramResultTool(name), IsClass(name, ClassProgramExecution); got != want {
 			t.Errorf("ProgramResultTool(%q) = %v, want %v", name, got, want)
 		}
 		if !IsOwner(name, contract.Owner) {

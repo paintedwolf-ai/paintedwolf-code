@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -158,6 +159,7 @@ func (f *reworkFixture) newOrchestrator(t *testing.T) (*orchestration.Orchestrat
 	t.Helper()
 	ctx := t.Context()
 	topoRuntime := workertopology.New(f.records, f.queue, f.tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 	rec := &reworkWorkers{
 		TopologyWorkers: topoRuntime,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
@@ -169,8 +171,9 @@ func (f *reworkFixture) newOrchestrator(t *testing.T) (*orchestration.Orchestrat
 			f.order = append(f.order, unit.WorkID)
 			f.mu.Unlock()
 			return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
-				Status:  "complete",
-				Summary: "output:" + unit.WorkID,
+				Status:           "complete",
+				Summary:          "output:" + unit.WorkID,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 			})
 		},
 	}
@@ -287,14 +290,18 @@ func TestRestartInFirstVisitReusesCompletedStage(t *testing.T) {
 	})
 	testutil.FailErr(t, "start rework-flow", err)
 
-	// Pause right after prep advances to build so build does not run in orch1.
+	// Simulate shutdown once the pause is durable. A pause alone waits for resume.
+	first, shutdown := context.WithCancel(ctx)
+	defer shutdown()
 	f.wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, phase workflowdef.PhaseDef) error {
 		if rc != nil && phase.ID == "build" {
-			_, _ = f.wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before build")
+			_, err := f.wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before build")
+			shutdown()
+			return err
 		}
 		return nil
 	}
-	_, _ = orch1.Run(ctx, f.runRequest(run))
+	_, _ = orch1.Run(first, f.runRequest(run))
 	if d := f.dispatched(); !slices.Equal(d, []string{"prep"}) {
 		t.Fatalf("before restart dispatches = %v, want [prep]", d)
 	}

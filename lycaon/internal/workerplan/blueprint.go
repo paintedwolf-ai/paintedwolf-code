@@ -2,16 +2,16 @@ package workerplan
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/plantasks"
-	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,7 +28,7 @@ type SeededLeg struct {
 	State        string   `json:"state"`
 }
 
-// SeedResult reports the outcome of plan_from_blueprint.
+// SeedResult is the roster that a Blueprint left.
 type SeedResult struct {
 	BlueprintPath     string      `json:"blueprint_path"`
 	BlueprintRevision string      `json:"blueprint_revision"`
@@ -39,58 +39,71 @@ type SeedResult struct {
 	Withdrawn         []string    `json:"withdrawn,omitempty"`
 }
 
-// SeedRequest carries caller inputs to PlanFromBlueprint.
+// SeedRequest names the Blueprint that a coordinator plans workers from.
 type SeedRequest struct {
 	Actor         workerrecords.Actor
-	OperationID   string
 	ProjectID     string
 	WorkspacePath string
 	BlueprintPath string
 }
 
-// PlanFromBlueprint reconciles the session's planned workers with an approved
-// Blueprint: it creates a worker per new task, restages unstarted ones whose
-// task changed and withdraws unstarted ones whose task is gone. Workers that
-// already ran are left as they are.
-func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedResult, error) {
-	const tool = "plan_from_blueprint"
+// Seed is what an approved Blueprint asks for, as it was read and checked.
+type Seed struct {
+	BlueprintPath string              `json:"blueprint_path"`
+	Revision      string              `json:"revision"`
+	BaseSHA       string              `json:"base_sha,omitempty"`
+	RunID         string              `json:"run_id,omitempty"`
+	Phase         string              `json:"phase,omitempty"`
+	Legs          []plantasks.LegSpec `json:"legs"`
+}
+
+// ReadSeed checks an approved Blueprint and reads the workers it asks for.
+func (s *Service) ReadSeed(ctx context.Context, req SeedRequest) (Seed, error) {
 	path := strings.TrimSpace(req.BlueprintPath)
 	if path == "" {
-		return SeedResult{}, blueprintReject(tool, "blueprint_path_required", "")
+		return Seed{}, blueprintReject(toolcontract.ToolCommand, "blueprint_path_required", "")
 	}
 	planDoc, err := s.plans.Get(ctx, req.ProjectID, path)
 	if errors.Is(err, blueprint.ErrNotFound) || errors.Is(err, blueprint.ErrInvalidBlueprintPath) {
-		return SeedResult{}, blueprintReject(tool, "blueprint_not_found", path)
+		return Seed{}, blueprintReject(toolcontract.ToolCommand, "blueprint_not_found", path)
 	}
 	if err != nil {
-		return SeedResult{}, err
+		return Seed{}, err
 	}
-	if err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, path, tool); err != nil {
-		return SeedResult{}, err
-	}
-	runID, phase, err := s.activeRun(ctx, req.Actor.SessionID, tool)
+	outcome, err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, path, toolcontract.ToolCommand)
 	if err != nil {
-		return SeedResult{}, err
+		return Seed{}, err
+	}
+	if !outcome.Admitted() {
+		return Seed{}, outcome.ToolError()
+	}
+	runID, phase, err := s.activeRun(ctx, req.Actor.SessionID, toolcontract.ToolCommand)
+	if err != nil {
+		return Seed{}, err
 	}
 	legs, err := ParseBlueprintLegsApproved(planDoc)
 	var graph *plantasks.GraphError
 	if errors.As(err, &graph) {
-		reject := blueprintReject(tool, graph.Reason, path)
+		reject := blueprintReject(toolcontract.ToolCommand, graph.Reason, path)
 		if graph.Task != "" {
 			reject.Data["task"] = graph.Task
 		}
 		if graph.Other != "" {
 			reject.Data["other_task"] = graph.Other
 		}
-		return SeedResult{}, reject
+		return Seed{}, reject
 	}
 	if err != nil {
-		return SeedResult{}, err
+		return Seed{}, err
 	}
-	revision := blueprint.ContentDigest(planDoc.Content)
+	for _, leg := range legs {
+		if err := checkLegCharter(leg, toolcontract.ToolCommand, path); err != nil {
+			return Seed{}, err
+		}
+	}
 	existing, err := s.records.ByBlueprint(ctx, req.Actor, path)
 	if err != nil {
-		return SeedResult{}, err
+		return Seed{}, err
 	}
 	baseSHA := existingBaseSHA(existing)
 	if baseSHA == "" && req.WorkspacePath != "" {
@@ -100,17 +113,35 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 			baseSHA = strings.TrimSpace(sha)
 		}
 	}
-	return s.reconcileBlueprintLegs(ctx, req, path, revision, baseSHA, runID, phase, legs, existing)
+	return Seed{
+		BlueprintPath: path, Revision: blueprint.ContentDigest(planDoc.Content), BaseSHA: baseSHA,
+		RunID: runID, Phase: phase, Legs: legs,
+	}, nil
+}
+
+// PlantTx reconciles the session's planned workers with a seed in the caller's
+// transaction: it creates a worker per new task, restages unstarted ones whose
+// task changed and withdraws unstarted ones whose task is gone. Workers that
+// already ran are left as they are.
+func (s *Service) PlantTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, operationID string, seed Seed) (SeedResult, error) {
+	within := &Service{records: s.records.Within(tx)}
+	existing, err := within.records.ByBlueprint(ctx, actor, seed.BlueprintPath)
+	if err != nil {
+		return SeedResult{}, err
+	}
+	return within.reconcileBlueprintLegs(ctx, actor, operationID, seed, existing)
 }
 
 func (s *Service) reconcileBlueprintLegs(
 	ctx context.Context,
-	req SeedRequest,
-	blueprintPath, revision, baseSHA, runID, phase string,
-	legs []plantasks.LegSpec,
+	actor workerrecords.Actor,
+	operationID string,
+	seed Seed,
 	existing []workerrecords.Worker,
 ) (SeedResult, error) {
-	sessionWorkers, err := s.records.Workers(ctx, req.Actor)
+	blueprintPath, revision, baseSHA, runID, phase := seed.BlueprintPath, seed.Revision, seed.BaseSHA, seed.RunID, seed.Phase
+	legs := seed.Legs
+	sessionWorkers, err := s.records.Workers(ctx, actor)
 	if err != nil {
 		return SeedResult{}, err
 	}
@@ -127,17 +158,22 @@ func (s *Service) reconcileBlueprintLegs(
 	var withdrawn []string
 
 	for _, w := range existing {
+		if w.ClosedAt == "" && w.Damage != nil {
+			return SeedResult{}, w.Damage
+		}
+	}
+	for _, w := range existing {
 		if w.ClosedAt != "" {
 			continue
 		}
-		rounds, rErr := s.records.Rounds(ctx, req.Actor, w.ID)
+		rounds, rErr := s.records.Rounds(ctx, actor, w.ID)
 		if rErr != nil {
 			return SeedResult{}, rErr
 		}
 		roundsByWorker[w.ID] = rounds
 		if _, wanted := wantByWorkID[w.WorkflowWorkID]; !wanted && len(rounds) == 0 {
-			op := workerrecords.Op{ID: fmt.Sprintf("%s:withdraw:%s", req.OperationID, w.ID)}
-			done, cErr := s.records.CloseIfOpen(ctx, req.Actor, op, w.ID, workerrecords.CloseWithdrawn)
+			op := workerrecords.Op{ID: fmt.Sprintf("%s:withdraw:%s", operationID, w.ID)}
+			done, cErr := s.records.CloseIfOpen(ctx, actor, op, w.ID, workerrecords.CloseWithdrawn)
 			if cErr != nil {
 				return SeedResult{}, cErr
 			}
@@ -160,8 +196,8 @@ func (s *Service) reconcileBlueprintLegs(
 				unchanged[cur.ID] = true
 				continue
 			}
-			op := workerrecords.Op{ID: fmt.Sprintf("%s:stage:%s", req.OperationID, leg.WorkID)}
-			updated, uErr := s.records.UpdatePlanned(ctx, req.Actor, op, cur.ID, spec, nil)
+			op := workerrecords.Op{ID: fmt.Sprintf("%s:stage:%s", operationID, leg.WorkID)}
+			updated, uErr := s.records.UpdatePlanned(ctx, actor, op, cur.ID, spec, nil)
 			if uErr != nil {
 				return SeedResult{}, uErr
 			}
@@ -171,13 +207,13 @@ func (s *Service) reconcileBlueprintLegs(
 		if !takenNames[leg.WorkID] {
 			spec.Name = leg.WorkID
 		}
-		op := workerrecords.Op{ID: fmt.Sprintf("%s:create:%s", req.OperationID, leg.WorkID)}
-		created, cErr := s.records.CreateWorker(ctx, req.Actor, op, spec)
+		op := workerrecords.Op{ID: fmt.Sprintf("%s:create:%s", operationID, leg.WorkID)}
+		created, cErr := s.records.CreateWorker(ctx, actor, op, spec)
 		if cErr != nil {
 			return SeedResult{}, cErr
 		}
 		takenNames[created.Name] = true
-		w, wErr := s.records.Worker(ctx, req.Actor, created.WorkerID)
+		w, wErr := s.records.Worker(ctx, actor, created.WorkerID)
 		if wErr != nil {
 			return SeedResult{}, wErr
 		}
@@ -201,7 +237,7 @@ func (s *Service) reconcileBlueprintLegs(
 		if len(rounds) == 0 && len(afterNames) > 0 {
 			needsDeps := !unchanged[w.ID]
 			if !needsDeps {
-				deps, dErr := s.records.Dependencies(ctx, req.Actor, w.ID)
+				deps, dErr := s.records.Dependencies(ctx, actor, w.ID)
 				if dErr != nil {
 					return SeedResult{}, dErr
 				}
@@ -216,8 +252,8 @@ func (s *Service) reconcileBlueprintLegs(
 			}
 			if needsDeps {
 				spec := legWorkerSpec(leg, blueprintPath, revision, baseSHA, runID, phase)
-				op := workerrecords.Op{ID: fmt.Sprintf("%s:deps:%s", req.OperationID, leg.WorkID)}
-				updated, uErr := s.records.UpdatePlanned(ctx, req.Actor, op, w.ID, spec, afterNames)
+				op := workerrecords.Op{ID: fmt.Sprintf("%s:deps:%s", operationID, leg.WorkID)}
+				updated, uErr := s.records.UpdatePlanned(ctx, actor, op, w.ID, spec, afterNames)
 				if uErr != nil {
 					return SeedResult{}, uErr
 				}
@@ -246,11 +282,36 @@ func (s *Service) reconcileBlueprintLegs(
 	}, nil
 }
 
+func legCharter(leg plantasks.LegSpec) api.WorkerTaskCharter {
+	return api.WorkerTaskCharter{Goal: leg.Goal, DoneWhen: leg.Criteria}
+}
+
+// checkLegCharter refuses a task whose charter dispatch would refuse, so
+// planning never creates a worker that cannot start.
+func checkLegCharter(leg plantasks.LegSpec, tool, path string) error {
+	charter := legCharter(leg)
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		reject := blueprintReject(tool, "brief_list_too_long", path)
+		reject.Data["task"] = leg.WorkID
+		reject.Data["field"] = field
+		reject.Data["count"] = count
+		reject.Data["max_items"] = spawn.MaxTaskCharterItems
+		return reject
+	}
+	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
+		reject := blueprintReject(tool, "brief_too_long", path)
+		reject.Data["task"] = leg.WorkID
+		reject.Data["max_runes"] = spawn.MaxTaskCharterRunes
+		return reject
+	}
+	return nil
+}
+
 func legWorkerSpec(leg plantasks.LegSpec, blueprintPath, revision, baseSHA, runID, phase string) workerrecords.WorkerSpec {
 	return workerrecords.WorkerSpec{
 		AgentType:         leg.AgentType,
 		ScopeMode:         leg.ScopeMode,
-		Charter:           api.WorkerTaskCharter{Goal: leg.Goal, DoneWhen: leg.Criteria},
+		Charter:           legCharter(leg),
 		WorkflowRunID:     runID,
 		WorkflowPhase:     phase,
 		WorkflowWorkID:    leg.WorkID,
@@ -271,7 +332,7 @@ func existingBaseSHA(workers []workerrecords.Worker) string {
 	return ""
 }
 
-// legRunState is a planned leg's state in the plan_from_blueprint result.
+// legRunState is a planned leg's state in the roster.
 func legRunState(rounds []workerrecords.Round) string {
 	if len(rounds) == 0 {
 		return "planned"
@@ -280,50 +341,4 @@ func legRunState(rounds []workerrecords.Round) string {
 		return "completed"
 	}
 	return "started"
-}
-
-// RegisterPlanFromBlueprintTool registers plan_from_blueprint on reg.
-func RegisterPlanFromBlueprintTool(reg *tools.DefaultRegistry, svc *Service) error {
-	const tool = "plan_from_blueprint"
-	return reg.Register(tool, func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		sessionID := tctx.Identity.SessionID
-		if sessionID == "" {
-			return "", fmt.Errorf("%s requires a session identity", tool)
-		}
-		if tctx.Identity.ParentSessionID != "" || !agentdef.ToolProfileServesRole(tctx.Identity.Agent, agentdef.TopologyRoleCoordinator) {
-			return "", planReject(tool, "coordinator_only", nil)
-		}
-		blueprintPath, _ := args["blueprint_path"].(string)
-		out, err := svc.PlanFromBlueprint(ctx, SeedRequest{
-			Actor:         coordinator(sessionID),
-			OperationID:   tool + ":" + sessionID + ":" + tctx.Identity.ToolCallID,
-			ProjectID:     tctx.Identity.ProjectID,
-			WorkspacePath: tctx.ActiveRootPath(),
-			BlueprintPath: blueprintPath,
-		})
-		if err != nil {
-			return "", err
-		}
-		raw, err := json.Marshal(out)
-		if err != nil {
-			return "", fmt.Errorf("encode %s output: %w", tool, err)
-		}
-		return string(raw), nil
-	})
-}
-
-// PlanWorkers returns the names of the session's open workers planned from
-// the Blueprint at blueprintPath.
-func (s *Service) PlanWorkers(ctx context.Context, sessionID, blueprintPath string) (map[string]bool, error) {
-	workers, err := s.records.ByBlueprint(ctx, coordinator(sessionID), blueprintPath)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(workers))
-	for _, w := range workers {
-		if w.ClosedAt == "" {
-			out[w.Name] = true
-		}
-	}
-	return out, nil
 }

@@ -60,6 +60,8 @@ type CacheStats struct {
 	Bypasses  int64
 }
 
+var processParserVersion = func() string { return generatedParserVersion }
+
 var processAnalysisCache = newAnalysisCache(analysisCacheMaxEntries, analysisCacheByteBudget)
 
 func newAnalysisCache(maxEntries int, maxBytes int64) *analysisCache {
@@ -182,7 +184,7 @@ func analysisCacheKey(filenameHint string, src []byte) string {
 	name := filepath.Base(strings.TrimSpace(filenameHint))
 	digest := sha256.Sum256(src)
 	cfg, err := tsparse.LoadConfig()
-	return fmt.Sprintf("%s\x00%s\x00%d:%v\x00%s", processAnalysisVersion(), name, cfg.AnalysisTimeoutMS, err, hex.EncodeToString(digest[:]))
+	return fmt.Sprintf("%s\x00%s\x00%d:%v\x00%s", processParserVersion(), name, cfg.AnalysisTimeoutMS, err, hex.EncodeToString(digest[:]))
 }
 
 func analysisResultBytes(key string, result Result) int64 {
@@ -196,6 +198,7 @@ func analysisResultBytes(key string, result Result) int64 {
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
 	}
+	size += int64(8 * len(result.UnreadScripts))
 	if result.ParseFailure != nil {
 		size += int64(96 + len(result.ParseFailure.Error()))
 	}
@@ -203,7 +206,7 @@ func analysisResultBytes(key string, result Result) int64 {
 		size += logDigestBytes(result.LogDigest)
 	}
 	if result.Diagnostics != nil {
-		size += int64(64 + len(result.Diagnostics.Hint) + len(result.Diagnostics.HintCode))
+		size += int64(64 + len(result.Diagnostics.Hint))
 	}
 	return max(size, 1)
 }
@@ -240,6 +243,7 @@ func cloneResult(result Result) Result {
 	cloned.Symbols = append([]Symbol(nil), result.Symbols...)
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
+	cloned.UnreadScripts = append([]int(nil), result.UnreadScripts...)
 	if result.Parses != nil {
 		parses := *result.Parses
 		cloned.Parses = &parses

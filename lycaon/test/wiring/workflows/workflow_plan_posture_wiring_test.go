@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
@@ -24,6 +25,7 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,7 +96,7 @@ func TestPlanResearchObligationsInInject(t *testing.T) {
 	run, err = wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload run after rejected advance", err)
 	run.CurrentPhase = "research"
-	testutil.FailErr(t, "CommitState", wfMgr.Store.State.CommitState(ctx, run, "", vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, wfMgr.Store, run, "", vars))
 
 	frame, _ = renderWorkflowFrame(t, ctx, frameLoader, "sess-posture", nil)
 	if slices.Contains(frame.RunContext.FailedLeaves, "research_satisfied") {
@@ -181,6 +183,10 @@ func assertSessionPosture(t *testing.T, ctx context.Context, store *store.Reposi
 // workflow inject with the bundled hint and gate feedback catalogs.
 func renderWorkflowFrame(t *testing.T, ctx context.Context, loader *workflowruntime.CoordinatorFrames, sessionID string, codes []string) (inject.CoordinatorTurnFrame, string) {
 	t.Helper()
+	bindings, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load workflow bindings", err)
+	defer anchor.SetDefaultRegistry(anchor.DefaultRegistry())
+	anchor.SetDefaultRegistry(bindings)
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
 	gateFeedback, err := feedback.LoadGateFeedbackCatalog()

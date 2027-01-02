@@ -1,0 +1,64 @@
+spec_version: "1.0"
+id: EDIT_DID_NOT_MATCH
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_programs, paintedwolf.changed_by_self, paintedwolf.changed_by_this_edit, paintedwolf.changed_since_read, paintedwolf.changing_agents, paintedwolf.edit_unmatched, paintedwolf.read_not_recorded, paintedwolf.searched_all, paintedwolf.searched_part, paintedwolf.searched_reworked_text, paintedwolf.searched_text_differs, paintedwolf.unchanged_since_read]
+when: paintedwolf.edit_unmatched
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:edit_unmatched
+message: an edit searched a file and found no match
+what: >-
+  An edit searched for text and found no match.{% if paintedwolf.searched_all %} It searched every line of {{ paintedwolf.searched_all }}.{% endif %}{% if paintedwolf.searched_part %} In {{ paintedwolf.searched_part }}, a search covered only some of the lines, so the text may be elsewhere in the file.{% endif %}{% if paintedwolf.searched_reworked_text %} In {{ paintedwolf.searched_reworked_text }}, a search ran on text that the edit had already changed or moved.{% endif %}
+cause: >-
+  {% if paintedwolf.changed_since_read %}Changed between your last read and this edit: {{ paintedwolf.changed_since_read }}.{% if paintedwolf.changed_by_person %} By the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} By {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_by_self %} By your own earlier edits: {{ paintedwolf.changed_by_self }}.{% endif %}{% if paintedwolf.changed_by_programs %} By a program that a command started, or outside Painted Wolf Code: {{ paintedwolf.changed_by_programs }}.{% endif %}{% endif %}{% if paintedwolf.unchanged_since_read %} Not changed between your last read and this edit: {{ paintedwolf.unchanged_since_read }}.{% endif %}{% if paintedwolf.read_not_recorded %} No reading of yours is recorded for {{ paintedwolf.read_not_recorded }}.{% endif %}{% if paintedwolf.changed_by_this_edit %} This edit changed {{ paintedwolf.changed_by_this_edit }} in another way.{% endif %}
+fix: >-
+  {% if paintedwolf.changed_since_read %}Read {{ paintedwolf.changed_since_read }} again, then decide whether the edit is still needed.{% endif %}{% if paintedwolf.read_not_recorded %} Read {{ paintedwolf.read_not_recorded }} to see the text that is there.{% endif %}{% if paintedwolf.changed_by_this_edit %} Look at what this edit left in {{ paintedwolf.changed_by_this_edit }}.{% endif %}{% if paintedwolf.searched_text_differs %} In {{ paintedwolf.searched_text_differs }}, search for text copied exactly from what you read.{% endif %}{% if paintedwolf.searched_part %} In {{ paintedwolf.searched_part }}, check which lines the edit searches.{% endif %}{% if paintedwolf.searched_reworked_text %} In {{ paintedwolf.searched_reworked_text }}, search before the text is changed, or for the changed text.{% endif %}
+instead: If the file already has the text you want, no edit is needed
+x-paintedwolf-scenarios:
+  - id: changed_by_person
+    vars:
+      tool: command
+      edit_unmatched: true
+      searched_all: [src/main.go]
+      changed_since_read: [src/main.go]
+      changed_by_person: [src/main.go]
+    expect_contains:
+      - 'By the person: src/main.go'
+  - id: several_authors
+    vars:
+      tool: command
+      edit_unmatched: true
+      searched_all: [src/a.go, src/b.go]
+      changed_since_read: [src/a.go, src/b.go]
+      changed_by_agents: [src/a.go]
+      changing_agents: [implement-1]
+      changed_by_self: [src/b.go]
+      changed_by_programs: [src/b.go]
+  - id: unchanged
+    vars:
+      tool: command
+      edit_unmatched: true
+      searched_all: [src/main.go]
+      unchanged_since_read: [src/main.go]
+      searched_text_differs: [src/main.go]
+  - id: some_lines
+    vars:
+      tool: command
+      edit_unmatched: true
+      searched_part: [src/main.go]
+      unchanged_since_read: [src/main.go]
+  - id: changed_text
+    vars:
+      tool: command
+      edit_unmatched: true
+      searched_reworked_text: [src/main.go]
+      unchanged_since_read: [src/main.go]
+      changed_by_this_edit: [src/main.go]
+  - id: not_read
+    vars:
+      tool: command
+      edit_unmatched: true
+      searched_all: [src/main.go]
+      read_not_recorded: [src/main.go]

@@ -16,29 +16,6 @@ func TestArgvShapeObservationCommandRequired(t *testing.T) {
 	}
 }
 
-func TestArgvShapeObservationVerifyRequired(t *testing.T) {
-	tr := ArgvShapeObservation("verify", commandsurface.ErrArgvRequired)
-	if tr == nil || tr.Code != policycode.VerifyCommandUndeclared {
-		t.Fatalf("got %#v", tr)
-	}
-}
-
-func TestArgvShapeObservationConflict(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
-		tr := ArgvShapeObservation(tool, commandsurface.ErrArgvConflict)
-		if tr == nil || tr.Code != policycode.CommandArgvConflict {
-			t.Fatalf("%s: got %#v", tool, tr)
-		}
-	}
-}
-
-func TestArgvShapeObservationPipelineShape(t *testing.T) {
-	tr := ArgvShapeObservation("command", commandsurface.ErrPipelineShape)
-	if tr == nil || tr.Code != policycode.ToolArgsInvalid {
-		t.Fatalf("got %#v", tr)
-	}
-}
-
 func TestArgvShapeObservationIgnoresOtherErrors(t *testing.T) {
 	if tr := ArgvShapeObservation("command", errors.New("not argv shape")); tr != nil {
 		t.Fatalf("got %#v", tr)
@@ -54,21 +31,6 @@ func TestArgvShapeObservationIgnoresOtherErrors(t *testing.T) {
 func TestArgvShapeRejectCommandMissing(t *testing.T) {
 	tr := ArgvShapeReject("command", map[string]any{"cwd": "."})
 	if tr == nil || tr.Code != policycode.CommandArgvRequired {
-		t.Fatalf("got %#v", tr)
-	}
-}
-
-func TestArgvShapeRejectVerifyMissing(t *testing.T) {
-	tr := ArgvShapeReject("verify", map[string]any{"cwd": "."})
-	if tr == nil || tr.Code != policycode.VerifyCommandUndeclared {
-		t.Fatalf("got %#v", tr)
-	}
-}
-
-func TestArgvShapeRejectConflict(t *testing.T) {
-	args := map[string]any{"command": "go version", "pipeline": []any{"echo hi"}}
-	tr := ArgvShapeReject("command", args)
-	if tr == nil || tr.Code != policycode.CommandArgvConflict {
 		t.Fatalf("got %#v", tr)
 	}
 }

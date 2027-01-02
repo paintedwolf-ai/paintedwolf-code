@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // IndexEntry is one index change a "stage" operation makes: new content at
@@ -47,26 +48,26 @@ func (r OperationRequest) indexOnly() bool { return r.Kind == "add" || r.Kind ==
 func (p *operationPlan) stageEntries() error {
 	r := p.request
 	if len(r.Entries) == 0 {
-		return operationRefusal("explicit_paths_required")
+		return operationRefusal(RefusedPathsRequired)
 	}
 	if r.ExpectedEntries == nil {
-		return operationRefusal("expected_index_required")
+		return operationRefusal(RefusedIndexEntryInvalid)
 	}
 	paths := make([]string, 0, len(r.Entries))
 	for _, entry := range r.Entries {
 		if strings.ContainsRune(entry.Path, 0) {
-			return operationRefusal("invalid_repository_path", entry.Path)
+			return operationRefusal(RefusedPathOutsideRepository, entry.Path)
 		}
 		if !entry.Remove && entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000" {
-			return operationRefusal("invalid_index_mode", entry.Path)
+			return operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		if entry.ObjectID != "" && (!validObjectID(entry.ObjectID) || entry.Content != nil || entry.Stages != nil || entry.Remove) {
-			return operationRefusal("invalid_index_object", entry.Path)
+			return operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		paths = append(paths, entry.Path)
 	}
 	if len(uniquePaths(paths)) != len(paths) {
-		return operationRefusal("duplicate_repository_paths")
+		return operationRefusal(RefusedIndexEntryInvalid)
 	}
 	if err := validRepositoryPaths(paths, false); err != nil {
 		return err
@@ -84,23 +85,23 @@ func expectedOperationIndex(entries []ExpectedIndexEntry) (operationIndex, error
 	out := make(operationIndex, len(entries))
 	for _, entry := range entries {
 		if entry.Path == "" || strings.ContainsRune(entry.Path, 0) {
-			return nil, operationRefusal("invalid_repository_path", entry.Path)
+			return nil, operationRefusal(RefusedPathOutsideRepository, entry.Path)
 		}
 		if err := validRepositoryPaths([]string{entry.Path}, false); err != nil {
 			return nil, err
 		}
 		if entry.Stage < 0 || entry.Stage > 3 {
-			return nil, operationRefusal("invalid_expected_index", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		if entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000" && entry.Mode != "160000" {
-			return nil, operationRefusal("invalid_index_mode", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		if !validObjectID(entry.ObjectID) {
-			return nil, operationRefusal("invalid_index_object", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		mode, err := strconv.ParseUint(entry.Mode, 8, 32)
 		if err != nil {
-			return nil, operationRefusal("invalid_index_mode", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		out[operationIndexKey{path: entry.Path, stage: entry.Stage}] = operationIndexEntry{
 			oid:  entry.ObjectID,
@@ -112,7 +113,7 @@ func expectedOperationIndex(entries []ExpectedIndexEntry) (operationIndex, error
 
 // runStage writes each entry's blobs and replaces its index entries. Removed
 // and conflicted paths leave stage 0 first, as update-index requires.
-func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, error) {
+func (p *operationPlan) runStage(effect gitstate.Effect, dir string) ([]byte, int, error) {
 	var removals []string
 	var info bytes.Buffer
 	for _, entry := range p.request.Entries {
@@ -123,7 +124,7 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			continue
 		}
 		if entry.ObjectID != "" {
-			out, code, err := gitexec.Run(ctx, dir, []string{"--no-replace-objects", "cat-file", "-t", entry.ObjectID}, p.opts)
+			out, code, err := gitexec.Run(effect, dir, []string{"--no-replace-objects", "cat-file", "-t", entry.ObjectID}, p.opts)
 			if err != nil || code != 0 {
 				return out, code, err
 			}
@@ -134,7 +135,7 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			continue
 		}
 		if entry.Stages == nil {
-			oid, out, code, err := p.writeBlob(ctx, dir, entry.Content)
+			oid, out, code, err := p.writeBlob(effect, dir, entry.Content)
 			if err != nil || code != 0 {
 				return out, code, err
 			}
@@ -145,7 +146,7 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			if side == nil {
 				continue
 			}
-			oid, out, code, err := p.writeBlob(ctx, dir, side)
+			oid, out, code, err := p.writeBlob(effect, dir, side)
 			if err != nil || code != 0 {
 				return out, code, err
 			}
@@ -153,14 +154,14 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 		}
 	}
 	if p.expectedStageBefore == nil {
-		return nil, 1, operationRefusal("expected_index_required")
+		return nil, 1, operationRefusal(RefusedIndexEntryInvalid)
 	}
-	return p.publishStageUnderIndexLock(ctx, dir, removals, info.Bytes())
+	return p.publishStageUnderIndexLock(effect, dir, removals, info.Bytes())
 }
 
-func (p *operationPlan) applyStageToIndex(ctx context.Context, dir string, baseOpts gitexec.Opts, removals []string, info []byte) ([]byte, int, error) {
+func (p *operationPlan) applyStageToIndex(effect gitstate.Effect, dir string, baseOpts gitexec.Opts, removals []string, info []byte) ([]byte, int, error) {
 	if len(removals) > 0 {
-		out, code, err := gitexec.Run(ctx, dir, append([]string{"update-index", "--force-remove", "--"}, removals...), baseOpts)
+		out, code, err := gitexec.Change(effect, dir, append([]string{"update-index", "--force-remove", "--"}, removals...), baseOpts)
 		if err != nil || code != 0 || len(info) == 0 {
 			return out, code, err
 		}
@@ -170,11 +171,11 @@ func (p *operationPlan) applyStageToIndex(ctx context.Context, dir string, baseO
 	}
 	opts := baseOpts
 	opts.Input = info
-	return gitexec.Run(ctx, dir, []string{"update-index", "-z", "--index-info"}, opts)
+	return gitexec.Change(effect, dir, []string{"update-index", "-z", "--index-info"}, opts)
 }
 
-func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir string, removals []string, info []byte) ([]byte, int, error) {
-	indexPath, err := resolveGitIndexPath(ctx, dir, p.opts)
+func (p *operationPlan) publishStageUnderIndexLock(effect gitstate.Effect, dir string, removals []string, info []byte) ([]byte, int, error) {
+	indexPath, err := resolveGitIndexPath(effect, dir, p.opts)
 	if err != nil {
 		return nil, 1, err
 	}
@@ -191,19 +192,19 @@ func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir stri
 	}
 	defer func() { _ = os.Remove(lockPath) }()
 
-	current, err := readStageScopeIndex(ctx, dir, p.opts, p.request.Paths)
+	current, err := readStageScopeIndex(effect, dir, p.opts, p.request.Paths)
 	if err != nil {
 		return nil, 1, err
 	}
 	if !operationIndexEqual(current, p.expectedStageBefore) {
-		return []byte("index changed concurrently"), 1, operationRefusal("index_changed")
+		return []byte("index changed concurrently"), 1, operationRefusal(RefusedRepositoryChanged)
 	}
 
-	scratchDir, err := gitexec.MakeScratch(ctx, "git-stage-index-*")
+	scratchDir, remove, err := gitexec.MakeScratch(effect, "git-stage-index-*")
 	if err != nil {
 		return nil, 1, err
 	}
-	defer func() { _ = os.RemoveAll(scratchDir) }()
+	defer remove()
 	tempPath := filepath.Join(scratchDir, "index")
 	if src, openErr := fseffect.OpenRead(fseffect.PathLocation(indexPath)); openErr == nil {
 		_, copyErr := fseffect.Replace(fseffect.ReplaceRequest{
@@ -221,7 +222,7 @@ func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir stri
 
 	stageOpts := p.opts
 	stageOpts.IndexFile = tempPath
-	out, code, runErr := p.applyStageToIndex(ctx, dir, stageOpts, removals, info)
+	out, code, runErr := p.applyStageToIndex(effect, dir, stageOpts, removals, info)
 	if runErr != nil || code != 0 {
 		return out, code, runErr
 	}
@@ -363,14 +364,14 @@ func operationIndexEqual(a, b operationIndex) bool {
 	return true
 }
 
-func (p *operationPlan) writeBlob(ctx context.Context, dir string, content []byte) (string, []byte, int, error) {
+func (p *operationPlan) writeBlob(effect gitstate.Effect, dir string, content []byte) (string, []byte, int, error) {
 	opts := p.opts
 	opts.Input = content
 	if opts.Input == nil {
 		opts.Input = []byte{}
 	}
 	var oid bytes.Buffer
-	out, code, err := gitexec.RunTo(ctx, dir, []string{"hash-object", "-w", "--no-filters", "--stdin"}, opts, &oid)
+	out, code, err := gitexec.ChangeTo(effect, dir, []string{"hash-object", "-w", "--no-filters", "--stdin"}, opts, &oid)
 	if err != nil || code != 0 {
 		return "", out, code, err
 	}
@@ -385,11 +386,11 @@ func (p *operationPlan) writeBlob(ctx context.Context, dir string, content []byt
 // returns the merged bytes and the number of conflicts it marked. The
 // input roles name both the private files and the conflict markers.
 func MergeFile(ctx context.Context, ours, base, theirs []byte) ([]byte, int, error) {
-	dir, err := gitexec.MakeScratch(ctx, "git-merge-file-*")
+	dir, remove, err := gitexec.MakeScratch(ctx, "git-merge-file-*")
 	if err != nil {
 		return nil, 0, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer remove()
 	names := [3]string{"ours", "base", "theirs"}
 	for i, content := range [][]byte{ours, base, theirs} {
 		if _, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.Location{Root: dir, Rel: names[i]}, Source: bytes.NewReader(content), Mode: 0o600, DirMode: 0o700}); err != nil {

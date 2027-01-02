@@ -1,19 +1,16 @@
 package loopwake
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/watch"
-)
-
-const (
-	waitResumeRetryInitial = time.Second
-	waitResumeRetryMaximum = 30 * time.Second
 )
 
 // WaitDelivery binds one settled lease to its admission acknowledgement.
@@ -25,47 +22,48 @@ type WaitDelivery struct {
 }
 
 type waitWinner struct {
-	claims         awaitstore.BatchClaims
 	handoff        actionoutcome.Handoff
 	LeaseID        string
 	ProjectID      string
 	Condition      awaitstore.Condition
 	activity       WaitLease
 	deliveryActive atomic.Bool
-	retryScheduled atomic.Bool
-	retryAttempt   atomic.Uint32
+	// waiting holds from a failed delivery until the queue's next pass.
+	waiting atomic.Bool
+	// surfaced holds once the person was told of an unknown end.
+	surfaced atomic.Bool
 }
 
-func waitResumeRetryDelay(attempt uint32) time.Duration {
-	delay := waitResumeRetryInitial
-	for step := uint32(1); step < attempt && delay < waitResumeRetryMaximum; step++ {
-		delay *= 2
-		if delay >= waitResumeRetryMaximum {
-			return waitResumeRetryMaximum
-		}
-	}
-	return delay
-}
-
-func processWakeReport(wake anchor.ID, env anchor.Envelope) string {
+func processWakeReport(ctx context.Context, wake anchor.ID, env anchor.Envelope) string {
 	switch wake {
 	case anchor.ProcessFinished:
 		return strings.TrimSpace(env.CommandCompletionDigest)
 	case anchor.ProcessRefused:
-		return strings.TrimSpace(env.CommandRefusalDigest)
+		if env.CommandRefusal != nil {
+			return strings.TrimSpace(env.CommandRefusal(ctx))
+		}
+		return ""
 	default:
 		return ""
 	}
 }
 
-// ObserveProcessWait records exits delivered by a satisfied process wait.
-func ObserveProcessWait(sessionID string, winner awaitstore.Condition, observe func(string, string)) {
-	if observe == nil || winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
-		return
+// WaitShows names the finished sources whose report the wait's end carries. An
+// end that names only its condition shows nothing: the opening does.
+func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
+	if winner.Kind == watch.ConditionWatchMatch {
+		if commands := watch.WinnerCommands(winner.Report); len(commands) > 0 {
+			return map[owedresults.Kind][]string{owedresults.KindProcess: commands}
+		}
+		return nil
 	}
-	for _, handle := range winner.Handles {
-		observe(sessionID, handle)
+	if winner.Kind == string(WaitTriggerProgramDone) {
+		return owedresults.Sources(winner.Shown)
 	}
+	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
+		return nil
+	}
+	return map[owedresults.Kind][]string{owedresults.KindProcess: winner.Handles}
 }
 
 // WaitEndedText is how a wait's end reaches the turn that follows it: the
@@ -73,15 +71,22 @@ func ObserveProcessWait(sessionID string, winner awaitstore.Condition, observe f
 func WaitEndedText(winner awaitstore.Condition) string {
 	var prefix strings.Builder
 	if strings.TrimSpace(winner.Kind) == watch.ConditionWatchMatch {
-		for _, h := range watch.WinnerMatchReceiptHandles(winner.Report) {
+		for _, h := range winner.ReceiptHandles {
 			prefix.WriteString("[")
 			prefix.WriteString(h)
 			prefix.WriteString("]\n")
 		}
 	}
 	text := prefix.String() + "Wait ended: " + strings.TrimSpace(winner.Kind)
+	if winner.Outcome == awaitstore.OutcomeRunning || winner.Outcome == awaitstore.OutcomePhaseAdvanced {
+		// What was awaited has not happened.
+		text = prefix.String() + "Wait ended before " + strings.TrimSpace(winner.Kind)
+	}
 	if outcome := strings.TrimSpace(string(winner.Outcome)); outcome != "" {
 		text += " (" + outcome + ")"
+	}
+	if winner.Outcome == awaitstore.Outcome(workeroutcomes.WaitInterruptInstructions) && len(winner.Handles) > 0 {
+		text += " · " + strings.Join(winner.Handles, ", ")
 	}
 	if code := strings.TrimSpace(winner.Code); code != "" {
 		text += ". Code: " + code

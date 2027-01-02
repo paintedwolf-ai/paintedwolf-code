@@ -43,9 +43,6 @@ func TestDraftScratchUnlocksFolderModeCapabilities(t *testing.T) {
 			t.Fatalf("folder mode exposes retired standalone tool %q instead of command", name)
 		}
 	}
-	if !folderPlan.Addressable("pack_board") {
-		t.Fatalf("folder mode cannot load tool %q", "pack_board")
-	}
 
 	spawnAgents := inject.ResolveAgentRoster(spawn.SurfaceImplementDispatch,
 		spawn.AmbientAllowedAgents(), len(p.Roots), false, true).Effective

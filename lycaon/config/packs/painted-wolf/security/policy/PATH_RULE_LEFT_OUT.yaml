@@ -1,0 +1,47 @@
+spec_version: "1.0"
+id: PATH_RULE_LEFT_OUT
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command, python, capture_page, measure_page, page_open, page_act, page_close, page_snapshot]
+requires_facts: [paintedwolf.can_command, paintedwolf.left_out_asked, paintedwolf.left_out_denied, paintedwolf.left_out_more, paintedwolf.left_out_rules, paintedwolf.worker_leg]
+when: size(paintedwolf.left_out_denied) > 0 || size(paintedwolf.left_out_asked) > 0
+effect: warn
+x-paintedwolf-category: control-plane
+x-paintedwolf-emit: guard:path_rule_left_out
+x-paintedwolf-decided-by: outside
+message: path rules kept files out of this result
+what: >-
+  This call did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files that path rules cover{% endif %}.
+cause: The approval settings have path rules for them, {{ paintedwolf.left_out_rules }}.
+why: The result says nothing about what these files contain.
+fix: >-
+  {% if paintedwolf.left_out_asked %}{% if paintedwolf.can_command %}To read {{ paintedwolf.left_out_asked }}, name the file in a command of its own, and the user is asked.{% else %}If the task needs {{ paintedwolf.left_out_asked }}, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.{% endif %}{% if paintedwolf.left_out_denied %} {% endif %}{% endif %}{% if paintedwolf.left_out_denied %}Continue without {{ paintedwolf.left_out_denied }}. If the task needs them, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.{% endif %}
+instead: Say which files were left out when you report the result
+x-paintedwolf-scenarios:
+  - id: denied
+    vars:
+      tool: command
+      can_command: true
+      left_out_denied: [/work/project/notes/private.txt]
+      left_out_rules: [notes/private.txt]
+  - id: asked
+    vars:
+      tool: command
+      can_command: true
+      left_out_asked: [/work/project/plans/draft.txt]
+      left_out_rules: [plans]
+  - id: both_worker
+    vars:
+      tool: command
+      can_command: true
+      left_out_denied: [/work/project/notes/private.txt]
+      left_out_asked: [/work/project/plans/draft.txt]
+      left_out_rules: [notes/private.txt, plans]
+      left_out_more: true
+      worker_leg: true
+  - id: asked_without_command
+    vars:
+      tool: page_open
+      left_out_asked: [/work/project/plans/draft.txt]
+      left_out_rules: [plans]

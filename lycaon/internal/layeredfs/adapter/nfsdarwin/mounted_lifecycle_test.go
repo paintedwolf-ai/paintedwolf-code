@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -145,7 +144,6 @@ func TestMultipleRootsMountSeparatelyAndBarrierCoversBoth(t *testing.T) {
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: "view-multi", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{
 			{RootID: "first", Label: "first", SourcePath: a, IsPrimary: true},
 			{RootID: "second", Label: "second", SourcePath: b},
@@ -439,7 +437,6 @@ func runOneSlotWorkflow() int {
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	prep, err := adp.Prepare(ctx, adapter.PrepareRequest{
 		ViewID: "view-one-slot", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 	})
 	if err != nil {

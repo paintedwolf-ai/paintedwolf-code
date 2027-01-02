@@ -8,28 +8,29 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type launchDocuments struct {
 	EditorDocuments
-	left      []EditorUnsavedDocument
-	published bool
-	err       error
-	calls     []EditorAgentCall
-	branch    []sourcebranch.ID
-	pinned    func(documentID string, revision int64) bool
+	left   []EditorUnsavedDocument
+	err    error
+	calls  []EditorAgentCall
+	branch []sourcebranch.ID
+	pinned func(documentID string, revision int64) bool
 }
 
 func (d *launchDocuments) SaveForAgentLaunch(_ context.Context, _ string, branch sourcebranch.ID, call EditorAgentCall, pinned func(string, int64) bool) (EditorLaunchSave, error) {
 	d.calls = append(d.calls, call)
 	d.branch = append(d.branch, branch)
 	d.pinned = pinned
-	return EditorLaunchSave{Unsaved: d.left, Published: d.published}, d.err
+	return EditorLaunchSave{Unsaved: d.left}, d.err
 }
 
 func launchContext(documents EditorDocuments) ToolContext {
@@ -55,13 +56,24 @@ func TestSaveLaunchDraftsAsksOnlyWhereDocumentsAreShared(t *testing.T) {
 			documents := &launchDocuments{left: []EditorUnsavedDocument{{RootID: "r1", Path: "a.go", Cause: toolcontract.UnsavedNotWritten}}}
 			tc := launchContext(documents)
 			strip(&tc)
-			drafts := NewProgramDrafts("command", nil)
+			drafts := NewProgramDrafts("command")
 			got, err := SaveLaunchDrafts(WithProgramDrafts(t.Context(), drafts), tc)
 			testutil.FailErr(t, "launch save", err)
 			if len(documents.calls) != 0 || !reflect.DeepEqual(got, toolcontract.LaunchDrafts{}) || !reflect.DeepEqual(drafts.Unsaved(), toolcontract.LaunchDrafts{}) {
 				t.Fatalf("calls=%d result=%+v program=%+v", len(documents.calls), got, drafts.Unsaved())
 			}
 		})
+	}
+}
+
+func TestAskModeSavesNoLaunchDrafts(t *testing.T) {
+	documents := &launchDocuments{}
+	tc := launchContext(documents)
+	tc.Source.AskMode = true
+	_, err := SaveLaunchDrafts(t.Context(), tc)
+	reject := toolrejection.AsToolReject(err)
+	if len(documents.calls) != 0 || reject == nil || reject.Code != policycode.SessionAskModeActive {
+		t.Fatalf("calls=%d err=%v", len(documents.calls), err)
 	}
 }
 
@@ -73,13 +85,12 @@ func TestSaveLaunchDraftsNamesTheLaunchingCall(t *testing.T) {
 	}{
 		{"direct tool", "", "terminal_send"},
 		{"command program", "command", "command"},
-		{"verify program", "verify", "verify"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			documents := &launchDocuments{}
 			ctx := t.Context()
 			if c.program != "" {
-				ctx = WithProgramDrafts(ctx, NewProgramDrafts(c.program, nil))
+				ctx = WithProgramDrafts(ctx, NewProgramDrafts(c.program))
 			}
 			_, err := SaveLaunchDrafts(ctx, launchContext(documents))
 			testutil.FailErr(t, "launch save", err)
@@ -124,7 +135,7 @@ func TestSaveLaunchDraftsBoundsAndAddressesTheUnsavedList(t *testing.T) {
 
 func TestProgramDraftsAccumulateAcrossLaunches(t *testing.T) {
 	documents := &launchDocuments{}
-	drafts := NewProgramDrafts("command", nil)
+	drafts := NewProgramDrafts("command")
 	ctx := WithProgramDrafts(t.Context(), drafts)
 	tc := launchContext(documents)
 	loads := 0
@@ -177,7 +188,7 @@ func TestProgramDraftsAccumulateAcrossLaunches(t *testing.T) {
 func TestSaveLaunchDraftsFailsWhenTheSaveCannotRun(t *testing.T) {
 	failure := errors.New("document store unavailable")
 	documents := &launchDocuments{err: failure, left: []EditorUnsavedDocument{{RootID: "r1", Path: "a.go", Cause: toolcontract.UnsavedNotWritten}}}
-	drafts := NewProgramDrafts("command", nil)
+	drafts := NewProgramDrafts("command")
 	got, err := SaveLaunchDrafts(WithProgramDrafts(t.Context(), drafts), launchContext(documents))
 	if !errors.Is(err, failure) || !reflect.DeepEqual(got, toolcontract.LaunchDrafts{}) || !reflect.DeepEqual(drafts.Unsaved(), toolcontract.LaunchDrafts{}) {
 		t.Fatalf("err=%v result=%+v program=%+v", err, got, drafts.Unsaved())
@@ -191,7 +202,7 @@ type revisionOf struct {
 
 func TestSaveLaunchDraftsLeavesTheProgramsLivePins(t *testing.T) {
 	documents := &launchDocuments{}
-	drafts := NewProgramDrafts("command", nil)
+	drafts := NewProgramDrafts("command")
 	ctx := WithProgramDrafts(t.Context(), drafts)
 	tc := launchContext(documents)
 	a2, a3, b7, c1 := revisionOf{"doc-a", 2}, revisionOf{"doc-a", 3}, revisionOf{"doc-b", 7}, revisionOf{"doc-c", 1}
@@ -257,34 +268,4 @@ func TestSaveLaunchDraftsLeavesTheProgramsLivePins(t *testing.T) {
 		t.Fatalf("a launch outside a program was given pins: %+v", got)
 	}
 	settle()
-}
-
-func TestProgramDraftsReportsLaunchPublicationToObserver(t *testing.T) {
-	failed := errors.New("store failed")
-	for _, tc := range []struct {
-		name      string
-		documents *launchDocuments
-		want      []bool
-	}{
-		{name: "no shared documents", want: []bool{false}},
-		{name: "no publication", documents: &launchDocuments{}, want: []bool{false}},
-		{name: "published", documents: &launchDocuments{published: true}, want: []bool{true}},
-		{name: "failed before publication", documents: &launchDocuments{err: failed}},
-		{name: "failed after publication", documents: &launchDocuments{err: failed, published: true}, want: []bool{true}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var got []bool
-			drafts := NewProgramDrafts("verify", func(_ context.Context, published bool) { got = append(got, published) })
-			ctx := WithProgramDrafts(t.Context(), drafts)
-			var documents EditorDocuments
-			var wantErr error
-			if tc.documents != nil {
-				documents, wantErr = tc.documents, tc.documents.err
-			}
-			_, err := SaveLaunchDrafts(ctx, launchContext(documents))
-			if !errors.Is(err, wantErr) || !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("observed %v, err %v; want %v, %v", got, err, tc.want, wantErr)
-			}
-		})
-	}
 }

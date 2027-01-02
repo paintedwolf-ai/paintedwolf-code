@@ -93,6 +93,7 @@ func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, arg
 		ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID,
 		ProjectDir: tc.ActiveRootPath(), ToolName: cardTool,
 		Command: line, Ports: ports,
+		DeniedLoopbackPorts: deniedLoopbackPorts(tc),
 	})
 	if err != nil {
 		return nil, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, err)
@@ -112,4 +113,11 @@ func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, arg
 	}
 	result.Ports = spawnPortNarrowing(result.Ports, ports)
 	return &result, nil
+}
+
+func deniedLoopbackPorts(tc tools.ToolContext) []uint16 {
+	if tc.Source.WorkerViewBoundary == nil {
+		return nil
+	}
+	return tc.Source.WorkerViewBoundary().DeniedLoopbackPorts
 }

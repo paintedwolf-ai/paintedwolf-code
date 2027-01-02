@@ -8,12 +8,12 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: extract destination is not a directory
 what: The archive extraction destination {{ paintedwolf.dest }} exists but is not a directory.
 cause: Destination must be an existing directory or a creatable directory path.
 why: The destination is separate from the archive input and must contain the extracted entries.
 fix: Choose the intended directory destination. Do not delete or overwrite the existing non-directory target just to make extraction succeed.
-instead: Branch on Code; fix args and retry once
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -3,6 +3,8 @@ package skills
 import (
 	"context"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
@@ -18,8 +20,8 @@ import (
 
 // SkillsReadTool renders instructions and reads approved resources.
 type SkillsReadTool struct {
-	Skills       func(ctx context.Context, tctx tools.ToolContext) []skills.Skill
-	TemplateVars func(ctx context.Context, tctx tools.ToolContext) map[string]any
+	Skills       func(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error)
+	TemplateVars func(ctx context.Context, tctx tools.ToolContext) (map[string]any, error)
 	// PackConfiguration resolves settings for the skill's provider pack.
 	PackConfiguration func(ctx context.Context, tctx tools.ToolContext, packID string) map[string]any
 	// Lookup ranks described needs; without it, exact names resolve and other
@@ -31,7 +33,10 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	catalog := t.catalog(ctx, tctx)
+	catalog, err := t.catalog(ctx, tctx)
+	if err != nil {
+		return "", err
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -39,7 +44,9 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	need := ""
 	if args != nil {
 		if raw, ok := args["resource"].(string); ok {
-			resource = strings.TrimSpace(raw)
+			if resource = strings.TrimSpace(raw); resource != "" {
+				resource = path.Clean(resource)
+			}
 		}
 		if raw, ok := args["need"].(string); ok {
 			need = strings.TrimSpace(raw)
@@ -62,10 +69,17 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	if isSkillEntryPath(exact, resource) {
 		resource = ""
 	}
+	roster := catalog
 	if resource != "" && exact == "" {
-		return "", skillUnknown(need)
+		// Only a skill that lists the file can answer, so it narrows the need.
+		if listing := skillsListing(resource, catalog); len(listing) > 0 {
+			roster = listing
+		}
+		if len(roster) == 1 {
+			exact, need = roster[0].Name, roster[0].Name
+		}
 	}
-	outcome := t.lookup(ctx, tctx, need, catalog)
+	outcome := t.lookup(ctx, tctx, need, roster)
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -130,8 +144,12 @@ func (t *SkillsReadTool) renderPackBody(ctx context.Context, tctx tools.ToolCont
 	if err != nil {
 		return "", skillTemplateInvalid(sk.Name, err)
 	}
-	vars := map[string]any{}
-	for name, value := range t.policyVars(ctx, tctx) {
+	policyVars, err := t.policyVars(ctx, tctx)
+	if err != nil {
+		return "", skillTemplateInvalid(sk.Name, err)
+	}
+	vars := make(map[string]any, len(policyVars)+1)
+	for name, value := range policyVars {
 		vars[name] = value
 	}
 	vars["configuration"] = t.packConfiguration(ctx, tctx, sk.PackID)
@@ -156,14 +174,19 @@ func (t *SkillsReadTool) packConfiguration(
 	return values
 }
 
-func (t *SkillsReadTool) policyVars(ctx context.Context, tctx tools.ToolContext) map[string]any {
-	if t != nil && t.TemplateVars != nil {
-		if vars := t.TemplateVars(ctx, tctx); vars != nil {
-			spawn.RefreshSizingHintVars(vars)
-			return vars
-		}
+func (t *SkillsReadTool) policyVars(ctx context.Context, tctx tools.ToolContext) (map[string]any, error) {
+	if t == nil || t.TemplateVars == nil {
+		return nil, fmt.Errorf("skill template variables not configured")
 	}
-	return spawn.PolicyTemplateVars()
+	vars, err := t.TemplateVars(ctx, tctx)
+	if err != nil {
+		return nil, err
+	}
+	if vars == nil {
+		return nil, fmt.Errorf("skill template variables unavailable")
+	}
+	spawn.RefreshSizingHintVars(vars)
+	return vars, nil
 }
 
 // stateSkillResolution tells the action card whether the skill was named
@@ -203,11 +226,22 @@ func (t *SkillsReadTool) lookup(ctx context.Context, tctx tools.ToolContext, nee
 	return turnload.LookupSkills(ctx, nil, turnload.LookupSpec{}, need, catalog)
 }
 
-func (t *SkillsReadTool) catalog(ctx context.Context, tctx tools.ToolContext) []skills.Skill {
+func (t *SkillsReadTool) catalog(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error) {
 	if t == nil || t.Skills == nil {
-		return nil
+		return nil, fmt.Errorf("skills catalog not configured")
 	}
 	return t.Skills(ctx, tctx)
+}
+
+// skillsListing returns the skills that list resource among their files.
+func skillsListing(resource string, catalog []skills.Skill) []skills.Skill {
+	var out []skills.Skill
+	for _, sk := range catalog {
+		if slices.Contains(sk.Resources, resource) {
+			out = append(out, sk)
+		}
+	}
+	return out
 }
 
 func isSkillEntryPath(skillName, resource string) bool {
@@ -276,12 +310,14 @@ func formatSkillActivation(sk skills.Skill) string {
 	if source := sk.SourcePath(""); source != "" {
 		fmt.Fprintf(&b, "Skill file: %s\n", source)
 	}
-	if len(sk.Resources) == 0 {
+	if len(sk.Resources) == 0 && !sk.ResourcesIncomplete {
 		return b.String()
 	}
 	b.WriteString("Files: ")
 	b.WriteString(strings.Join(sk.Resources, ", "))
-	if sk.ResourcesOmitted > 0 {
+	if sk.ResourcesIncomplete {
+		b.WriteString(" …")
+	} else if sk.ResourcesOmitted > 0 {
 		fmt.Fprintf(&b, " (+%d more)", sk.ResourcesOmitted)
 	}
 	b.WriteByte('\n')

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -38,7 +39,7 @@ func TestPromptLoopResponseAdmissionStopsBeforeAnotherRequest(t *testing.T) {
 	session, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project")
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "configure response allowance", messages.Turns.ConfigureModelLimit(ctx, session.ID, 1))
-	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "admit user turn", err)
 	client := &softStopSequenceLLM{completions: []*modelcall.Completion{
 		{ToolCalls: []api.ToolCall{{Name: "read", ID: "read", Args: map[string]any{"path": "a"}}}},
@@ -70,7 +71,7 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 	messages := store.NewSQL(db)
 	sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), sess.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	gateOpen := true
 	registry := toolstest.NewRegistry()
@@ -87,16 +88,14 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 		Context: ContextDeps{BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 			return history, nil
 		},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 }},
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil }},
 		Projection: ProjectionDeps{
 			AppendMessages: messages.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, message api.Message) error {
-				_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, message)
+				_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, message)
 				return err
 			},
-			Streams: &testMessageStreams{project: func(ctx context.Context, sessionID string, message api.Message) error {
-				return messages.Transcript.PatchLiveProjection(ctx, sessionID, message.ID, message.Content, message.ToolCalls)
-			}},
+			Streams:            &testMessageStreams{},
 			AppendDraftVersion: messages.Transcript.AppendDraftVersion, CountDraftVersions: messages.Transcript.CountDraftVersions,
 		},
 	}
@@ -155,7 +154,7 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 	sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	carrier := api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Content: "Starting now.",
-		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "recall", Args: map[string]any{"path": "a.go"}}}}
+		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "skills_read", Args: map[string]any{"path": "a.go"}}}}
 	testutil.FailErr(t, "append prompt and carrier", messages.Transcript.AppendMessages(ctx, sess.ID, midTurnUser(), carrier))
 
 	// Each incarnation holds nothing but what it reads back.
@@ -209,8 +208,8 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 		t.Fatalf("ran after the failed commit: %v", h.order)
 	}
 	_, history = restart()
-	if noteRows(history) != 0 || !guard.DeriveWaitVisibility(history).Pending() {
-		t.Fatalf("a crash before the commit left notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(history).Pending())
+	if noteRows(history) != 0 || !guard.DeriveWaitVisibility(t.Context(), history).Pending() {
+		t.Fatalf("a crash before the commit left notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(t.Context(), history).Pending())
 	}
 
 	// The first attempt commits the note and runs the tool once.
@@ -218,12 +217,12 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 	if _, err := run(h, history); err != nil {
 		t.Fatalf("first attempt: %v", err)
 	}
-	if len(h.order) != 2 || h.order[0] != "note" || h.order[1] != "recall" {
+	if len(h.order) != 2 || h.order[0] != "note" || h.order[1] != "skills_read" {
 		t.Fatalf("order = %v", h.order)
 	}
 	_, history = restart()
-	if noteRows(history) != 1 || guard.DeriveWaitVisibility(history).Pending() {
-		t.Fatalf("after commit: notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(history).Pending())
+	if noteRows(history) != 1 || guard.DeriveWaitVisibility(t.Context(), history).Pending() {
+		t.Fatalf("after commit: notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(t.Context(), history).Pending())
 	}
 
 	// A retry of the same carrier after a restart adds no second note.
@@ -301,6 +300,7 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 	}
 	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 
@@ -314,15 +314,15 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 
 	deps := PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
 				lim := settings.DefaultSessionLimits()
 				lim.MaxIterations = maxIter
-				return lim
+				return lim, nil
 			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			Policy:           &recordingToolPolicy{},
 			Tools:            registry,
 		},
@@ -330,12 +330,10 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 		Projection: ProjectionDeps{
 			AppendMessages: messages.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, message api.Message) error {
-				_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, message)
+				_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, message)
 				return err
 			},
-			Streams: &testMessageStreams{project: func(ctx context.Context, sessionID string, message api.Message) error {
-				return messages.Transcript.PatchLiveProjection(ctx, sessionID, message.ID, message.Content, message.ToolCalls)
-			}},
+			Streams:                     &testMessageStreams{},
 			AppendDraftVersion:          messages.Transcript.AppendDraftVersion,
 			CountDraftVersions:          messages.Transcript.CountDraftVersions,
 			AdmitModelResponse:          messages.Turns.AdmitModelResponse,
@@ -415,11 +413,28 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 		h.deps.Nudges.WorkerJob = func(_ context.Context, workerJobID string) (*api.WorkerTask, bool) {
 			return &api.WorkerTask{ID: workerJobID, ToolLoopsUsed: 1}, true
 		}
-		h.deps.Control.WorkerGracefulCancelPending = func(context.Context, *api.Session) (string, bool) {
-			return "canceled after seeded round", client.index >= 1
+		h.deps.Control.WorkerGracefulCancelPending = func(context.Context, *api.Session) (string, bool, error) {
+			return "canceled after seeded round", client.index >= 1, nil
 		}
 		testutil.FailErr(t, "run seeded worker progress", h.runAttempt(t, "Continue worker task.", "implementer", "job-1"))
 		h.assertStrictlyIncreasingIterations(t, 2)
+	})
+
+	t.Run("worker_stop_read_error_aborts_turn", func(t *testing.T) {
+		h, client := newAttemptHarness(t, true, 3, []scriptedModelStep{
+			{completion: textReply("must not run")},
+		})
+		readErr := errors.New("stop store unavailable")
+		h.deps.Control.WorkerGracefulCancelPending = func(context.Context, *api.Session) (string, bool, error) {
+			return "", false, readErr
+		}
+		err := h.runAttempt(t, "Continue worker task.", "implementer", "job-1")
+		if !errors.Is(err, readErr) {
+			t.Fatalf("runAttempt err = %v, want %v", err, readErr)
+		}
+		if client.index != 0 {
+			t.Fatalf("model called %d times after stop read failure, want 0", client.index)
+		}
 	})
 
 	t.Run("withheld_secret_retry", func(t *testing.T) {
@@ -536,11 +551,25 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 	})
 }
 
+const editCommand = "sed -i s/a/b/ a.go"
+
+// editsFile runs editCommand as the host does, and every other command as check.
+func editsFile(check func(context.Context, map[string]any, tools.ToolContext) (string, error)) func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if args["command"] != editCommand {
+			return check(ctx, args, tctx)
+		}
+		before := "a"
+		tctx.Effects.Out.RecordFileEdit(api.FileEditSnapshot{Path: "a.go", Before: &before, After: "b"})
+		tctx.Effects.Out.NoteFilesChanged()
+		return "edited", nil
+	}
+}
+
 func runRealLoopCheckScenario(
 	t *testing.T,
 	completions []*modelcall.Completion,
 	verifyHandler func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error),
-	editHandler func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error),
 	readHandler func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error),
 ) []api.Message {
 	t.Helper()
@@ -555,15 +584,13 @@ func runRealLoopCheckScenario(
 	testutil.FailErr(t, "create session", err)
 	exec, err := repos.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 
 	reg := toolstest.NewRegistry()
 	if verifyHandler != nil {
 		testutil.FailErr(t, "register verify", reg.Register("command", verifyHandler))
-	}
-	if editHandler != nil {
-		testutil.FailErr(t, "register edit", reg.Register("edit", editHandler))
 	}
 	if readHandler != nil {
 		testutil.FailErr(t, "register read", reg.Register("read", readHandler))
@@ -628,7 +655,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		rootDigestA = "root-digest-a"
 		rootDigestB = "root-digest-b"
 	)
-	checkArgs := map[string]any{"command": "go test ./...", "cwd": ".", "verification": true}
+	checkArgs := map[string]any{"command": "go test ./... | verify", "cwd": "."}
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	t.Cleanup(anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return anchorReg }))
@@ -638,12 +665,11 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "command", Args: map[string]any{"command": editCommand}}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-2"),
-			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) { return "edited", nil },
+			editsFile(makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-2")),
 			nil,
 		)
 		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
@@ -655,7 +681,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content != "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content != "" {
 			t.Fatalf("expected failed check cleared after edit and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
@@ -669,7 +695,6 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				{Content: "Done."},
 			},
 			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-1"),
-			nil,
 			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 				return "file contents", nil
 			},
@@ -683,7 +708,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content != "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content != "" {
 			t.Fatalf("expected failed check cleared after read and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
@@ -697,7 +722,6 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			},
 			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass"),
 			nil,
-			nil,
 		)
 		failReceipt := findInvocationReceipt(t, history, "c-fail")
 		passReceipt := findInvocationReceipt(t, history, "c-pass")
@@ -706,7 +730,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		}
 		// Simulate an overlapping pass that started before the failed run settled.
 		passReceipt.StartedAt = failReceipt.SettledAt.Add(-time.Second)
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content == "" {
 			t.Fatal("expected pass started before failed check settled to keep failure reminder live")
 		}
 	})
@@ -715,12 +739,11 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "command", Args: map[string]any{"command": editCommand}}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass"),
-			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) { return "edited", nil },
+			editsFile(makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass")),
 			nil,
 		)
 		failReceipt := findInvocationReceipt(t, history, "c-fail")
@@ -734,7 +757,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		editSettled := failReceipt.SettledAt.Add(2 * time.Second)
 		editReceipt.SettledAt = &editSettled
 		passReceipt.StartedAt = failReceipt.SettledAt.Add(time.Second)
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content == "" {
 			t.Fatal("expected pass started before edit settled to keep failure reminder live")
 		}
 	})
@@ -748,7 +771,6 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			},
 			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestB, "sha256:content-pass"),
 			nil,
-			nil,
 		)
 		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed || r.SourceRootDigest != rootDigestA {
 			t.Fatalf("c-fail receipt = (%q, %q), want (failed, %q)", r.SourceVerdict, r.SourceRootDigest, rootDigestA)
@@ -756,7 +778,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed || r.SourceRootDigest != rootDigestB {
 			t.Fatalf("c-pass receipt = (%q, %q), want (passed, %q)", r.SourceVerdict, r.SourceRootDigest, rootDigestB)
 		}
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
+		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{})
 		if msg.Content == "" {
 			t.Fatal("expected pass on another root to keep failure reminder live")
 		}

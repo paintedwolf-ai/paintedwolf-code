@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -155,28 +156,7 @@ func ContextFromPromptError(err error) map[string]any {
 		}
 		return out
 	}
-	if nr, ok := runstate.IsNotRunnable(err); ok && nr != nil {
-		out := map[string]any{}
-		if reason := strings.TrimSpace(nr.Reason); reason != "" {
-			out["reason"] = reason
-		}
-		if status := strings.TrimSpace(string(nr.Status)); status != "" {
-			out["status"] = status
-		}
-		if runID := strings.TrimSpace(nr.RunID); runID != "" {
-			out["run_id"] = runID
-		}
-		return out
-	}
-	var unavailable *runstate.WorkflowVersionUnavailableError
-	if errors.As(err, &unavailable) && unavailable != nil {
-		out := map[string]any{}
-		if id := strings.TrimSpace(unavailable.WorkflowID); id != "" {
-			out["workflow_id"] = id
-		}
-		if version := strings.TrimSpace(unavailable.Version); version != "" {
-			out["version"] = version
-		}
+	if out, ok := workflowErrorContext(err); ok {
 		return out
 	}
 	var fault hostFaultNotice
@@ -206,6 +186,48 @@ func ContextFromPromptError(err error) map[string]any {
 	out := map[string]any{}
 	if detail := sanitizePromptFailureDetail(err.Error()); detail != "" {
 		out["detail"] = detail
+	}
+	return out
+}
+
+func workflowErrorContext(err error) (map[string]any, bool) {
+	if nr, ok := runstate.IsNotRunnable(err); ok && nr != nil {
+		out := map[string]any{}
+		if reason := strings.TrimSpace(nr.Reason); reason != "" {
+			out["reason"] = reason
+		}
+		if status := strings.TrimSpace(string(nr.Status)); status != "" {
+			out["status"] = status
+		}
+		if runID := strings.TrimSpace(nr.RunID); runID != "" {
+			out["run_id"] = runID
+		}
+		return out, true
+	}
+	var unavailable *runstate.WorkflowVersionUnavailableError
+	if errors.As(err, &unavailable) && unavailable != nil {
+		return pinnedWorkflow(unavailable.WorkflowID, unavailable.Version), true
+	}
+	var missing *workflowdef.PhaseMissingError
+	if errors.As(err, &missing) {
+		out := pinnedWorkflow(missing.WorkflowID, missing.Version)
+		if phase := strings.TrimSpace(missing.Phase); phase != "" {
+			out["phase"] = phase
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// pinnedWorkflow names the workflow and version a run is held to, as far as
+// they are known.
+func pinnedWorkflow(id, version string) map[string]any {
+	out := map[string]any{}
+	if id = strings.TrimSpace(id); id != "" {
+		out["workflow_id"] = id
+	}
+	if version = strings.TrimSpace(version); version != "" {
+		out["version"] = version
 	}
 	return out
 }

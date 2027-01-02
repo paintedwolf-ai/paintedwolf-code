@@ -124,3 +124,57 @@ func TestByteBudgetOverflowCannotWrapAdmission(t *testing.T) {
 		t.Fatal("negative charge changed budget")
 	}
 }
+
+func TestBytePipeOriginsDeduplicatesAndCopies(t *testing.T) {
+	p := fixturePipe(t, t.Context(), 64)
+	if held, got := p.Origins(); held || got != nil {
+		t.Fatalf("empty pipe origins = (%v, %v), want (false, nil)", held, got)
+	}
+	p.AddOrigins(false, nil)
+	if held, got := p.Origins(); held || got != nil {
+		t.Fatalf("zero add pipe origins = (%v, %v), want (false, nil)", held, got)
+	}
+	p.AddOrigins(true, nil)
+	if held, got := p.Origins(); !held || got != nil {
+		t.Fatalf("addressless pipe origins = (%v, %v), want (true, nil)", held, got)
+	}
+	p.AddOrigins(true, []string{"", "https://a.example/one", "https://a.example/one", "https://b.example/two"})
+	held, got := p.Origins()
+	if !held || len(got) != 2 || got[0] != "https://a.example/one" || got[1] != "https://b.example/two" {
+		t.Fatalf("pipe origins = (%v, %v), want (true, [a, b])", held, got)
+	}
+	got[0] = "mutated"
+	if afterHeld, after := p.Origins(); !afterHeld || len(after) != 2 || after[0] != "https://a.example/one" {
+		t.Fatalf("Origins returned aliased slice: (%v, %v)", afterHeld, after)
+	}
+}
+
+func TestBytePipeOnOriginsNotifiesExistingAndLateAdditions(t *testing.T) {
+	p := fixturePipe(t, t.Context(), 64)
+	var seen [][]string
+	p.OnOrigins(func(held bool, urls []string) {
+		if held {
+			seen = append(seen, urls)
+		}
+	})
+	if len(seen) != 0 {
+		t.Fatalf("empty pipe notified %v", seen)
+	}
+	p.AddOrigins(true, []string{"https://a.example/one"})
+	// Repeating the same origin does not notify again.
+	p.AddOrigins(true, []string{"https://a.example/one"})
+	p.AddOrigins(true, []string{"https://b.example/two"})
+	if len(seen) != 2 || len(seen[0]) != 1 || seen[0][0] != "https://a.example/one" || len(seen[1]) != 2 {
+		t.Fatalf("late listener notifications = %v, want 2 incremental calls", seen)
+	}
+	// A listener registered after origins arrived receives them immediately.
+	var immediate []string
+	p.OnOrigins(func(held bool, urls []string) {
+		if held {
+			immediate = urls
+		}
+	})
+	if len(immediate) != 2 || immediate[0] != "https://a.example/one" || immediate[1] != "https://b.example/two" {
+		t.Fatalf("immediate listener = %v, want [a, b]", immediate)
+	}
+}

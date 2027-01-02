@@ -41,16 +41,17 @@ func TestI14ExcludedDisclosuresMatchPolicyProjection(t *testing.T) {
 					RootCount:      rootCount,
 					SpawnAllowlist: allowed,
 					MaxInFlight:    spawn.MaxInFlightTaskWorkers,
-					ToolProfiles:   profiles,
+					ToolProfiles:   sandbox.ProfilesFor(profiles, rootCount > 0),
 				})
 				contractcheck.FailErr(t, "Resolve", err)
 				plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 				contractcheck.FailErr(t, "CompileSurfacePlan", err)
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:       profiles,
+					Profiles:       sandbox.ProfilesFor(profiles, rootCount > 0),
 					RootCount:      rootCount,
 					WebSearch:      true,
 					SpawnAllowlist: allowed,
+					SessionMode:    "agent",
 				}, prompts.TurnProjection{
 					ProfileID: prompts.CoordinatorProfileID,
 					SurfaceID: surfaceID,

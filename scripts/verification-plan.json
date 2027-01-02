@@ -82,6 +82,7 @@
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
       "codegen:vocabulary-catalog:check",
+      "codegen:workspace-schema:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -156,10 +157,24 @@
       "exclude": "/test/(contract|integration|security|smoke|wiring)(/|$)",
       "report_all_failures": true
     },
+    "test:third-party": {
+      "options": [],
+      "packages": [
+        "github.com/itchyny/gojq",
+        "github.com/benhoyt/goawk/interp",
+        "github.com/benhoyt/goawk/parser",
+        "github.com/zricethezav/gitleaks/v8/detect",
+        "mvdan.cc/sh/v3/syntax",
+        "mvdan.cc/sh/v3/expand",
+        "mvdan.cc/sh/v3/pattern"
+      ],
+      "report_all_failures": true
+    },
     "test:nativegen:macos": {
       "options": [],
       "packages": [
         "./internal/llm/providers/nativegen",
+        "./internal/osrefusal",
         "./internal/sourcecatalog/declindex"
       ]
     },
@@ -319,6 +334,7 @@
       ],
       "packages": [
         "./internal/db",
+        "./internal/editordoc",
         "./internal/findings",
         "./internal/git",
         "./internal/sourcecatalog",
@@ -436,7 +452,7 @@
         "./test/wiring/commands"
       ],
       "flags": [
-        "-run=^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestConfinedLaunchSettlesOnlyItsOwnDetachedServer|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryPathGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramLaunchReadsTheBytesNativeReadsServe|TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding|TestProgramWithoutALaunchSavesNoDraft|TestProgramLaunchNamesEveryDraftItCannotSave|TestProgramLaunchBoundsTheUnsavedDraftsItNames|TestProgramLaunchLeavesADraftItsOwnStageIsReading|TestProgramLaunchLeavesARedirectDestinationToItsWrite|TestProgramProcessRewritesTheTextTheLaunchSaved|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteAndSessionTemp|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft|TestFloorsHoldAfterPathGrants)$"
+        "-run=^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestConfinedLaunchSettlesOnlyItsOwnDetachedServer|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryPathGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestScansOfACopyBehindALinkReportProjectPaths|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramLaunchReadsTheBytesNativeReadsServe|TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding|TestProgramWithoutALaunchSavesNoDraft|TestProgramLaunchNamesEveryDraftItCannotSave|TestProgramLaunchBoundsTheUnsavedDraftsItNames|TestProgramLaunchLeavesADraftItsOwnStageIsReading|TestProgramLaunchLeavesARedirectDestinationToItsWrite|TestProgramProcessRewritesTheTextTheLaunchSaved|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteAndSessionTemp|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft|TestFloorsHoldAfterPathGrants)$"
       ],
       "bundled": true
     },
@@ -547,6 +563,9 @@
     ],
     "codegen:vocabulary-catalog:check": [
       "codegen:vocabulary-catalog:check"
+    ],
+    "codegen:workspace-schema:check": [
+      "codegen:workspace-schema:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -746,6 +765,7 @@
     "generation:bench": "passthrough",
     "test:runner": "unittest",
     "test:digest": "go",
+    "test:third-party": "go",
     "test:oar": "go",
     "test:short": "go",
     "test:wiring": "go",
@@ -1034,6 +1054,10 @@
       "workers": "shared"
     },
     "codegen:vocabulary-catalog:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:workspace-schema:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1620,7 +1644,8 @@
       "DOCKER_CONFIG",
       "BIALY_GENERATION_BUNDLE",
       "BIALY_GENERATION_AUTHORITY",
-      "LYCAON_ENGINE_ROOT"
+      "LYCAON_ENGINE_ROOT",
+      "OPENGREP"
     ],
     "requirement_switches": [
       "LYCAON_BROWSER_REQUIRED",
@@ -2120,6 +2145,7 @@
       "setup": "verification",
       "arguments": [
         "./internal/db",
+        "./internal/editordoc",
         "./internal/findings",
         "./internal/git",
         "./internal/sourcecatalog",
@@ -2205,6 +2231,45 @@
         "dependencies"
       ]
     },
+    "parser": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/odvcencio/gotreesitter"
+      ],
+      "minutes": 60,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "parser"
+      ]
+    },
+    "parser-snapshots": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "-run=^TestCorrectnessSnapshots$",
+        "github.com/odvcencio/gotreesitter/grammars"
+      ],
+      "minutes": 60,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "parser"
+      ]
+    },
     "race-changes": {
       "targets": [
         "test:race"
@@ -2277,12 +2342,13 @@
       "changes": [
         "updater-native",
         "nativegen-macos",
-        "declindex-macos"
+        "declindex-macos",
+        "osrefusal-macos"
       ]
     },
     "third-party-gojq": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "github.com/itchyny/gojq"
@@ -2301,7 +2367,7 @@
     },
     "third-party-goawk": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "github.com/benhoyt/goawk/interp",
@@ -2321,7 +2387,7 @@
     },
     "third-party-gitleaks": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "github.com/zricethezav/gitleaks/v8/detect"
@@ -2340,7 +2406,7 @@
     },
     "third-party-mvdan-sh": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "mvdan.cc/sh/v3/syntax",
@@ -2371,6 +2437,16 @@
         "schemas/agent-public-retirements.json",
         "lycaon/internal/vocabulary/denied_terms.yaml",
         "lycaon/internal/vocabulary/denied_terms.generated.go"
+      ]
+    },
+    "codegen:workspace-schema:check": {
+      "run": [
+        "codegen:workspace-schema:check"
+      ],
+      "generators": ["./cmd/codegen-workspace-schema"],
+      "inputs": [
+        "docs/openapi/vocab/UnresolvedCallReason.yaml",
+        "lycaon/internal/howl/schema/*"
       ]
     },
     "codegen:toolchain-catalog:check": {
@@ -2722,6 +2798,11 @@
       "command-scale": {
         "lane_arguments": true
       },
+      "osrefusal-macos": {
+        "paths": [
+          "lycaon/internal/osrefusal/*"
+        ]
+      },
       "declindex-macos": {
         "paths": [
           "lycaon/internal/sourcecatalog/declindex/*"
@@ -2763,6 +2844,12 @@
           "lycaon/internal/commandsurface/*",
           "lycaon/internal/tools/native/search/*"
         ]
+      },
+      "parser": {
+        "paths": [
+          "third_party/gotreesitter/*"
+        ],
+        "reached_only_by_paths": true
       }
     },
     "machinery": [

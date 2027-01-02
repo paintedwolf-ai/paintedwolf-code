@@ -34,9 +34,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
-	ctx := t.Context()
-	f, _, frame, _ := recordsFixture(t, []string{"root"})
+func recordsBrokerFixture(t *testing.T, f *programtest.Fixture, frame *workspace.Frame) (tools.ToolContext, *toolcontract.ProgramMemory, projectpaths.DatabaseBudget, *sourceparse.Parser) {
+	t.Helper()
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "memory limits", err)
 	mem, err := toolcontract.NewProgramMemory(limits)
@@ -49,6 +48,14 @@ func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
 		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
 	}
+
+	return tc, mem, budget, parser
+}
+
+func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
+	ctx := t.Context()
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	tc, mem, budget, parser := recordsBrokerFixture(t, f, frame)
 
 	if _, err := databaseBroker(ctx, tc, nil, nil, mem, frame, parser, budget, "exec-1", false); !errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("nil boundary err = %v, want ErrUnavailable", err)
@@ -109,7 +116,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	recordsProfile := sandbox.ToolProfile{
 		ID:             "fixture",
 		Tools:          map[string]bool{"command": true, "read": true},
-		CommandEffects: toolcontract.AllCommandEffects(),
+		CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
 		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.RootKind, recordrelations.CoordinationKind, recordrelations.ReviewKind},
 		CommandScope:   recordrelations.CommandScopeRecords,
 		RootRelations:  []string{"scans"},
@@ -152,6 +159,13 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		t.Fatalf("allowed root_relations scan_runs query failed: status=%d stdout=%q stderr=%q refusal=%+v", got.Status, got.Stdout, got.Stderr, got.Refusal)
 	}
 
+	// The fixture watches no query, so a wait that this scope admits fails later.
+	for _, script := range []string{`wait "$db/records.db" 'SELECT 1'`, `subscribe 'SELECT 1'`} {
+		if got := callComposedProgram(t, f, script); got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String() {
+			t.Fatalf("records-scope %q: refusal=%+v", script, got.Refusal)
+		}
+	}
+
 	// Refused forms: ordinary attached root bearing the "skills" label (including input redirect),
 	// non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
 	// redirects, forbidden commands, and root source tables outside root_relations.
@@ -168,6 +182,8 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		`cat "` + installedSkillFile + `" > out.txt`,
 		`ls .`,
 		`sqlite3 outside.db 'SELECT 1'`,
+		`wait outside.db 'SELECT 1'`,
+		`subscribe outside.db 'SELECT 1'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {

@@ -85,7 +85,7 @@ func TestReclaimRawShapeStorageClearsArenaPayloadRefs(t *testing.T) {
 func TestCaptureRawShapeZeroCountPrecedesElision(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
 	scratch := &gssScratch{singleStackMode: true}
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	parser := &Parser{
 		language: language,
 		mergeScratch: &glrMergeScratch{

@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -99,6 +100,10 @@ func (m *Assignments) ValidateCoverageCompletion(ctx context.Context, task *api.
 			return nil
 		}
 		detail = err.Error()
+		var invalid *reviewcoverage.ValidationError
+		if errors.As(err, &invalid) && !invalid.NeedsFacts() {
+			return coverageCompletionReject(detail, "")
+		}
 	} else if task.ChildSessionID != "" && m.WorkerTasks != nil {
 		if satisfied, sErr := m.priorRoundCoverageSatisfied(ctx, task, binding); sErr == nil && satisfied {
 			return nil
@@ -108,7 +113,12 @@ func (m *Assignments) ValidateCoverageCompletion(ctx context.Context, task *api.
 	if err != nil {
 		return err
 	}
-	return &toolrejection.ToolReject{Code: policycode.CompleteLegCoverageInvalid, Data: map[string]any{"detail": detail, "assignment": string(raw)}}
+	return coverageCompletionReject(detail, string(raw))
+}
+
+// coverageCompletionReject carries the assigned facts only when the repair needs them.
+func coverageCompletionReject(detail, assignment string) error {
+	return &toolrejection.ToolReject{Code: policycode.CompleteLegCoverageInvalid, Data: map[string]any{"detail": detail, "assignment": assignment}}
 }
 
 func (m *Assignments) priorRoundCoverageSatisfied(ctx context.Context, task *api.WorkerTask, binding *reviewcoverage.Binding) (bool, error) {

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,26 +37,13 @@ var errSupervisorLost = errors.New("command program supervisor lost")
 type ProgramSupervisor struct {
 	Interrupter ProgramInterrupter
 	// Background is the session process registry that holds & jobs.
-	Background     *bgprocess.Registry
-	DerivedWatches DerivedWatchRegistrar
+	Background *bgprocess.Registry
+	// EndedJob reads what the host reported of a job's end.
+	EndedJob func(ctx context.Context, sessionID, handle string) (EndedJobReport, error)
 
 	mu       sync.Mutex
 	programs map[string]*supervisedProgram
 	sessions map[string]*SessionJobs
-}
-
-func (s *ProgramSupervisor) SetDerivedWatches(registrar DerivedWatchRegistrar) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.DerivedWatches = registrar
-	for _, jobs := range s.sessions {
-		jobs.mu.Lock()
-		jobs.DerivedWatches = registrar
-		jobs.mu.Unlock()
-	}
-	s.mu.Unlock()
 }
 
 // Jobs returns the session's job set; wait and kill read the same outcomes
@@ -74,15 +62,12 @@ func (s *ProgramSupervisor) Jobs(sessionID, projectID string) *SessionJobs {
 	jobs, ok := s.sessions[sessionID]
 	if !ok {
 		jobs = &SessionJobs{
-			Registry:       s.Background,
-			Supervisor:     s,
-			DerivedWatches: s.DerivedWatches,
-			SessionID:      sessionID,
-			ProjectID:      projectID,
+			Registry:   s.Background,
+			Supervisor: s,
+			SessionID:  sessionID,
+			ProjectID:  projectID,
 		}
 		s.sessions[sessionID] = jobs
-	} else if jobs.DerivedWatches == nil && s.DerivedWatches != nil {
-		jobs.DerivedWatches = s.DerivedWatches
 	}
 	return jobs
 }
@@ -118,7 +103,7 @@ func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontrac
 	if jobs == nil {
 		return commandprogram.StartedJob{}, ErrProgramStopped
 	}
-	return jobs.start(ctx, commandLine, rest, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return jobs.start(ctx, invocation.Scope.Directory, commandLine, rest, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return run(hitl.WithStopContext(jobCtx, jobCtx), handle, streams)
 	})
 }
@@ -131,7 +116,9 @@ type runSupervision struct {
 }
 
 func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, starts *commandprogram.StatementStarts, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
-	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), &jobRest{starts: starts, name: s.run.unstartedStatements}, run)
+	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), &jobRest{starts: starts, name: s.run.unstartedStatements}, publicJob(s.run.marks, func(ctx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return run(withoutOpTracker(ctx), handle, streams)
+	}))
 }
 
 func jobCommandLine(source string, span toolcontract.SourceSpan) string {
@@ -144,7 +131,9 @@ func jobCommandLine(source string, span toolcontract.SourceSpan) string {
 }
 
 type supervisedProgram struct {
-	sessionID   string
+	sessionID string
+	// handle names the program once it continues past its call.
+	handle      string
 	sessionJobs *SessionJobs
 	closed      bool
 	cancel      context.CancelCauseFunc
@@ -214,6 +203,45 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 		return stopped, errors.Join(err, cause)
 	}
 	return result, err
+}
+
+// HeldJobs returns the running jobs words name by handle, or nil when any word
+// is not one. Every other reference can name another program by the time its
+// command is reached.
+func (s *ProgramSupervisor) HeldJobs(sessionID string, words []string) []commandprogram.StopTarget {
+	var targets []commandprogram.StopTarget
+	for _, word := range words {
+		if _, running := s.Background.State(sessionID, word); !running {
+			return nil
+		}
+		line, _ := s.Background.CommandLine(sessionID, word)
+		targets = append(targets, commandprogram.StopTarget{Handle: word, CommandLine: cmp.Or(line, word)})
+	}
+	return targets
+}
+
+// continueAs records the handle a running program continues under.
+func (s *ProgramSupervisor) continueAs(programID, handle string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if program := s.programs[programID]; program != nil {
+		program.handle = handle
+	}
+}
+
+// continuedHandle is the handle ctx's program continues under, or empty while
+// its call still holds it.
+func (s *ProgramSupervisor) continuedHandle(ctx context.Context) string {
+	id, _ := ctx.Value(supervisedKey{}).(string)
+	if s == nil || id == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if program := s.programs[id]; program != nil {
+		return program.handle
+	}
+	return ""
 }
 
 // AdmitChild refuses new children once their program's admission is closed.

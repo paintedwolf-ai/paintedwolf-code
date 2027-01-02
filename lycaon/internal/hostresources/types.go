@@ -23,15 +23,6 @@ const (
 	PathBytesMax        = 4096
 )
 
-// Status is the live availability of one host resource.
-type Status string
-
-const (
-	StatusAvailable   Status = "available"
-	StatusUnavailable Status = "unavailable"
-	StatusUnknown     Status = "unknown"
-)
-
 // HostSupport says whether this build can safely realize the selected
 // platform implementation. It is separate from discovery: detecting a local
 // service does not imply that the current confinement backend can grant it.

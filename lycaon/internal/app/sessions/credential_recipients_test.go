@@ -217,11 +217,11 @@ func runCoverageOverflowRetryControl(
 	}
 	deps.Model.FitRequest = func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 		call := fitCalls.Add(1)
-		window := 6000
+		window := 20000
 		if call > 1 {
 			// Smaller retry window (1200): even with minimum output reserve, the
 			// ~1100-token surviving droppable history (u-old-2) exceeds available
-			// input capacity while both history entries fit in the 6000-token window
+			// input capacity while both history entries fit in the 20000-token window
 			// on attempt 1 and u-old-2 survives recoverFromContextOverflow.
 			window = 1200
 			if hasMarker(req.Messages, "recipient-droppable-history-marker-2026") || hasMarker(h, "recipient-droppable-history-marker-2026") {
@@ -242,10 +242,11 @@ func runCoverageOverflowRetryControl(
 	}
 
 	beforeWarm := scanCalls.Load()
-	// Two-tier history: u-old-1 (~1920 tokens) is compacted by recoverFromContextOverflow
-	// (maxTokens ≈ beforeTokens/2 ≈ 1530), leaving u-old-2 (~1100 tokens) to enter
-	// FitRequest call #2 where Window 1200 forces FitRequest itself to drop it.
-	compactedOld := "recipient-compacted-history-marker-2026 " + strings.Repeat("older-compacted-context ", 320)
+	// Two-tier history: recoverFromContextOverflow halves the transcript and sets
+	// aside room for the record of what it removed. u-old-1 (~12000 tokens) makes
+	// that half large enough for u-old-2 (~1100 tokens) to stay, so that
+	// FitRequest call #2 with Window 1200 drops it itself.
+	compactedOld := "recipient-compacted-history-marker-2026 " + strings.Repeat("older-compacted-context ", 2000)
 	droppable := "recipient-droppable-history-marker-2026 " + strings.Repeat("padding-context-entry ", 200)
 	_, err = promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess, TurnID: "turn-recipient-overflow-retry", AttemptID: "att-1",
@@ -468,7 +469,7 @@ func runCoverageCommandAndTerminalControls(
 		termRan.Add(1)
 		return "terminal-open-ok", nil
 	}))
-	exec := toolexecution.NewExecutor(nil, reg, "")
+	exec := toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "fixture")
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-recipient-tools", ToolCallID: "tc-1"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
@@ -679,8 +680,10 @@ func buildCoveragePromptLoopDeps(provider modelcall.Provider) promptloop.PromptL
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	return promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},

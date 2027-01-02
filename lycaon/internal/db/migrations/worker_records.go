@@ -96,6 +96,9 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
  AND json_extract(scope_json,'$.mode') NOT IN ('',?,?) ELSE 0 END`, api.TaskScopeModeRead, api.TaskScopeModeRead, api.TaskScopeModeWrite); err != nil {
 		return err
 	}
+	if err := failUnresolvableStackedJobs(ctx, tx); err != nil {
+		return err
+	}
 	after := ""
 	for {
 		sessions, err := legacyWorkerSessions(ctx, tx, after)
@@ -279,6 +282,15 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 				job.resultID, workerID, "migration:landed:"+job.landedChangeID, job.landedChangeID, job.landedAt); err != nil {
 				return err
 			}
+		} else if settled != nil && job.resultID != "" {
+			// Upgraded settled rounds from old jobs must not appear as workers
+			// needing the coordinator after migration.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO worker_result_dispositions (
+					result_id, worker_id, accounted_operation_id, accounted_at
+				) VALUES (?, ?, ?, ?)`,
+				job.resultID, workerID, "migration:accounted:"+job.resultID, settled); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -331,10 +343,100 @@ func legacyScopeMode(scopeJSON string) string {
 	return string(api.TaskScopeModeRead)
 }
 
+// OpenLiveOverlayPredicateSQL is the SQL form of worker.filterLiveOverlays over
+// worker_jobs (aliased as c): write-scoped jobs whose changes are not closed
+// (neither a workspace-less complete job nor a terminal merge_status).
+const OpenLiveOverlayPredicateSQL = `json_valid(c.scope_json)
+	AND json_extract(c.scope_json, '$.mode') = 'write'
+	AND NOT (TRIM(COALESCE(c.workspace_relpath, '')) = '' AND c.status = 'complete')
+	AND COALESCE(c.merge_status, '') IN ('', 'pending', 'applying', 'rebasing')`
+
+// failUnresolvableStackedJobs fails active/waiting jobs whose scope_json cannot
+// be parsed or whose base_overlay_id has no settled same-session result in
+// worker_results. For each failed job (tracked by ID), it inserts a failed
+// worker_results row and removes any open worker_decisions question and prior
+// worker_outcome_deliveries receipt so the coordinator hears of the failure.
+// Running before migrateSessionWorkers lets the normal legacy round settlement
+// settle those rounds in one place.
+func failUnresolvableStackedJobs(ctx context.Context, tx *sql.Tx) error {
+	type failedJob struct {
+		id        string
+		reason    string
+		createdAt string
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,
+			CASE
+				WHEN scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json)
+					THEN 'scope unreadable during upgrade'
+				ELSE 'stacked base unavailable during upgrade'
+			END,
+			created_at
+		FROM worker_jobs
+		WHERE status IN ('pending', 'held', 'running', 'waiting')
+		  AND (
+			(scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json))
+			OR (
+				json_valid(scope_json)
+				AND COALESCE(json_extract(scope_json, '$.base_overlay_id'), '') != ''
+				AND NOT EXISTS (
+					SELECT 1
+					FROM worker_results br
+					JOIN worker_jobs bj ON bj.id = br.worker_job_id
+					WHERE (br.worker_job_id = json_extract(worker_jobs.scope_json, '$.base_overlay_id')
+						OR br.id = json_extract(worker_jobs.scope_json, '$.base_overlay_id'))
+					  AND bj.parent_session_id = worker_jobs.parent_session_id
+				)
+			)
+		  )
+		ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var failed []failedJob
+	for rows.Next() {
+		var j failedJob
+		if err := rows.Scan(&j.id, &j.reason, &j.createdAt); err != nil {
+			return err
+		}
+		failed = append(failed, j)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, j := range failed {
+		if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs
+			SET status = 'failed',
+				error = ?,
+				completed_at = COALESCE(completed_at, created_at),
+				claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+			WHERE id = ?`, j.reason, j.id); err != nil {
+			return err
+		}
+		resID := uuid.NewSHA1(workerRecordsNamespace, []byte("migration:failed-result:"+j.id)).String()
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, result_json, error, created_at)
+			VALUES (?, ?, 'failed', '', ?, ?)`, resID, j.id, j.reason, j.createdAt); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_decisions WHERE job_id = ?`, j.id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?`, j.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // migrateWorkerDependencies carries prerequisites of jobs still held on them
-// over to their workers. Settled jobs' prerequisites are history.
+// over to their workers, and carries base_overlay_id for every open write
+// overlay and every active/waiting job (read or write). Settled jobs'
+// prerequisites are history.
 func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, producer_worker_id, operation_id, created_at)
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, producer_worker_id, operation_id, created_at)
 		SELECT cr.worker_id, pr.worker_id, pr.worker_id, 'migration:prerequisite:' || p.worker_job_id || ':' || p.prerequisite_id, c.created_at
 		FROM worker_prerequisites p
 		JOIN worker_jobs c ON c.id = p.worker_job_id AND c.status IN ('pending', 'held')
@@ -342,7 +444,25 @@ func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 		JOIN worker_rounds pr ON pr.job_id = p.prerequisite_id
 		JOIN workers cw ON cw.id = cr.worker_id
 		JOIN workers pw ON pw.id = pr.worker_id AND pw.session_id = cw.session_id
-		WHERE cr.worker_id != pr.worker_id`)
+		WHERE cr.worker_id != pr.worker_id`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `WITH base_jobs AS (
+		SELECT c.id, c.created_at,
+			COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '') AS base_ref
+		FROM worker_jobs c
+		WHERE (`+OpenLiveOverlayPredicateSQL+`)
+		   OR (json_valid(c.scope_json) AND c.status IN ('pending', 'held', 'running', 'waiting'))
+	)
+	INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, base_result_id, operation_id, created_at)
+	SELECT cr.worker_id, 'base', br.id, 'migration:base:' || bj.id, bj.created_at
+	FROM base_jobs bj
+	JOIN worker_rounds cr ON cr.job_id = bj.id
+	JOIN worker_results br ON br.worker_job_id = bj.base_ref OR br.id = bj.base_ref
+	JOIN worker_rounds bround ON bround.job_id = br.worker_job_id
+	JOIN workers cw ON cw.id = cr.worker_id
+	JOIN workers bw ON bw.id = bround.worker_id AND bw.session_id = cw.session_id
+	WHERE bj.base_ref != ''`)
 	return err
 }
 

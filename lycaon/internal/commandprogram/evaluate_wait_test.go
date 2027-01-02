@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -91,7 +93,7 @@ func TestExecutionWaitsHandleOverlappingBlocksAndOldUnblocks(t *testing.T) {
 }
 func TestExecutionWaitDeadlineScopesTheActualBlockingOperation(t *testing.T) {
 	_, root, observed := newWaitActivities(t)
-	restore := root.Deadline(root.Now().Add(60*time.Second), "timeout 60 cmd")
+	restore := root.Deadline(endsAt(root.Now().Add(60*time.Second)), "timeout 60 cmd")
 	unblock := blockActivity(t, root, WaitState{})
 	if got := observed.states[0]; got.Statement != "timeout 60 cmd" || !got.Until.Equal(root.Now().Add(60*time.Second)) {
 		t.Fatalf("deadline %+v", got)
@@ -115,6 +117,8 @@ func TestExecutionWaitCompletionPropagatesARefusedAggregate(t *testing.T) {
 		t.Fatalf("aggregate error %v", w.err)
 	}
 }
+
+func endsAt(at time.Time) func() time.Time { return func() time.Time { return at } }
 
 type firedOnRegistrationClock struct{ now time.Time }
 
@@ -149,7 +153,7 @@ func TestRendezvousPublicationMakesReaderRunnableBeforeWriterBlocks(t *testing.T
 	w, reader, observed := newWaitActivities(t)
 	writer := w.start()
 	defer writer.finish()
-	restore := writer.Deadline(writer.Now().Add(time.Minute), "timeout 60 producer")
+	restore := writer.Deadline(endsAt(writer.Now().Add(time.Minute)), "timeout 60 producer")
 	defer restore()
 	p := newPipeRendezvous(t.Context())
 	got := make(chan string, 1)
@@ -267,7 +271,7 @@ func TestZeroTimeReadinessIncludesEOFAndDoesNotConsumeBytes(t *testing.T) {
 
 func TestExecutionWaitForkInheritsDeadlinesAndKeepsTheParentRunnable(t *testing.T) {
 	_, root, observed := newWaitActivities(t)
-	restore := root.Deadline(root.Now().Add(time.Minute), "timeout 60 xargs")
+	restore := root.Deadline(endsAt(root.Now().Add(time.Minute)), "timeout 60 xargs")
 	defer restore()
 	child, finish := root.Fork()
 	defer finish()
@@ -317,5 +321,96 @@ func TestExecutionWaitProcessNeedsAnExplicitDeadlineOrAwaitedJob(t *testing.T) {
 	w.mu.Unlock()
 	if job != "exact-job" {
 		t.Fatalf("nested activity job=%q", job)
+	}
+}
+
+// A change of the records wakes a program that has no timer and no job.
+func TestExecutionWaitOnRecordsIsReported(t *testing.T) {
+	_, foreground, observed := newWaitActivities(t)
+	unblock := blockActivity(t, foreground, WaitState{Statement: "wait QUERY", Records: true, Workers: true, Relations: []string{"notes"}})
+	defer unblock()
+	last := observed.states[len(observed.states)-1]
+	if last.Statement != "wait QUERY" || !last.Records || !last.Workers || !slices.Equal(last.Relations, []string{"notes"}) || !last.Until.IsZero() || len(last.Jobs) != 0 {
+		t.Fatalf("reported %+v", last)
+	}
+}
+
+// Every field of WaitState is either preserved by publish() or named here with
+// why it is not copied from blocked activities, so a new field cannot be
+// forgotten when merging concurrent waits.
+func TestExecutionWaitsPublishPreservesEveryWaitStateField(t *testing.T) {
+	w, foreground, observed := newWaitActivities(t)
+	w.plan = func(_ []*heldWords) ResumePlan { return ResumePlan{Cwd: "/work"} }
+	child := w.start()
+	defer child.finish()
+
+	earlier := foreground.Now().Add(30 * time.Second)
+	later := foreground.Now().Add(90 * time.Second)
+
+	fgDone := blockActivity(t, foreground, WaitState{
+		Statement: "wait --for 'SELECT 1 FROM notes'",
+		Until:     later,
+		Jobs:      []string{"job-b", "job-a"},
+		Records:   true,
+		Relations: []string{"notes", "messages"},
+		Workers:   true,
+		Resume:    func() ResumePlan { return ResumePlan{Cwd: "/ignored"} },
+	})
+	defer fgDone()
+	childDone := blockActivity(t, child, WaitState{
+		Statement: "wait --for 'SELECT 1 FROM plan'",
+		Until:     earlier,
+		Jobs:      []string{"job-b", "job-c"},
+		Records:   true,
+		Relations: []string{"plan", "messages"},
+		Workers:   false,
+	})
+	defer childDone()
+
+	if len(observed.states) == 0 {
+		t.Fatal("expected merged wait state to be published")
+	}
+	got := observed.states[len(observed.states)-1]
+
+	typ := reflect.TypeFor[WaitState]()
+	for field := range typ.Fields() {
+		switch field.Name {
+		case "process":
+			// Internal flag on blocked activities; publish() uses it only to
+			// decide whether a launched child prevents parking/resuming.
+		case "Statement":
+			if got.Statement != "wait --for 'SELECT 1 FROM notes'" {
+				t.Errorf("Statement = %q, want foreground statement", got.Statement)
+			}
+		case "Until":
+			if !got.Until.Equal(earlier) {
+				t.Errorf("Until = %v, want earliest %v", got.Until, earlier)
+			}
+		case "Jobs":
+			wantJobs := []string{"job-a", "job-b", "job-c"}
+			if !slices.Equal(got.Jobs, wantJobs) {
+				t.Errorf("Jobs = %v, want %v", got.Jobs, wantJobs)
+			}
+		case "Records":
+			if !got.Records {
+				t.Error("Records = false, want true")
+			}
+		case "Relations":
+			wantRelations := []string{"messages", "notes", "plan"}
+			if !slices.Equal(got.Relations, wantRelations) {
+				t.Errorf("Relations = %v, want %v", got.Relations, wantRelations)
+			}
+		case "Workers":
+			if !got.Workers {
+				t.Error("Workers = false, want true")
+			}
+		case "Resume":
+			// Derived by publish() from w.plan rather than copied from activities.
+			if got.Resume == nil || got.Resume().Cwd != "/work" {
+				t.Errorf("Resume not derived from executionWaits.plan")
+			}
+		default:
+			t.Errorf("WaitState field %q is not checked by publish() merge test; preserve it in publish() or document why not", field.Name)
+		}
 	}
 }

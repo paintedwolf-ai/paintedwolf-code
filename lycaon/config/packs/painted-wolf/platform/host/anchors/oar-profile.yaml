@@ -18,8 +18,8 @@
 # paintedwolf.habit_redirect_match (paintedwolf.native_operation, paintedwolf.native_command);
 # paintedwolf.surface_note_offered (the paintedwolf.markdown_note content contract);
 # paintedwolf.has_completion_report (paintedwolf.closeout_has_answer);
-# paintedwolf.high_risk_tool (compose paintedwolf.tool_is_state, tool_is_delegation,
-# tool_is_handoff and tool_is_task in when);
+# paintedwolf.high_risk_tool (compose paintedwolf.tool_is_state, tool_is_delegation
+# and tool_is_task in when);
 # paintedwolf.profile (paintedwolf.tool_profile for the tool profile in force;
 # paintedwolf.session_role for whether the occurrence belongs to a coordinator or a worker).
 
@@ -135,13 +135,6 @@ host_facts:
    type: string
  - name: paintedwolf.operation
    type: string
- - name: paintedwolf.command_form
-   type: string
- - name: paintedwolf.syntax_override_commands
-   type: string
-   observation: Catalog command forms accepting a scoped syntax override reason.
- - name: paintedwolf.command_surface
-   type: bool
  - name: paintedwolf.response_tools_callable
    type: bool
    observation: True when terminal-empty recovery may request an offered native tool on the frozen request.
@@ -150,10 +143,25 @@ host_facts:
    observation: True when the terminal-empty request requires structured output.
  - name: paintedwolf.unpublished_tool_text_pending
    type: bool
+ - name: paintedwolf.parks_on_host_condition
+   type: bool
+   observation: True when this call would wait for something of the host while the user has not received the text before it.
+ - name: paintedwolf.wait_reached
+   type: bool
+   observation: True when the command had already begun and came to a wait that its text did not show.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
    type: bool
+ - name: paintedwolf.mid_turn_uncited_told
+   type: bool
+   observation: True when this request already told the agent that uncited text stays hidden, and the agent has published no update since.
+ - name: paintedwolf.mid_turn_dispatch_observed
+   type: bool
+   observation: True when the handles a refused wait names include a worker dispatch.
+ - name: paintedwolf.mid_turn_repair_moot
+   type: bool
+   observation: True when directives corrected a kept answer that the calls beside them retired.
  - name: paintedwolf.mid_turn_evidence_unreadable
    type: bool
  - name: paintedwolf.last_assistant
@@ -175,6 +183,9 @@ host_facts:
  - name: paintedwolf.session_mode
    type: string
    observation: The root session's capability mode.
+ - name: paintedwolf.session_records
+   type: string
+   observation: The command word for the session records database.
  - name: paintedwolf.ask_worker_writes
    type: bool
  - name: paintedwolf.active_worker_count
@@ -203,8 +214,6 @@ host_facts:
    type: bool
  - name: paintedwolf.closeout_surface
    type: bool
- - name: paintedwolf.progress_reconcile_needed
-   type: bool
  - name: paintedwolf.verify_required
    type: bool
  - name: paintedwolf.verifier_pass
@@ -220,10 +229,6 @@ host_facts:
  - name: paintedwolf.review_loop_active
    type: bool
  - name: paintedwolf.path_is_worker_branch
-   type: bool
- - name: paintedwolf.verify_has_command
-   type: bool
- - name: paintedwolf.verify_declared
    type: bool
  - name: paintedwolf.pending_user_input
    type: bool
@@ -241,6 +246,9 @@ host_facts:
  - name: paintedwolf.confine_applied
    type: bool
    observation: True when this invocation ran under an applied confine boundary.
+ - name: paintedwolf.check_unverifiable
+   type: bool
+   observation: True when this invocation ran a check that settled without a verdict.
  - name: paintedwolf.network_mode
    type: string
    observation: Closed egress mode the boundary applied (deny, proxy_only, direct_ip); empty when the boundary did not apply.
@@ -256,9 +264,45 @@ host_facts:
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
+ - name: paintedwolf.refused_failed_commands
+   type: list<string>
+   observation: Command lines of the invocation's programs that failed after the sandbox refused them something, one for each program and refused operation; empty when none did.
+ - name: paintedwolf.refused_failed_operations
+   type: list<string>
+   observation: What the sandbox refused those failed programs, as operation, target and process; empty when none failed after a refusal.
+ - name: paintedwolf.refused_stopped_commands
+   type: list<string>
+   observation: Command lines of the invocation's programs that were stopped or reached a time limit after the sandbox refused them something; empty when none did.
+ - name: paintedwolf.refused_stopped_operations
+   type: list<string>
+   observation: What the sandbox refused those stopped programs, as operation, target and process; empty when none was stopped after a refusal.
+ - name: paintedwolf.sandbox_advice_applies
+   type: bool
+   observation: True when the invocation has ended and one of its programs failed after the sandbox refused it something. Facts about refusals then cover only such programs.
  - name: paintedwolf.settled_processes
    type: int
-   observation: Number of live processes the host ended when a confined launch settled after the command's own process exited; zero while a job runs or when none remained.
+   observation: Number of processes that the finished invocation's commands had left running and that the host ended; zero while it runs, when none remained, and when they were left running on purpose.
+ - name: paintedwolf.settled_programs
+   type: list<string>
+   observation: Names of the programs counted in settled_processes, each once; empty when the kernel told none.
+ - name: paintedwolf.settled_sandboxed
+   type: bool
+   observation: True when a sandboxed command had left some of the ended processes.
+ - name: paintedwolf.settled_unsandboxed
+   type: bool
+   observation: True when a command without a sandbox had left some of the ended processes.
+ - name: paintedwolf.settled_at_end
+   type: bool
+   observation: True when some were ended because their sandboxed command had ended by itself.
+ - name: paintedwolf.settled_at_stop
+   type: bool
+   observation: True when some were ended because their command was stopped.
+ - name: paintedwolf.settled_at_time_limit
+   type: bool
+   observation: True when some were ended because their command reached its time limit.
+ - name: paintedwolf.output_left_open
+   type: bool
+   observation: True when a command without a sandbox ended by itself and a program it left running still has the command's output open, where the host keeps nothing more.
  - name: paintedwolf.refused_write_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes for writing, at any layer; empty when none.
@@ -286,15 +330,45 @@ host_facts:
  - name: paintedwolf.refused_credential_store_paths
    type: list<string>
    observation: Host OS credential store paths or session D-Bus endpoints the kernel refused the invocation's processes; empty when none.
- - name: paintedwolf.receiving_tool_summarize
-   type: bool
-   observation: The receiving tool identity is summarize.
  - name: paintedwolf.refused_terminal_read_paths
    type: list<string>
    observation: Kernel-observed read paths whose floor no approval opens.
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.refused_one_use_temp_paths
+   type: list<string>
+   observation: Kernel-observed per-run generated temporary paths or unlinked paths whose exact name cannot admit the next run.
+ - name: paintedwolf.refused_recovery_paths
+   type: list<string>
+   observation: Paths in a project's recovery store, or the folder around it, that the kernel refused the invocation's processes to change; empty when none.
+ - name: paintedwolf.refused_rule_paths
+   type: list<string>
+   observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them or the project's own rule forbids changing them; empty when none.
+ - name: paintedwolf.refused_path_rules
+   type: list<string>
+   observation: The patterns of those path rules, as written; empty when none.
+ - name: paintedwolf.refused_project_rule
+   type: string
+   observation: The code of the project's own rule that forbade the invocation's processes to change project files; empty when none did.
+ - name: paintedwolf.refused_project_rule_file
+   type: string
+   observation: The absolute path of the file that holds that project rule; empty when none refused.
+ - name: paintedwolf.refused_project_rule_message
+   type: string
+   observation: What that project rule says; empty when it has no message.
+ - name: paintedwolf.left_out_denied
+   type: list<string>
+   observation: Files the invocation's built-in commands did not read because a path rule in the approval settings denies them; empty when none.
+ - name: paintedwolf.left_out_asked
+   type: list<string>
+   observation: Files the invocation's built-in commands came to but did not read because a path rule asks the user first; empty when none.
+ - name: paintedwolf.left_out_rules
+   type: list<string>
+   observation: The patterns of the rules behind left_out_denied and left_out_asked, as written; empty when none.
+ - name: paintedwolf.left_out_more
+   type: bool
+   observation: True when path rules kept more files out than left_out_denied and left_out_asked name.
  - name: paintedwolf.refused_project_folders
    type: list<string>
    observation: Names project skills or settings are read through where the sandbox refused what the invocation put there; empty when none.
@@ -304,6 +378,24 @@ host_facts:
  - name: paintedwolf.unfinished_clones
    type: list<string>
    observation: Project folders of those names whose repository has a commit but was never checked out; empty when none.
+ - name: paintedwolf.approved_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose review was approved before its result was published; empty when none.
+ - name: paintedwolf.approved_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose review was approved before its result was published; empty when none.
+ - name: paintedwolf.declined_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.declined_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.pending_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose approval card is still open without an answer; empty when none.
+ - name: paintedwolf.pending_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose approval card is still open without an answer; empty when none.
  - name: paintedwolf.socket_path_references
    type: string
    observation: Bound endpoint reference syntax for the observed socket paths.
@@ -328,18 +420,40 @@ host_facts:
  - name: paintedwolf.refused_socket_host_resources
    type: list<string>
    observation: Available host resource ids whose local service is one of the refused sockets and whose launch points a client at it; empty when none.
+ - name: paintedwolf.approved_socket_paths
+   type: list<string>
+   observation: Refused socket paths that a saved approval for this chat, project or device still covers; empty when none.
  - name: paintedwolf.refused_connect_ports
    type: list<string>
    observation: Ports of TCP or UDP connections the kernel refused the invocation's processes; the kernel does not name the peer address. Empty when none.
  - name: paintedwolf.refused_listen_ports
    type: list<string>
    observation: Ports the kernel refused the invocation's processes a listener on; empty when none.
+ - name: paintedwolf.refused_listen_any_port
+   type: bool
+   observation: True when the kernel refused a listener on port 0 (any free port), which local_listen with no ports admits.
  - name: paintedwolf.refused_signals
    type: list<string>
    observation: Signal deliveries the kernel refused the invocation's processes to processes outside their boundary; empty when none.
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.creation_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_file_permissions
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_system_protection
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.system_refusal_kind
+   type: string
+   observation: Operating system refusal of a filesystem operation, classified by errno and filesystem metadata.
+   diagnostic: true
+ - name: paintedwolf.refused_nested_sandbox_processes
+   type: list<string>
+   observation: Process names whose attempt to initialize a sandbox inside the host sandbox was refused by the kernel (forbidden-sandbox-reinit); empty when none.
  - name: paintedwolf.refused_capability_families
    type: int
    observation: How many capability families the sandbox refused on this call (read grants, write grants, the credential store, unsandboxed execution, ports, signals, sockets); each family has its own capability request.
@@ -375,9 +489,6 @@ host_facts:
    type: bool
    tool_property: changes_files
    observation: True when this tool's compiled contract declares the file_change capability; false otherwise.
- - name: paintedwolf.tool_is_handoff
-   type: bool
-   tool_property: handoff
  - name: paintedwolf.unobserved_cited_paths
    type: list<string>
  - name: paintedwolf.unobserved_cited_urls
@@ -389,10 +500,6 @@ host_facts:
  - name: paintedwolf.has_matching_ledger_job
    type: bool
  - name: paintedwolf.worker_summary_present
-   type: bool
- - name: paintedwolf.worker_artifact_present
-   type: bool
- - name: paintedwolf.worker_artifact_measured
    type: bool
  - name: paintedwolf.repeat_count
    type: int
@@ -422,6 +529,8 @@ host_facts:
    type: string
  - name: paintedwolf.profile_mutation_capable
    type: bool
+ - name: paintedwolf.roster_has_file_reader
+   type: bool
  - name: paintedwolf.base_overlay_id
    type: string
  - name: paintedwolf.base_overlay_resolves
@@ -450,22 +559,19 @@ host_facts:
    type: bool
  - name: paintedwolf.agent_is_scout
    type: bool
- - name: paintedwolf.agent_is_implementer
-   type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
- - name: paintedwolf.ask_user_secret_allowed
-   type: bool
-   observation: True when ask_user is reachable on the request and its projected schema admits secret input.
- - name: paintedwolf.ask_user_loadable_without_schema
-   type: bool
-   observation: True when ask_user is loadable on a non-Ask request and no projected post-load schema is recorded.
- - name: paintedwolf.task_callable
-   type: bool
-   observation: True when task is callable on the frozen turn request.
  - name: paintedwolf.surface_snapshot_handles
    type: list<string>
    observation: Runtime surface snapshot handle prefixes (page#, tui#, terminal_session#) that tools callable on the frozen turn request can mint; empty when none is callable.
+ - name: paintedwolf.repository_user
+   type: string
+   observation: The folder outside a refused removal whose Git repository lies inside it.
+   diagnostic: true
+ - name: paintedwolf.repository_user_attached
+   type: bool
+   observation: True when that folder is attached to the project.
+   diagnostic: true
  - name: paintedwolf.repo_known_empty
    type: bool
  - name: paintedwolf.last_audit_ungrounded
@@ -481,8 +587,6 @@ host_facts:
  - name: paintedwolf.mode_denied
    type: bool
  - name: paintedwolf.path_escape
-   type: bool
- - name: paintedwolf.beyond_eof
    type: bool
  - name: paintedwolf.not_running
    type: bool
@@ -597,13 +701,20 @@ host_facts:
  - name: paintedwolf.ssh_client_is_native_git
    type: bool
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
- - name: paintedwolf.syntax_check_overridden
+ - name: paintedwolf.syntax_check_reported
    type: bool
- - name: paintedwolf.source_analysis_unavailable
+   observation: The call changed a file in which the syntax check found something to name, or a file that it could not check.
+ - name: paintedwolf.edit_unmatched
    type: bool
+   observation: An edit in the call found no match for the text it searched for.
+ - name: paintedwolf.unread_change_replaced
+   type: bool
+   observation: The call replaced or removed a file that held a change the session had not read.
  - name: paintedwolf.http_request_web_page
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
+   type: bool
+ - name: paintedwolf.git_change_unrecorded
    type: bool
  - name: paintedwolf.tool_arg_string
    type: (string) -> string
@@ -611,10 +722,112 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.call_did_not_run
+   type: bool
+   observation: True when an interrupted tool call never reached its tool.
+   diagnostic: true
+ - name: paintedwolf.call_result_lost
+   type: bool
+   observation: True when an interrupted tool call ran and its result was not kept.
+   diagnostic: true
+ - name: paintedwolf.call_run_unknown
+   type: bool
+   observation: True when the host does not know whether an interrupted tool call ran.
+   diagnostic: true
+ - name: paintedwolf.changes_conflicted
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_failed
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_replaced
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_saved
+   type: int
+   diagnostic: true
+ - name: paintedwolf.changes_unmerged
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unresolved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unsaved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_waiting
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.change_after_stop
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_by_schema_object
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_conflict_clause
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_ask_mode
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_background
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_not_permitted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_path_outside
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_row_unknown
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_value_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_from_old_rows
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_on_report_turn
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_pending_after_optional
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_too_many_items
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_without_open_item
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_without_workflow
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_accepts
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_trigger
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_faults
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.plan_row_id
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
  - name: paintedwolf.database_copy
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_conflict
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_discarded
    type: bool
    diagnostic: true
  - name: paintedwolf.database_discovery
@@ -671,6 +884,9 @@ host_facts:
  - name: paintedwolf.database_limit_value_kib
    type: int
    diagnostic: true
+ - name: paintedwolf.database_objects
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
    diagnostic: true
@@ -686,6 +902,27 @@ host_facts:
  - name: paintedwolf.database_python
    type: bool
    diagnostic: true
+ - name: paintedwolf.brief_characters
+   type: int
+   diagnostic: true
+ - name: paintedwolf.brief_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.record_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.record_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_row
+   type: int
+   diagnostic: true
+ - name: paintedwolf.row_faults
+   type: string
+   diagnostic: true
+ - name: paintedwolf.column_forms
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_query
    type: bool
    diagnostic: true
@@ -700,6 +937,15 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_relation
    type: string
+   diagnostic: true
+ - name: paintedwolf.database_other_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_allowed_values
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool
@@ -731,6 +977,12 @@ host_facts:
  - name: paintedwolf.database_lost_temporary
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_shape_nullable_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_shape_without_rowid
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_resume
    type: string
  - name: paintedwolf.database_resume_line
@@ -751,11 +1003,122 @@ host_facts:
  - name: paintedwolf.database_unresolved_calls
    type: int
    diagnostic: true
+ - name: paintedwolf.program_unstarted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted_first
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_limited_files
    type: int
    diagnostic: true
  - name: paintedwolf.database_limited_prefix
    type: bool
+   diagnostic: true
+ - name: paintedwolf.database_limit_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_limit_filters
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_columns_more
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_table_in_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_table_in_records
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_bracket_column
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_bracket_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_fault_before
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_fault_column
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_fault_ended
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_function
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_fault_name
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_quote
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_text
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_refused_function
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_missing_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_missing_table
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_parameter_missing
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_parameter_other_form
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_parameter_unsupported
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_parameter_values
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_parameters
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_parameters_differ
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_columns_named
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_values_given
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_value_pairs
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_values_from_select
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_calls_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_calls_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_file_not_found
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_files_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_total
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_narrower_path
+   type: string
    diagnostic: true
  - name: paintedwolf.version_not_retained
    type: bool
@@ -787,6 +1150,18 @@ host_facts:
  - name: paintedwolf.records_kind
    type: string
    diagnostic: true
+ - name: paintedwolf.records_without_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_only_coordinator
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_only_reviewer
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_profile
+   type: string
+   diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true
@@ -795,6 +1170,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_required
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_values_unseen
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_save_target
    type: string
@@ -808,8 +1186,17 @@ host_facts:
  - name: paintedwolf.records_version_lost
    type: bool
    diagnostic: true
+ - name: paintedwolf.records_coordinator_writes
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_directs_workers
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_write_target
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_without_reader
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_wrong_type
    type: bool
@@ -818,6 +1205,15 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_database
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_query
@@ -860,6 +1256,9 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.parser_nul_byte
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.parser_creation_mask
    type: bool
    diagnostic: true
  - name: paintedwolf.parser_invalid_utf8
@@ -913,14 +1312,37 @@ host_facts:
  - name: paintedwolf.tool_discovery_has_more
    type: bool
    diagnostic: true
- - name: paintedwolf.syntax_override_reason
-   type: string
+ - name: paintedwolf.read_worker_with_base
+   type: bool
+   observation: A task requested a write base for a read worker.
    diagnostic: true
  - name: paintedwolf.rejection_reason
    type: string
    diagnostic: true
  - name: paintedwolf.rejection_field
    type: string
+   diagnostic: true
+ - name: paintedwolf.path_characters
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_empty
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_not_text
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_no_session_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_unknown_name
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_without_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_problem
+   type: string
+   observation: Why an entry of a capability request cannot be read as a path — not_text, empty, characters, too_long, no_folder, no_session_folder or unknown_name.
    diagnostic: true
  - name: paintedwolf.approval_refused_automatically
    type: bool
@@ -971,11 +1393,47 @@ host_facts:
  - name: paintedwolf.period_min_year
    type: int
    diagnostic: true
- - name: paintedwolf.wait_allowed_conditions
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_function
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_sql_error
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_limit
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_until
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_times_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_since_options
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_given
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_end
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_permission_unknown
+   type: bool
    diagnostic: true
  - name: paintedwolf.watch_reclaimable_handles
    type: list<string>
@@ -995,14 +1453,17 @@ host_facts:
  - name: paintedwolf.text_base_changed
    type: bool
    diagnostic: true
- - name: paintedwolf.structural_languages
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.surface_presentable_ids
    type: list<string>
    diagnostic: true
  - name: paintedwolf.scan_no_engines
    type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_selection_fault
+   type: string
    diagnostic: true
  - name: paintedwolf.redirect_secret_references
    type: list<string>
@@ -1031,16 +1492,31 @@ host_facts:
  - name: paintedwolf.secret_place_path
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_here_document
+ - name: paintedwolf.secret_place_found_text
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.secret_line_text
+   type: string
+   diagnostic: true
+ - name: paintedwolf.secret_value_null
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_after_open_line
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_comparison
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_place_redirect
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_non_sink_option
+ - name: paintedwolf.secret_place_replacement
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_printf
+ - name: paintedwolf.secret_place_non_sink_option
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_sink_options
@@ -1107,19 +1583,23 @@ host_facts:
    type: bool
    diagnostic: true
    observation: True when at least one refused outside path exceeded the retained path length and was withheld from the display.
+ - name: paintedwolf.python_outside_looks
+   type: int
+   observation: Number of distinct outside paths, up to eight, that the submitted Python code itself looked for and was told are absent. Looks by libraries are not counted.
+ - name: paintedwolf.python_outside_looks_display
+   type: string
+   diagnostic: true
+   observation: Bounded, screened, quoted and control-escaped display of those paths within 128 UTF-8 bytes, or empty when none can be shown.
  - name: paintedwolf.python_folders_display
    type: string
    diagnostic: true
    observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or empty when none apply.
  - name: paintedwolf.python_outside_read_route
    type: string
-   observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+   observation: Recovery route enum (command or attach) selected from the invocation's offered capabilities.
  - name: paintedwolf.python_outside_route_command
    type: bool
    observation: True when paintedwolf.python_outside_read_route selects command with native cat.
- - name: paintedwolf.python_outside_route_read
-   type: bool
-   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
    diagnostic: true
@@ -1129,11 +1609,44 @@ host_facts:
  - name: paintedwolf.unset_variable
    type: string
    diagnostic: true
+ - name: paintedwolf.pipe_started
+   type: bool
+   diagnostic: true
  - name: paintedwolf.prefix_assignment_unseen
    type: bool
    diagnostic: true
  - name: paintedwolf.opaque_operation
    type: string
+   diagnostic: true
+ - name: paintedwolf.secret_in_sql
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_row_tables
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_references
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_masks
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.secret_expression
+   type: string
+   diagnostic: true
+ - name: paintedwolf.secret_expression_defines
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_encoding
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_structure
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_unused
+   type: bool
    diagnostic: true
  - name: paintedwolf.secret_variable_holder
    type: string
@@ -1159,25 +1672,7 @@ host_facts:
  - name: paintedwolf.workspace_image_supported
    type: bool
    diagnostic: true
- - name: paintedwolf.recall_widen_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_allowed_fields
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.recall_query_time_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_mode_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_bounds_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_body_missing
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_search_invalid
    type: bool
    diagnostic: true
  - name: paintedwolf.render_total_exceeded
@@ -1236,6 +1731,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.can_page_close
    type: bool
+ - name: paintedwolf.mcp_outcome_unknown
+   type: bool
+   diagnostic: true
  - name: paintedwolf.mcp_probe_in_flight
    type: bool
    diagnostic: true
@@ -1248,6 +1746,12 @@ host_facts:
  - name: paintedwolf.page_live_ids
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.open_handles
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.none_open
+   type: bool
+   diagnostic: true
  - name: paintedwolf.measure_selector
    type: string
    diagnostic: true
@@ -1256,9 +1760,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.token_jar_name
    type: string
-   diagnostic: true
- - name: paintedwolf.grep_nested_repeat
-   type: bool
    diagnostic: true
  - name: paintedwolf.grep_input_path
    type: string
@@ -1292,6 +1793,10 @@ host_facts:
    type: int
    observation: Inputs a completed multi-file grep stopped on a record budget.
    diagnostic: true
+ - name: paintedwolf.check_row
+   type: string
+   observation: The progress row that a check named and did not decide.
+   diagnostic: true
  - name: paintedwolf.grep_stopped_inputs
    type: list<string>
    observation: Each stopped input as path:line.
@@ -1299,6 +1804,22 @@ host_facts:
  - name: paintedwolf.grep_searched_files
    type: int
    observation: Inputs a completed multi-file grep searched, stopped ones included.
+   diagnostic: true
+ - name: paintedwolf.copy_lacks_files
+   type: bool
+   observation: True when a copy or an archive was made without the files that were left out.
+   diagnostic: true
+ - name: paintedwolf.left_out_count
+   type: int
+   observation: Files and folders a walk left out because reading each takes an answer of its own.
+   diagnostic: true
+ - name: paintedwolf.left_out_locations
+   type: list<string>
+   observation: Titles of the sensitive locations that what a walk left out belongs to.
+   diagnostic: true
+ - name: paintedwolf.left_out_commits
+   type: int
+   observation: Commits a history left out because they change nothing but files it leaves out.
    diagnostic: true
  - name: paintedwolf.grep_matched_files
    type: int
@@ -1315,14 +1836,23 @@ host_facts:
    type: bool
  - name: paintedwolf.can_measure_page
    type: bool
+ - name: paintedwolf.document_count
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_units
+   type: string
+   diagnostic: true
  - name: paintedwolf.fetch_budget_used
    type: int
    diagnostic: true
  - name: paintedwolf.fetch_budget_retry_after_seconds
    type: int
-   diagnostic: true
- - name: paintedwolf.git_addressed_session_required
-   type: bool
    diagnostic: true
  - name: paintedwolf.git_command_succeeded
    type: bool
@@ -1331,6 +1861,21 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.git_repository
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_link
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_entry
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_replaced_folder
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_replaced_folder_files
    type: string
    diagnostic: true
  - name: paintedwolf.git_objects_not_copied
@@ -1362,6 +1907,84 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_too_many_pack_files
    type: bool
+   diagnostic: true
+ - name: paintedwolf.git_operation
+   type: string
+   observation: The merge, rebase, cherry-pick or revert that a refused Git operation found, or missed, under way.
+   diagnostic: true
+ - name: paintedwolf.git_ref
+   type: string
+   observation: The branch or stash entry that a refused Git operation names.
+   diagnostic: true
+ - name: paintedwolf.git_pull_branch
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_commands
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.git_pull_named_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_upstream
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_stash_applied
+   type: bool
+   observation: A git stash apply or pop put all files of the stash back.
+   diagnostic: true
+ - name: paintedwolf.git_stash_drop
+   type: bool
+   observation: The stash command is git stash drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_drop_unknown
+   type: bool
+   observation: The list of stashes could not be read after the drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_dropped
+   type: bool
+   observation: The entry of the stash command is not listed any more.
+   diagnostic: true
+ - name: paintedwolf.git_stash_in_part
+   type: bool
+   observation: A git stash apply or pop failed after it changed files.
+   diagnostic: true
+ - name: paintedwolf.git_stash_not_put_back
+   type: bool
+   observation: Git dropped the entry of another command, and it could not be listed again.
+   diagnostic: true
+ - name: paintedwolf.git_stash_pop
+   type: bool
+   observation: The stash command is git stash pop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_put_back
+   type: string
+   observation: Object of the entry of another command that Git dropped and that is listed again.
+   diagnostic: true
+ - name: paintedwolf.git_stash_rehearsal
+   type: bool
+   observation: The stash rehearsal failed before changing the checkout.
+   diagnostic: true
+ - name: paintedwolf.git_stash_restore
+   type: list<string>
+   observation: Commands that list again the stash entries that a drop took or may have taken.
+   diagnostic: true
+ - name: paintedwolf.git_stash_still_listed
+   type: bool
+   observation: The entry of the stash command is still listed after the drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unobserved
+   type: bool
+   observation: Git attempted the operation but the final repository state could not be read.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unfinished
+   type: bool
+   observation: A git stash apply, pop or drop did not end as asked.
    diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
@@ -1450,6 +2073,12 @@ host_facts:
  - name: paintedwolf.navigation_origin
    type: string
    diagnostic: true
+ - name: paintedwolf.navigation_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.navigation_method
+   type: string
+   diagnostic: true
  - name: paintedwolf.navigation_url
    type: string
    diagnostic: true
@@ -1495,21 +2124,10 @@ host_facts:
  - name: paintedwolf.review_terminal_value
    type: string
    review_detail: terminal_value
- - name: paintedwolf.summary_source_limited
-   type: bool
-   diagnostic: true
- - name: paintedwolf.summary_skipped_count
-   type: int
-   diagnostic: true
- - name: paintedwolf.summary_skipped_paths
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.execution_outcome
    type: string
    diagnostic: true
  - name: paintedwolf.can_secret_generate
-   type: bool
- - name: paintedwolf.can_ask_user
    type: bool
  - name: paintedwolf.background_limit
    type: int
@@ -1528,10 +2146,6 @@ host_facts:
  - name: paintedwolf.can_terminal_close
    type: bool
  - name: paintedwolf.can_terminal_read
-   type: bool
- - name: paintedwolf.can_command_stop
-   type: bool
- - name: paintedwolf.can_command_output
    type: bool
  - name: paintedwolf.grounding_verdict
    type: string
@@ -1566,10 +2180,55 @@ host_facts:
  - name: paintedwolf.closeout_scan_failed
    type: bool
    diagnostic: true
- - name: paintedwolf.unmet_criteria
+ - name: paintedwolf.closeout_workers_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_plan_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_checks_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_changes_undecided
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_worker_asking
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_prerequisite_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_result_unaccounted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_delivery_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_workers_active
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_plan_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_check_unmet
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_action_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_state_changed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.progress_open_labels
    type: list<string>
    diagnostic: true
- - name: paintedwolf.missing_paths
+ - name: paintedwolf.progress_open_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.progress_failed_checks
+   type: int
+   diagnostic: true
+ - name: paintedwolf.unmet_criteria
    type: list<string>
    diagnostic: true
  - name: paintedwolf.can_request_tools
@@ -1586,6 +2245,33 @@ host_facts:
  - name: paintedwolf.tool_command_forms
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.tool_retired_to_records
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_reads
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_opens
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_schema
+   type: string
+   diagnostic: true
+ - name: paintedwolf.open_transitions
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.next_phase_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.leg
+   type: int
+   diagnostic: true
+ - name: paintedwolf.tool_record_unplaced
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.tool_discovery_available
    type: bool
    diagnostic: true
@@ -1599,10 +2285,11 @@ host_facts:
    type: string
  - name: paintedwolf.can_task
    type: bool
- - name: paintedwolf.can_complete_leg
-   type: bool
  - name: paintedwolf.turn_surface
    type: string
+   diagnostic: true
+ - name: paintedwolf.composition_problems
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.workflow_allowed_agents
    type: list<string>
@@ -1637,19 +2324,7 @@ host_facts:
    type: bool
  - name: paintedwolf.can_skills_read
    type: bool
- - name: paintedwolf.can_summarize
-   type: bool
- - name: paintedwolf.can_survey_repo
-   type: bool
- - name: paintedwolf.can_wait
-   type: bool
- - name: paintedwolf.can_update_progress
-   type: bool
- - name: paintedwolf.can_preview_overlay
-   type: bool
  - name: paintedwolf.can_fetch_url
-   type: bool
- - name: paintedwolf.can_workflow_advance
    type: bool
  - name: paintedwolf.admitted_process_capability_fields
    type: list<string>
@@ -1657,20 +2332,6 @@ host_facts:
    type: bool
  - name: paintedwolf.command_loader_call
    type: string
- - name: paintedwolf.uncompressed_reader_call
-   type: string
- - name: paintedwolf.admitted_source_read_forms
-   type: list<string>
- - name: paintedwolf.source_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_range_read_forms
-   type: list<string>
- - name: paintedwolf.range_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_text_search_forms
-   type: list<string>
- - name: paintedwolf.text_search_forms_loadable_without_schema
-   type: bool
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
  - name: paintedwolf.file_read_forms_loadable_without_schema
@@ -1713,38 +2374,26 @@ host_facts:
    type: bool
  - name: paintedwolf.admitted_secret_config_forms
    type: list<string>
- - name: paintedwolf.secret_jq_edit_call
+ - name: paintedwolf.secret_yq_edit_call
    type: string
  - name: paintedwolf.secret_external_command_admitted
    type: bool
  - name: paintedwolf.secret_forms_loadable_without_schema
    type: bool
- - name: paintedwolf.command_jq_edit_reachable
+ - name: paintedwolf.command_yq_edit_reachable
+   type: bool
+ - name: paintedwolf.command_text_file_reachable
    type: bool
  - name: paintedwolf.command_git_config_reachable
    type: bool
- - name: paintedwolf.command_wc_reachable
-   type: bool
- - name: paintedwolf.command_tee_reachable
-   type: bool
  - name: paintedwolf.command_sed_reachable
    type: bool
- - name: paintedwolf.command_find_reachable
-   type: bool
  - name: paintedwolf.command_grep_reachable
-   type: bool
- - name: paintedwolf.command_repo_map_reachable
    type: bool
  - name: paintedwolf.admitted_command_forms
    type: list<string>
    observation: Replacement command forms for paintedwolf.need admitted by the frozen request; empty when none are admitted or reach is unknown.
- - name: paintedwolf.bare_repo_scope
-   type: bool
-   diagnostic: true
  - name: paintedwolf.blocked
-   type: string
-   diagnostic: true
- - name: paintedwolf.bundle
    type: string
    diagnostic: true
  - name: paintedwolf.bytes
@@ -1773,9 +2422,6 @@ host_facts:
  - name: paintedwolf.supports_loopback_connect
    type: bool
  - name: paintedwolf.categories
-   type: string
-   diagnostic: true
- - name: paintedwolf.change_count
    type: string
    diagnostic: true
  - name: paintedwolf.child_session_id
@@ -1811,12 +2457,6 @@ host_facts:
  - name: paintedwolf.content_conflict_count
    type: int
    diagnostic: true
- - name: paintedwolf.unhealthy_count
-   type: int
-   diagnostic: true
- - name: paintedwolf.unhealthy_in_scope_count
-   type: int
-   diagnostic: true
  - name: paintedwolf.content_type
    type: string
    diagnostic: true
@@ -1824,9 +2464,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.cwd
-   type: string
-   diagnostic: true
- - name: paintedwolf.declared
    type: string
    diagnostic: true
  - name: paintedwolf.dest
@@ -1843,9 +2480,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.editorconfig_rules
    type: list<string>
-   diagnostic: true
- - name: paintedwolf.end_line
-   type: string
    diagnostic: true
  - name: paintedwolf.engines
    type: string
@@ -1898,8 +2532,6 @@ host_facts:
  - name: paintedwolf.can_read
    type: bool
  - name: paintedwolf.can_write
-   type: bool
- - name: paintedwolf.can_edit
    type: bool
  - name: paintedwolf.can_list_dir
    type: bool
@@ -1961,6 +2593,9 @@ host_facts:
  - name: paintedwolf.actual_round
    type: int
    diagnostic: true
+ - name: paintedwolf.observed_round_ended
+   type: bool
+   diagnostic: true
  - name: paintedwolf.kept_unit
    type: string
    diagnostic: true
@@ -2017,20 +2652,8 @@ host_facts:
  - name: paintedwolf.max_in_flight
    type: string
    diagnostic: true
- - name: paintedwolf.max_len
-   type: string
-   diagnostic: true
  - name: paintedwolf.max_rows
    type: int
-   diagnostic: true
- - name: paintedwolf.unknown_ids
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.unknown_handles
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.changed_ids
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_handles
    type: list<string>
@@ -2095,12 +2718,6 @@ host_facts:
  - name: paintedwolf.observed_handles_sample
    type: string
    diagnostic: true
- - name: paintedwolf.mid_turn_repair_token
-   type: string
-   diagnostic: true
- - name: paintedwolf.mid_turn_repair_reason
-   type: string
-   diagnostic: true
  - name: paintedwolf.remaining_overlay_paths
    type: list<string>
    diagnostic: true
@@ -2125,32 +2742,43 @@ host_facts:
  - name: paintedwolf.earlier_results
    type: list<string>
    diagnostic: true
- - name: paintedwolf.unaccounted_group_ids
+ - name: paintedwolf.unaccounted_examples
    type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
- - name: paintedwolf.unaccounted_groups_omitted
-   type: int
-   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
- - name: paintedwolf.cited_handle_ranges
+ - name: paintedwolf.regressed_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.open_verdict
    type: string
+   diagnostic: true
+ - name: paintedwolf.verdict_kept_open
+   type: string
+ - name: paintedwolf.citations_no_lines
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citations_other_file
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citations_other_lines
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citations_other_text
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citations_unobserved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citations_without_file
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.offset
    type: string
-   diagnostic: true
- - name: paintedwolf.old_string_chars
-   type: string
-   diagnostic: true
- - name: paintedwolf.replacement_matches
-   type: int
-   diagnostic: true
- - name: paintedwolf.replacement_line
-   type: int
    diagnostic: true
  - name: paintedwolf.opaque_overflow
    type: bool
@@ -2170,64 +2798,10 @@ host_facts:
  - name: paintedwolf.page_key
    type: string
    diagnostic: true
- - name: paintedwolf.mutation_new_path
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_timed_out
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_canceled
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_syntax_error
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_reason
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_language
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_phase
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_timeout_ms
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_elapsed_ms
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_source_bytes
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_reached_bytes
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_failure
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_config
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_failure_count
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_paths
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.parse_errors
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.python_indent_lines
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.syntax_diagnostics_truncated
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_error
-   type: string
-   diagnostic: true
  - name: paintedwolf.path
+   type: string
+   diagnostic: true
+ - name: paintedwolf.requested_path
    type: string
    diagnostic: true
  - name: paintedwolf.root_label
@@ -2235,6 +2809,22 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.root_status
    type: string
+   diagnostic: true
+ - name: paintedwolf.project_folder
+   type: bool
+   observation: The refused folder is the project's own folder.
+   diagnostic: true
+ - name: paintedwolf.chat_worktree
+   type: bool
+   observation: The refused folder is the place of this chat's worktree, also after that worktree was removed.
+   diagnostic: true
+ - name: paintedwolf.chat_uses_folder
+   type: bool
+   observation: This chat still uses the refused folder at its recorded place.
+   diagnostic: true
+ - name: paintedwolf.chat_folders_unread
+   type: bool
+   observation: The folders this chat uses now could not be read.
    diagnostic: true
  - name: paintedwolf.attached_folders
    type: list<string>
@@ -2251,11 +2841,227 @@ host_facts:
    type: bool
    observation: True when the refused path or variable was a word in command source; false when it came from a tool field.
    diagnostic: true
+ - name: paintedwolf.app_storage
+   type: bool
+   observation: True when the refused path lies in what the app keeps for itself, which no approval opens.
+   diagnostic: true
+ - name: paintedwolf.exact_read_asks
+   type: bool
+   observation: True when `cat` with exactly the refused path, as a whole command, asks a person to open it.
+   diagnostic: true
+ - name: paintedwolf.outside_read_asks
+   type: bool
+   observation: True when a command that names the refused path as an operand asks a person to open it.
+   diagnostic: true
  - name: paintedwolf.port
    type: string
    diagnostic: true
+ - name: paintedwolf.holder_other_session
+   type: bool
+   observation: True when another process in this session holds the target port.
+   diagnostic: true
+ - name: paintedwolf.holder_unreadable
+   type: bool
+   observation: True when a process whose holder could not be read holds the target port.
+   diagnostic: true
+ - name: paintedwolf.owned_addresses
+   type: string
+   observation: Loopback addresses where the named process was observed listening on the target port.
+   diagnostic: true
+ - name: paintedwolf.answer_addresses
+   type: string
+   observation: Literal loopback addresses on the target port where the named process answers connections.
+   diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.syntax_found
+   type: list<string>
+   observation: Changed files that the syntax check could not read completely.
+   diagnostic: true
+ - name: paintedwolf.syntax_new
+   type: list<string>
+   observation: Places the syntax check could not read that the change brought in, with their lines.
+   diagnostic: true
+ - name: paintedwolf.syntax_earlier
+   type: list<string>
+   observation: Places the syntax check could not read before the change either, in or beside the changed lines.
+   diagnostic: true
+ - name: paintedwolf.syntax_age_unknown
+   type: list<string>
+   observation: Places the syntax check could not read, where the earlier text has no reading to compare with.
+   diagnostic: true
+ - name: paintedwolf.syntax_expected
+   type: list<string>
+   observation: Places with the part that the syntax check expected there.
+   diagnostic: true
+ - name: paintedwolf.syntax_more
+   type: list<string>
+   observation: Files with more such places than are named.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_time
+   type: list<string>
+   observation: Changed files whose syntax check ran out of time.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_limit
+   type: list<string>
+   observation: Changed files whose syntax check reached a limit on size, depth or memory.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_stopped
+   type: list<string>
+   observation: Changed files whose syntax check ended with the call.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_failed
+   type: list<string>
+   observation: Changed files on which the syntax check itself failed.
+   diagnostic: true
+ - name: paintedwolf.syntax_files_left_out
+   type: int
+   observation: Number of changed files with places the syntax check could not read that are not named.
+   diagnostic: true
+ - name: paintedwolf.searched_all
+   type: list<string>
+   observation: Files in which an edit searched every line and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_part
+   type: list<string>
+   observation: Files in which a search of an edit saw only some of the lines and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_reworked_text
+   type: list<string>
+   observation: Files in which an edit searched text that it had changed first, and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_text_differs
+   type: list<string>
+   observation: Files searched in full, that the edit left as the session last read them.
+   diagnostic: true
+ - name: paintedwolf.changed_by_this_edit
+   type: list<string>
+   observation: Files that an edit changed although its searches found no match in them.
+   diagnostic: true
+ - name: paintedwolf.unchanged_since_read
+   type: list<string>
+   observation: Unmatched files that did not change between the last reading and the edit.
+   diagnostic: true
+ - name: paintedwolf.changed_since_read
+   type: list<string>
+   observation: Unmatched files that changed between the last reading and the edit.
+   diagnostic: true
+ - name: paintedwolf.read_not_recorded
+   type: list<string>
+   observation: Unmatched files of which the session has no recorded reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_person
+   type: list<string>
+   observation: Files of the event that a person changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_agents
+   type: list<string>
+   observation: Files of the event that other agents changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changing_agents
+   type: list<string>
+   observation: The other agents that changed files of the event since the last reading.
+   diagnostic: true
+ - name: paintedwolf.file_removal
+   type: bool
+   observation: The stopped command would have removed the file instead of replacing it.
+   diagnostic: true
+ - name: paintedwolf.change_by_person
+   type: bool
+   observation: A person made a change in the file that the session has not read.
+   diagnostic: true
+ - name: paintedwolf.change_outside
+   type: bool
+   observation: A change in the file that the session has not read came from outside Painted Wolf Code.
+   diagnostic: true
+ - name: paintedwolf.change_first_line
+   type: int
+   observation: The first line of the part of the file that the answer shows.
+   diagnostic: true
+ - name: paintedwolf.change_last_line
+   type: int
+   observation: The last line of the part of the file that the answer shows.
+   diagnostic: true
+ - name: paintedwolf.change_text
+   type: string
+   observation: The shown lines of the file as they are now.
+   diagnostic: true
+ - name: paintedwolf.change_lines_left_out
+   type: bool
+   observation: More changed lines follow the shown lines.
+   diagnostic: true
+ - name: paintedwolf.change_only_removes
+   type: bool
+   observation: The change took lines out and added none.
+   diagnostic: true
+ - name: paintedwolf.other_unread_files
+   type: list<string>
+   observation: Other files that the stopped command would have taken away with an unread change.
+   diagnostic: true
+ - name: paintedwolf.change_staged
+   type: bool
+   observation: The stopped command would have taken staged text out of the index, not text out of the file.
+   diagnostic: true
+ - name: paintedwolf.change_author_unknown
+   type: bool
+   observation: The staged text was never saved in the file, and the session did not stage it, so its author is not recorded.
+   diagnostic: true
+ - name: paintedwolf.other_unread_staged
+   type: list<string>
+   observation: Other files whose staged text the stopped command would have taken out of the index unread.
+   diagnostic: true
+ - name: paintedwolf.unread_unstaged
+   type: list<string>
+   observation: Files whose staged text the call took out of the index although nothing else held it and the session may not have read it.
+   diagnostic: true
+ - name: paintedwolf.unread_staged_unknown
+   type: list<string>
+   observation: Files whose unread staged text the call may have taken out of the index, which could not be read afterward.
+   diagnostic: true
+ - name: paintedwolf.staged_by_unknown
+   type: list<string>
+   observation: Files of the event with staged text whose author the history does not show.
+   diagnostic: true
+ - name: paintedwolf.staged_text_objects
+   type: list<string>
+   observation: The names under which Git still keeps the staged text that the call took out of the index.
+   diagnostic: true
+ - name: paintedwolf.unread_replaced
+   type: list<string>
+   observation: Files that the call wrote over although they held an unread change.
+   diagnostic: true
+ - name: paintedwolf.unread_removed
+   type: list<string>
+   observation: Files that the call removed although they held an unread change.
+   diagnostic: true
+ - name: paintedwolf.unread_saved_during_run
+   type: list<string>
+   observation: Files that somebody else saved while a program of the call ran, and that no longer hold what was saved.
+   diagnostic: true
+ - name: paintedwolf.changed_outside
+   type: list<string>
+   observation: Files of the event with an unread change from outside Painted Wolf Code.
+   diagnostic: true
+ - name: paintedwolf.changed_by_unknown
+   type: list<string>
+   observation: Files of the event with an unread change whose author the history does not show.
+   diagnostic: true
+ - name: paintedwolf.earlier_content
+   type: list<string>
+   observation: Paths that hold the content that the call took away.
+   diagnostic: true
+ - name: paintedwolf.earlier_content_missing
+   type: list<string>
+   observation: Files whose content that the call took away was not kept.
+   diagnostic: true
+ - name: paintedwolf.changed_by_self
+   type: list<string>
+   observation: Unmatched files that the session itself changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_programs
+   type: list<string>
+   observation: Unmatched files with a change on disk, since the last reading, that no edit recorded.
    diagnostic: true
  - name: paintedwolf.paths_omitted
    type: int
@@ -2282,13 +3088,7 @@ host_facts:
  - name: paintedwolf.project_dir
    type: string
    diagnostic: true
- - name: paintedwolf.promote_order
-   type: string
-   diagnostic: true
  - name: paintedwolf.provider
-   type: string
-   diagnostic: true
- - name: paintedwolf.pwd
    type: string
    diagnostic: true
  - name: paintedwolf.redirect
@@ -2296,9 +3096,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.redirection_issue
    type: string
-   diagnostic: true
- - name: paintedwolf.redirection_conflict
-   type: bool
    diagnostic: true
  - name: paintedwolf.redirection_pipe
    type: bool
@@ -2330,9 +3127,6 @@ host_facts:
  - name: paintedwolf.command_exit_status
    type: int
    diagnostic: true
- - name: paintedwolf.saved_output_paths
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.receipt_token
    type: string
    diagnostic: true
@@ -2345,11 +3139,20 @@ host_facts:
  - name: paintedwolf.rule_category
    type: string
    diagnostic: true
+ - name: paintedwolf.rule_file
+   type: string
+   diagnostic: true
  - name: paintedwolf.rule_id
+   type: string
+   diagnostic: true
+ - name: paintedwolf.rule_message
    type: string
    diagnostic: true
  - name: paintedwolf.rule_pack_id
    type: string
+   diagnostic: true
+ - name: paintedwolf.rule_paths
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.rule_pattern
    type: string
@@ -2357,10 +3160,10 @@ host_facts:
  - name: paintedwolf.rule_scope
    type: string
    diagnostic: true
- - name: paintedwolf.rule_unit_id
-   type: string
+ - name: paintedwolf.rule_unread
+   type: bool
    diagnostic: true
- - name: paintedwolf.sample_identifiers
+ - name: paintedwolf.rule_unit_id
    type: string
    diagnostic: true
  - name: paintedwolf.shape
@@ -2375,6 +3178,10 @@ host_facts:
  - name: paintedwolf.failure_source_unchanged
    type: bool
    diagnostic: true
+ - name: paintedwolf.output_released
+   type: bool
+   observation: True when the unreadable output was removed to make room for newer output.
+   diagnostic: true
  - name: paintedwolf.source_revision
    type: string
    diagnostic: true
@@ -2384,10 +3191,13 @@ host_facts:
  - name: paintedwolf.spill_path
    type: string
    diagnostic: true
- - name: paintedwolf.start_line
+ - name: paintedwolf.state
    type: string
    diagnostic: true
- - name: paintedwolf.state
+ - name: paintedwolf.file_history_database
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_query
    type: string
    diagnostic: true
  - name: paintedwolf.version_binary
@@ -2400,9 +3210,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.supplied
-   type: string
-   diagnostic: true
- - name: paintedwolf.timeout_ms
    type: string
    diagnostic: true
  - name: paintedwolf.tool_loops_used
@@ -2433,11 +3240,58 @@ host_facts:
  - name: paintedwolf.worker
    type: string
    diagnostic: true
+ - name: paintedwolf.worker_workspace_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_instructions_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_result_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_round_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_cancels_round
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.handover_not_copyable
+   type: bool
+   observation: The named path is not a file or folder below the scratch folder that can be copied.
+   diagnostic: true
+ - name: paintedwolf.handover_missing
+   type: bool
+   observation: The named scratch path holds no file, folder or link.
+   diagnostic: true
+ - name: paintedwolf.handover_link
+   type: string
+   observation: The link in the named scratch path, or that path itself, whose target lies outside what was named.
+   diagnostic: true
+ - name: paintedwolf.handover_clashes_with
+   type: string
+   observation: The earlier named scratch path whose last name is that of the refused one, apart from upper and lower case.
+   diagnostic: true
+ - name: paintedwolf.handover_review
+   type: bool
+   observation: The worker would review a sealed subject.
+   diagnostic: true
+ - name: paintedwolf.handover_no_space
+   type: bool
+   observation: The disk ran out of space while copying scratch files for a worker.
+   diagnostic: true
+ - name: paintedwolf.handover_path
+   type: string
+   observation: The refused scratch path as the coordinator named it.
+   diagnostic: true
+ - name: paintedwolf.worker_takes_instructions
+   type: bool
+   diagnostic: true
  - name: paintedwolf.worker_run_paused
    type: bool
    diagnostic: true
  - name: paintedwolf.worker_leg
    type: bool
+   observation: True in a worker's session, which reaches the user only through its coordinator; false in the session the user addresses.
  - name: paintedwolf.workflow_id
    type: string
    diagnostic: true
@@ -2518,6 +3372,12 @@ host_facts:
  - name: paintedwolf.jobs_stopped
    type: int
    diagnostic: true
+ - name: paintedwolf.input_sent
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.completed_action_count
+   type: int
+   diagnostic: true
  - name: paintedwolf.step_timeout_ms
    type: int
    diagnostic: true
@@ -2535,6 +3395,18 @@ host_facts:
    type: bool
  - name: paintedwolf.failure_count_known
    type: bool
+ - name: paintedwolf.snapshot_program_running
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_written
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_not_captured
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_interrupted
+   type: bool
+   diagnostic: true
  - name: paintedwolf.env_var
    type: string
    diagnostic: true
@@ -2545,6 +3417,67 @@ host_facts:
    type: bool
  - name: paintedwolf.replacement_args_json
    type: string
+   diagnostic: true
+ - name: paintedwolf.refusal_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause of the refusal (ask_mode, started_in_ask_mode, posture, step, or profile).
+ - name: paintedwolf.refusal_cause_ask_mode
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "ask_mode".
+ - name: paintedwolf.refusal_cause_started_in_ask_mode
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "started_in_ask_mode".
+ - name: paintedwolf.refusal_cause_posture
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "posture".
+ - name: paintedwolf.refusal_cause_step
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "step".
+ - name: paintedwolf.refusal_cause_profile
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "profile".
+ - name: paintedwolf.refusal_cause_mixed
+   type: bool
+   diagnostic: true
+   observation: Whether multiple refused effects were withheld by different causes.
+ - name: paintedwolf.denied_mutation_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause withholding mutation when refusal_cause_mixed is true.
+ - name: paintedwolf.denied_external_exec_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause withholding external_exec when refusal_cause_mixed is true.
+ - name: paintedwolf.denied_network_egress_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause withholding network_egress when refusal_cause_mixed is true.
+ - name: paintedwolf.allowed_effects
+   type: string
+   diagnostic: true
+   observation: Comma-separated command effect classes admitted on this surface.
+ - name: paintedwolf.later_step_allows_effect
+   type: bool
+   diagnostic: true
+   observation: Whether a later step of the same workflow admits the refused effect under current posture and mode.
+ - name: paintedwolf.prior_statements_completed
+   type: bool
+   diagnostic: true
+   observation: Whether earlier statements in the same invocation completed before this refusal.
+ - name: paintedwolf.denied_external_exec
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.denied_mutation
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.denied_network_egress
+   type: bool
    diagnostic: true
  - name: paintedwolf.purpose_list_delete_targets
    type: bool
@@ -2601,7 +3534,7 @@ host_facts:
    observation: Last 1-based line number of the matched run in the candidate file at coordinator.post_turn; 0 when none matches.
  - name: paintedwolf.retired_word
    type: string
-   observation: Retired unquoted @scratch command word as written in command, verify, or terminal_open source.
+   observation: Retired unquoted @scratch command word as written in command or terminal_open source.
    diagnostic: true
  - name: paintedwolf.successor_word
    type: string
@@ -2621,4 +3554,20 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.change_action
+   type: string
+   observation: What was asked of the named worker result (preview, promote, reject or shelve).
+   diagnostic: true
+ - name: paintedwolf.result_change
+   type: string
+   observation: Change disposition of the named worker result (none, open, landed, rejected, or shelved).
+   diagnostic: true
+ - name: paintedwolf.later_round_unsettled
+   type: bool
+   observation: True when a later round of the worker has not settled.
+   diagnostic: true
+ - name: paintedwolf.promotion_in_flight
+   type: bool
+   observation: True when a promotion or recovery is in flight on the named result's lineage.
    diagnostic: true

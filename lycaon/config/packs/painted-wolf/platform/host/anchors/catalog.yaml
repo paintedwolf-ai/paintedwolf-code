@@ -38,7 +38,7 @@ anchors:
 
   - id: leg.finished
     title: Leg finished
-    description: Worker leg reaches terminal state (re-enter / digest).
+    description: Worker leg reaches terminal state (re-enter).
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -46,7 +46,6 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
-        worker_digest: { type: string }
         evidence_digest: { type: string }
         batch_phase: { type: string }
         pending_overlays: { type: int }
@@ -54,13 +53,14 @@ anchors:
         leg_id: { type: string }
         progress_closure_armed: { type: bool }
         progress_open_items: { type: int }
+        worker_result: { type: object }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
 
   - id: worker.task.finished
     title: Worker task finished
-    description: Implement-mode task() worker reaches reactable terminal.
+    description: Implement-mode worker reaches a terminal state.
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -68,7 +68,6 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
-        worker_digest: { type: string }
         evidence_digest: { type: string }
         last_worker_decision_request: { type: object }
         worker_result: { type: object }
@@ -159,7 +158,7 @@ anchors:
 
   - id: worker.task.started
     title: Worker task started
-    description: Implement-mode task() spawns a worker child.
+    description: Starting an implement-mode worker spawns a child.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -187,7 +186,7 @@ anchors:
 
   - id: scan.finished
     title: Scan finished
-    description: Security scan reaches terminal while an agent waits on scan_done.
+    description: Security scan reaches terminal in a session that has not been shown it.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
@@ -197,6 +196,25 @@ anchors:
         scan_status: { type: string }
         scan_categories: { type: "string[]" }
         scan_findings_count: { type: int }
+        scan_complete: { type: bool }
+        scan_partial: { type: bool }
+        scan_compared: { type: bool }
+        scan_new_count: { type: int }
+        scan_new_critical_count: { type: int }
+        scan_resolved_count: { type: int }
+        scans_running: { type: "string[]" }
+
+  - id: watch.fired
+    title: Watched query fired
+    description: A query the session subscribed to fired, and the session has not been told.
+    trigger_class: wait_trigger
+    surface: coordinator
+    planes: [inform]
+    loop_wake: [breaks_sleep, beside_workers]
+    envelope:
+      vars:
+        watch_handle: { type: string, required: true }
+        watch_unread: { type: int, required: true }
 
   - id: scan.delta
     title: Scan delta observed
@@ -223,22 +241,23 @@ anchors:
 
   - id: process.finished
     title: Process finished
-    description: Command/verify process or held call reaches terminal while an agent waits on process_done.
+    description: A command or verify process ends while an agent waits on process_done.
     trigger_class: wait_trigger
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
-        held_call_handle: { type: string }
-        held_call_tool: { type: string }
-        held_call_outcome: { type: string }
         command_completion: { type: string }
+        commands_interrupted: { type: bool }
+        commands_finished: { type: bool }
+        commands_omitted: { type: int }
+        commands_omitted_since: { type: string }
 
   - id: process.refused
     title: Process refused
     description: The kernel refused a running command or verify job an operation no earlier result showed; the job keeps running.
     trigger_class: wait_trigger
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -272,10 +291,11 @@ anchors:
 
   - id: worker.prerequisite.blocked
     title: Worker prerequisite blocked
-    description: A waiting worker's prerequisite can no longer be met because its producer was closed or its changes were rejected; the worker keeps waiting until the coordinator replaces or withdraws it.
+    description: A waiting worker's prerequisite cannot proceed because its producer failed, was closed, had its changes rejected, or has shelved changes; the worker keeps waiting until the coordinator acts.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep, running_worker]
     envelope:
       vars:
         worker: { type: string }
@@ -317,8 +337,13 @@ anchors:
         retained_document: { type: string }
         document_citation_targets: { type: "object[]" }
         repair_targets: { type: "object[]" }
+        citation_directive: { type: string }
+        link_directive: { type: string }
+        link_directive_url: { type: string }
+        refused_repairs: { type: "object[]" }
+        source_needed: { type: bool }
+        retained_answer_cut: { type: bool }
         repair_observations: { type: string }
-        offenders_sample: { type: string }
         observed_handles_sample: { type: string }
         observed_handles_omitted: { type: int }
         observed_paths_sample: { type: string }
@@ -362,7 +387,7 @@ anchors:
     title: Project roots changed
     description: A project root was added, removed, moved, renamed or made primary.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -381,7 +406,7 @@ anchors:
     title: Project approval posture changed
     description: An approval posture change altered whether writes outside the project ask first.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -389,9 +414,9 @@ anchors:
 
   - id: project.root.detach_canceled
     title: Root detach canceled work
-    description: DELETE root?force=true stopped workers, overlays, or busy sessions.
+    description: A folder was removed and workers or open changes ended with it.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -402,7 +427,7 @@ anchors:
 
   - id: worker.closeout
     title: Worker closeout
-    description: Worker child finish turn offers only complete_leg.
+    description: Worker child finish turn lets a command only read and deliver.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -414,7 +439,7 @@ anchors:
 
   - id: worker.cancel.closeout
     title: Worker cancel closeout
-    description: Canceled worker leg finish turn offers only complete_leg.
+    description: Canceled worker leg finish turn lets a command only read and deliver.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -473,7 +498,7 @@ anchors:
     title: Authorization seal failed
     description: Run-start authorization context could not be recorded; the turn did not start.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars: {}
@@ -513,7 +538,7 @@ anchors:
 
   - id: turn.survey.streak
     title: Turn survey streak
-    description: Consecutive tool batches this turn ran only read-only tools; the host names the streak so the model acts on what it has or states the blocker.
+    description: Consecutive tool batches this turn only read; the host names the streak so the model acts on what it has or states the blocker.
     trigger_class: observed_history
     surface: coordinator
     planes: [inform]
@@ -544,7 +569,7 @@ anchors:
     title: Outbound secret withheld
     description: Host withheld an outbound request carrying a detected secret; turn continues.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -628,7 +653,7 @@ anchors:
 
   - id: inject.skill_procedure
     title: Preloaded skill procedure
-    description: The selected procedure for the current turn.
+    description: The procedure selected for a turn.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
@@ -641,13 +666,14 @@ anchors:
 
   - id: inject.skill_pointer
     title: Skill pointer
-    description: One line naming the skill the turn's first loadable tool call fitted, when the host did not read it.
+    description: One line naming a skill that fits the turn, when the host did not read it or its procedure stands above.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
     envelope:
       vars:
         skill_name: { type: "string", required: true }
+        procedure_above: { type: "bool", required: false }
 
   - id: inject.tool_procedures
     title: Available tool procedures
@@ -672,7 +698,7 @@ anchors:
         executions: { type: "object[]", required: true }
         operations_omitted: { type: "int", required: true }
         executions_omitted: { type: "int", required: true }
-        checklist_updated: { type: "bool", required: true }
+        verdict_stated: { type: "bool", required: true }
         declared_command: { type: "string", required: true }
 
   - id: inject.turn_state
@@ -684,28 +710,40 @@ anchors:
     envelope:
       vars:
         progress_snapshot: { type: string }
+        open_plan_item: { type: int }
         progress_missing: { type: bool }
         verify_required: { type: bool }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        workers: { type: "object[]" }
+        workers_omitted: { type: int }
+        results_to_preview: { type: "string[]" }
+        results_to_promote: { type: "string[]" }
+        results_to_reject: { type: "string[]" }
+        results_to_shelve: { type: "string[]" }
+        delivered_nothing_to_land: { type: bool }
+        # The one result that waits for an acknowledgement, when only one does.
+        acknowledge_handle: { type: string }
+        workers_to_correct_changes: { type: "string[]" }
+        workers_to_correct_findings: { type: "string[]" }
+        failed_workers_to_send_on: { type: "string[]" }
+        write_workers_to_return_to: { type: "string[]" }
+        read_workers_to_return_to: { type: "string[]" }
+        working_workers_to_redirect: { type: "string[]" }
 
   - id: inject.command_jobs
     title: Live handles inject
     description: >-
-      Host-authoritative ledger of running command jobs, command jobs that
-      exited before the agent observed them, and held tool calls.
+      Host-authoritative ledger of running command jobs and command jobs that
+      exited before the agent observed them.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
     envelope:
       vars:
         jobs: { type: "object[]", required: true }
-        wait_process_done_allowed: { type: "bool", required: true }
         has_running: { type: "bool", required: true }
         has_exited: { type: "bool", required: true }
-        has_held: { type: "bool", required: true }
-        has_watched: { type: "bool", required: true }
-        has_unwatched_wait: { type: "bool", required: true }
 
   - id: inject.worker_messages
     title: Worker messages inject
@@ -722,12 +760,27 @@ anchors:
         message_count: { type: int, required: true }
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
+        note_count: { type: int, required: true }
+        read_notes: { type: string, required: true }
+
+  - id: inject.worker_charter
+    title: Worker charter inject
+    description: >-
+      A worker's standing brief and optional coordinator supplement, rendered
+      through the pack's shared charter template.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        charter: { type: "object[]", required: true }
 
   - id: inject.worker_round
     title: Worker round inject
     description: >-
-      A worker's running round on every request: its standing brief and the
-      instructions the round received, kept after delivery and compaction
+      A worker's running round on every request: its brief and the
+      instructions the round received, or the current instructions and then
+      the brief once an earlier round completed it, kept after delivery and compaction
       until the round delivers, and on a later round how its workspace was
       prepared and what became of its last changes.
     trigger_class: assembly_inject
@@ -736,20 +789,42 @@ anchors:
     envelope:
       vars:
         round: { type: int, required: true }
+        started_by: { type: string }
         has_brief: { type: bool, required: true }
+        brief_done_in: { type: int }
         instruction_count: { type: int, required: true }
         instructions_omitted: { type: int }
         workspace: { type: string }
         prior_change: { type: string }
+        start_rejected: { type: bool }
         earlier_results: { type: "string[]" }
+        results_ahead: { type: int, required: true }
+        unhandled_results: { type: int, required: true }
+        next_result_reaches_limit: { type: bool, required: true }
+        carried_subscriptions: { type: "string[]" }
+
+  - id: inject.worker_continuation
+    title: Worker continuation entry
+    description: >-
+      Host-authored opening entry for a worker round admitted at settlement,
+      either as a continuation after a partial result or for a waiting
+      instruction from the coordinator. The round frame carries the standing
+      brief, delivered result, and opening instructions.
+    trigger_class: assembly_inject
+    surface: worker
+    planes: [inform]
+    envelope:
+      vars:
+        started_by: { type: string, required: true, description: "How the round started: continuation or instruction." }
 
   - id: inject.source_changes
     title: Source change brief inject
     description: >-
       Ledger-recorded files other actors changed between the previous turn
       boundary and this one, actor-classified; itemized up to the row cap,
-      working set first, then files only this session's commands touched,
-      the rest counted. Each class reads under its own effect cap. Observed git ref movements (checkout, commit, pull …)
+      working set first, then files only seen changing while this session's
+      commands ran, whose writer is not recorded; the rest counted. Files in
+      the engine's own folders, such as a chat's scratch, are left out. Each class reads under its own effect cap. Observed git ref movements (checkout, commit, pull …)
       lead the block so file rows read against their cause. Each row carries a
       source_change handle citing that the change was recorded.
     trigger_class: assembly_inject
@@ -760,13 +835,18 @@ anchors:
         files:
           type: "object[]"
           required: true
-          description: "Rows with path, actor, detail, op, at, effects, working_set (bool) and during_your_command (bool)."
+          description: "Rows with path, actor, detail, op, at and effects."
+        command_files:
+          type: "object[]"
+          required: false
+          description: "Rows with path, op, at and effects, for files only seen changing while this session's commands ran."
         git: { type: "object[]", required: true }
         other_files: { type: "int", required: true }
         other_effects: { type: "int", required: true }
         other_may_include_working_set: { type: "bool", required: false }
         truncated: { type: "bool", required: true }
         own_truncated: { type: "bool", required: false }
+        unread: { type: "bool", required: false, description: "Part or all of the recorded changes could not be read." }
         citable: { type: "bool", required: false }
 
   - id: inject.view_context
@@ -846,6 +926,7 @@ anchors:
         scope_paths: { type: "string[]" }
         scope_absent: { type: bool }
         linked_checkout: { type: bool }
+        only_scratch: { type: bool }
 
   - id: inject.scan_guidance
     title: Scan guidance ephemeral inject

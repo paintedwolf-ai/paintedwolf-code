@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -38,7 +39,16 @@ func (s *ReadSession) Observe(observer ReadObserver) {
 	s.observe = observer
 }
 
-// NewReadSession admits tctx's attached roots for the reads of one call.
+// SetClosedPlaces replaces the path rules for later opens, after a review of
+// the call opened some of their places.
+func (s *ReadSession) SetClosedPlaces(closed *pathrule.Closed) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tctx.Files.ClosedPlaces = closed
+}
+
+// NewReadSession admits tctx's attached roots for the reads of one call. Every
+// open through it obeys the call's path rules.
 func NewReadSession(b *sandbox.Boundary, tctx tools.ToolContext) *ReadSession {
 	admitted := strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" && len(tctx.Source.Roots) > 0 &&
 		tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)) == nil
@@ -54,7 +64,7 @@ func (s *ReadSession) Resolve(ctx context.Context, modelPath string) (Resolved, 
 }
 
 // ResolveChecked retains the complete per-path checks of ResolveRead for
-// captures that need the current root history and control-plane decision.
+// captures that need the control-plane decision.
 // Only attached-root admission is shared by the enclosing read session.
 func (s *ReadSession) ResolveChecked(ctx context.Context, modelPath string) (Resolved, error) {
 	if s.admitted {
@@ -69,22 +79,20 @@ func (s *ReadSession) resolveBeneathRoot(ctx context.Context, modelPath string) 
 	if !s.admitted || s.hostAddressed(modelPath) {
 		return Resolved{}, false, nil
 	}
-	abs, root, placed := s.placeBeneathRoot(modelPath)
-	if !placed {
+	abs, root, beneath := s.placeBeneathRoot(modelPath)
+	if !beneath {
 		return Resolved{}, false, nil
 	}
-	scopeRel := projectroot.ScopeRel(root, abs)
+	placed, err := placeInFolder(s.tctx, root, abs, modelPath, sandbox.PathOpRead)
+	if err != nil {
+		return Resolved{}, true, err
+	}
 	if s.boundary != nil {
-		if err := s.boundary.AssertReadGlobs(ctx, scopeRel, s.tctx.ProfileID()); err != nil {
+		if err := s.boundary.AssertReadGlobs(ctx, placed.ScopeRel, s.tctx.ProfileID()); err != nil {
 			return Resolved{}, true, err
 		}
 	}
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: projectroot.Qualify(s.tctx.Source.Roots, s.tctx.Source.ActiveRootID, root, abs),
-		ScopeRel:    scopeRel,
-		Root:        root,
-	}, true, nil
+	return placed, true, nil
 }
 
 // placeBeneathRoot resolves modelPath against the attached roots. A path the
@@ -127,26 +135,27 @@ func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, 
 	if err != nil {
 		return fseffect.EntryStat{}, err
 	}
-	rel := loc.Rel
-	if rel == "" {
-		rel = "."
-	}
-	return root.Stat(rel, follow, nil)
+	return root.Stat(loc.Rel, follow, nil)
 }
 
-// Open opens a path Resolve returned relative to its root's held descriptor,
-// exactly as fseffect.OpenRead would open it.
+// Open opens a path Resolve returned relative to its root's held descriptor.
 func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, error) {
+	s.mu.Lock()
+	tctx := s.tctx
+	s.mu.Unlock()
+	if err := AdmitAskedRead(tctx, resolved.Abs); err != nil {
+		return nil, err
+	}
 	loc := resolved.EffectLocation()
 	root, err := s.heldRoot(loc.Root)
 	if err != nil {
 		return nil, err
 	}
-	file, err := OpenSessionFile(ctx, s.tctx, resolved, root)
+	file, err := resolved.OpenRead(ctx, tctx, root)
 	if err != nil {
 		return nil, err
 	}
-	if err := tools.ObserveCommandFileRead(ctx, resolved.Root.ID, resolved.ScopeRel); err != nil {
+	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
 		_ = file.Close()
 		return nil, err
 	}

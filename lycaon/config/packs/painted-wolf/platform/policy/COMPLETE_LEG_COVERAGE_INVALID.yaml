@@ -8,14 +8,19 @@ when: paintedwolf.rejection_code == "COMPLETE_LEG_COVERAGE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: complete_leg requires the assigned coverage assessment
+x-paintedwolf-decided-by: host
+message: The delivery requires the assigned coverage assessment
 what: The coverage assessment is missing, incomplete, or stale.
 cause: "{{ paintedwolf.detail }}"
 why: The assigned coverage review needs an explicit assessment of every assigned scope fact.
-fix: 'Return coverage_review using this assignment''s subject.facts.revision and one cited assessment per fact. {{ paintedwolf.next_steps }} Retain unfinished material or essential work. Recorded assignment: {{ paintedwolf.assignment }}'
+fix: '{% if paintedwolf.assignment %}Deliver `coverage_review` using this assignment''s subject.facts.revision and one cited assessment per fact. {{ paintedwolf.next_steps }} Retain unfinished material or essential work. Recorded assignment: {{ paintedwolf.assignment }}{% else %}Repair the named members and keep the revision and every other assessment as they are.{% endif %}'
 instead: 'Repair the coverage assessment and resubmit within this round.'
 x-paintedwolf-scenarios:
   - id: missing
     vars:
       detail: coverage assessment missing
       assignment: '{"id":"job","subject":{"facts":{"revision":"current","obligations":[],"gaps":[]}}}'
+  - id: named_members
+    vars:
+      detail: 'coverage assessment "area/parser" cited_evidence[0] line requires a path'
+      assignment: ''

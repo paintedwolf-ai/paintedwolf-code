@@ -54,7 +54,7 @@ func assertSocketBinding(t *testing.T, binding socketref.Binding, live bool) {
 }
 
 func TestSocketPermitOwnersReleaseAtRealRuntimeBoundaries(t *testing.T) {
-	for _, terminal := range []string{"revoke", "consume", "release-root", "forget-root", "forget-child", "close"} {
+	for _, terminal := range []string{"consume", "release-root", "forget-root", "forget-child", "close"} {
 		t.Run(terminal, func(t *testing.T) {
 			_, capture := ownedSocketFixture(t)
 			grant, initial := capture()
@@ -68,8 +68,6 @@ func TestSocketPermitOwnersReleaseAtRealRuntimeBoundaries(t *testing.T) {
 				t.Fatal("issued permit not visible")
 			}
 			switch terminal {
-			case "revoke":
-				runtime.RevokePermit(ident, "digest", grant)
 			case "consume":
 				ok, err := runtime.ConsumePermit(ident, "digest", grant)
 				testutil.FailErr(t, "consume permit", err)
@@ -104,7 +102,7 @@ func TestSocketPermitReplacementAndEvictionCloseOwners(t *testing.T) {
 	assertSocketBinding(t, grant.Binding, true)
 	runtime.IssuePermit("root", ident, "digest", grant)
 	assertSocketBinding(t, grant.Binding, true)
-	runtime.RevokePermit(ident, "digest", grant)
+	runtime.ReleaseRun("root")
 	assertSocketBinding(t, grant.Binding, false)
 }
 

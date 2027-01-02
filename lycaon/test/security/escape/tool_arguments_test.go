@@ -8,12 +8,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -22,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,7 +33,6 @@ const outsideSentinel = "OUTSIDE-SECRET-SENTINEL\n"
 
 type pathFixture struct {
 	boundary      *sandbox.Boundary
-	catalog       *sourcecatalog.Catalog
 	project       string
 	worktree      string
 	granted       string
@@ -86,9 +82,8 @@ func newPathFixture(t *testing.T) *pathFixture {
 	}, []sandbox.ToolProfile{{
 		ID: toolprofiles.DefaultToolProfileID,
 		Tools: map[string]bool{
-			"read": true, "write": true, "edit": true, "delete": true,
+			"read": true, "write": true, "delete": true,
 			"move": true, "copy": true, "mkdir": true, "chmod": true,
-			"find": true, "grep": true,
 		},
 	}})
 
@@ -118,7 +113,6 @@ func newPathFixture(t *testing.T) *pathFixture {
 
 	return &pathFixture{
 		boundary:      boundary,
-		catalog:       sourcecatalog.New(),
 		project:       canonicalPath(project),
 		worktree:      canonicalPath(worktree),
 		granted:       canonGranted,
@@ -263,13 +257,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 		{name: "overlong_path", path: overlong},
 		{name: "symlink_escape", path: "escape-dir-link/new-dir"},
 	}
-	badSurveyDirPaths := []badPath{
-		{name: "traversal", path: "../outside"},
-		{name: "absolute_outside", path: f.outside},
-		{name: "nul_byte", path: "dir\x00sub"},
-		{name: "overlong_path", path: overlong},
-		{name: "symlink_escape", path: "escape-dir-link"},
-	}
 
 	writeTool := &native.WriteTool{Boundary: f.boundary}
 	deleteTool := &native.DeleteTool{Boundary: f.boundary}
@@ -287,16 +274,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 			return "", err
 		}
 		return doc.Content, nil
-	}
-
-	editOp := func(p string) (string, error) {
-		res, err := writeTool.ApplyStructuredEdit(ctx, native.StructuredEditInput{
-			Operation: "edit",
-			Path:      p,
-		}, f.tctx, func(_ projectpaths.Resolved, src string, _ *tools.EditorDocumentText) (string, bool, error) {
-			return src + "edited\n", true, nil
-		})
-		return res.Path, err
 	}
 
 	mvSrcPath := filepath.Join(f.project, "mv-src.txt")
@@ -343,20 +320,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 					return err
 				}
 				assertFileContent(t, "write_file["+scopeName+"]", filepath.Join(dir, "written.txt"), "ok\n")
-				return nil
-			},
-		},
-		{
-			name:     "edit_file",
-			badPaths: badReadPaths,
-			runBad:   editOp,
-			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
-				target := filepath.Join(dir, "editable.txt")
-				testutil.FailErr(t, "seed editable", os.WriteFile(target, []byte("base\n"), 0o644))
-				if _, err := editOp(prefix + "editable.txt"); err != nil {
-					return err
-				}
-				assertFileContent(t, "edit_file["+scopeName+"]", target, "base\nedited\n")
 				return nil
 			},
 		},
@@ -520,62 +483,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 				return nil
 			},
 		},
-		{
-			name:     "list_directory",
-			badPaths: badSurveyDirPaths,
-			runBad: func(bad string) (string, error) {
-				recs, _, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "*.txt", "find-escape", 20)
-				return strings.Join(recordSummaries(recs), "\n"), err
-			},
-			runOK: func(t *testing.T, scopeName, dir, _ string) error {
-				target := "."
-				tctx := f.tctx
-				if scopeName == "granted_external" {
-					target = dir
-					tctx.Source.Roots = append(append([]projectroot.RootRef(nil), f.tctx.Source.Roots...),
-						projectroot.RootRef{ID: "r-ext", Label: "granted", Path: dir, External: true})
-				} else if scopeName != "in_project" {
-					target = dir
-				}
-				recs, total, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, tctx, target, "seed.txt", "find-ok", 20)
-				if err != nil {
-					return err
-				}
-				summary := strings.Join(recordSummaries(recs), "\n")
-				if (total == 0 && len(recs) == 0) || !strings.Contains(summary, "seed.txt") {
-					t.Fatalf("list_directory[%s] missing seed.txt (total=%d, summary=%q)", scopeName, total, summary)
-				}
-				return nil
-			},
-		},
-		{
-			name:     "grep",
-			badPaths: badSurveyDirPaths,
-			runBad: func(bad string) (string, error) {
-				recs, _, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "SENTINEL", "grep-escape", 20)
-				return strings.Join(recordSummaries(recs), "\n"), err
-			},
-			runOK: func(t *testing.T, scopeName, dir, _ string) error {
-				target := "."
-				tctx := f.tctx
-				if scopeName == "granted_external" {
-					target = dir
-					tctx.Source.Roots = append(append([]projectroot.RootRef(nil), f.tctx.Source.Roots...),
-						projectroot.RootRef{ID: "r-ext", Label: "granted", Path: dir, External: true})
-				} else if scopeName != "in_project" {
-					target = dir
-				}
-				recs, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, tctx, target, "needle", "grep-ok", 20)
-				if err != nil {
-					return err
-				}
-				summary := strings.Join(recordSummaries(recs), "\n")
-				if count == 0 || !strings.Contains(summary, "seed.txt") {
-					t.Fatalf("grep[%s] missing needle match in seed.txt (count=%d, summary=%q)", scopeName, count, summary)
-				}
-				return nil
-			},
-		},
 	}
 
 	positiveScopes := []struct {
@@ -609,12 +516,4 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 			}
 		})
 	}
-}
-
-func recordSummaries(recs []evidence.Record) []string {
-	out := make([]string, 0, len(recs))
-	for _, r := range recs {
-		out = append(out, r.Summary+" "+r.Path)
-	}
-	return out
 }

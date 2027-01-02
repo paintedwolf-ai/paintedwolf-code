@@ -47,7 +47,8 @@ func filesystemCard(t *testing.T, action hitl.ProposedAction) (*hitl.ApprovalRes
 	if !res.Required() {
 		t.Fatalf("expected a card, got %+v", res)
 	}
-	offers := g.GrantOffers(action, res)
+	offers, offerErr := g.GrantOffers(action, res)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("filesystem card must offer a ladder")
 	}
@@ -227,7 +228,9 @@ func TestCardNamesTheUncoveredCrossing(t *testing.T) {
 		t.Fatalf("card cites %q, want the uncovered crossing %q", citedPath, uncovered)
 	}
 	// Outside-root read offers cover the parent folder of the uncovered path.
-	for _, offer := range g.GrantOffers(action, res) {
+	offers, offerErr := g.GrantOffers(action, res)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	for _, offer := range offers {
 		p := offer.Grant.Predicate.Path
 		if p == nil {
 			continue
@@ -363,11 +366,13 @@ func TestPathLadderFacesTheTaskRung(t *testing.T) {
 func TestSecretOutboundOffersNoPathLadder(t *testing.T) {
 	target := gate.FileTarget{Path: "/etc/hosts", Mode: gate.ModeWrite}
 	decision := &gate.Decision{Primary: api.GateSecretOutbound}
-	if offers := settings.GrantedPathOffers(hitl.ProposedAction{
+	offers, offerErr := settings.GrantedPathOffers(hitl.ProposedAction{
 		Scope: hitl.ActionScope{
 			SessionID: "chat-1",
 		},
-	}, target, decision, nil); offers != nil {
+	}, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	if offers != nil {
 		t.Fatalf("secret_outbound must offer no path rungs, got %d", len(offers))
 	}
 }
@@ -376,11 +381,13 @@ func TestSecretOutboundOffersNoPathLadder(t *testing.T) {
 func TestRelativeTargetOffersNoLadder(t *testing.T) {
 	target := gate.FileTarget{Path: "notes/todo.md", Mode: gate.ModeWrite}
 	decision := &gate.Decision{Primary: api.GateSensitiveLocation}
-	if offers := settings.GrantedPathOffers(hitl.ProposedAction{
+	offers, offerErr := settings.GrantedPathOffers(hitl.ProposedAction{
 		Scope: hitl.ActionScope{
 			SessionID: "chat-1",
 		},
-	}, target, decision, nil); offers != nil {
+	}, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	if offers != nil {
 		t.Fatalf("a relative target must offer no rungs, got %d", len(offers))
 	}
 }
@@ -539,7 +546,8 @@ func TestMissingTargetStartsExactAndOffersAncestors(t *testing.T) {
 	}
 	target := gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}
 	decision := &gate.Decision{Primary: api.GateOutsideRootsRead}
-	offers := settings.GrantedPathOffers(action, target, decision, nil)
+	offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("a missing target must still offer rungs")
 	}
@@ -562,7 +570,8 @@ func TestMissingTargetInExistingFolderOffersFileThenFolder(t *testing.T) {
 	}
 	target := gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}
 	decision := &gate.Decision{Primary: api.GateOutsideRootsRead}
-	offers := settings.GrantedPathOffers(action, target, decision, nil)
+	offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
@@ -594,7 +603,9 @@ func TestCredentialStoreReadAsksInsideAnAttachedHome(t *testing.T) {
 		t.Fatalf("credential read inside home did not ask: %+v", res)
 	}
 	wantPath := pathgrant.Canonical(path)
-	for _, offer := range g.GrantOffers(action, res) {
+	offers, offerErr := g.GrantOffers(action, res)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	for _, offer := range offers {
 		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Tree || offer.Grant.Predicate.Path.Path != wantPath {
 			t.Fatalf("credential read widened: %+v", offer)
 		}

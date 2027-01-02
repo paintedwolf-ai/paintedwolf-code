@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "TERMINAL_CAP_REACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:terminal_session
+x-paintedwolf-decided-by: outside
 message: session pty/background process cap reached
 what: 'This session has reached its limit of {{ paintedwolf.background_limit }} live background processes, including terminals.'
 cause: 'At admission, terminal ids were {{ paintedwolf.live_terminal_ids }} and command handles were {{ paintedwolf.live_command_handles }}.'
@@ -23,5 +24,6 @@ x-paintedwolf-scenarios:
       reason: cap_reached
       background_limit: 4
       live_terminal_ids: [running-terminal]
+      live_command_handles: [command-1]
       can_terminal_close: true
       tool: terminal_open

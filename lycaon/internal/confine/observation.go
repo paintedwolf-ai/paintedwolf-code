@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -24,20 +25,30 @@ type Observation struct {
 	// Port is the broker-observed destination port.
 	Port    int
 	Signals []string
-	// FailedStages are the command lines of the finished invocation's failed
-	// stages; empty while it runs.
+	// FailedStages are the command lines of the stages that have failed so far.
 	FailedStages []string
 	// SucceededStages are the command lines of stages that completed with exit 0.
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
 	Running bool
+	// RunningHandle names the session job of a running command; a terminal or parked
+	// program has none.
+	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
-	// SettledProcesses counts live processes the host ended when the launch
-	// settled after the command's own process exited.
-	SettledProcesses int
-	// Refusals is what the kernel reported refusing the invocation.
+	// Settled is known of a command without a sandbox too.
+	Settled Settled
+	// OutputLeftOpen says that a program left running without a sandbox still has its
+	// command's output open, where nothing it writes is kept any more.
+	OutputLeftOpen bool
+	// Refusals is what the kernel reported refusing the invocation, whatever
+	// became of the program that asked for it.
 	Refusals SandboxRefusals
+	// Reviews are the answers people gave about Refusals before the result was published.
+	Reviews []AccessReview
+	// RefusedFailed are the programs that failed after a refusal, and
+	// RefusedStopped those that were stopped or reached a time limit after one.
+	RefusedFailed, RefusedStopped RefusedPrograms
 	// GitTransports records ordered host-evidenced transport outcomes per network Git execution.
 	GitTransports []GitTransportObservation
 	// SSHRecoveries records evidenced SSH trust and signing observations per SSH stage.
@@ -48,11 +59,15 @@ type Observation struct {
 // program's job. Merged with the job's own observation, it would count twice.
 func (o Observation) WithoutStageReports() Observation {
 	o.Refusals, o.GitTransports = SandboxRefusals{}, nil
+	o.RefusedFailed, o.RefusedStopped = nil, nil
 	return o
 }
 
 // Merge combines boundary observations across stages of one invocation.
 func (o Observation) Merge(other Observation) Observation {
+	settled, open := o.Settled.Merge(other.Settled), o.OutputLeftOpen || other.OutputLeftOpen
+	o.Settled, other.Settled = settled, settled
+	o.OutputLeftOpen, other.OutputLeftOpen = open, open
 	if !other.Applied {
 		return o
 	}
@@ -86,21 +101,15 @@ func (o Observation) Merge(other Observation) Observation {
 			merged.SucceededStages = append(merged.SucceededStages, stage)
 		}
 	}
+	merged.Reviews = mergeReviews(o.Reviews, other.Reviews)
 	merged.Running = o.Running || other.Running
-	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
+	merged.RunningHandle = cmp.Or(o.RunningHandle, other.RunningHandle)
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {
 		merged.TerminationReason = other.TerminationReason
 	}
-	oSucceededOnly := len(o.SucceededStages) > 0 && len(o.FailedStages) == 0 && !o.Running
-	otherSucceededOnly := len(other.SucceededStages) > 0 && len(other.FailedStages) == 0 && !other.Running
-	switch {
-	case oSucceededOnly && (len(other.FailedStages) > 0 || other.Running):
-		merged.Refusals = other.Refusals
-	case otherSucceededOnly && (len(o.FailedStages) > 0 || o.Running):
-		merged.Refusals = o.Refusals
-	default:
-		merged.Refusals = o.Refusals.Merge(other.Refusals)
-	}
+	merged.Refusals = o.Refusals.Merge(other.Refusals)
+	merged.RefusedFailed = o.RefusedFailed.Merge(other.RefusedFailed)
+	merged.RefusedStopped = o.RefusedStopped.Merge(other.RefusedStopped)
 	if len(o.GitTransports) > 0 || len(other.GitTransports) > 0 {
 		merged.GitTransports = make([]GitTransportObservation, 0, len(o.GitTransports)+len(other.GitTransports))
 		for _, tr := range o.GitTransports {
@@ -248,31 +257,50 @@ func SummarizeGitTransport(executionID, command string, exitCode int, failed boo
 		obs.PolicyReason = setupReason
 		return obs
 	}
-	for _, attempt := range attempts {
-		if attempt.Outcome != GitTransportCauseEstablished {
-			obs.Cause = attempt.Outcome
-			obs.Stage = attempt.Stage
-			obs.Destination = attempt.Destination
-			obs.Host = attempt.Host
-			obs.Port = attempt.Port
-			obs.PolicyReason = attempt.PolicyReason
-			obs.ErrorClass = attempt.ErrorClass
-			return obs
+	attempt := transportSummary(attempts, failed)
+	obs.Cause = attempt.Outcome
+	obs.Stage = attempt.Stage
+	obs.Destination = attempt.Destination
+	obs.Host = attempt.Host
+	obs.Port = attempt.Port
+	obs.PolicyReason = attempt.PolicyReason
+	obs.ErrorClass = attempt.ErrorClass
+	return obs
+}
+
+// Negotiation can retry a destination or contact several remotes. A failed
+// attempt alone cannot explain a successful transfer or a recovered endpoint.
+func transportSummary(attempts []GitTransportAttempt, failed bool) GitTransportAttempt {
+	unknown := GitTransportAttempt{Outcome: GitTransportCauseUnknown}
+	var failure, established GitTransportAttempt
+	for _, a := range attempts {
+		if a.Outcome == GitTransportCauseEstablished {
+			if established.Outcome == GitTransportCauseNone {
+				established = a
+			} else {
+				established = GitTransportAttempt{Outcome: GitTransportCauseEstablished}
+			}
+		} else if failed {
+			if failure.Outcome != GitTransportCauseNone &&
+				(failure.Destination != a.Destination || failure.Outcome != a.Outcome || failure.Stage != a.Stage ||
+					failure.PolicyReason != a.PolicyReason || failure.ErrorClass != a.ErrorClass) {
+				return unknown
+			}
+			failure = a
 		}
 	}
-	if len(attempts) > 0 {
-		last := attempts[len(attempts)-1]
-		obs.Cause = GitTransportCauseEstablished
-		obs.Stage = last.Stage
-		obs.Destination = last.Destination
-		obs.Host = last.Host
-		obs.Port = last.Port
-		return obs
+	if failure.Outcome == GitTransportCauseNone {
+		if failed && established.Outcome == GitTransportCauseNone {
+			return unknown
+		}
+		return established
 	}
-	if failed {
-		obs.Cause = GitTransportCauseUnknown
+	for _, a := range attempts {
+		if a.Outcome == GitTransportCauseEstablished && (a.Destination == "" || failure.Destination == "" || a.Destination == failure.Destination) {
+			return unknown
+		}
 	}
-	return obs
+	return failure
 }
 
 // SSHFailureCause names a host-evidenced SSH trust or signing failure on one stage.

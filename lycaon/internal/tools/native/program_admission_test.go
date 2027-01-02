@@ -121,7 +121,7 @@ func TestProgramAdmissionPreservesActualFirstCreationAndMissingProgress(t *testi
 			if err != nil {
 				return toolcontract.ProducerResult{}, err
 			}
-			err = applyAgentFile(ctx, actual, resolvedMutationTarget(target), content, nil, "")
+			err = applyAgentFile(ctx, actual, nothingUnread(target.Abs), resolvedMutationTarget(target), content, nil, "")
 			if err != nil {
 				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, err
 			}
@@ -135,7 +135,7 @@ func TestProgramAdmissionPreservesActualFirstCreationAndMissingProgress(t *testi
 	if _, err := os.Stat(filepath.Join(dir, "new.txt")); !os.IsNotExist(err) {
 		t.Fatal("missing progress created a file")
 	}
-	progresstest.SeedRows(t, owner, "s1", progress.RowSpec{Label: "Create fixture"})
+	progresstest.SeedRows(t, owner, "s1", progresstest.Item{Label: "Create fixture"})
 	result, err = executor.InvokeNative(t.Context(), frame, surface, memory, facts, marker, effect, tc)
 	testutil.FailErr(t, "invoke actual admitted mutation door", err)
 	data, err := os.ReadFile(filepath.Join(dir, "new.txt"))

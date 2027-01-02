@@ -1,4 +1,4 @@
-# Why a partial observation did not enter a folder; the snapshot walk's
+# Why a partial observation left a folder or file out; the snapshot walk's
 # boundary reasons. The `budgeted` group marks reasons where a capture budget cut
 # the walk short, so the snapshot cannot establish whole-delivery equality.
 # Both Go (`api.SourceWindowBoundaryReason.IsBudgeted`, `sourcesnapshot.Boundary.Budgeted`)
@@ -20,4 +20,4 @@ values:
     groups: [budgeted]
     comment: The walk reached its entry budget before this folder.
   - id: unreadable
-    comment: The folder could not be read.
+    comment: The folder or file could not be read.

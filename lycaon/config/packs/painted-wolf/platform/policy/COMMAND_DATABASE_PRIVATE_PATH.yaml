@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_PRIVATE_PATH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Private database storage
 what: >-
   The path is inside the host's private database storage.
@@ -18,7 +19,7 @@ cause: >-
 why: >-
   Nothing was read or changed.
 fix: >-
-  {% if paintedwolf.database_visible %}Use a listed address: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% else %}{% if paintedwolf.database_namespace %}No session database is visible in this view.{% endif %}{% endif %} {{ paintedwolf.next_steps }}
+  {% if paintedwolf.database_visible %}Use a listed address: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% else %}{% if paintedwolf.database_namespace %}No session database is visible in this view. Go on without one.{% else %}Open a database only under an address that is listed for you.{% endif %}{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: listed

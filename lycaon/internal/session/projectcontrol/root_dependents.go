@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,29 +9,52 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RootDependentWorker is an in-flight worker job bound to a folder root.
+// RootDependentWorker is an unsettled worker job bound to a folder root.
 type RootDependentWorker struct {
 	JobID     string           `json:"job_id"`
 	SessionID string           `json:"session_id"`
 	AgentType string           `json:"agent_type,omitempty"`
 	Status    api.WorkerStatus `json:"status"`
+	// OwnSessionID is the worker's own session, which works for no one else.
+	OwnSessionID string `json:"own_session_id,omitempty"`
 }
 
-// RootDependentOverlay is a completed write overlay awaiting promote/reject on a root.
+// RootDependentOverlay is a settled worker's open change to a root: its merge is
+// in flight, whatever became of the worker.
 type RootDependentOverlay struct {
 	OverlayID string `json:"overlay_id"`
 	JobID     string `json:"job_id"`
+	// WorkerStatus is how the worker ended.
+	WorkerStatus api.WorkerStatus `json:"worker_status"`
+	// SessionID is empty once the chat is deleted.
 	SessionID string `json:"session_id"`
+	// MergedFiles names what an interrupted merge changed and cannot restore.
+	MergedFiles []string `json:"merged_files,omitempty"`
+	// Unreadable marks a job that cannot be read in full. Its changes can only be
+	// given up with the folder, and Worker names it to the person who decides that.
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Worker     string `json:"worker,omitempty"`
 }
 
-// RootDependentSession is a busy or preparing coordinator session bound to a project or root.
+// identity is what a confirmation covers. A job that became unreadable, or
+// readable again, is not the one that was shown.
+func (o RootDependentOverlay) identity() string {
+	id := o.OverlayID + "\x00" + o.JobID
+	if o.Unreadable {
+		id += "\x00unreadable"
+	}
+	return id
+}
+
+// RootDependentSession is a chat that prepares or runs a turn. The session of a
+// listed worker is part of that worker.
 type RootDependentSession struct {
 	SessionID string            `json:"session_id"`
 	Title     string            `json:"title,omitempty"`
@@ -43,21 +67,10 @@ type RootDependentDocument struct {
 	Path       string `json:"path"`
 }
 
-// RootDependentBackgroundProcess is a live background command whose working directory is within a folder root.
+// RootDependentBackgroundProcess is a live command that the removal would stop.
 type RootDependentBackgroundProcess struct {
-	Handle          string          `json:"handle"`
-	ProcessID       string          `json:"process_id"`
-	ProjectID       string          `json:"-"`
-	SessionID       string          `json:"session_id"`
-	SessionTitle    string          `json:"session_title,omitempty"`
-	SessionArchived bool            `json:"session_archived,omitempty"`
-	Command         string          `json:"command,omitempty"`
-	RootID          string          `json:"root_id,omitempty"`
-	WorkingDir      string          `json:"working_dir,omitempty"`
-	Cwd             string          `json:"cwd"`
-	Ports           []string        `json:"ports,omitempty"`
-	StartedAt       time.Time       `json:"-"`
-	Liveness        api.JobLiveness `json:"-"`
+	ProjectBackgroundProcess api.ProjectBackgroundProcess `json:"process"`
+	Cwd                      string                       `json:"cwd"`
 }
 
 // RootDependents inventories project-scoped sandbox-bound work that breaks when a folder vanishes.
@@ -81,12 +94,20 @@ type use struct {
 
 // uses is the one list of the kinds, the most telling one first.
 func (d RootDependents) uses() []use {
+	// Deletion stops every project command. A move only affects a command
+	// running in a folder that moves.
+	commandWait := project.PromotionWaitNone
+	if slices.ContainsFunc(d.BackgroundProcesses, func(p RootDependentBackgroundProcess) bool { return p.ProjectBackgroundProcess.RootID != "" }) {
+		commandWait = project.PromotionWaitCommand
+	}
+	unreadable := len(d.UnreadableWorkers())
 	return []use{
 		{count: len(d.Sessions), wait: project.PromotionWaitChat, holdsFolderList: true},
 		{count: len(d.Workers), wait: project.PromotionWaitWorker, holdsFolderList: true},
-		{count: len(d.Overlays), wait: project.PromotionWaitChanges, holdsFolderList: true},
-		// A command works in one folder, which stays where it is when the list changes.
-		{count: len(d.BackgroundProcesses), wait: project.PromotionWaitCommand},
+		{count: len(d.Overlays) - unreadable, wait: project.PromotionWaitChanges, holdsFolderList: true},
+		// Nobody can land or reject these, so waiting for them would never end.
+		{count: unreadable},
+		{count: len(d.BackgroundProcesses), wait: commandWait},
 		// A document belongs to the folder's identity, not to its place, and keeps
 		// its unsaved text when the folder moves.
 		{count: len(d.Documents)},
@@ -125,16 +146,12 @@ func (d RootDependents) Digest() (string, error) {
 		BackgroundProcesses []string `json:"background_processes"`
 	}{
 		Workers:   uniqueSortedStrings(len(d.Workers), func(i int) string { return d.Workers[i].JobID }),
-		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].OverlayID + "\x00" + d.Overlays[i].JobID }),
+		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].identity() }),
 		Sessions:  uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
 		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
 		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
-			p := d.BackgroundProcesses[i]
-			processID := p.ProcessID
-			if processID == "" {
-				processID = p.Handle
-			}
-			return p.SessionID + "\x00" + processID
+			p := d.BackgroundProcesses[i].ProjectBackgroundProcess
+			return p.SessionID + "\x00" + p.ProcessID
 		}),
 	}
 	encoded, err := json.Marshal(canonical)
@@ -157,6 +174,111 @@ func uniqueSortedStrings(n int, item func(int) string) []string {
 	return slices.Compact(out)
 }
 
+// OverlaysOf counts the open changes whose worker ended with status.
+func (d RootDependents) OverlaysOf(status api.WorkerStatus) int {
+	count := 0
+	for _, change := range d.Overlays {
+		if change.WorkerStatus == status {
+			count++
+		}
+	}
+	return count
+}
+
+// MergedFiles names the files that interrupted merges of the open changes leave
+// changed.
+func (d RootDependents) MergedFiles() []string { return mergedFiles(d.Overlays) }
+
+func mergedFiles(changes []RootDependentOverlay) []string {
+	var files []string
+	for _, change := range changes {
+		files = append(files, change.MergedFiles...)
+	}
+	return append([]string{}, projectroot.UnionPaths(files)...)
+}
+
+// DocumentPaths names each document by its path, or by its ID when it has none.
+func (d RootDependents) DocumentPaths() []string {
+	return namesOf(len(d.Documents), func(i int) (string, string) { return d.Documents[i].Path, d.Documents[i].DocumentID })
+}
+
+// SessionTitles names each chat by its title, or by its ID when it has none.
+func (d RootDependents) SessionTitles() []string {
+	return namesOf(len(d.Sessions), func(i int) (string, string) { return d.Sessions[i].Title, d.Sessions[i].SessionID })
+}
+
+// UnreadableWorkers names the worker of each job whose changes cannot be read.
+func (d RootDependents) UnreadableWorkers() []string {
+	var out []string
+	for _, o := range d.Overlays {
+		if o.Unreadable {
+			out = append(out, o.Worker)
+		}
+	}
+	return out
+}
+
+func (d RootDependents) commandNames() []string {
+	return namesOf(len(d.BackgroundProcesses), func(i int) (string, string) {
+		p := d.BackgroundProcesses[i].ProjectBackgroundProcess
+		return p.Command, p.ProcessID
+	})
+}
+
+func namesOf(n int, item func(int) (name, id string)) []string {
+	var out []string
+	for i := range n {
+		name, id := item(i)
+		if shown := cmp.Or(strings.TrimSpace(name), strings.TrimSpace(id)); shown != "" {
+			out = append(out, shown)
+		}
+	}
+	return out
+}
+
+// Running names what still runs, for a person.
+func (d RootDependents) Running() []string {
+	var out []string
+	for _, title := range d.SessionTitles() {
+		out = append(out, "chat "+title)
+	}
+	for _, w := range d.Workers {
+		out = append(out, "worker "+w.JobID)
+	}
+	for _, command := range d.commandNames() {
+		out = append(out, "command "+command)
+	}
+	return out
+}
+
+// Adds reports whether live holds work or documents that are not in d. The
+// change of a worker in d is not new, nor is its session.
+func (d RootDependents) Adds(live RootDependents) bool {
+	return adds(d.Workers, live.Workers, func(w RootDependentWorker) string { return w.JobID }) ||
+		slices.ContainsFunc(live.Sessions, func(s RootDependentSession) bool {
+			return !d.runsWorkerIn(s.SessionID) &&
+				!slices.ContainsFunc(d.Sessions, func(known RootDependentSession) bool { return known.SessionID == s.SessionID })
+		}) ||
+		adds(d.BackgroundProcesses, live.BackgroundProcesses, func(p RootDependentBackgroundProcess) string {
+			return p.ProjectBackgroundProcess.SessionID + "\x00" + p.ProjectBackgroundProcess.ProcessID
+		}) ||
+		adds(d.Documents, live.Documents, func(doc RootDependentDocument) string { return doc.DocumentID + "\x00" + doc.Path }) ||
+		slices.ContainsFunc(live.Overlays, func(o RootDependentOverlay) bool {
+			return !slices.ContainsFunc(d.Overlays, func(known RootDependentOverlay) bool { return known.identity() == o.identity() }) &&
+				!slices.ContainsFunc(d.Workers, func(w RootDependentWorker) bool { return w.JobID == o.JobID })
+		})
+}
+
+func (d RootDependents) runsWorkerIn(sessionID string) bool {
+	return slices.ContainsFunc(d.Workers, func(w RootDependentWorker) bool { return w.OwnSessionID == sessionID })
+}
+
+func adds[T any](known, live []T, key func(T) string) bool {
+	return slices.ContainsFunc(live, func(item T) bool {
+		return !slices.ContainsFunc(known, func(other T) bool { return key(other) == key(item) })
+	})
+}
+
 // Details returns the enumerated dependents for structured root_busy rejects.
 func (d RootDependents) Details() map[string]any {
 	workers := make([]map[string]any, 0, len(d.Workers))
@@ -170,11 +292,16 @@ func (d RootDependents) Details() map[string]any {
 	}
 	overlays := make([]map[string]any, 0, len(d.Overlays))
 	for _, o := range d.Overlays {
-		overlays = append(overlays, map[string]any{
-			"overlay_id": o.OverlayID,
-			"job_id":     o.JobID,
-			"session_id": o.SessionID,
-		})
+		entry := map[string]any{
+			"overlay_id":    o.OverlayID,
+			"job_id":        o.JobID,
+			"worker_status": string(o.WorkerStatus),
+			"session_id":    o.SessionID,
+		}
+		if o.Unreadable {
+			entry["unreadable"], entry["worker"] = true, o.Worker
+		}
+		overlays = append(overlays, entry)
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
 	for _, s := range d.Sessions {
@@ -195,21 +322,18 @@ func (d RootDependents) Details() map[string]any {
 		})
 	}
 	backgroundProcesses := make([]map[string]any, 0, len(d.BackgroundProcesses))
-	for _, p := range d.BackgroundProcesses {
-		processID := p.ProcessID
-		if processID == "" {
-			processID = p.Handle
-		}
+	for _, item := range d.BackgroundProcesses {
+		p := item.ProjectBackgroundProcess
 		entry := map[string]any{
-			"handle":           p.Handle,
-			"process_id":       processID,
+			"handle":           p.ProcessID,
+			"process_id":       p.ProcessID,
 			"session_id":       p.SessionID,
 			"session_title":    p.SessionTitle,
 			"session_archived": p.SessionArchived,
 			"command":          p.Command,
 			"root_id":          p.RootID,
 			"working_dir":      p.WorkingDir,
-			"cwd":              p.Cwd,
+			"cwd":              item.Cwd,
 		}
 		if len(p.Ports) > 0 {
 			entry["ports"] = append([]string(nil), p.Ports...)
@@ -227,77 +351,8 @@ func (d RootDependents) Details() map[string]any {
 		"sessions":             sessions,
 		"documents":            documents,
 		"background_processes": backgroundProcesses,
+		"merged_files":         d.MergedFiles(),
 	}
-}
-
-// ProjectBackgroundProcesses returns wire background process records built directly
-// from the background commands already collected in d.
-func (d RootDependents) ProjectBackgroundProcesses(projectID string) []api.ProjectBackgroundProcess {
-	if len(d.BackgroundProcesses) == 0 {
-		return nil
-	}
-	out := make([]api.ProjectBackgroundProcess, 0, len(d.BackgroundProcesses))
-	for _, p := range d.BackgroundProcesses {
-		processID := p.ProcessID
-		if processID == "" {
-			processID = p.Handle
-		}
-		pid := p.ProjectID
-		if pid == "" {
-			pid = projectID
-		}
-		out = append(out, api.ProjectBackgroundProcess{
-			ProcessID:       processID,
-			ProjectID:       pid,
-			SessionID:       p.SessionID,
-			SessionTitle:    p.SessionTitle,
-			SessionArchived: p.SessionArchived,
-			Command:         p.Command,
-			RootID:          p.RootID,
-			WorkingDir:      p.WorkingDir,
-			Ports:           append([]string(nil), p.Ports...),
-			StartedAt:       p.StartedAt,
-			Running:         true,
-			Liveness:        p.Liveness,
-		})
-	}
-	return out
-}
-
-// DocumentPaths returns the display path (falling back to document_id) for each dependent document.
-func (d RootDependents) DocumentPaths() []string {
-	if len(d.Documents) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(d.Documents))
-	for _, doc := range d.Documents {
-		name := strings.TrimSpace(doc.Path)
-		if name == "" {
-			name = strings.TrimSpace(doc.DocumentID)
-		}
-		if name != "" {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// SessionTitles returns the display title (falling back to session_id) for each dependent session.
-func (d RootDependents) SessionTitles() []string {
-	if len(d.Sessions) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(d.Sessions))
-	for _, sess := range d.Sessions {
-		name := strings.TrimSpace(sess.Title)
-		if name == "" {
-			name = strings.TrimSpace(sess.SessionID)
-		}
-		if name != "" {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // RootDependents returns sandbox-bound work that would break if rootID were removed.
@@ -313,7 +368,7 @@ func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) 
 	if m.projects == nil {
 		return RootDependents{}, fmt.Errorf("project registry not configured")
 	}
-	p, err := m.projects.Get(ctx, projectID)
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
 	if err != nil {
 		return RootDependents{}, err
 	}
@@ -322,10 +377,11 @@ func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) 
 	if !ok {
 		return RootDependents{}, fmt.Errorf("%w: %s", project.ErrRootNotFound, rootID)
 	}
-	return m.rootDependentsFor(ctx, projectID, detached, roots)
+	return m.dependentsOf(ctx, projectID, roots, &detached)
 }
 
-// ProjectDependents reads every kind of dependent once by project (delete / full stop).
+// ProjectDependents returns the work of a whole project, with or without
+// folders, including commands that run outside its attached folders.
 func (m *Service) ProjectDependents(ctx context.Context, projectID string) (RootDependents, error) {
 	if m == nil || m.projects == nil {
 		return RootDependents{}, fmt.Errorf("project registry not configured")
@@ -338,182 +394,97 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 	if err != nil {
 		return RootDependents{}, err
 	}
-	roots := p.SourceRoots()
+	return m.dependentsOf(ctx, projectID, p.SourceRoots(), nil)
+}
+
+// dependentsOf lists the work that needs folder, or all work of the project
+// when folder is nil.
+func (m *Service) dependentsOf(ctx context.Context, projectID string, roots []projectroot.RootRef, folder *projectroot.RootRef) (RootDependents, error) {
 	var out RootDependents
-	if lister := m.workers; lister != nil {
-		inFlight, err := lister.List(ctx, projectID, api.WorkerStatusUnsettledValues()...)
-		if err != nil {
-			return RootDependents{}, err
-		}
-		for _, task := range inFlight {
-			out.Workers = append(out.Workers, RootDependentWorker{
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-				AgentType: task.AgentType,
-				Status:    task.Status,
-			})
-		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
-		if err != nil {
-			return RootDependents{}, err
-		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
-			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
-				continue
-			}
-			overlayID := strings.TrimSpace(task.OverlayID)
-			if overlayID == "" {
-				overlayID = task.ID
-			}
-			out.Overlays = append(out.Overlays, RootDependentOverlay{
-				OverlayID: overlayID,
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-			})
-		}
+	if err := m.addWorkerDependents(ctx, &out, projectID, roots, folder); err != nil {
+		return RootDependents{}, err
 	}
-	projectSessionIDs := map[string]struct{}(nil)
+	sessionIDs := map[string]struct{}(nil)
 	if m.sessionStore != nil {
 		sessions, err := m.sessionStore.List(ctx)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		projectSessionIDs = make(map[string]struct{}, len(sessions))
+		sessionIDs = make(map[string]struct{}, len(sessions))
 		for _, sess := range sessions {
 			if sess == nil || sess.ProjectID != projectID {
 				continue
 			}
-			projectSessionIDs[sess.ID] = struct{}{}
-			if !sess.Status.IsWorking() {
-				continue
+			sessionIDs[sess.ID] = struct{}{}
+			// A chat reaches every folder of its project.
+			if sess.Status.IsWorking() && !out.runsWorkerIn(sess.ID) {
+				out.Sessions = append(out.Sessions, RootDependentSession{SessionID: sess.ID, Title: strings.TrimSpace(sess.Title), Status: sess.Status})
 			}
-			out.Sessions = append(out.Sessions, RootDependentSession{
-				SessionID: sess.ID,
-				Title:     strings.TrimSpace(sess.Title),
-				Status:    sess.Status,
-			})
 		}
 	}
-	if m.processes != nil {
-		rows := m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, "")
-		sessionCache := make(map[string]hydratedSessionMeta, len(rows))
-		for _, row := range rows {
-			if !row.Running {
-				continue
-			}
-			hydrated := m.hydrateProjectProcess(ctx, row, roots, sessionCache)
-			out.BackgroundProcesses = append(out.BackgroundProcesses, RootDependentBackgroundProcess{
-				Handle:          row.Handle,
-				ProcessID:       row.Handle,
-				ProjectID:       hydrated.ProjectID,
-				SessionID:       hydrated.SessionID,
-				SessionTitle:    hydrated.SessionTitle,
-				SessionArchived: hydrated.SessionArchived,
-				Command:         hydrated.Command,
-				RootID:          hydrated.RootID,
-				WorkingDir:      hydrated.WorkingDir,
-				Cwd:             row.Cwd,
-				Ports:           hydrated.Ports,
-				StartedAt:       hydrated.StartedAt,
-				Liveness:        hydrated.Liveness,
-			})
-		}
-	}
+	m.addCommandDependents(ctx, &out, projectID, sessionIDs, roots, folder)
 	return out, nil
 }
 
-func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detached projectroot.RootRef, projectRoots []projectroot.RootRef) (RootDependents, error) {
-	var out RootDependents
-	if lister := m.workers; lister != nil {
-		inFlight, err := lister.List(ctx, projectID, api.WorkerStatusUnsettledValues()...)
-		if err != nil {
-			return RootDependents{}, err
+func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, projectID string, roots []projectroot.RootRef, folder *projectroot.RootRef) error {
+	if m.workers == nil {
+		return nil
+	}
+	tasks, err := m.workers.List(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		unsettled, unreadable := task.Status.IsUnsettled(), task.HasUnreadableChange()
+		if !unsettled && !unreadable && !task.MergeStatus.IsInFlight() {
+			continue
 		}
-		for _, task := range inFlight {
-			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
-				continue
-			}
+		if folder != nil && !projectroot.WorkerTaskBindsRoot(task, *folder, roots) {
+			continue
+		}
+		if unsettled {
 			out.Workers = append(out.Workers, RootDependentWorker{
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-				AgentType: task.AgentType,
-				Status:    task.Status,
+				JobID:        task.ID,
+				SessionID:    task.ParentSessionID,
+				AgentType:    task.AgentType,
+				Status:       task.Status,
+				OwnSessionID: task.ChildSessionID,
 			})
+			continue
 		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
-		if err != nil {
-			return RootDependents{}, err
+		change := RootDependentOverlay{
+			OverlayID: cmp.Or(strings.TrimSpace(task.OverlayID), task.ID), JobID: task.ID,
+			WorkerStatus: task.Status, SessionID: task.ParentSessionID, Unreadable: unreadable,
 		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
+		if unreadable {
+			change.Worker = cmp.Or(task.WorkerName, m.names.Name(ctx, task.ID), task.ID)
+		} else if m.changes != nil {
+			if change.MergedFiles, err = m.changes.LeftByInterruptedMerge(ctx, change.OverlayID); err != nil {
+				return err
 			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
-				continue
-			}
-			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
-				continue
-			}
-			overlayID := strings.TrimSpace(task.OverlayID)
-			if overlayID == "" {
-				overlayID = task.ID
-			}
-			out.Overlays = append(out.Overlays, RootDependentOverlay{
-				OverlayID: overlayID,
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-			})
 		}
+		out.Overlays = append(out.Overlays, change)
 	}
-	projectSessionIDs := map[string]struct{}(nil)
-	if m.sessionStore != nil {
-		sessions, err := m.sessionStore.List(ctx)
-		if err != nil {
-			return RootDependents{}, err
-		}
-		projectSessionIDs = make(map[string]struct{}, len(sessions))
-		for _, sess := range sessions {
-			if sess == nil || sess.ProjectID != projectID {
-				continue
-			}
-			projectSessionIDs[sess.ID] = struct{}{}
-			if !sess.Status.IsWorking() {
-				continue
-			}
-			out.Sessions = append(out.Sessions, RootDependentSession{
-				SessionID: sess.ID,
-				Title:     strings.TrimSpace(sess.Title),
-				Status:    sess.Status,
-			})
-		}
+	return nil
+}
+
+func (m *Service) addCommandDependents(ctx context.Context, out *RootDependents, projectID string, sessionIDs map[string]struct{}, roots []projectroot.RootRef, folder *projectroot.RootRef) {
+	if m.processes == nil {
+		return
 	}
-	if m.processes != nil {
-		sessionCache := make(map[string]hydratedSessionMeta)
-		for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, detached.Path) {
-			hydrated := m.hydrateProjectProcess(ctx, proc, projectRoots, sessionCache)
-			rootID := hydrated.RootID
-			if rootID == "" {
-				rootID = detached.ID
-			}
-			out.BackgroundProcesses = append(out.BackgroundProcesses, RootDependentBackgroundProcess{
-				Handle:          proc.Handle,
-				ProcessID:       proc.Handle,
-				ProjectID:       hydrated.ProjectID,
-				SessionID:       hydrated.SessionID,
-				SessionTitle:    hydrated.SessionTitle,
-				SessionArchived: hydrated.SessionArchived,
-				Command:         hydrated.Command,
-				RootID:          rootID,
-				WorkingDir:      hydrated.WorkingDir,
-				Cwd:             proc.Cwd,
-				Ports:           hydrated.Ports,
-				StartedAt:       hydrated.StartedAt,
-				Liveness:        hydrated.Liveness,
-			})
-		}
+	var within bgprocess.Folder
+	if folder != nil {
+		within = bgprocess.Folder{RootID: folder.ID, Dir: folder.Path}
 	}
-	return out, nil
+	sessionCache := make(map[string]hydratedSessionMeta)
+	for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, sessionIDs, within) {
+		hydrated := m.hydrateProjectProcess(ctx, proc, roots, sessionCache)
+		if hydrated.RootID == "" && folder != nil {
+			hydrated.RootID = folder.ID
+		}
+		out.BackgroundProcesses = append(out.BackgroundProcesses, RootDependentBackgroundProcess{
+			ProjectBackgroundProcess: hydrated,
+			Cwd:                      proc.Cwd,
+		})
+	}
 }

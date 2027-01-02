@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -23,7 +24,6 @@ type Admission struct {
 	Runs                       RunReader
 	Starts                     StartRepository
 	SessionStore               Sessions
-	TurnStore                  Turns
 	Resolver                   *workflowcatalog.Resolver
 	Events                     *events.Publisher
 	Barrier                    StartBarrier
@@ -70,7 +70,7 @@ func (m *Admission) HumanText(ctx context.Context, sessionID string, req api.Sta
 
 // beginStartingWorkflowActivity covers phase entry before the initial wake turn.
 func (m *Admission) beginStartingWorkflowActivity(ctx context.Context, sessionID string) func() {
-	if m == nil || m.Events == nil || (m.SessionStore == nil || m.TurnStore == nil) {
+	if m == nil || m.Events == nil || m.SessionStore == nil {
 		return func() {}
 	}
 	sess, err := m.SessionStore.Get(ctx, sessionID)
@@ -236,6 +236,12 @@ func (m *Admission) initializeWorkflowStart(
 		if manifest.Blueprint != nil {
 			fixedPath = strings.TrimSpace(manifest.Blueprint.Path)
 		}
+		if !activationOnly && strings.TrimSpace(req.BlueprintPath) == "" {
+			req.BlueprintPath, err = m.Plans.WaitingPlan(ctx, sess.ProjectID, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		blueprintPath, err := m.Plans.ResolvePlanForStart(ctx, req, sess.ProjectID, fixedPath, manifest.ID, sess.ID, slashText)
 		if err != nil {
 			return nil, err
@@ -267,25 +273,24 @@ func (m *Admission) initializeWorkflowStart(
 	}
 	vars = runstate.StampDepthParamSkips(vars, manifest)
 	vars = runstate.RecordWorkflowArtifactParams(vars, manifest)
-	if manifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: manifest.Controls.ContentReview})
-	}
 	vars = runstate.SaveBaselinePosture(vars, baselinePosture)
 	if m.Resolver.SessionScoped(ctx, sess.WorkspacePath, sess.ID, workflowID, version) {
 		vars = runstate.SetHostVar(vars, "workflow_compose_summary_id", workflowdef.ManifestKey(workflowID, version))
 	}
 	terminalSink := false
-	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok {
-		if runstate.PhaseEntryAllowedForVars(vars) {
-			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
-			if err != nil {
-				return nil, err
-			}
-			now := time.Now().UTC()
-			terminalSink = runstate.CompleteTerminalPhaseEntry(run, def, now)
-			if terminalSink {
-				run.UpdatedAt = now
-			}
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if runstate.PhaseEntryAllowedForVars(vars) {
+		vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		terminalSink = runstate.CompleteTerminalPhaseEntry(run, def, now)
+		if terminalSink {
+			run.UpdatedAt = now
 		}
 	}
 	messages, startMessage := runstate.StartBoundaryMessages(run, slashText, req.OperationID)

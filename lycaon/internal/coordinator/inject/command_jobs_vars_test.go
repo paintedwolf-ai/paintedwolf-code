@@ -9,11 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // Every ledger state carries exactly the facts its sentences need, and every
@@ -23,33 +19,25 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 	coordReader := testCoordReader(t)
 	workerReader := testWorkerReader(t)
 	running := bgprocess.JobSnapshot{Handle: "server", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-time.Minute)}
-	watched := bgprocess.JobSnapshot{Handle: "watched-build", WatchHandle: "watch-3", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-time.Minute)}
 	exited := bgprocess.JobSnapshot{Handle: "crashed", OriginTool: "command", StartedAt: now.Add(-time.Minute), Exited: true, ExitCode: 1, Refusals: new(0)}
 	refused := exited
 	refused.Handle, refused.Refusals = "refused", new(2)
 	lost := exited
 	lost.Handle, lost.Refusals = "lost", nil
-	held := heldcall.Running{Handle: "held", Tool: "find", Elapsed: time.Minute}
 	for _, tc := range []struct {
-		name                                   string
-		jobs                                   []bgprocess.JobSnapshot
-		held                                   []heldcall.Running
-		running, exits, hasWatched, unwatchedW bool
+		name           string
+		jobs           []bgprocess.JobSnapshot
+		running, exits bool
 	}{
-		{"running only", []bgprocess.JobSnapshot{running}, nil, true, false, false, true},
-		{"watched only", []bgprocess.JobSnapshot{watched}, nil, true, false, true, false},
-		{"watched and unwatched", []bgprocess.JobSnapshot{watched, running}, nil, true, false, true, true},
-		{"exited only", []bgprocess.JobSnapshot{exited}, nil, false, true, false, false},
-		{"exited with refusals", []bgprocess.JobSnapshot{refused}, nil, false, true, false, false},
-		{"exited with lost reports", []bgprocess.JobSnapshot{lost}, nil, false, true, false, false},
-		{"running and exited", []bgprocess.JobSnapshot{running, exited}, nil, true, true, false, true},
-		{"held only", nil, []heldcall.Running{held}, false, false, false, true},
-		{"held and exited", []bgprocess.JobSnapshot{exited}, []heldcall.Running{held}, false, true, false, true},
+		{"running only", []bgprocess.JobSnapshot{running}, true, false},
+		{"exited only", []bgprocess.JobSnapshot{exited}, false, true},
+		{"exited with refusals", []bgprocess.JobSnapshot{refused}, false, true},
+		{"exited with lost reports", []bgprocess.JobSnapshot{lost}, false, true},
+		{"running and exited", []bgprocess.JobSnapshot{running, exited}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			vars := commandJobsVars(tc.jobs, tc.held, now, true)
-			if vars["has_running"] != tc.running || vars["has_exited"] != tc.exits || vars["wait_process_done_allowed"] != true ||
-				vars["has_held"] != (len(tc.held) > 0) || vars["has_watched"] != tc.hasWatched || vars["has_unwatched_wait"] != tc.unwatchedW {
+			vars := commandJobsVars(tc.jobs, now)
+			if vars["has_running"] != tc.running || vars["has_exited"] != tc.exits {
 				t.Fatalf("facts = %+v", vars)
 			}
 			rows := vars["jobs"].([]map[string]any)
@@ -84,15 +72,6 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 					t.Fatalf("running row %d = %+v", i, row)
 				}
 			}
-			eff, err := extpacks.CatalogForConsumers()
-			testutil.FailErr(t, "CatalogForConsumers", err)
-			schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
-			testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
-			waitMeta, _ := schemas.ToolMeta("wait")
-			waitSchema := toolschema.ProjectToolArgsSchema("wait", waitMeta.ArgsSchema, toolschema.ProjectOptions{
-				PruneWaitConditions: true,
-				WaitConditions:      []string{"process_done"},
-			})
 			for _, surface := range []struct {
 				name   string
 				render func() string
@@ -100,13 +79,13 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 				{
 					name: "coordinator",
 					render: func() string {
-						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, tc.held, now, "coordinator")
+						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, "session", tc.jobs, now, "coordinator")
 					},
 				},
 				{
 					name: "worker",
 					render: func() string {
-						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, tc.held, now, "worker")
+						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, "session", tc.jobs, now, "worker")
 					},
 				},
 			} {

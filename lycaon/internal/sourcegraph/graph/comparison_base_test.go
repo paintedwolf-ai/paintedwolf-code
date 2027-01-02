@@ -12,7 +12,7 @@ type stubHistoryView struct {
 	baseFn func(context.Context) (View, error)
 }
 
-func (v *stubHistoryView) Base(ctx context.Context) (View, error) {
+func (v *stubHistoryView) Base(ctx context.Context, _ Reads) (View, error) {
 	return v.baseFn(ctx)
 }
 

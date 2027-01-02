@@ -1,0 +1,10 @@
+# Inform Binding — assembly-only worker charter.
+'on': inject.worker_charter
+effect: inform
+render: worker-charter
+tier: builtin
+when: 'true'
+invariants:
+  trigger_class: assembly_inject
+  fires_in:
+  - worker assembly while its round runs

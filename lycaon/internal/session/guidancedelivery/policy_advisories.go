@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -45,8 +46,21 @@ func (m *Service) queuePolicy(_ context.Context, sessionID, anchor string, decis
 // TakePolicy persists before acknowledging. A retry reuses the staged
 // message ID, and the loop receives the same screened bytes as durable history.
 func (m *Service) TakePolicy(ctx context.Context, sessionID string) ([]api.Message, error) {
-	kicks := m.kicks
-	lease := kicks.LeasePolicyFeedback(sessionID)
+	return m.storePolicy(ctx, sessionID, m.kicks.LeasePolicyFeedback(sessionID))
+}
+
+// TakeTurnPolicy is TakePolicy for the feedback on a turn that ended with an
+// answer. Its message is named after the answer, so a turn that is finished
+// again after a restart does not say it twice.
+func (m *Service) TakeTurnPolicy(ctx context.Context, sessionID, answerID string) ([]api.Message, error) {
+	lease := m.kicks.LeasePolicyFeedback(sessionID)
+	if answerID != "" {
+		lease.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("turn-feedback/"+answerID)).String()
+	}
+	return m.storePolicy(ctx, sessionID, lease)
+}
+
+func (m *Service) storePolicy(ctx context.Context, sessionID string, lease kick.PolicyFeedbackLease) ([]api.Message, error) {
 	if len(lease.Entries) == 0 {
 		return nil, nil
 	}
@@ -64,7 +78,7 @@ func (m *Service) TakePolicy(ctx context.Context, sessionID string) ([]api.Messa
 	if stored.ID == "" {
 		return nil, fmt.Errorf("persisted policy feedback %s unavailable", msg.ID)
 	}
-	kicks.AckPolicyFeedback(sessionID, lease.Sequence)
+	m.kicks.AckPolicyFeedback(sessionID, lease.Sequence)
 	return []api.Message{stored}, nil
 }
 

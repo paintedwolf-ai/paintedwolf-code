@@ -10,9 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -79,7 +79,7 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 		return ExecutionSource{}, err
 	}
 	maximum := sourceview.AccessCommand.MaxBytes()
-	raw, revision, release, err := e.captureBytes(ctx, tctx, resolved, maximum)
+	raw, _, revision, release, err := e.captureBytes(ctx, tctx, resolved, maximum)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ExecutionSource{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}
@@ -89,15 +89,18 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 	return e.decodeSource(ctx, tctx, resolved, raw, revision, release)
 }
 
+func decodeWork(encoding string, raw int) int64 {
+	if encoding == textfile.UTF8 || encoding == textfile.UTF8BOM {
+		return int64(raw) + (64 << 10)
+	}
+	return 4*int64(raw) + (64 << 10)
+}
+
 func (e ExecutionRevisions) decodeSource(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, raw []byte, revision toolcontract.ExecutionRevision, release func()) (ExecutionSource, error) {
 	maximum := sourceview.AccessCommand.MaxBytes()
 	defer release()
 	detection := textfile.Classify(raw)
-	scratchBytes := 4*int64(len(raw)) + (64 << 10)
-	if detection.Encoding == textfile.UTF8 || detection.Encoding == textfile.UTF8BOM {
-		scratchBytes = int64(len(raw)) + (64 << 10)
-	}
-	scratch, err := e.reserveWorking(ctx, scratchBytes)
+	scratch, err := e.reserveWorking(ctx, decodeWork(detection.Encoding, len(raw)))
 	if err != nil {
 		return ExecutionSource{}, err
 	}
@@ -138,6 +141,26 @@ func (e ExecutionRevisions) CaptureDestination(ctx context.Context, tctx tools.T
 	return revision, err
 }
 
+// EndsInsideLine reports that the destination's last line has no line feed, so
+// text added to it continues that line. Content the host did not load counts.
+func (e ExecutionRevisions) EndsInsideLine(ctx context.Context, tctx tools.ToolContext, path string, pin toolcontract.ExecutionRevision) (bool, error) {
+	resolved, err := projectpaths.ResolveWrite(ctx, e.Boundary, tctx, path)
+	if err != nil {
+		return false, err
+	}
+	st, current, err := captureDestinationRevision(ctx, tctx, resolved)
+	if err != nil {
+		return false, err
+	}
+	if !current.Same(pin) {
+		return false, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: pin, Current: current}
+	}
+	if st.Disk == nil && st.Editor == nil {
+		return current.Mode != toolcontract.AbsentRevision, nil
+	}
+	return st.Content != "" && !strings.HasSuffix(st.Content, "\n"), nil
+}
+
 // DeclareLaunchInput records the published bytes an external process may read
 // at launch. It states disk provenance, not an observation of what it read.
 func (e ExecutionRevisions) DeclareLaunchInput(ctx context.Context, tctx tools.ToolContext, path string) (toolcontract.ExecutionRevision, error) {
@@ -145,7 +168,7 @@ func (e ExecutionRevisions) DeclareLaunchInput(ctx context.Context, tctx tools.T
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, err
 	}
-	f, err := projectpaths.OpenSessionFile(ctx, tctx, resolved, nil)
+	f, err := resolved.OpenRead(ctx, tctx, nil)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return toolcontract.ExecutionRevision{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
@@ -227,40 +250,48 @@ func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
 }
 
 func captureDestinationRevision(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
+	st, revision, _, err := captureDestination(ctx, tctx, resolved)
+	return st, revision, err
+}
+
+// captureDestination captures a destination with, for unsaved text, the file
+// its save writes.
+func captureDestination(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, []byte, error) {
 	if err := rejectReadOnlyDestination(resolved); err != nil {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, err
 	}
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.DestinationRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel}
 	if resolved.Root.Path != "" {
 		if link, linked, err := linkRevision(resolved, revision); err != nil || linked {
-			return sourceview.Text{}, link, err
+			return sourceview.Text{}, link, nil, err
 		}
 	}
-	st, err := sourceview.LoadPinnedDestination(ctx, tctx, resolved)
+	st, draft, err := sourceview.LoadPinnedDestination(ctx, tctx, resolved)
 	if rawDestination(err) {
-		return captureRawRevision(resolved, revision)
+		st, revision, err := captureRawRevision(resolved, revision)
+		return st, revision, nil, err
 	}
 	if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
 		revision.Mode = toolcontract.AbsentRevision
-		return sourceview.Text{}, revision, nil
+		return sourceview.Text{}, revision, nil, nil
 	}
 	if err != nil {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, err
 	}
 	if st.Editor != nil && st.Editor.Diverged {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, divergedConflict(resolved, revision, st.Editor)
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, divergedConflict(resolved, revision, st.Editor)
 	}
 	revision = textDestinationRevision(resolved, st, true)
 	if st.Editor != nil {
 		// Retaining the anchor lets later typing merge with the edit.
 		if documents, _, ok := sourceview.DocumentsFor(tctx, resolved); ok {
 			if err := documents.RetainRevision(ctx, tctx.Identity.ProjectID, st.Editor.ID, st.Editor.Revision); err != nil {
-				return sourceview.Text{}, toolcontract.ExecutionRevision{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: revision, Cause: err}
+				return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: revision, Cause: err}
 			}
 		}
 	}
-	return st, revision, revision.Validate()
+	return st, revision, draft, revision.Validate()
 }
 
 func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text, exists bool) toolcontract.ExecutionRevision {
@@ -281,10 +312,38 @@ func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text,
 	return revision
 }
 
-func textSourceRevision(resolved projectpaths.Resolved, st sourceview.Text) toolcontract.ExecutionRevision {
-	revision := textDestinationRevision(resolved, st, true)
-	revision.Role = toolcontract.SourceRevision
-	return revision
+// CaptureResolvedLinkRevision reports whether resolved is a symbolic link and,
+// when it is, returns the validated pinned revision of the link entry itself
+// (its target string) using linkRevision without following the symlink target.
+func CaptureResolvedLinkRevision(resolved projectpaths.Resolved) (toolcontract.ExecutionRevision, bool, error) {
+	root, rel := revisionLocation(resolved)
+	base := toolcontract.ExecutionRevision{
+		Role:   toolcontract.SourceRevision,
+		Basis:  toolcontract.CapturedRevision,
+		RootID: root,
+		Path:   rel,
+	}
+	if resolved.Root.Path != "" {
+		return linkRevision(resolved, base)
+	}
+	info, err := os.Lstat(resolved.Abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return toolcontract.ExecutionRevision{}, false, nil
+	}
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return toolcontract.ExecutionRevision{}, false, nil
+	}
+	target, err := os.Readlink(resolved.Abs)
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
+	}
+	digest := textfile.SHA256([]byte(target))
+	base.Mode, base.Representation = toolcontract.PublishedDiskRevision, toolcontract.OriginalEncodedBytes
+	base.DiskSHA256, base.ContentSHA256, base.ContentBytes = digest, digest, int64(len(target))
+	return base, true, base.Validate()
 }
 
 func linkRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (toolcontract.ExecutionRevision, bool, error) {
@@ -351,7 +410,7 @@ func rawDestination(err error) bool {
 }
 
 func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (sourceview.Text, toolcontract.ExecutionRevision, error) {
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := resolved.OpenForHost()
 	if err != nil {
 		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
 	}
@@ -370,12 +429,19 @@ func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.Ex
 // captureDestinationBytes captures a destination for an exact write and
 // returns its current raw bytes, which an append stages ahead of the output.
 func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, appendExisting bool) (sourceview.Text, toolcontract.ExecutionRevision, []byte, func(), error) {
-	st, revision, err := captureDestinationRevision(ctx, tctx, resolved)
+	st, revision, draft, err := captureDestination(ctx, tctx, resolved)
 	empty := func() {}
-	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || st.Editor != nil || st.Disk == nil {
+	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || (st.Editor == nil && st.Disk == nil) {
 		return st, revision, nil, empty, err
 	}
-	raw, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
+	if doc := st.Editor; doc != nil && !doc.IsItsFile {
+		release, err := e.reserveWorking(ctx, 4*int64(len(doc.Text)))
+		if err != nil {
+			return st, revision, nil, empty, err
+		}
+		return st, revision, draft, release, nil
+	}
+	raw, _, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
 	if err != nil {
 		return st, revision, nil, empty, err
 	}

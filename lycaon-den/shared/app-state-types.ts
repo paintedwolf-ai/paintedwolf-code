@@ -397,6 +397,7 @@ export type CachedProject = {
   starred: boolean;
   is_draft: boolean;
   promotion: {
+    promotion_id?: string;
     destination_path: string;
     init_git: boolean;
     phase: ProjectPromotion["phase"];

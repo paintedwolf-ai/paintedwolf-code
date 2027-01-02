@@ -3,8 +3,6 @@ package session
 import (
 	"context"
 	"errors"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -230,7 +228,7 @@ func TestWorktreeReach_commandCwdFollows(t *testing.T) {
 	tctx.Identity.Agent = "fixture"
 	tctx.Identity.ProjectID = testdbseed.DefaultProjectID
 	tctx.Identity.ToolCallID = "reach-call-1"
-	tctx.Invocation.ID = parent.ID
+	tctx.Invocation = tools.RecordedInvocation(parent, programs.Recorder, testdbseed.DefaultProjectID, f.sess.ID, tctx.Identity.MessageID, "reach-call-1", "command", parent.ArgsDigest, contract)
 	tool := &command.CommandTool{
 		Runner:     hostcmd.NewRunner(),
 		Boundary:   writeBoundary(t),
@@ -466,52 +464,5 @@ func TestWorktreeReach_boardWorktreeFact(t *testing.T) {
 	}
 	if fn(t.Context(), "") != nil {
 		t.Fatal("empty session id must be nil")
-	}
-}
-
-func TestSubstituteWorktreeRoots_hasDeclaredBoundaries(t *testing.T) {
-	root := filepath.Join("..", "..") // lycaon/
-	var callers []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			base := d.Name()
-			if base == "vendor" || base == "testdata" || base == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		if !strings.Contains(string(src), "SubstituteWorktreeRoots") {
-			return nil
-		}
-		// Definition site is not a caller.
-		if strings.Contains(path, filepath.Join("internal", "project", "worktree_binding.go")) {
-			return nil
-		}
-		callers = append(callers, path)
-		_ = file
-		return nil
-	})
-	testutil.FailErr(t, "walk", err)
-	if len(callers) != 3 {
-		t.Fatalf("SubstituteWorktreeRoots callers = %v want exactly 3", callers)
-	}
-	joined := strings.Join(callers, "\n")
-	if !strings.Contains(joined, filepath.Join("scope", "service.go")) || !strings.Contains(joined, filepath.Join("requestscope", "session.go")) || !strings.Contains(joined, "navigation_refs.go") {
-		t.Fatalf("unexpected callers: %v", callers)
 	}
 }

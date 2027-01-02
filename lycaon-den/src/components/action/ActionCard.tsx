@@ -116,14 +116,12 @@ export function ActionCard(props: Props) {
       <div class="den-action-card" data-testid="action-card-body">
         <ActionRanRegion ran={props.action.ran} more={props.action.more} />
         {props.slots?.summary}
-        <ActionFacts facts={facts()} allowedHosts={allowedHosts()} />
+        <ActionFacts facts={facts()} hostNote={props.action.host_note} allowedHosts={allowedHosts()} />
         <Show when={process()} keyed>
           {(live) => <ActionProcess sessionId={live.sessionId} processId={live.handle} initialRunning={live.record?.running} terminationReason={live.record?.termination_reason} port={port()} />}
         </Show>
         <ActionWatchControls
-          part={props.part}
           sessionId={props.sessionId}
-          projectId={props.projectId}
           processId={process()?.handle}
           client={props.client}
         />
@@ -169,9 +167,9 @@ function ActionRanRegion(props: { ran: ActionRan; more?: number }) {
   );
 }
 
-function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: ReadonlySet<string> }) {
+function ActionFacts(props: { facts: readonly ActionFact[]; hostNote?: string; allowedHosts: ReadonlySet<string> }) {
   return (
-    <Show when={props.facts.length}>
+    <Show when={props.facts.length || props.hostNote}>
       <dl class="den-action-card__facts" data-testid="action-facts">
         <For each={props.facts}>
           {(fact) => (
@@ -191,6 +189,14 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
             </div>
           )}
         </For>
+        <Show when={props.hostNote}>
+          {(note) => (
+            <div data-testid="action-host-note">
+              <dt>Host note</dt>
+              <dd>{note()}</dd>
+            </div>
+          )}
+        </Show>
       </dl>
     </Show>
   );

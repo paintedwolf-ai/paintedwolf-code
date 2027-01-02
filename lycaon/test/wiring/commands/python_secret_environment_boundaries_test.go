@@ -1,13 +1,18 @@
 package commands
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -83,4 +88,68 @@ def test_import_path():
 	if len(history.Items) != 0 {
 		t.Fatal("exporting a runtime-owned name recorded a secret use")
 	}
+}
+
+// The marker observes the retained result of this invocation. The bytes
+// include its transcript, stored receipts and files published to the guest.
+func checkGuestLifecycleSweep(t *testing.T, value, marker string, retained []byte) {
+	t.Helper()
+	input, err := json.Marshal(map[string]any{"value": value, "marker": marker, "surface": retained})
+	testutil.FailErr(t, "prepare K01 inputs", err)
+	const check = `
+import base64, json, sys
+from sweep import Receiver, inspect
+inputs = json.load(sys.stdin)
+observed = Receiver("guest_retained", base64.b64decode(inputs["surface"]), inputs["marker"].encode(), frozenset())
+grade, _ = inspect(".", {"managed": inputs["value"]}, [], [observed], required={observed.name})
+sys.exit(0 if grade.verdict == "pass" else 1)
+`
+	cmd := exec.CommandContext(t.Context(), "python3", "-B", "-c", check)
+	cmd.Dir = "../../../../scripts/coordinator-benchmark/secrets"
+	cmd.Stdin = bytes.NewReader(input)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("K01 retained-surface sweep: %v", err)
+	}
+}
+
+// Start a review of a sealed implementer result by row.
+func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.Session) string {
+	t.Helper()
+	h := run.h
+	ctx := h.OwnerCtx(t, t.Context())
+	h.SeedProgress(t, ctx, parent.ID)
+	start := func(args map[string]any) string {
+		t.Helper()
+		tc := h.CoordinatorToolContext(t, ctx, parent, run.dir)
+		tc.Effects.Out = &tools.ToolInvocationOut{}
+		row, err := h.StartWorker(t, tc, args)
+		testutil.FailErr(t, "start worker", err)
+		if row.JobID == "" {
+			t.Fatal("the started worker has no job")
+		}
+		return row.JobID
+	}
+	run.seed(t, "subject.txt", "original\n")
+	run.script.Steps = []wiring.CitableStep{
+		{Command: "printf revised > subject.txt"},
+		{Command: wiring.Delivery("", map[string]any{"leg_status": "complete", "summary": "Updated the subject.", "objectives_met": []any{"Updated the subject."}}).Args["command"].(string)},
+	}
+	implementer := wiring.TaskToolArgs("implementer", "Update the subject.", "subject.txt")
+	implementer["name"] = "subject-author"
+	job := start(implementer)
+	testutil.FailErr(t, "settle subject worker", wiring.DrainPendingWorkerJobs(ctx, h, parent.ProjectID, ""))
+	round, ok, err := h.Workers.Records.RoundByJob(ctx, job)
+	testutil.FailErr(t, "read sealed subject", err)
+	if !ok || round.SettledAt == "" || round.CheckpointID == "" {
+		t.Fatal("implementer produced no sealed subject")
+	}
+	names, ok, err := h.Workers.Records.NamesByJob(ctx, job)
+	testutil.FailErr(t, "read sealed result handle", err)
+	if !ok || names.Handle == "" {
+		t.Fatal("settled round has no result handle")
+	}
+	reviewer := wiring.TaskToolArgs("code-reviewer", "Review the subject.")
+	reviewer["name"], reviewer["review_of"] = "subject-reviewer", names.Handle
+	reviewer["scope"] = map[string]any{"mode": "read"}
+	return start(reviewer)
 }

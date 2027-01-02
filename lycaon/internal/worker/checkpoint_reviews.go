@@ -12,11 +12,15 @@ import (
 
 type reviewedFileObservations struct {
 	project   promotePrimarySnapshot
+	folder    *liveLanding
 	hasWorker bool
 	worker    promotePrimarySnapshot
 }
 
 func (o reviewedFileObservations) matches(project promotePrimarySnapshot, live *liveLanding) bool {
+	if o.folder != nil {
+		return live != nil && live.entryOnly && o.folder.projectEntry.matches(live.projectEntry) && o.folder.workerEntry.matches(live.workerEntry)
+	}
 	if !o.project.matches(project) {
 		return false
 	}
@@ -102,10 +106,12 @@ func (a PromoteAssessment) shownFiles() map[string]reviewedFileObservations {
 		if !snap.exists && live == nil {
 			continue
 		}
-		obs := reviewedFileObservations{project: snap}
-		if live != nil {
+		obs := reviewedFileObservations{project: snap.withoutBody()}
+		if live != nil && live.entryOnly {
+			obs.folder = live
+		} else if live != nil {
 			obs.hasWorker = true
-			obs.worker = live.worker
+			obs.worker = live.worker.withoutBody()
 		}
 		shown[path] = obs
 	}

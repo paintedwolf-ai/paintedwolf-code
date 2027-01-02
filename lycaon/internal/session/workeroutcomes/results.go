@@ -3,9 +3,9 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -30,28 +30,18 @@ type ActiveWorkflow interface {
 	ScaffoldVarsForSession(context.Context, string) (map[string]any, error)
 }
 type SessionLimits interface {
-	Effective(context.Context, *api.Session) settings.SessionLimits
-}
-
-type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)
-
-type ResultTasks interface {
-	Get(string) (*api.WorkerTask, bool)
-	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+	Effective(context.Context, *api.Session) (settings.SessionLimits, error)
 }
 
 type Results struct {
-	presentation   WorkerPresentation
-	tasks          ResultTasks
+	tasks          FencedTasks
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
 	proofs         TerminalProofs
 	decisions      WorkerDecisions
 	workflowSource ActiveWorkflow
-	digests        *Digests
 	sessions       Sessions
 	limits         SessionLimits
-	closure        ProgressClosureReader
 	workerNames    workercompletion.WorkerNames
 	resultNotices  ResultNotices
 	resultFacts    ResultFactsLookup
@@ -59,31 +49,27 @@ type Results struct {
 
 // ResultNotices describes a settled worker round for its coordinator's
 // notice. The attempt identifies the job claim that produced it.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
+type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
 
 type ResultPorts struct {
-	Presentation   WorkerPresentation
-	Tasks          ResultTasks
+	Tasks          FencedTasks
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
 	Proofs         TerminalProofs
 	Decisions      WorkerDecisions
 	WorkflowSource ActiveWorkflow
-	Digests        *Digests
 	Sessions       Sessions
 	Limits         SessionLimits
-	Closure        ProgressClosureReader
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, sessions: ports.Sessions, limits: ports.Limits}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
-func (m *Results) SetWorkers(tasks ResultTasks)             { m.tasks = tasks }
+func (m *Results) SetWorkers(tasks FencedTasks)             { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
-func (m *Results) SetClosure(closure ProgressClosureReader) { m.closure = closure }
 
 // SetWorkerNames names the worker a job's round belongs to in its facts.
 func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {
@@ -128,20 +114,27 @@ func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID
 		return ""
 	}
 	jobID = strings.TrimSpace(jobID)
+	latest := ""
 	for _, tag := range tags {
-		if strings.TrimSpace(tag.WorkerID) == jobID {
-			return strings.TrimSpace(string(tag.Status))
+		if strings.TrimSpace(tag.WorkerID) != jobID {
+			continue
 		}
+		st := strings.TrimSpace(string(tag.Status))
+		if st == "" || st == string(api.WorkerSummaryStatusNeedsDecision) {
+			continue
+		}
+		latest = st
 	}
-	return ""
+	return latest
 }
 
-// EnvelopeForTerminal builds terminal worker identity and digest references;
-// result facts are read live at wake admission and kick delivery.
-func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completingJobID string) anchor.Envelope {
+// EnvelopeForTerminal builds terminal worker identity;
+// result facts are read live at wake admission and kick delivery. With an error
+// it returns what it could read.
+func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completingJobID string) (anchor.Envelope, error) {
 	var env anchor.Envelope
 	if m == nil {
-		return env
+		return env, nil
 	}
 	jobID := strings.TrimSpace(completingJobID)
 	if jobID == "" {
@@ -149,23 +142,22 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		jobID = m.workerCycleCompletingJobID(ctx, sessionID)
 	}
 	if jobID == "" {
-		return env
+		return env, nil
 	}
 	env.Subject = jobID
-	now := time.Now().UTC()
-	env.CompletedAt = &now
-	if digest := m.digests.Take(jobID); digest != "" {
-		env.WorkerDigest = digest
+	task, err := m.readJob(ctx, jobID)
+	if task != nil {
+		env.CompletedAt = task.CompletedAt
 	}
 	if m.decisions != nil {
-		req, ok, err := m.decisions.GetByJob(ctx, jobID)
-		if err != nil {
-			slog.WarnContext(ctx, "load worker decision for coordinator envelope", "job_id", jobID, "error", err)
+		req, ok, decisionErr := m.decisions.GetByJob(ctx, jobID)
+		if decisionErr != nil {
+			err = errors.Join(err, fmt.Errorf("read worker decision for %s: %w", jobID, decisionErr))
 		} else if ok {
 			env.WithWorkerDecision(req, m.workerName(ctx, jobID))
 		}
 	}
-	return env
+	return env, err
 }
 
 // workerCycleCompletingJobID returns completing_job_id from active-run worker_cycle scaffold vars.
@@ -189,17 +181,23 @@ func (m *Results) workerCycleCompletingJobID(ctx context.Context, sessionID stri
 	return strings.TrimSpace(jobID)
 }
 
-// ReadTask returns a worker job snapshot for outcome bridging, propagating read errors.
-func (m *Results) ReadTask(ctx context.Context, jobID string) (SummaryInput, bool, error) {
+// readJob returns the job, or nil when there is none by that ID.
+func (m *Results) readJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
 	if m == nil || m.tasks == nil {
-		return SummaryInput{}, false, nil
+		return nil, nil
 	}
-	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	task, _, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return SummaryInput{}, false, err
+		return nil, fmt.Errorf("read worker job %s: %w", jobID, err)
 	}
-	if !ok || task == nil {
-		return SummaryInput{}, false, nil
+	return task, nil
+}
+
+// TaskByID returns a worker job snapshot for outcome bridging, propagating read errors.
+func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, bool, error) {
+	task, err := m.readJob(ctx, jobID)
+	if err != nil || task == nil {
+		return SummaryInput{}, false, err
 	}
 	return summaryInputFromTask(task), true, nil
 }
@@ -211,12 +209,19 @@ func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
+		WorkerRecordID:  task.WorkerRecordID,
+		Round:           task.Round,
+		ResultHandle:    task.ResultHandle,
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+		CompletedAt:     task.CompletedAt,
 	}
 	if task.Result != nil {
+		out.NextRound = task.Result.NextRound
+		out.NextRefused = task.Result.NextRefused
+		out.Provenance = task.Result.Provenance
 		out.ChangeReport = task.Result.ChangeReport
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
@@ -240,12 +245,14 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 		return string(api.WorkerSummaryStatusCanceled), err
 	}
 	task.Summary = result.Summary
-	task.ChangeReport = result.ChangeReport
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
 	task.Status = result.Status
 	task.HintCode = result.HintCode
 	task.PolicyFeedback = result.PolicyFeedback
 	task.ReportEvaluated = result.ReportEvaluated
+	if result.ChangeReport != nil {
+		task.ChangeReport = result.ChangeReport
+	}
 	grounding := api.CitationGrounding{}
 	if result.Grounding != nil {
 		grounding = *result.Grounding
@@ -275,22 +282,15 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 }
 
 // RoundRunning reports whether a job's round is still running, which keeps
-// its round notices actionable. A failed read counts as running, so a notice is
-// dropped only when the job is known to have stopped.
-func (m *Results) RoundRunning(ctx context.Context, jobID string) bool {
+// its round notices actionable. A failed job read returns an error so callers
+// keep the notice until the state can be read.
+func (m *Results) RoundRunning(ctx context.Context, jobID string) (bool, error) {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || m.tasks == nil || jobID == "" {
-		return true
+		return true, nil
 	}
-	task, ok, err := m.tasks.ReadTask(ctx, jobID)
-	if err != nil {
-		slog.WarnContext(ctx, "read worker for round notice", "job_id", jobID, "error", err)
-		return true
-	}
-	if !ok || task == nil {
-		return false
-	}
-	return task.Status.IsExecuting()
+	task, err := m.readJob(ctx, jobID)
+	return task != nil && task.Status.IsExecuting(), err
 }
 
 func (m *Results) workerName(ctx context.Context, jobID string) string {

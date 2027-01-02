@@ -145,7 +145,8 @@ var approvedFunctions = []string{
 	"cume_dist", "date", "datetime", "dense_rank", "first_value", "format", "glob",
 	"group_concat", "hex", "ifnull", "iif", "instr", "json", "json_array",
 	"json_array_length", "json_extract", "json_group_array", "json_group_object",
-	"json_object", "json_quote", "json_type", "json_valid", "julianday", "lag",
+	"json_insert", "json_object", "json_patch", "json_quote", "json_remove",
+	"json_replace", "json_set", "json_type", "json_valid", "julianday", "lag",
 	"last_insert_rowid", "last_value", "lead", "length", "like", "lower", "ltrim",
 	"max", "min", "nth_value", "ntile", "nullif", "octet_length", "percent_rank",
 	"printf", "quote", "rank", "replace", "round", "row_number", "rtrim", "sign",
@@ -186,6 +187,7 @@ var approvedModules = []string{
 }
 
 var approvedFunctionSet = makeSet(approvedFunctions)
+var approvedModuleSet = makeSet(approvedModules)
 var ddlFunctionSet = makeSet(ddlFunctions)
 
 var pureAggregateFunctions = makeSet([]string{
@@ -303,3 +305,6 @@ func FunctionAllowed(name string, ddl bool) bool {
 		return false
 	}
 }
+
+// ModuleAllowed reports whether agent SQL may read tables that name supplies.
+func ModuleAllowed(name string) bool { return approvedModuleSet[strings.ToLower(name)] }

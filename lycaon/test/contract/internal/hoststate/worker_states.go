@@ -38,17 +38,19 @@ const (
 
 // WorkerState captures one worker agent state across posture, branch, roots, and parent mode.
 type WorkerState struct {
-	PythonHost               PythonHost
-	PythonHostClass          PythonHostClass
-	ID                       string
-	AgentID                  string
-	ToolProfile              string
-	Posture                  api.SessionPosture
-	BranchView               WorkerBranchView
-	RootCount                int
-	SecondaryRootGit         bool
-	Loading                  WorkerLoadingMode
-	ParentSessionMode        api.SessionMode
+	PythonHost        PythonHost
+	PythonHostClass   PythonHostClass
+	ID                string
+	AgentID           string
+	ToolProfile       string
+	Posture           api.SessionPosture
+	BranchView        WorkerBranchView
+	RootCount         int
+	SecondaryRootGit  bool
+	Loading           WorkerLoadingMode
+	ParentSessionMode api.SessionMode
+	// EditorTurn marks a turn on ToolProfile in a session without a parent.
+	EditorTurn               bool
 	ParentUpgradedAskToAgent bool
 	WebSearch                bool
 	Vision                   bool
@@ -56,6 +58,11 @@ type WorkerState struct {
 	ApprovalPosture          gate.Posture
 	TempState                TempState
 	MCPState                 MCPState
+	// HoldsReview marks a worker that the host has given a review.
+	HoldsReview bool
+	// FolderDatabaseUnlisted marks a worker whose folders have no database that
+	// it can open, so that it reads no scan.
+	FolderDatabaseUnlisted bool
 	// MutationCapable is whether the agent's tool profile in Overlay can mutate.
 	MutationCapable bool
 
@@ -289,7 +296,7 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 	}
 
 	// GAP-06: Broaden worker environment sweeps (ApprovalPosture, WebSearch,
-	// Vision, CommandExternalHidden, TempState) across every stock worker agent
+	// Vision, CommandExternalHidden, TempState, HoldsReview) across every stock worker agent
 	// profile class beyond implementer and repo-researcher.
 	stock := domains.Overlays[0]
 	for _, ag := range stock.WorkerAgents {
@@ -328,6 +335,12 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 			s.TempState = ts
 			seeds = append(seeds, s)
 		}
+		reviewer := agBase
+		reviewer.HoldsReview = true
+		seeds = append(seeds, reviewer)
+		scanless := agBase
+		scanless.FolderDatabaseUnlisted = true
+		seeds = append(seeds, scanless)
 	}
 
 	// Partial deferred-tool loading: feasible >=2-candidate worker + <2-candidate exclusion.
@@ -456,6 +469,12 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 	if seed.PythonHostClass != "" {
 		id += "/py=" + string(pyClass)
 	}
+	if seed.HoldsReview {
+		id += "/review"
+	}
+	if seed.FolderDatabaseUnlisted {
+		id += "/no-folder-database"
+	}
 	return WorkerState{
 		PythonHost:      pythonHost,
 		PythonHostClass: pyClass,
@@ -463,7 +482,7 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
 		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,
-		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MCPState: mcpState, MutationCapable: mutCapable,
+		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MCPState: mcpState, HoldsReview: seed.HoldsReview, FolderDatabaseUnlisted: seed.FolderDatabaseUnlisted, MutationCapable: mutCapable,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, OnWorkerBranch: onBranch,
 		SessionScratchDir: scratch,
 		Loaded:            loaded, Overlay: overlay,

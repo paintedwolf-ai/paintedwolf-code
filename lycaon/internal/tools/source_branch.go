@@ -48,7 +48,7 @@ func (tc ToolContext) SourceLocation(path string) (projectroot.RootRef, string, 
 		return branchSourceLocation(tc.Source.Roots, rel)
 	}
 	abs, root, err := projectroot.ResolveAbs(tc.Source.Roots, tc.Source.ActiveRootID, path)
-	if err != nil || root.ID == "" {
+	if err != nil || root.ID == "" || root.External {
 		return projectroot.RootRef{}, "", false
 	}
 	return root, projectroot.ScopeRel(root, abs), true
@@ -99,9 +99,16 @@ func (tc ToolContext) contextUnrecordedRoots() []string {
 		roots = append(roots, enginepaths.ProgramTempUnder(tc.Host.SessionScratchDir))
 	}
 	for _, root := range tc.Source.Roots {
-		roots = append(roots, root.Path)
+		if !root.External {
+			roots = append(roots, root.Path)
+		}
 	}
 	return roots
+}
+
+// InSessionScratch reports whether path lies in this session's own scratch.
+func (tc ToolContext) InSessionScratch(path string) bool {
+	return confine.WithinSessionDirectory(path, tc.Host.SessionScratchDir)
 }
 
 func (tc ToolContext) outsideLocation(path string) (projectroot.RootRef, string, bool) {
@@ -113,7 +120,7 @@ func (tc ToolContext) outsideLocation(path string) (projectroot.RootRef, string,
 		abs = filepath.Clean(path)
 	}
 	// Session scratch lies inside the host's state, which is otherwise unrecorded.
-	scratch := confine.WithinSessionDirectory(abs, tc.Host.SessionScratchDir)
+	scratch := tc.InSessionScratch(abs)
 	for _, root := range tc.unrecordedRoots() {
 		if root == "" || scratch && confine.PathAtOrUnder(fspath.CanonicalPath(tc.Host.SessionScratchDir), fspath.CanonicalPath(root)) {
 			continue

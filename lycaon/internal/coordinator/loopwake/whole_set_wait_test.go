@@ -2,15 +2,17 @@ package loopwake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -18,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,7 +31,6 @@ type wholeSetHarness struct {
 	awaitDB   *awaitstore.Store
 	watchDB   *watch.Store
 	loop      *LoopEngine
-	reg       *tools.DefaultRegistry
 	clock     *testutil.FakeClock
 	sessionID string
 	projectID string
@@ -59,7 +59,6 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		awaitDB:   &awaitstore.Store{DB: database},
 		watchDB:   watch.NewStore(database, clock, watch.ProjectRootAuthority(database)),
 		loop:      NewLoopEngine(),
-		reg:       tools.NewDefaultRegistry(),
 		clock:     clock,
 		sessionID: sessionID,
 		projectID: testdbseed.DefaultProjectID,
@@ -67,6 +66,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		resumeCh:  make(chan WaitDelivery, 8),
 		failureCh: make(chan RecoveredWaitFailure, 8),
 	}
+	t.Cleanup(func() { h.loop.ForgetSession(context.Background(), sessionID) })
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
@@ -115,26 +115,30 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		h.promptCount.Add(1)
 		return &promptresult.Result{}, nil
 	}
-	deps.WorkerName = func(_ context.Context, jobID string) string {
+	deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for _, w := range h.reading.Workers {
 			if w.Key.JobID == jobID {
-				return w.Key.WorkerName
+				return w.Key.WorkerName, nil
 			}
 		}
-		return ""
+		return "", nil
 	}
 	h.deps = deps
 	h.loop.SetDeps(deps)
-	err := RegisterWaitTool(h.reg, h.loop.Subscriptions, WaitToolDeps{
-		Store:          h.awaitDB,
-		Watches:        h.watchDB,
-		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) bool { return true },
+	h.loop.Subscriptions.Connect(WaitDeps{
+		WaitReports: workeroutcomes.WaitReports{InstructionsUnreadable: "failure-detail", AllIdle: "idle-detail", DecisionPending: "decision-detail", PrerequisiteAction: "prerequisite-detail", RecoveryRequired: "repair-detail", DispatchedFinished: "finished-detail"},
+		Store:       h.awaitDB, Watches: h.watchDB,
 	})
-	testutil.FailErr(t, "RegisterWaitTool", err)
 	return h
+}
+
+// trackOwed gives the harness loop a ledger of owed results.
+func (h *wholeSetHarness) trackOwed() *owedLedger {
+	owed := trackOwed(&h.deps)
+	h.loop.SetDeps(h.deps)
+	return owed
 }
 
 func (h *wholeSetHarness) bumpGen() int64 {
@@ -162,27 +166,23 @@ func (h *wholeSetHarness) setReading(r workeroutcomes.ParentReading, err error) 
 	h.mu.Unlock()
 }
 
-func (h *wholeSetHarness) callWait(args map[string]any) (WaitToolResult, error) {
-	out, err := h.reg.Run(h.t.Context(), "wait", args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  h.sessionID,
-			ProjectID:  h.projectID,
-			ToolCallID: "call-wait",
-			Agent:      "coordinator",
-		},
-	})
-	if err != nil {
-		return WaitToolResult{}, err
+// takeUp has the host take up a stored wait on conditions. It returns the
+// lease and the kind of condition that ended it at once, if one did.
+func (h *wholeSetHarness) takeUp(conditions ...awaitstore.Condition) (string, string) {
+	h.t.Helper()
+	lease := takeUpWait(h.t, h.loop, h.awaitDB, h.sessionID, conditions...)
+	_, active, err := h.awaitDB.ForSession(h.t.Context(), h.sessionID)
+	testutil.FailErr(h.t, "read the wait", err)
+	if active {
+		return lease, ""
 	}
-	var res WaitToolResult
-	testutil.FailErr(h.t, "unmarshal wait result", json.Unmarshal([]byte(out), &res))
-	return res, nil
+	return lease, testutil.Receive(h.t, "the ended wait", h.resumeCh).Condition.Kind
 }
 
 func parkedWorkerReading(parentID, name, jobID string) workeroutcomes.WorkerReading {
 	return workeroutcomes.WorkerReading{
 		Key:       workeroutcomes.WorkerRoundKey{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parentID, WorkerID: "w-" + name, WorkerName: name, Ordinal: 1, JobID: jobID},
-		State:     workerstate.Working,
+		State:     api.WorkerStateWorking,
 		Reason:    workerstate.ReasonParked,
 		JobStatus: api.WorkerStatusWaiting,
 		Parked:    true,
@@ -192,144 +192,12 @@ func parkedWorkerReading(parentID, name, jobID string) workeroutcomes.WorkerRead
 func idleWorkerReading(parentID, name, jobID, outcome string) workeroutcomes.WorkerReading {
 	return workeroutcomes.WorkerReading{
 		Key:           workeroutcomes.WorkerRoundKey{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parentID, WorkerID: "w-" + name, WorkerName: name, Ordinal: 1, JobID: jobID},
-		State:         workerstate.Idle,
+		State:         api.WorkerStateIdle,
 		JobStatus:     api.WorkerStatusComplete,
 		OutcomeStatus: outcome,
 		Accounted:     true,
 		Reusable:      true,
 	}
-}
-
-func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
-	t.Run("only_remaining_worker_parked_parks", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-only-parked")
-		gen := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-			Workers: []workeroutcomes.WorkerReading{
-				parkedWorkerReading(h.sessionID, "rev-parked", "job-parked"),
-			},
-		}, nil)
-
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "wait only parked worker", err)
-		if res.Status != "parked" || res.LeaseID == "" {
-			t.Fatalf("status=%q lease=%q, want parked while the only worker is parked", res.Status, res.LeaseID)
-		}
-	})
-
-	t.Run("asking_worker_interrupts_with_decision_reason", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-ask")
-		gen := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-			Workers: []workeroutcomes.WorkerReading{
-				parkedWorkerReading(h.sessionID, "rev-parked", "job-parked"),
-				{
-					Key:             workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-ask", WorkerName: "rev-ask", Ordinal: 1, JobID: "job-ask"},
-					State:           workerstate.Asking,
-					DecisionPending: true,
-				},
-			},
-		}, nil)
-
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "wait asking", err)
-		if res.Status != workerDecisionNeededKind {
-			t.Fatalf("status=%q, want %q (never all_workers_idle or parked)", res.Status, workerDecisionNeededKind)
-		}
-		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptDecision) {
-			t.Fatalf("conditions=%+v, want outcome %q", res.Conditions, workeroutcomes.WaitInterruptDecision)
-		}
-		if _, armed, _ := h.awaitDB.ForSession(t.Context(), h.sessionID); armed {
-			t.Fatal("must not arm a lease when a worker decision is pending")
-		}
-	})
-
-	t.Run("held_dependent_with_failed_producer_surfaces_prerequisite_action", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-prereq")
-		gen := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-			Workers: []workeroutcomes.WorkerReading{
-				{
-					Key:   workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-dep", WorkerName: "consumer-1", Ordinal: 1, JobID: "job-dep"},
-					State: workerstate.Waiting,
-					Prerequisite: workeroutcomes.PrerequisiteState{
-						Held:              true,
-						HasActiveProducer: false,
-						ActionableFailure: true,
-					},
-				},
-			},
-		}, nil)
-
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "wait prerequisite", err)
-		if res.Status != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
-			t.Fatalf("status=%q, want %q", res.Status, workeroutcomes.WaitInterruptPrerequisiteAction)
-		}
-		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction) {
-			t.Fatalf("conditions=%+v, want prerequisite_action_required", res.Conditions)
-		}
-	})
-
-	t.Run("read_error_or_torn_read_never_satisfies_or_arms", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-err")
-		wantErr := &workeroutcomes.ReadUnknownError{
-			Kind:      workeroutcomes.ReadUnknownReadFailed,
-			SessionID: h.sessionID,
-			Detail:    "torn read",
-			Err:       workeroutcomes.ErrTornWorkerRead,
-		}
-		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: wantErr}, wantErr)
-
-		_, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		if err == nil {
-			t.Fatal("expected typed read error, got nil")
-		}
-		if _, ok := workeroutcomes.IsReadUnknown(err); !ok {
-			t.Fatalf("err=%v, want *workeroutcomes.ReadUnknownError", err)
-		}
-		if _, armed, _ := h.awaitDB.ForSession(t.Context(), h.sessionID); armed {
-			t.Fatal("must not arm a lease on unknown worker state")
-		}
-	})
-
-	t.Run("truthful_idle_copy_replaces_pending_or_running_text", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-idle")
-		gen := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-			Workers: []workeroutcomes.WorkerReading{
-				idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete"),
-			},
-		}, nil)
-
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "wait idle", err)
-		if res.Status != "all_workers_idle" {
-			t.Fatalf("status=%q, want all_workers_idle", res.Status)
-		}
-		if res.Reason != allWorkersIdleSatisfiedReport {
-			t.Fatalf("reason=%q, want %q", res.Reason, allWorkersIdleSatisfiedReport)
-		}
-	})
 }
 
 func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
@@ -340,11 +208,7 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen1, Known: true,
 			Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "w1", "job-1")},
 		}, nil)
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "arm lease", err)
+		lease, _ := h.takeUp(waitOn(WaitTriggerAllWorkersIdle))
 
 		// First read sees job-1 finishing (would satisfy at gen1), but before
 		// SettleLeaseIfGeneration commits, a new ordinal (job-2) bumps gen1 -> gen2!
@@ -373,44 +237,8 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 		h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-1")
 		active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
 		testutil.FailErr(t, "ForSession", err)
-		if !ok || active.ID != res.LeaseID {
+		if !ok || active.ID != lease {
 			t.Fatalf("lease must stay armed after concurrent new ordinal; got active=%v id=%q", ok, active.ID)
-		}
-	})
-
-	t.Run("arm_rolls_back_and_recomputes_when_last_worker_finishes_concurrently", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-race-arm")
-		gen1 := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen1, Known: true,
-			Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "w1", "job-1")},
-		}, nil)
-		h.mu.Lock()
-		h.readCount = 0
-		h.onRead = func(attempt int) {
-			if attempt == 1 {
-				// Simulate worker finishing right after ReadParent returns gen1, before ArmIfGeneration runs.
-				gen2 := h.bumpGen()
-				h.mu.Lock()
-				h.reading = workeroutcomes.ParentReading{
-					ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen2, Known: true,
-					Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "w1", "job-1", "complete")},
-				}
-				h.mu.Unlock()
-			}
-		}
-		h.mu.Unlock()
-
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "wait race arm", err)
-		if res.Status != "all_workers_idle" {
-			t.Fatalf("status=%q, want immediate all_workers_idle after generation mismatch retry", res.Status)
-		}
-		if _, armed, _ := h.awaitDB.ForSession(t.Context(), h.sessionID); armed {
-			t.Fatal("stale lease must not remain armed after arm rollback")
 		}
 	})
 
@@ -425,20 +253,16 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 			},
 			PendingDeliveryJobs: []string{"job-1", "job-2"},
 		}, nil)
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-		})
-		testutil.FailErr(t, "arm lease", err)
-		if res.Status != "parked" {
-			t.Fatalf("status=%q, want parked while deliveries are pending", res.Status)
+		lease, ended := h.takeUp(waitOn(WaitTriggerAllWorkersIdle))
+		if ended != "" {
+			t.Fatalf("the wait ended with %q while deliveries are pending", ended)
 		}
 
 		// Publishing job-1 excludes only job-1; job-2 delivery is still pending.
 		h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-1")
 		active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
 		testutil.FailErr(t, "ForSession", err)
-		if !ok || active.ID != res.LeaseID {
+		if !ok || active.ID != lease {
 			t.Fatalf("lease must stay armed while job-2 delivery is still pending")
 		}
 	})
@@ -448,7 +272,7 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 // acknowledgement still ends a wait for the whole set, and only then.
 func TestShownResultStillEndsWholeSetWait(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-shown-before-delivery")
-	h.deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return false, nil })
+	h.deps.JobOwed = func(context.Context, string, string) (bool, error) { return true, nil }
 	h.loop.SetDeps(h.deps)
 	first := idleWorkerReading(h.sessionID, "w1", "job-1", "complete")
 	reading := workeroutcomes.ParentReading{
@@ -457,15 +281,11 @@ func TestShownResultStillEndsWholeSetWait(t *testing.T) {
 		PendingDeliveryJobs: []string{"job-1"},
 	}
 	h.setReading(reading, nil)
-	res, err := h.callWait(map[string]any{
-		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-		"timeout_ms": 60000,
-	})
-	testutil.FailErr(t, "arm lease", err)
+	lease, _ := h.takeUp(waitOn(WaitTriggerAllWorkersIdle))
 	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-1")
 	active, armed, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
 	testutil.FailErr(t, "read wait beside a running worker", err)
-	if !armed || active.ID != res.LeaseID {
+	if !armed || active.ID != lease {
 		t.Fatalf("wait ended while job-2 was running: armed=%v lease=%q", armed, active.ID)
 	}
 
@@ -557,10 +377,9 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 	})
 }
 
-func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
+func TestRecoverWaitLeasesWholeSetAsksAgain(t *testing.T) {
 	t.Run("transient_unknown_then_settled_with_no_later_events", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-transient")
-		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
 		gen := h.bumpGen()
 		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient busy"}
 		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
@@ -579,7 +398,8 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		delivery := testutil.Receive(t, "bounded recheck delivery", h.resumeCh)
+		h.pass()
+		delivery := testutil.Receive(t, "delivery after the pass", h.resumeCh)
 		if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
 			t.Fatalf("unexpected recovery delivery: %+v", delivery)
 		}
@@ -604,14 +424,14 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		}
 	})
 
-	t.Run("persistent_unknown_exhausts_without_reporting_satisfaction", func(t *testing.T) {
+	t.Run("state_that_needs_repair_ends_the_wait_as_unknown", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-err")
-		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
-		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
+		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownRecoveryRequired, SessionID: h.sessionID}
 		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
 		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.pass()
 		select {
 		case failure := <-h.failureCh:
 			if failure.LeaseID != lease.ID {
@@ -624,22 +444,21 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", failure.Condition)
 			}
 			if failure.Condition.Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
-				t.Fatalf("unexpected exhaustion condition: %+v", failure.Condition)
+				t.Fatalf("unexpected condition: %+v", failure.Condition)
 			}
 		case <-time.After(3 * time.Second):
-			t.Fatal("timed out waiting for bounded recovery recheck exhaustion")
+			t.Fatal("timed out waiting for the recovered wait to end")
 		}
 		h.mu.Lock()
 		gotResumes := len(h.resumes)
 		h.mu.Unlock()
 		if gotResumes != 0 {
-			t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model on unknown exhaustion)", gotResumes)
+			t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model on unknown state)", gotResumes)
 		}
 	})
 
 	t.Run("repeated_generation_conflicts_recheck_and_settle_cleanly", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-genconflict")
-		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
 		gen := h.bumpGen()
 		h.setReading(workeroutcomes.ParentReading{
 			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
@@ -650,14 +469,14 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		h.onRead = func(attempt int) {
 			if attempt <= maxGenerationCommitAttempts {
 				// Bump DB generation on every initial recovery attempt so the
-				// synchronous loop exhausts and schedules bounded recheck.
+				// synchronous loop gives up and leaves the wait to the pass.
 				nextGen := h.bumpGen()
 				h.mu.Lock()
 				h.reading.Generation = nextGen - 1 // stale by 1 during initial attempts
 				h.mu.Unlock()
 				return
 			}
-			// Stabilize on the first background recheck attempt with no later events.
+			// Stabilize on the pass with no later events.
 			tx, err := h.db.BeginTx(t.Context(), nil)
 			if err == nil {
 				cur, gErr := awaitstore.ParentGenerationFromTx(t.Context(), tx, h.sessionID)
@@ -673,13 +492,14 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.pass()
 		select {
 		case delivery := <-h.resumeCh:
 			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
 				t.Fatalf("unexpected recovery delivery after generation conflicts: %+v", delivery)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for bounded recheck after generation conflicts")
+			t.Fatal("timed out waiting for the pass after generation conflicts")
 		}
 	})
 
@@ -731,48 +551,43 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 		Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-parked", "job-parked")},
 	}, nil)
 
-	reg, err := h.watchDB.Register(t.Context(), watch.RegisterRequest{
-		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: h.projectID, SessionID: h.sessionID},
-		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
-		ExpiresAt:  h.clock.Now().Add(5 * time.Minute),
-	})
-	testutil.FailErr(t, "register watch", err)
+	reg := h.registerProcessWatch(t)
 
-	// Combined watch + all_workers_idle while the worker is parked must park (never falsely satisfy).
-	res, err := h.callWait(map[string]any{
-		"conditions": []any{
-			map[string]any{"kind": "watch_match", "handles": []any{reg.Handle}},
-			map[string]any{"kind": "all_workers_idle"},
-		},
-		"timeout_ms": 60000,
-	})
-	testutil.FailErr(t, "wait watch+all_workers_idle", err)
-	if res.Status != "parked" {
-		t.Fatalf("status=%q, want parked when the worker is parked", res.Status)
+	wait := func() string {
+		t.Helper()
+		lease := awaittest.ArmOnWatches(t, h.awaitDB, awaitstore.Lease{
+			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator", Deadline: time.Now().UTC().Add(10 * time.Minute),
+			Conditions: []awaitstore.Condition{waitOn(WaitTriggerWatchMatch, reg.Handle), waitOn(WaitTriggerAllWorkersIdle)},
+		}, reg.Handle)
+		testutil.FailErr(t, "take up the wait", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		if active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID); err != nil || ok {
+			if err != nil || active.ID != lease.ID {
+				t.Fatalf("wait %+v, %v", active, err)
+			}
+			return ""
+		}
+		return testutil.Receive(t, "the ended wait", h.resumeCh).Condition.Kind
 	}
 
-	// Asking worker interrupts combined watch+all_workers_idle immediately with decision reason.
+	// A wait for a watch and every worker goes on while the worker is parked.
+	if ended := wait(); ended != "" {
+		t.Fatalf("the wait ended with %q while the worker is parked", ended)
+	}
+
+	// An asking worker ends it.
 	gen2 := h.bumpGen()
 	h.setReading(workeroutcomes.ParentReading{
 		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen2, Known: true,
 		Workers: []workeroutcomes.WorkerReading{
 			{
 				Key:             workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-ask", WorkerName: "rev-ask", Ordinal: 1, JobID: "job-ask"},
-				State:           workerstate.Asking,
+				State:           api.WorkerStateAsking,
 				DecisionPending: true,
 			},
 		},
 	}, nil)
-	resDec, err := h.callWait(map[string]any{
-		"conditions": []any{
-			map[string]any{"kind": "watch_match", "handles": []any{reg.Handle}},
-			map[string]any{"kind": "all_workers_idle"},
-		},
-		"timeout_ms": 60000,
-	})
-	testutil.FailErr(t, "wait watch+asking", err)
-	if resDec.Status != workerDecisionNeededKind {
-		t.Fatalf("status=%q, want %q", resDec.Status, workerDecisionNeededKind)
+	if ended := wait(); ended != workerDecisionNeededKind {
+		t.Fatalf("the wait ended with %q, want %q", ended, workerDecisionNeededKind)
 	}
 }
 
@@ -810,10 +625,10 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 			return &api.Session{ID: id}, nil
 		},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
-			return surface.ImplementSessionState{WorkerReadUnknown: true}
+			return surface.ImplementSessionState{WorkersUnread: errors.New("worker read failed")}
 		},
 	})
-	got := actionable(t.Context(), HostWakeActionableInput{
+	got, _ := actionable(t.Context(), HostWakeActionableInput{
 		SessionID:       "parent-unk",
 		Wake:            anchor.WorkerTaskFinished,
 		CompletingJobID: "job-1",
@@ -821,4 +636,220 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 	if got != api.WakeReasonLookupFailed {
 		t.Fatalf("reason = %q, want %q on WorkerReadUnknown", got, api.WakeReasonLookupFailed)
 	}
+}
+
+func TestUnreadableInstructionsInterruptWholeSetWait(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-unreadable")
+	read := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Workers: []workeroutcomes.WorkerReading{
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "queued"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true, RoundOpen: true},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "running"}, State: api.WorkerStateWorking},
+	}}
+	h.setReading(read, nil)
+	lease := takeUpWait(t, h.loop, h.awaitDB, h.sessionID, waitOn(WaitTriggerAllWorkersIdle))
+	delivery := testutil.Receive(t, "the ended wait", h.resumeCh)
+	if delivery.LeaseID != lease {
+		t.Fatalf("delivery=%+v", delivery)
+	}
+	winner := delivery.Condition
+	if winner.Report != "failure-detail" || !strings.Contains(WaitEndedText(winner), winner.Report) || !strings.Contains(WaitEndedText(winner), "reader") {
+		t.Fatalf("missing wait details: %+v", winner)
+	}
+	if !conditionDependsOnWorkerGeneration(winner) || winner.Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptInstructions) || len(winner.Handles) != 1 || winner.Handles[0] != "reader" {
+		t.Fatalf("winner=%+v", winner)
+	}
+	read.Generation = h.bumpGen()
+	read.Workers = read.Workers[1:]
+	h.setReading(read, nil)
+	if _, ended := h.takeUp(waitOn(WaitTriggerAllWorkersIdle)); ended != "" {
+		t.Fatalf("the wait for the writer ended with %q", ended)
+	}
+}
+
+func TestWaitSelectionAcrossWorkerTransitions(t *testing.T) {
+	next := func(names ...string) awaitstore.Condition { return waitOn(WaitTriggerNextWorkerDone, names...) }
+	all := waitOn(WaitTriggerAllWorkersIdle)
+	for _, sub := range []struct {
+		name         string
+		conditions   []awaitstore.Condition
+		selects, all bool
+	}{
+		{"named", []awaitstore.Condition{next("reader")}, true, false},
+		{"other", []awaitstore.Condition{next("writer")}, false, false},
+		{"any", []awaitstore.Condition{next()}, true, false},
+		{"union", []awaitstore.Condition{next("writer"), next()}, true, false},
+		{"all", []awaitstore.Condition{all}, true, true},
+		{"both", []awaitstore.Condition{next("writer"), all}, true, true},
+	} {
+		for _, stage := range []string{"live", "recovered"} {
+			for _, disposition := range []string{"damaged", "prerequisite", "finished", "decision"} {
+				t.Run(sub.name+"/"+stage+"/"+disposition, func(t *testing.T) {
+					h := newWholeSetHarness(t, "parent-selection")
+					h.setWorkflow(workflowFixturePorts(StubLoopWF{run: &api.WorkflowRun{ID: "work", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}, vars: map[string]any{"coordinator_batch": map[string]any{"phase": batch.PhaseDispatch, "seq": 1}}}))
+					reader := idleWorkerReading(h.sessionID, "reader", "current", "complete")
+					want := string(workeroutcomes.WaitInterruptInstructions)
+					switch disposition {
+					case "damaged":
+						reader.State, reader.Reason, reader.Queued, reader.JobStatus = api.WorkerStateRecovering, workerstate.ReasonUnreadable, true, api.WorkerStatusPending
+						reader.RoundOpen = true
+					case "prerequisite":
+						reader.State, reader.JobStatus = api.WorkerStateWaiting, api.WorkerStatusHeld
+						reader.Prerequisite = workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}
+						want = string(workeroutcomes.WaitInterruptPrerequisiteAction)
+					case "decision":
+						reader.State, reader.JobStatus = api.WorkerStateAsking, api.WorkerStatusHeld
+						want = workerDecisionNeededKind
+					case "finished":
+						want = string(WaitTriggerNextWorkerDone)
+						if sub.all {
+							want = string(WaitTriggerAllWorkersIdle)
+						}
+					}
+					read := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Workers: []workeroutcomes.WorkerReading{reader}}
+					if !sub.selects || disposition != "finished" || sub.name == "named" {
+						read.Workers = append(read.Workers, parkedWorkerReading(h.sessionID, "writer", "other"))
+					}
+					if !sub.selects && disposition != "decision" {
+						want = ""
+					}
+					h.setReading(read, nil)
+					var got string
+					switch stage {
+					case "live":
+						triggers, _ := triggersFromConditions(sub.conditions)
+						in := waitMatchInput{Wake: anchor.WorkerTaskFinished, WholeSet: read.WholeSetWait(""), hasGeneration: true, WorkerHandles: conditionTargets(sub.conditions, WaitTriggerNextWorkerDone).filter()}
+						if disposition == "finished" {
+							in.Worker = "reader"
+							in.CompletingJobID = "current"
+						}
+						if winner, ok := waitConditionForWake(triggers, in); ok {
+							got = winner.Kind
+						}
+					case "recovered":
+						_, got = h.takeUp(sub.conditions...)
+					}
+					if got != want {
+						t.Fatalf("winning condition = %q, want %q (empty keeps the wait)", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestProcessAlternativesKeepUnfilteredSubscription(t *testing.T) {
+	stored := []awaitstore.Condition{waitOn(WaitTriggerProcessDone, "one"), waitOn(WaitTriggerProcessDone)}
+	triggers, restored := triggersFromConditions(stored)
+	for _, handles := range [][]string{conditionTargets(stored, WaitTriggerProcessDone).filter(), restored} {
+		if !waitEventMatches(triggers, waitMatchInput{Wake: anchor.ProcessFinished, Subject: "other", ProcessHandles: handles}) {
+			t.Fatalf("process alternative suppressed by %v", handles)
+		}
+	}
+}
+
+func TestNamedWaitUsesOnlyItsCurrentRound(t *testing.T) {
+	w := workerSubscription([]WaitTrigger{WaitTriggerNextWorkerDone}, []string{"reader"})
+	reader := parkedWorkerReading("parent", "reader", "new")
+	reader.Key.Ordinal = 2
+	reader.LatestResultOrdinal, reader.LatestResultJobID = 1, "old"
+	read := workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{reader}}
+	judge := func(in *waitMatchInput, want string) {
+		t.Helper()
+		matched, ok := w.condition(read.WholeSetWait(""), workeroutcomes.WaitReports{}, in)
+		if ok != (want != "") || matched.Kind != want {
+			t.Fatalf("condition=%+v matched=%v want=%q on %+v", matched, ok, want, read.Workers)
+		}
+	}
+	judge(nil, "")
+	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "old"}, "")
+	read.Workers[0] = idleWorkerReading("parent", "reader", "new", "complete")
+	read.Workers[0].DeliveryOutstanding = true
+	read.PendingDeliveryJobs = []string{"new"}
+	judge(nil, "")
+	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "new"}, "")
+	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "new"}, string(WaitTriggerNextWorkerDone))
+	read.Workers[0].DeliveryOutstanding = false
+	read.PendingDeliveryJobs = nil
+	judge(nil, string(WaitTriggerNextWorkerDone))
+	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "old"}, "")
+	read.Workers = []workeroutcomes.WorkerReading{
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "other"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true, RoundOpen: true},
+		{Key: reader.Key, State: api.WorkerStateWaiting, Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}},
+	}
+	judge(nil, string(workeroutcomes.WaitInterruptPrerequisiteAction))
+}
+
+func TestWorkerWaitBeforeWriterDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source *WorkflowDomains
+		worker bool
+		want   string
+	}{
+		{"read worker", nil, true, string(workeroutcomes.WaitInterruptInstructions)},
+		{"not yet dispatched", nil, false, ""},
+		{"pending question", pendingAskIdleWaitLoopDeps().WorkflowSource, true, ""},
+		{"closed", workflowFixturePorts(closedBatchLoopWF(1)), true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newWholeSetHarness(t, "read-only")
+			if tc.source != nil {
+				h.setWorkflow(tc.source)
+			}
+			r := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), CoordinatorSessionID: h.sessionID, ProjectID: h.projectID}
+			if tc.worker {
+				r.Workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "blocked"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true, RoundOpen: true}}
+			}
+			h.setReading(r, nil)
+			if _, got := h.takeUp(waitOn(WaitTriggerNextWorkerDone)); got != tc.want {
+				t.Fatalf("the wait ended with %q, want %q (empty keeps it)", got, tc.want)
+			}
+		})
+	}
+}
+
+type waitWorkflowFailure struct {
+	StubLoopWF
+	active, varsErr error
+}
+
+func (w waitWorkflowFailure) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
+	return w.run, w.active
+}
+func (w waitWorkflowFailure) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, w.varsErr
+}
+
+func TestWorkflowReadFailureDoesNotSettleWait(t *testing.T) {
+	unread := errors.New("workflow unavailable")
+	for _, source := range []struct {
+		name    string
+		failure waitWorkflowFailure
+	}{
+		{"run", waitWorkflowFailure{active: unread}},
+		{"scaffold", waitWorkflowFailure{StubLoopWF: StubLoopWF{run: &api.WorkflowRun{ID: "work", Status: api.WorkflowRunStatusRunning}}, varsErr: unread}},
+	} {
+		t.Run(source.name, func(t *testing.T) {
+			h := newWholeSetHarness(t, "unknown")
+			h.setWorkflow(workflowFixturePorts(source.failure))
+			lease := h.armWholeSetWait(t)
+			status, err := reconcileRecoveredWholeSetLease(t.Context(), h.loop.Subscriptions, h.awaitDB, lease, []WaitTrigger{WaitTriggerAllWorkersIdle})
+			if !errors.Is(err, unread) || status != recoveredWholeSetNeedsRecheck {
+				t.Fatalf("recovery=%v err=%v", status, err)
+			}
+			if _, active, err := h.awaitDB.ForSession(t.Context(), h.sessionID); err != nil || !active {
+				t.Fatalf("the unread workflow ended the wait: active=%v err=%v", active, err)
+			}
+		})
+	}
+}
+
+func (h *wholeSetHarness) registerProcessWatch(t *testing.T) watch.RegisterReceipt {
+	t.Helper()
+	reg, err := h.watchDB.Register(t.Context(), watch.RegisterRequest{
+		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: h.projectID, SessionID: h.sessionID},
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
+		ExpiresAt:  h.clock.Now().Add(5 * time.Minute),
+	})
+	testutil.FailErr(t, "register watch", err)
+	return reg
 }

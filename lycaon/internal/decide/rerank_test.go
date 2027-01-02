@@ -15,7 +15,7 @@ import (
 )
 
 func enabled(k, chunk int, weight float64) decide.Policies {
-	return decide.Policies{decide.SiteRepomapTags: decide.RerankPolicy{
+	return decide.Policies{decide.SiteProjectSearch: decide.RerankPolicy{
 		Enabled: true, Deadline: time.Second, MaxCandidates: k, Chunk: chunk, Weight: weight,
 	}}
 }
@@ -42,7 +42,7 @@ func TestRerankBlendsTheLexicalTopKInChunks(t *testing.T) {
 	fake := &chunkFake{byText: map[string]float64{"a": 4, "b": 0, "c": 2, "d": 4}}
 	rr := decide.Reranker{Decider: fake, Policies: enabled(3, 2, 1)}
 	lexical := []float64{0.1, 0.9, 0.5, 0.0}
-	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "find it", lexical, []string{"a", "b", "c", "d"})
+	got, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "find it", lexical, []string{"a", "b", "c", "d"})
 	if outcome.Abstained || outcome.Scored != 3 || outcome.Candidates != 4 {
 		t.Fatalf("outcome = %+v", outcome)
 	}
@@ -79,7 +79,7 @@ func TestRerankAbstainsWithoutChangingOrder(t *testing.T) {
 		{"fault", decide.Reranker{Decider: &decidetest.Fake{Err: errors.New("boom")}, Policies: enabled(2, 2, 1)}, "t", decide.AbstainEngineFault},
 	}
 	for _, tc := range cases {
-		got, outcome := tc.rr.Rerank(context.Background(), decide.SiteRepomapTags, tc.task, lexical, texts)
+		got, outcome := tc.rr.Rerank(context.Background(), decide.SiteProjectSearch, tc.task, lexical, texts)
 		if !outcome.Abstained || outcome.Reason != tc.want || (tc.want == decide.AbstainEngineFault) != (outcome.Fault != "") {
 			t.Fatalf("%s: outcome = %+v", tc.name, outcome)
 		}
@@ -87,7 +87,7 @@ func TestRerankAbstainsWithoutChangingOrder(t *testing.T) {
 			t.Fatalf("%s: abstention changed scores: %v", tc.name, got)
 		}
 	}
-	single, outcome := (decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(2, 2, 1)}).Rerank(context.Background(), decide.SiteRepomapTags, "t", []float64{1}, []string{"only"})
+	single, outcome := (decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(2, 2, 1)}).Rerank(context.Background(), decide.SiteProjectSearch, "t", []float64{1}, []string{"only"})
 	if !outcome.Abstained || outcome.Reason != decide.AbstainNothingToRank || len(single) != 1 {
 		t.Fatalf("single candidate outcome = %+v", outcome)
 	}
@@ -112,7 +112,7 @@ func TestRerankSkipsASiteTheEngineCannotServeInTime(t *testing.T) {
 	// Two chunks of 16 at 600 ms each cannot finish within the 1 s deadline.
 	slow := &decidetest.Fake{ReferenceTime: 600 * time.Millisecond}
 	rr := decide.Reranker{Decider: slow, Policies: enabled(32, 16, 1)}
-	out, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical, texts)
+	out, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "t", lexical, texts)
 	if !outcome.Abstained || outcome.Reason != decide.AbstainTooSlow || !slices.Equal(out, lexical) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
@@ -120,21 +120,21 @@ func TestRerankSkipsASiteTheEngineCannotServeInTime(t *testing.T) {
 		t.Fatalf("a site the engine cannot serve in time still asked it: %d calls", len(slow.Ranks))
 	}
 	// One chunk fits, and so does an engine that has not measured itself.
-	if _, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical[:16], texts[:16]); outcome.Abstained {
+	if _, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "t", lexical[:16], texts[:16]); outcome.Abstained {
 		t.Fatalf("one chunk within the deadline abstained: %+v", outcome)
 	}
 	unmeasured := decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(32, 16, 1)}
-	if _, outcome := unmeasured.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical, texts); outcome.Abstained {
+	if _, outcome := unmeasured.Rerank(context.Background(), decide.SiteProjectSearch, "t", lexical, texts); outcome.Abstained {
 		t.Fatalf("an unmeasured engine abstained: %+v", outcome)
 	}
 }
 
 func TestRerankHonoursTheDeadline(t *testing.T) {
 	t.Parallel()
-	policies := decide.Policies{decide.SiteRepomapTags: decide.RerankPolicy{Enabled: true, Deadline: 30 * time.Millisecond, MaxCandidates: 4, Chunk: 4, Weight: 1}}
+	policies := decide.Policies{decide.SiteProjectSearch: decide.RerankPolicy{Enabled: true, Deadline: 30 * time.Millisecond, MaxCandidates: 4, Chunk: 4, Weight: 1}}
 	rr := decide.Reranker{Decider: &stallFake{}, Policies: policies}
 	lexical := []float64{0.5, 0.4}
-	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+	got, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "t", lexical, []string{"a", "b"})
 	if !outcome.Abstained || outcome.Reason != decide.AbstainDeadline || !slices.Equal(got, lexical) {
 		t.Fatalf("outcome = %+v scores = %v", outcome, got)
 	}
@@ -144,8 +144,8 @@ func TestRerankObservesEveryCall(t *testing.T) {
 	t.Parallel()
 	var seen []decide.Observation
 	rr := decide.Reranker{Decider: &decidetest.Fake{Scores: []float64{4, 2}}, Policies: enabled(2, 2, 2), Observe: func(o decide.Observation) { seen = append(seen, o) }}
-	rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", []float64{0, 0}, []string{"p", "q"})
-	rr.Rerank(context.Background(), decide.SiteRepomapTags, "", []float64{0, 0}, []string{"p", "q"})
+	rr.Rerank(context.Background(), decide.SiteProjectSearch, "t", []float64{0, 0}, []string{"p", "q"})
+	rr.Rerank(context.Background(), decide.SiteProjectSearch, "", []float64{0, 0}, []string{"p", "q"})
 	if len(seen) != 2 {
 		t.Fatalf("observations = %d", len(seen))
 	}
@@ -155,7 +155,7 @@ func TestRerankObservesEveryCall(t *testing.T) {
 	if !seen[1].Outcome.Abstained || seen[1].Unit != nil {
 		t.Fatalf("abstained observation = %+v", seen[1])
 	}
-	if !rr.Active(decide.SiteRepomapTags) || rr.Active(decide.SiteWebPages) {
+	if !rr.Active(decide.SiteProjectSearch) || rr.Active(decide.SiteWebPages) {
 		t.Fatal("Active must follow the site policy")
 	}
 }
@@ -164,17 +164,17 @@ func TestObserverAloneKeepsASiteActiveAndAbstains(t *testing.T) {
 	t.Parallel()
 	var seen []decide.Observation
 	rr := decide.Reranker{Policies: enabled(2, 2, 1), Observe: func(o decide.Observation) { seen = append(seen, o) }}
-	if !rr.Active(decide.SiteRepomapTags) {
+	if !rr.Active(decide.SiteProjectSearch) {
 		t.Fatal("an observer must see what the site offers even without an engine")
 	}
-	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", []float64{0.2, 0.1}, []string{"a", "b"})
+	got, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "t", []float64{0.2, 0.1}, []string{"a", "b"})
 	if !outcome.Abstained || outcome.Reason != decide.AbstainEngineUnavailable || !slices.Equal(got, []float64{0.2, 0.1}) {
 		t.Fatalf("outcome = %+v scores = %v", outcome, got)
 	}
 	if len(seen) != 1 || len(seen[0].Texts) != 2 {
 		t.Fatalf("observation = %+v", seen)
 	}
-	if (decide.Reranker{Policies: enabled(2, 2, 1)}).Active(decide.SiteRepomapTags) {
+	if (decide.Reranker{Policies: enabled(2, 2, 1)}).Active(decide.SiteProjectSearch) {
 		t.Fatal("without an engine or an observer a site must stay inactive")
 	}
 }
@@ -246,7 +246,7 @@ func TestRerankFallbackSliceIndependenceAndSecondChunkRollback(t *testing.T) {
 		Policies: enabled(4, 2, 2.0),
 		Observe:  func(o decide.Observation) { seen = append(seen, o) },
 	}
-	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "find winner", lexical, texts)
+	got, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "find winner", lexical, texts)
 	if !outcome.Abstained || outcome.Reason != decide.AbstainEngineFault || outcome.Scored != 0 {
 		t.Fatalf("second-chunk failure outcome = %+v, want abstained engine_fault with scored=0", outcome)
 	}
@@ -275,7 +275,7 @@ func TestRerankFallbackSliceIndependenceAndSecondChunkRollback(t *testing.T) {
 	goodLedger := decide.NewRerankLedger()
 	goodFake := &chunkFake{byText: map[string]float64{"c1": 0, "c3": 4, "c2": 2, "c0": 1}}
 	goodRR := decide.Reranker{Decider: goodFake, Policies: enabled(4, 2, 2.0)}
-	blended, goodOut := goodRR.Rerank(context.Background(), decide.SiteRepomapTags, "find winner", goodLexical, texts)
+	blended, goodOut := goodRR.Rerank(context.Background(), decide.SiteProjectSearch, "find winner", goodLexical, texts)
 	if goodOut.Abstained || goodOut.Scored != 4 {
 		t.Fatalf("all-good control outcome = %+v", goodOut)
 	}
@@ -298,7 +298,7 @@ func TestRerankFinalPartialBatchMembershipAndTiesStraddlingK(t *testing.T) {
 		"top1": 1, "top2": 2, "tie-in": 4, "tie-out": 99, "tail": 99,
 	}}
 	rr := decide.Reranker{Decider: fake, Policies: enabled(3, 2, 2.0)}
-	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "partial-task", lexical, texts)
+	got, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "partial-task", lexical, texts)
 	if outcome.Abstained || outcome.Scored != 3 {
 		t.Fatalf("outcome = %+v, want scored=3", outcome)
 	}
@@ -345,7 +345,7 @@ func TestRerankBoundedReturnWithNoncooperativeFake(t *testing.T) {
 	var obsMu sync.Mutex
 	var seen []decide.Observation
 	ledger := decide.NewRerankLedger()
-	policies := decide.Policies{decide.SiteRepomapTags: decide.RerankPolicy{
+	policies := decide.Policies{decide.SiteProjectSearch: decide.RerankPolicy{
 		Enabled: true, Deadline: 25 * time.Millisecond, MaxCandidates: 2, Chunk: 2, Weight: 1,
 	}}
 	rr := decide.Reranker{
@@ -362,7 +362,7 @@ func TestRerankBoundedReturnWithNoncooperativeFake(t *testing.T) {
 
 	go func() {
 		defer close(callerExited)
-		got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "slow", lexical, []string{"a", "b"})
+		got, outcome := rr.Rerank(context.Background(), decide.SiteProjectSearch, "slow", lexical, []string{"a", "b"})
 		rerankDone <- rerankResult{got: got, outcome: outcome}
 	}()
 
@@ -419,7 +419,7 @@ func TestRerankExactAbstentionReasonsAndHeadIsolation(t *testing.T) {
 
 	// Length mismatch.
 	rrMismatch := decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(2, 2, 1)}
-	got, out := rrMismatch.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical, []string{"only-one"})
+	got, out := rrMismatch.Rerank(context.Background(), decide.SiteProjectSearch, "t", lexical, []string{"only-one"})
 	if !out.Abstained || out.Reason != decide.AbstainCandidateMismatch || !slices.Equal(got, orig) {
 		t.Fatalf("length mismatch outcome = %+v got=%v", out, got)
 	}
@@ -427,7 +427,7 @@ func TestRerankExactAbstentionReasonsAndHeadIsolation(t *testing.T) {
 	// Pre-canceled context.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	got, out = rrMismatch.Rerank(canceledCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+	got, out = rrMismatch.Rerank(canceledCtx, decide.SiteProjectSearch, "t", lexical, []string{"a", "b"})
 	if !out.Abstained || out.Reason != decide.AbstainCanceled || !slices.Equal(got, orig) {
 		t.Fatalf("canceled outcome = %+v got=%v", out, got)
 	}
@@ -483,7 +483,7 @@ func TestRerankAlreadyCanceledDoesNotStartEngine(t *testing.T) {
 
 			fake := &ignoreCtxFake{}
 			rr := decide.Reranker{Decider: fake, Policies: enabled(2, 2, 1)}
-			got, out := rr.Rerank(canceledCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+			got, out := rr.Rerank(canceledCtx, decide.SiteProjectSearch, "t", lexical, []string{"a", "b"})
 			synctest.Wait()
 			if calls := fake.calls.Load(); calls != 0 {
 				t.Fatalf("engine called %d times for already-canceled context, want 0", calls)
@@ -508,7 +508,7 @@ func TestRerankAlreadyCanceledDoesNotStartEngine(t *testing.T) {
 
 			fake := &ignoreCtxFake{}
 			rr := decide.Reranker{Decider: fake, Policies: enabled(2, 2, 1)}
-			got, out := rr.Rerank(expiredCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+			got, out := rr.Rerank(expiredCtx, decide.SiteProjectSearch, "t", lexical, []string{"a", "b"})
 			synctest.Wait()
 			if calls := fake.calls.Load(); calls != 0 {
 				t.Fatalf("engine called %d times for already-expired context, want 0", calls)

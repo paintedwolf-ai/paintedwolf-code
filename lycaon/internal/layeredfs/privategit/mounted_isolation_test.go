@@ -70,12 +70,10 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 		t.Fatalf("expected direct git diff with glob pathspec to observe clean_042.txt edit, got (code %d, err %v):\n%s", code, err, string(directDiff))
 	}
 
-	testutil.FailErr(t, "write worker_edit.txt", os.WriteFile(filepath.Join(wtDir, "worker_edit.txt"), []byte("worker-new\n"), 0o644))
-	exec := NewGitExecutor(mgr, "view-mounted")
-	_, err = exec.Run(t.Context(), ".", "add", "worker_edit.txt")
-	testutil.FailErr(t, "git add", err)
-	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker mounted commit")
-	testutil.FailErr(t, "git commit", err)
+	err = os.WriteFile(workerFile(t, mgr, "view-mounted", "worker_edit.txt"), []byte("worker-new\n"), 0o644)
+	testutil.FailErr(t, "write worker_edit.txt", err)
+	runWorkerGit(t, mgr, "view-mounted", ".", "add", "worker_edit.txt")
+	runWorkerGit(t, mgr, "view-mounted", ".", "commit", "-m", "worker mounted commit")
 
 	trunkAfter := snapshotDirectoryTreeDigests(t, trunk)
 	assertDigestMapsEqual(t, "canonical trunk bytes and modes after copied-double in-place mutations", trunkBefore, trunkAfter)
@@ -311,7 +309,7 @@ func TestCoreGitOverlaySyncPrimaryAndSecondaryRootsToCheckpointAndExport(t *test
 	for _, vid := range []string{viewID, SecondaryViewID(viewID, "second")} {
 		v, gErr := getManagedView(mgr, vid)
 		testutil.FailErr(t, "getManagedView "+vid, gErr)
-		v.kernelMounted = true
+		showProject(t, v)
 		_, iErr := mgr.InitRepo(t.Context(), vid, ".")
 		testutil.FailErr(t, "InitRepo "+vid, iErr)
 	}
@@ -385,10 +383,11 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 
 	v, err := getManagedView(mgr, viewID)
 	testutil.FailErr(t, "getManagedView", err)
-	v.kernelMounted = true
+	showProject(t, v)
 
 	_, err = mgr.InitRepo(t.Context(), viewID, ".")
 	testutil.FailErr(t, "InitRepo", err)
+	waitForKeepers(t, mgr, viewID)
 	v.mu.Lock()
 	privGitDir := v.repos["."].privateGitDir
 	v.mu.Unlock()

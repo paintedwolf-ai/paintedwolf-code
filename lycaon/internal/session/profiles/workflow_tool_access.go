@@ -11,7 +11,7 @@ import (
 
 // WorkflowToolAccessView resolves a workflow's explicit tool policy for one agent.
 type WorkflowToolAccessView interface {
-	AgentToolAccess(ctx context.Context, sessionID, agentType string) sandbox.ToolAccess
+	AgentToolAccess(ctx context.Context, sessionID, agentType string) (sandbox.ToolAccess, error)
 }
 
 // SetWorkflowToolAccessView wires workflow-declared open-world tool access.
@@ -22,9 +22,9 @@ func (m *Service) SetWorkflowToolAccessView(v WorkflowToolAccessView) {
 }
 
 // ResolveToolAccess reports the workflow-declared tool breadth for a session.
-func (m *Service) ResolveToolAccess(ctx context.Context, sess *api.Session) sandbox.ToolAccess {
+func (m *Service) ResolveToolAccess(ctx context.Context, sess *api.Session) (sandbox.ToolAccess, error) {
 	if m == nil || sess == nil || m.workflowToolAccess == nil {
-		return sandbox.ToolAccessProfile
+		return sandbox.ToolAccessProfile, nil
 	}
 	sessionID := strings.TrimSpace(sess.ID)
 	if parentID := strings.TrimSpace(sess.ParentSessionID); parentID != "" {
@@ -34,9 +34,5 @@ func (m *Service) ResolveToolAccess(ctx context.Context, sess *api.Session) sand
 	if agentType == "" {
 		agentType = orchestration.ProfileCoordinator
 	}
-	access := m.workflowToolAccess.AgentToolAccess(ctx, sessionID, agentType)
-	if access == sandbox.ToolAccessAll {
-		return access
-	}
-	return sandbox.ToolAccessProfile
+	return m.workflowToolAccess.AgentToolAccess(ctx, sessionID, agentType)
 }

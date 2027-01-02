@@ -16,7 +16,7 @@ import (
 
 func (e *planEnv) closeout(t *testing.T) workerplan.CloseoutVerdict {
 	t.Helper()
-	verdict, err := e.svc.CheckSessionCloseout(t.Context(), e.coord.SessionID, "/repo")
+	verdict, err := e.svc.CheckSessionCloseout(t.Context(), e.coord.SessionID)
 	testutil.FailErr(t, "closeout", err)
 	complete, err := e.svc.CloseoutComplete(t.Context(), e.coord.SessionID)
 	testutil.FailErr(t, "closeout complete", err)
@@ -157,7 +157,7 @@ func TestCloseoutWaitsForTheScanOfLandedChanges(t *testing.T) {
 	}
 
 	env.security.err = errors.New("scan ledger offline")
-	if _, err := env.svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo"); !errors.Is(err, env.security.err) {
+	if _, err := env.svc.CheckSessionCloseout(t.Context(), env.coord.SessionID); !errors.Is(err, env.security.err) {
 		t.Fatalf("error = %v, want the scan ledger's", err)
 	}
 
@@ -224,7 +224,7 @@ func TestCloseoutDistinguishesMissingAndUnreadableJobs(t *testing.T) {
 	deps.Jobs = unreadablePlanJob{err: fault}
 	svc, err := workerplan.New(deps)
 	testutil.FailErr(t, "build plan", err)
-	if v, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo"); !errors.Is(err, fault) || v.OK || v.Gap != "" {
+	if v, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID); !errors.Is(err, fault) || v.OK || v.Gap != "" {
 		t.Fatalf("unreadable job: %+v, %v", v, err)
 	}
 	if ok, err := svc.CloseoutComplete(t.Context(), env.coord.SessionID); ok || !errors.Is(err, fault) {

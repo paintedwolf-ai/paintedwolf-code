@@ -2,7 +2,6 @@ package toolcontract
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"sync"
 )
@@ -15,11 +14,18 @@ const (
 	ReachCommandExternalExecSelector = "command_external_exec_selector"
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
+	ReachCommandTokenPrefix          = "command_token:"
+	ReachCommandFormsOnly            = "command_forms_only"
+	ReachCommandFormPrefix           = "command_form:"
 )
 
-// ReachCommandMarks returns every synthetic command effect-axis mark.
+// ReachCommandMarks returns every synthetic command effect-axis and token mark.
 func ReachCommandMarks() []string {
-	return []string{ReachCommandMutation, ReachCommandExternalExec, ReachCommandExternalExecSelector, ReachCommandNetworkEgress}
+	marks := []string{ReachCommandMutation, ReachCommandExternalExec, ReachCommandExternalExecSelector, ReachCommandNetworkEgress}
+	for _, token := range commandTokens {
+		marks = append(marks, ReachCommandTokenPrefix+string(token))
+	}
+	return marks
 }
 
 // ReachMarks returns the synthetic reach marks for a reader's command effects.
@@ -38,7 +44,33 @@ func ReachMarks(holdsCommand bool, effects CommandEffects) map[string]bool {
 	if effects.Allows(commandEffectBit(CommandNetworkEgress)) {
 		out[ReachCommandNetworkEgress] = true
 	}
+	for _, token := range effects.Tokens() {
+		out[ReachCommandTokenPrefix+string(token)] = true
+	}
 	return out
+}
+
+// NarrowedCommandMarks returns the marks of a command that runs only the forms
+// that admits names.
+func NarrowedCommandMarks(holdsCommand bool, admits func(form string) bool) map[string]bool {
+	out := make(map[string]bool)
+	lang, err := loadCommandReachTables()
+	if !holdsCommand || err != nil {
+		return out
+	}
+	out[ReachCommandFormsOnly] = true
+	for name := range lang.commands {
+		if admits(name) {
+			out[ReachCommandFormPrefix+name] = true
+		}
+	}
+	return out
+}
+
+// HoldsTool reports whether held has the tool with its full use. A command
+// narrowed to a few forms does not count as the command tool.
+func HoldsTool(name string, held map[string]bool) bool {
+	return held[name] && (name != "command" || !held[ReachCommandFormsOnly])
 }
 
 // DeniedCommandMarks returns synthetic exclusion marks for native command forms
@@ -53,9 +85,6 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 		return out
 	}
 	for name, spec := range lang.specs {
-		if tool := lang.formTool[name]; tool != "" && !held[tool] {
-			continue
-		}
 		if !specAllowsEffects(spec, effects) {
 			continue
 		}
@@ -68,17 +97,11 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 	return out
 }
 
-// namedForm matches backticked hyphenated command forms, which plain identifier
-// scanners cannot see because their character class omits hyphens.
-var namedForm = regexp.MustCompile("`([a-z][a-z0-9_]*-[a-z0-9_-]*)(?:`|[ \t]*\\(|[ \t]+--)")
-
 // CommandReach is the command language reach tables built from one catalog.
 type CommandReach struct {
 	commands       map[string]bool
 	specs          map[string]CommandSpecification
 	identities     map[string][]string
-	formTool       map[string]string
-	forms          map[string]bool
 	retired        map[string][]string
 	aliasForm      map[string]string
 	commandAliases map[string][]string
@@ -140,8 +163,6 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		commands:       map[string]bool{},
 		specs:          map[string]CommandSpecification{},
 		identities:     map[string][]string{},
-		formTool:       map[string]string{},
-		forms:          map[string]bool{},
 		retired:        map[string][]string{},
 		aliasForm:      map[string]string{},
 		commandAliases: map[string][]string{},
@@ -154,11 +175,7 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		if spec.Family == PortablePythonFamily {
 			out.portablePython = append(out.portablePython, spec.Name)
 		}
-		if ids, ok := identities[spec.Name]; ok {
-			out.identities[spec.Name] = ids
-		} else {
-			out.identities[spec.Name] = []string{spec.Name}
-		}
+		out.identities[spec.Name] = policyIdentities(identities, spec.Name)
 		if len(spec.Aliases) > 0 {
 			out.commandAliases[spec.Name] = spec.Aliases
 			for _, alias := range spec.Aliases {
@@ -167,30 +184,17 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		}
 	}
 	for _, disposition := range language.Tools {
-		switch disposition.Disposition {
-		case DispositionToolAndCommandForm:
-			for _, form := range disposition.CommandForms {
-				out.formTool[form] = disposition.Tool
-				out.admitForm(form)
-			}
-		case RoutineSchemaRetired:
-			out.retired[disposition.Tool] = disposition.CommandForms
-			for _, form := range disposition.CommandForms {
-				out.admitForm(form)
-			}
+		if disposition.Disposition != RoutineSchemaRetired {
+			continue
 		}
+		out.retired[disposition.Tool] = disposition.CommandForms
 	}
 	return out, nil
 }
 
-func (t *CommandReach) admitForm(form string) {
-	t.forms[form] = true
-	for _, alias := range t.commandAliases[form] {
-		t.forms[alias] = true
-	}
-}
-
-func heldCommandEffects(held map[string]bool) CommandEffects {
+// HeldCommandEffects is the effect set a held set's marks stand for, the
+// inverse of ReachMarks.
+func HeldCommandEffects(held map[string]bool) CommandEffects {
 	if !held["command"] {
 		return 0
 	}
@@ -203,6 +207,11 @@ func heldCommandEffects(held map[string]bool) CommandEffects {
 	}
 	if held[ReachCommandNetworkEgress] {
 		effects |= commandEffectBit(CommandNetworkEgress)
+	}
+	for _, token := range commandTokens {
+		if held[ReachCommandTokenPrefix+string(token)] {
+			effects |= commandTokenBit(token)
+		}
 	}
 	return effects
 }
@@ -222,8 +231,8 @@ func specAllowsEffects(spec CommandSpecification, allowed CommandEffects) bool {
 
 // CommandLanguageReachable reports whether a reader with held can run name as a
 // command program: under command, through an admitted form whose effect modes,
-// dual-state form tool gate, external selector visibility, and profile operation
-// exclusions are all satisfied.
+// external selector visibility, and profile operation exclusions are all
+// satisfied.
 func CommandLanguageReachable(name string, held map[string]bool) bool {
 	lang, err := loadCommandReachTables()
 	return err == nil && lang.Reachable(name, held)
@@ -239,23 +248,18 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		switch {
 		case t.commands[name]:
 			forms = []string{name}
-		case t.formTool[name] != "":
-			forms = []string{name}
 		case t.aliasForm[name] != "":
 			forms = []string{t.aliasForm[name]}
 		default:
 			return false
 		}
 	}
-	allowed := heldCommandEffects(held)
+	allowed := HeldCommandEffects(held)
 	for _, form := range forms {
-		if tool := t.formTool[form]; tool != "" && !held[tool] {
-			continue
-		}
 		if form == t.ProgramSelector() && !held[ReachCommandExternalExecSelector] {
 			continue
 		}
-		if t.formDenied(form, held) {
+		if t.formDenied(form, held) || held[ReachCommandFormsOnly] && !held[ReachCommandFormPrefix+form] {
 			continue
 		}
 		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {
@@ -310,36 +314,4 @@ func DeclaredCommandPrograms() []string {
 func IsDeclaredCommandProgram(name string) bool {
 	lang, err := loadCommandReachTables()
 	return err == nil && lang.commands[name]
-}
-
-// CommandFormToolOf returns the dual-state tool that gates a command form, or
-// empty when no dual-state tool gates it. A declared command alias reports the
-// gate of its canonical form.
-func CommandFormToolOf(name string) string {
-	lang, err := loadCommandReachTables()
-	if err != nil {
-		return ""
-	}
-	if tool := lang.formTool[name]; tool != "" {
-		return tool
-	}
-	return lang.formTool[lang.aliasForm[name]]
-}
-
-// HyphenatedCommandFormsIn returns the declared hyphenated command forms,
-// including declared aliases of those forms, named as backticked invocations in
-// corpus.
-func HyphenatedCommandFormsIn(corpus string) []string {
-	lang, err := loadCommandReachTables()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, m := range namedForm.FindAllStringSubmatch(corpus, -1) {
-		name := m[1]
-		if lang.forms[name] {
-			out = append(out, name)
-		}
-	}
-	return out
 }

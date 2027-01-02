@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -213,7 +214,7 @@ func TestReadSensitivePathSetsSecretExposure(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 
 	dir := t.TempDir()
-	_, _, err = sessionStore.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "main.go"}, `{"path":"main.go","content":"package main"}`)
+	_, _, err = sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "main.go"}, evidence.ToolOutput{Body: `{"path":"main.go","content":"package main"}`}, "", nil)
 	testutil.FailErr(t, "read main.go", err)
 	exposed, err := sessionStore.Evidence.SessionSecretExposure(ctx, sess.ID)
 	testutil.FailErr(t, "read secret exposure after source read", err)
@@ -221,7 +222,7 @@ func TestReadSensitivePathSetsSecretExposure(t *testing.T) {
 		t.Fatal("reading main.go must not set secret exposure")
 	}
 
-	_, _, err = sessionStore.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": ".env"}, `{"path":".env","content":"KEY=x"}`)
+	_, _, err = sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": ".env"}, evidence.ToolOutput{Body: `{"path":".env","content":"KEY=x"}`}, "", nil)
 	testutil.FailErr(t, "read .env", err)
 	exposed, err = sessionStore.Evidence.SessionSecretExposure(ctx, sess.ID)
 	testutil.FailErr(t, "read secret exposure after credential read", err)
@@ -324,11 +325,13 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 		},
 	))
 
-	testutil.FailErr(t, "store decision", decisions.Put(ctx, api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: "job-dec", Question: "Fix host cache lifecycle or use project scratch?",
 		Options:      []string{"ask user to chown cache", "retry under .paintedwolf/scratch/"},
 		BlockerClass: api.WorkerBlockerSandbox,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 
 	testdbseed.InsertWorkerJob(t, store.DB(), "job-dec", child.ID)
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
@@ -365,11 +368,9 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 	if env.DecisionRequest.ChildSessionID != child.ID || len(env.DecisionRequest.Options) != 2 {
 		t.Fatalf("decision = %+v", env.DecisionRequest)
 	}
-	if env.Digest != "" || strings.Contains(content, "<digest>") {
-		t.Fatalf("unexpected envelope digest=%q content=%q", env.Digest, content)
-	}
 
-	anchorEnv := mgr.Workers.Results.EnvelopeForTerminal(ctx, parent.ID, "job-dec")
+	anchorEnv, err := mgr.Workers.Results.EnvelopeForTerminal(ctx, parent.ID, "job-dec")
+	testutil.FailErr(t, "read the worker's envelope", err)
 	if got := anchorEnv.WorkerDecisionRequest["child_session_id"]; got != child.ID {
 		t.Fatalf("decision child = %v, want %q", got, child.ID)
 	}
@@ -477,7 +478,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	depPath := observeWorkerDependencies(t, workerCtx, mgr, jobID, tctx)
 
 	// Perform a worker write on dirty_upper.py so it is pinned in LayerPrivate.
-	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "dirty_upper.py"))
+	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, tools.WorkerWriteTarget{RootID: tctx.Source.ActiveRootID, Path: "dirty_upper.py"}))
 	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "dirty_upper.py"})
 
 	// Record passing verification evidence on the host's Verification service.
@@ -570,7 +571,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	}
 
 	// A genuine private overwrite pins the new dependency in the worker view.
-	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
+	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, tools.WorkerWriteTarget{RootID: tctx.Source.ActiveRootID, Path: "pkg/dep.py"}))
 	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
 	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "pkg/dep.py"})
 	repochange.Notify(workerCtx, repochange.Event{
@@ -609,7 +610,7 @@ func assertSourceProofSatisfied(
 	if len(runs) == 0 {
 		t.Fatal("worker verification was not retained")
 	}
-	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", revision)
+	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, runs, "selected-check", revision)
 	testutil.FailErr(t, "inspect worker proof", err)
 	if proof.Changed == nil || proof.Changed.Empty() {
 		t.Fatal("dirty overlay did not create a validation obligation")
@@ -784,7 +785,7 @@ func assertObservedChangeInvalidatesProof(
 	if len(runs) == 0 {
 		t.Fatal("worker verification was not retained")
 	}
-	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, runs, "selected-check", curRev)
 	testutil.FailErr(t, "inspect worker proof", err)
 	if len(runs) < 2 || len(proofStale.InvocationReceipts) != len(runs) {
 		t.Fatalf("retained checks=%d, joined checks=%d", len(runs), len(proofStale.InvocationReceipts))
@@ -942,7 +943,7 @@ func bindWorkerFixture(t *testing.T, database db.Handle, jobID, branch, primary 
 		t.Fatal("worker baseline was not bound")
 	}
 	if merge != "" {
-		testutil.FailErr(t, "set fixture merge status", jobs.SetMergeStatus(t.Context(), jobID, merge))
+		testdbseed.SetWorkerMergeStatus(t, database, jobID, merge)
 	}
 }
 
@@ -962,7 +963,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		if dirty {
 			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
 		}
-		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.BranchWithBaseline(t, root, baseline),
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
 		t.Cleanup(workspaces.Close)
@@ -979,7 +980,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		}
 		check := func(want string) {
 			t.Helper()
-			proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), workspaces, task, nil, runs, "declared", current)
+			proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), workspaces, task, nil, nil, runs, "declared", current)
 			testutil.FailErr(t, "inspect overlay", err)
 			if status, _, refs := workercompletion.SourceEvidenceView(proof); status != want || proof.WorkspaceDirty != dirty ||
 				(want == workercompletion.EvidenceStatusUnmet && len(refs) != 0) {
@@ -1011,11 +1012,10 @@ func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testi
 	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
 	task := &api.WorkerTask{
-		ID:                    "job-corrupt",
-		ChildSessionID:        "child-corrupt",
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, dir),
-		WorkspaceBaselinePath: corruptBaseline,
+		ID:             "job-corrupt",
+		ChildSessionID: "child-corrupt",
+		WorkspacePath:  dir,
+		WorkerFolders:  testbaseline.BranchWithBaseline(t, dir, corruptBaseline),
 	}
 	runs := []workercompletion.WorkerInvocationReceipt{{
 		ID:               "receipt-1",
@@ -1028,7 +1028,7 @@ func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testi
 		SourceRootDigest: "digest-1",
 	}}
 	rev := workercompletion.SourceRevision{Revision: "rev-1", RootDigest: "digest-1"}
-	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, runs, "", rev); err == nil {
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, runs, "", rev); err == nil {
 		t.Fatal("expected unreadable baseline to fail proof inspection rather than certify a clean overlay")
 	}
 }

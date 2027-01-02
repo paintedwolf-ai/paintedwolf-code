@@ -31,7 +31,7 @@ func TestPreparedReductionPublicationRequiresItsCapturedState(t *testing.T) {
 			switch changed {
 			case "source":
 				source.Content = "corrected observation"
-				_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, source.ID, source)
+				_, err = storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, source.ID, source)
 			case "projection":
 				newer := snapshot
 				newer.Generation = 1
@@ -48,7 +48,7 @@ func TestPreparedReductionPublicationRequiresItsCapturedState(t *testing.T) {
 				report.SessionCompacted, report.ChunksCompacted, report.Continuation = false, 1, nil
 			}
 			svc := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}
-			_, err = svc.publishReductionSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, rows, snapshot,
+			_, err = svc.reductionSynthesis().publish(ctx, compaction.SessionInfo{ID: sess.ID}, rows, snapshot,
 				[]compaction.ContextMessage{{ID: "summary", Role: "assistant", Content: "A concise observation."}}, report)
 			if changed == "cancellation" {
 				if !errors.Is(err, context.Canceled) {
@@ -78,7 +78,7 @@ func TestOptionalEnrichmentCannotExpandTheAcceptedProjection(t *testing.T) {
 	rows, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read source", err)
 	source := rows[0]
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, ThroughOrd: source.Ord, Window: 8192}
+	record := &messageview.Continuation{Format: messageview.ContinuationFormat, ThroughOrd: source.Ord, Window: 8192, RenderTokens: 20}
 	snapshot := store.CompactionView{Generation: 1, CoveredThroughOrd: source.Ord, CoveredThroughID: source.ID, SourceSeq: source.Seq, Continuation: record,
 		Messages: []api.Message{{ID: "summary", Role: "assistant", Content: "small", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "small"}}}}}
 	testutil.FailErr(t, "publish compact baseline", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, snapshot))

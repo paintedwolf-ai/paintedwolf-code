@@ -57,13 +57,17 @@ func renameNoReplace(from int, name string, to int, dest string) error {
 		return fmt.Errorf("filesystem renames neither without replacing nor by hard link: %w", errors.Join(err, linkErr))
 	}
 	if unlinkErr := unix.Unlinkat(from, name, 0); unlinkErr != nil {
-		_ = unix.Unlinkat(to, dest, 0)
+		if undoErr := unix.Unlinkat(to, dest, 0); undoErr != nil {
+			return WithOutcome(PerhapsMade, errors.Join(unlinkErr, undoErr))
+		}
 		return unlinkErr
 	}
 	return nil
 }
 
-func renameExchange(from int, name string, to int, dest string) error {
+// renameExchange is the kernel call; a test stands in a filesystem without
+// atomic exchange.
+var renameExchange = func(from int, name string, to int, dest string) error {
 	return unix.Renameat2(from, name, to, dest, unix.RENAME_EXCHANGE)
 }
 

@@ -5,20 +5,103 @@ on: tool.rejected
 selector:
   tools:
     - fetch_url
-requires_facts: [paintedwolf.content_type, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.content_type, paintedwolf.document_count, paintedwolf.document_limit, paintedwolf.document_read, paintedwolf.document_units, paintedwolf.next_steps, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "FETCH_URL_TYPE_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
-message: fetch_url cannot read this content type
-what: fetch_url cannot read Content-Type {{ paintedwolf.content_type }} ({{ paintedwolf.rejection_reason }}).
-cause: The source is neither readable text nor a supported image.
+x-paintedwolf-decided-by: outside
+message: fetch_url cannot read this source
+what: 'fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The source is neither readable text nor a supported document or image.{% endif %}'
 why: Fetch produces research evidence without writing project files.
 fix: 'Choose a readable source for the claim, or report the format limitation. {{ paintedwolf.next_steps }}'
 instead: Use supported evidence or report the gap.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [binary_sniff, content_type, document_expands, document_part_too_large, document_reader_ended, document_start_without_text, document_too_long, document_too_slow, document_unreadable, document_without_text, extension, octet_stream, unknown]
+  words:
+    binary_sniff:
+      cause: The response body contains binary data rather than readable text.
+    content_type:
+      cause: The declared media type is neither readable text nor a supported document or image.
+    document_expands:
+      cause: The document unpacks to more than {{ paintedwolf.document_limit }} times its size, which is the limit.
+    document_part_too_large:
+      cause: One part of the document unpacks to more than {{ paintedwolf.document_limit }} bytes, which is the limit.
+    document_reader_ended:
+      cause: The process that reads documents ended without an answer. It may use {{ paintedwolf.document_limit }} bytes of memory.
+    document_start_without_text:
+      cause: The first {{ paintedwolf.document_read }} of the document's {{ paintedwolf.document_count }} {{ paintedwolf.document_units }} hold no text, as in a scan. The others were not read.
+    document_too_long:
+      cause: The document has {{ paintedwolf.document_count }} {{ paintedwolf.document_units }}; at most {{ paintedwolf.document_limit }} are read.
+    document_too_slow:
+      cause: Reading the document took longer than {{ paintedwolf.document_limit }} seconds, which is the limit.
+    document_unreadable:
+      cause: The document is damaged, protected by a password, or not built like its format.
+    document_without_text:
+      cause: The document holds no text, as in a scan. Its number of {{ paintedwolf.document_units }} is {{ paintedwolf.document_count }}.
+    extension:
+      cause: The URL extension names an unsupported binary or archive format.
+    octet_stream:
+      cause: The response was served as raw binary data (application/octet-stream).
+    unknown:
+      cause: The response format is not recognized as readable text or a supported document or image.
 x-paintedwolf-scenarios:
   - id: default
     vars:
       content_type: application/zip
-      reason: archive
+      reason: content_type
+      tool: fetch_url
+  - id: document_expands
+    vars:
+      content_type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      document_limit: 100
+      reason: document_expands
+      tool: fetch_url
+  - id: document_part_too_large
+    vars:
+      content_type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      document_limit: 67108864
+      reason: document_part_too_large
+      tool: fetch_url
+  - id: document_reader_ended
+    vars:
+      content_type: application/pdf
+      document_limit: 1073741824
+      reason: document_reader_ended
+      tool: fetch_url
+  - id: document_start_without_text
+    vars:
+      content_type: application/pdf
+      document_read: 2000
+      document_count: 3100
+      document_units: pages
+      reason: document_start_without_text
+      tool: fetch_url
+  - id: document_too_long
+    vars:
+      content_type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      document_count: 2400
+      document_units: sheets
+      document_limit: 2000
+      reason: document_too_long
+      tool: fetch_url
+  - id: document_too_slow
+    vars:
+      content_type: application/pdf
+      document_limit: 120
+      reason: document_too_slow
+      tool: fetch_url
+  - id: document_unreadable
+    vars:
+      content_type: application/pdf
+      reason: document_unreadable
+      tool: fetch_url
+  - id: document_without_text
+    vars:
+      content_type: application/pdf
+      document_count: 12
+      document_units: pages
+      reason: document_without_text
       tool: fetch_url

@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,12 +23,27 @@ type promoteTransaction struct {
 	plans []promoteMutation
 	// afterCommit closes what the promotion joined, once its commit fact is durable.
 	afterCommit func() error
+	// repositories is what the landing says of Git besides the files. removeKept takes back what it put
+	// into the recovery folder.
+	repositories guidance.WorkerRepositories
+	removeKept   func() error
 }
 
 func beginPromoteTransactionWith(dataDir, jobID string, plans []promoteMutation, effects checkpoint.TransactionConfig) (*promoteTransaction, error) {
 	effects.Dir, effects.ID = promoteTransactionDir(dataDir, jobID), promoteTransactionID(jobID)
 	if err := os.MkdirAll(filepath.Dir(effects.Dir), 0o700); err != nil {
 		return nil, fmt.Errorf("create promote transaction directory: %w", err)
+	}
+	if _, err := promotionEntry(filepath.Dir(effects.Dir), os.ModeDir); err != nil {
+		return nil, err
+	}
+	if _, err := promotionEntry(effects.Dir, os.ModeDir); err != nil {
+		return nil, err
+	}
+	if found, err := promotionEntry(shippedPromoteJournalPath(dataDir, jobID), 0); err != nil {
+		return nil, err
+	} else if found {
+		return nil, fmt.Errorf("%w: %s", checkpoint.ErrTransactionUnfinished, effects.ID)
 	}
 	txn, err := checkpoint.BeginTransaction(effects)
 	if err != nil {
@@ -82,11 +100,11 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		}
 		roots[path.RootID] = rootDir
 		change := checkpoint.PlannedChange{Path: path, Action: checkpoint.ActionDelete}
-		if plan.targetExists {
-			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
-			if change.MergedBytes == nil {
-				change.MergedBytes = []byte{}
-			}
+		if plan.live.createsDirectory() {
+			change.Action, change.Mode = checkpoint.ActionMkdir, plan.live.workerEntry.perm
+		} else if plan.targetExists {
+			change.Action = checkpoint.ActionWriteRegular
+			change.SetContent(plan.target)
 			change.Mode = plan.originalMode.Perm()
 			if plan.live != nil {
 				change.Mode = plan.live.mode.Perm()
@@ -164,10 +182,33 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 		}
 		return nil
 	}
-	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
+	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, plan.original.SHA256) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
+}
+
+func (in promoteFinishInput) verifyLanding(ctx context.Context, roots []projectroot.RootRef) error {
+	if !slices.Equal(roots, in.roots) {
+		return checkpoint.ErrStalePreviewTargetChanged
+	}
+	id, err := promotionCheckpointID(ctx, in.task, nil)
+	if err != nil {
+		return err
+	}
+	if id != in.checkpointID {
+		return checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	var preview *checkpoint.PromotionPreview
+	if in.bound != nil {
+		preview = in.bound.preview
+	}
+	if id == "" {
+		if err := verifyPromoteWorker(ctx, PromoteRootsForTask(in.task, roots), in.task, in.plans); err != nil {
+			return err
+		}
+	}
+	return checkpoint.FinishLanding(ctx, in.tx.txn, preview)
 }
 
 // verifyPromoteWorker re-checks the worker side of every live path right before settlement.
@@ -177,6 +218,12 @@ func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.Wo
 			return err
 		}
 		if plan.live == nil {
+			continue
+		}
+		if plan.noop {
+			if err := verifyPromoteOriginal(promote, task, plan); err != nil {
+				return err
+			}
 			continue
 		}
 		identity, err := promote.locateIdentity(task, plan.path)
@@ -204,32 +251,57 @@ func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.Wo
 	return nil
 }
 
-func (tx *promoteTransaction) rollback(ctx context.Context) error { return tx.txn.Rollback(ctx) }
+func (tx *promoteTransaction) rollback(ctx context.Context) error {
+	err := tx.txn.Rollback(ctx)
+	if tx.removeKept != nil {
+		err = errors.Join(err, tx.removeKept())
+	}
+	return err
+}
 
 func (tx *promoteTransaction) close() error { return tx.txn.Commit() }
 
-// recoverPromoteTransaction settles what a crash left for this job: a journal the shipped build wrote,
-// and the current transaction. Each restores the original target.
 func recoverPromoteTransaction(ctx context.Context, dataDir, jobID string, promote PromoteRoots, task *api.WorkerTask) (bool, error) {
 	shipped, err := recoverShippedPromoteJournal(dataDir, jobID, promote, task)
-	if err != nil {
+	if err != nil || shipped {
 		return shipped, err
 	}
-	found, err := checkpoint.RecoverTransaction(ctx, checkpoint.TransactionConfig{
+	return checkpoint.RecoverTransaction(ctx, checkpoint.TransactionConfig{
 		Dir:                   promoteTransactionDir(dataDir, jobID),
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
 	})
-	return shipped || found, err
 }
 
-func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
+// inspectPromoteTransaction reports, for both kinds of journal, what a crash
+// left for this job. It changes nothing.
+func inspectPromoteTransaction(dataDir, jobID string, promote PromoteRoots, task *api.WorkerTask) checkpoint.TransactionRemains {
+	shipped := inspectShippedPromoteJournal(dataDir, jobID, promote, task)
+	current := checkpoint.InspectTransaction(checkpoint.TransactionConfig{
+		Dir:                   promoteTransactionDir(dataDir, jobID),
+		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
+	})
+	return checkpoint.TransactionRemains{
+		Blocked: errors.Join(shipped.Blocked, current.Blocked),
+		Changed: projectroot.UnionPaths(shipped.Changed, current.Changed),
+	}
+}
+
+// removePromoteRecords drops the journals of a job whose end is recorded.
+func removePromoteRecords(dataDir, jobID string) error {
+	return errors.Join(
+		checkpoint.RemoveTransactionRecord(promoteTransactionDir(dataDir, jobID)),
+		removeShippedPromoteJournal(shippedPromoteJournalPath(dataDir, jobID)),
+	)
+}
+
+func promoteStateMatches(exists bool, mode os.FileMode, content checkpoint.Content, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
 	if exists != wantExists {
 		return false
 	}
 	if !exists {
 		return true
 	}
-	return mode.Perm() == wantMode.Perm() && contentSHA256(content) == wantSHA
+	return mode.Perm() == wantMode.Perm() && content.SHA256 == wantSHA
 }
 
 func contentSHA256(content []byte) string {

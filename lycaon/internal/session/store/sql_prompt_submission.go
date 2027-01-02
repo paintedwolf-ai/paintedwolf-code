@@ -149,10 +149,35 @@ func (sub *sqlSubmissions) OpenedReceipts(ctx context.Context, sessionID, submis
 	return receipts, nil
 }
 
+// ListQueuedUserPromptSubmissions lists the waiting prompts of people, in
+// admission order, and no host turn.
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
 	rows, err := sub.core.queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list queued user prompt submissions: %w", err)
+	}
+	out := make([]PromptSubmission, 0, len(rows))
+	for _, row := range rows {
+		converted, convertErr := sub.core.promptSubmissionFromValues(
+			ctx,
+			row.ID, row.SessionID, row.AdmissionSeq, row.ProjectID, row.InputDigest, row.InputJson, row.Status,
+			row.ClaimToken, row.ResultJson, PromptSubmissionFailure{Message: row.Error, Code: row.ErrorCode},
+			row.CreatedAt, row.StartedAt, row.CompletedAt, row.Origin, row.SubmittedBy,
+		)
+		if convertErr != nil {
+			return nil, convertErr
+		}
+		out = append(out, *converted)
+	}
+	return out, nil
+}
+
+// ListRunnablePromptSubmissions lists what the queue runs next: the waiting
+// prompts of people and host wakes, in admission order.
+func (sub *sqlSubmissions) ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
+	rows, err := sub.core.queries.ListRunnablePromptSubmissionsBySession(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list runnable prompt submissions: %w", err)
 	}
 	out := make([]PromptSubmission, 0, len(rows))
 	for _, row := range rows {
@@ -290,7 +315,7 @@ func claimPromptSubmissionsTx(ctx context.Context, s *sqlCore, tx *sql.Tx, ids [
 }
 
 // SettleSentPromptsTx completes the receipts of prompts whose message tx stores
-// inside the running turn.
+// inside the running turn, which then owes another answer.
 func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
 	claimed, all, err := claimPromptSubmissionsTx(ctx, sub.core, tx, ids)
 	if err != nil {
@@ -300,7 +325,32 @@ func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, 
 		return fmt.Errorf("the receipts of a sent prompt are no longer claimable")
 	}
 	for _, row := range claimed {
+		if err := sub.core.queries.WithTx(tx).ReopenAnsweredTurn(ctx, db.ReopenAnsweredTurnParams{
+			UpdatedAt: timelayout.Format(time.Now().UTC()), SessionID: row.SessionID,
+		}); err != nil {
+			return err
+		}
 		if err := finishPromptSubmission(ctx, sub.core.queries.WithTx(tx), row.ID, row.ClaimToken, PromptSubmissionComplete, "", PromptSubmissionFailure{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// FailRefusedPromptsTx fails every claimed receipt in ids inside tx so that
+// retaining a refused prompt without an open turn settles all linked receipts
+// atomically with the stored message.
+func (sub *sqlSubmissions) FailRefusedPromptsTx(ctx context.Context, tx *sql.Tx, ids []string, failure PromptSubmissionFailure) error {
+	q := sub.core.queries.WithTx(tx)
+	for _, id := range ids {
+		row, err := q.GetPromptSubmission(ctx, id)
+		if err != nil {
+			return fmt.Errorf("read refused prompt submission %s: %w", id, err)
+		}
+		if PromptSubmissionStatus(row.Status) == PromptSubmissionFailed {
+			continue
+		}
+		if err := finishPromptSubmission(ctx, q, row.ID, row.ClaimToken, PromptSubmissionFailed, "", failure); err != nil {
 			return err
 		}
 	}
@@ -339,61 +389,10 @@ func (sub *sqlSubmissions) ApplyModeAndQueuedPromptSubmissionInputs(
 	mode *api.SessionMode,
 	updates []PromptSubmissionInputUpdate,
 ) (bool, error) {
-	if mode == nil {
-		if len(updates) == 0 {
-			return true, nil
-		}
-		return sub.UpdateQueuedPromptSubmissionInputs(ctx, updates)
+	if mode == nil && len(updates) == 0 {
+		return true, nil
 	}
-	s := sub.core
-	id := strings.TrimSpace(sessionID)
-	protected, ok, err := protectQueuedSubmissionUpdates(ctx, s, updates)
-	if err != nil || !ok {
-		return ok, err
-	}
-	unlock, err := lockModeAdmission(ctx, s, id)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			_, lookupErr := s.queries.GetSessionProjectID(ctx, id)
-			if db.IsNoRows(lookupErr) {
-				return false, ErrSessionNotFound
-			}
-		}
-		return false, err
-	}
-	defer unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("begin queued mode and input update: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := applyModeIntent(ctx, sqlModeRecords{core: s, tx: tx}, id, mode, false, nil); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			_, lookupErr := s.queries.WithTx(tx).GetSessionProjectID(ctx, id)
-			if db.IsNoRows(lookupErr) {
-				return false, ErrSessionNotFound
-			}
-		}
-		return false, err
-	}
-	queries := s.queries.WithTx(tx)
-	for i, update := range updates {
-		rows, updateErr := queries.UpdateQueuedPromptSubmissionInput(ctx, db.UpdateQueuedPromptSubmissionInputParams{
-			InputJson: protected[i],
-			ID:        update.ID,
-		})
-		if updateErr != nil {
-			return false, fmt.Errorf("update queued prompt submission %s: %w", update.ID, updateErr)
-		}
-		if rows != 1 {
-			return false, nil
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit queued mode and input update: %w", err)
-	}
-	s.outbox.Notify()
-	return true, nil
+	return sub.updateQueuedInputs(ctx, sessionID, mode, false, updates)
 }
 
 func protectQueuedSubmissionUpdates(ctx context.Context, s *sqlCore, updates []PromptSubmissionInputUpdate) ([]string, bool, error) {
@@ -419,16 +418,63 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 	ctx context.Context,
 	updates []PromptSubmissionInputUpdate,
 ) (bool, error) {
+	return sub.updateQueuedInputs(ctx, "", nil, false, updates)
+}
+
+// ReleaseQueueForSend applies an optional session mode command, updates a queued
+// receipt set, and releases the session's queue hold in one transaction, so a
+// failed send leaves none of them changed.
+func (sub *sqlSubmissions) ReleaseQueueForSend(
+	ctx context.Context,
+	sessionID string,
+	mode *api.SessionMode,
+	updates []PromptSubmissionInputUpdate,
+) (bool, error) {
+	return sub.updateQueuedInputs(ctx, sessionID, mode, true, updates)
+}
+
+func (sub *sqlSubmissions) updateQueuedInputs(
+	ctx context.Context,
+	sessionID string,
+	mode *api.SessionMode,
+	releaseHold bool,
+	updates []PromptSubmissionInputUpdate,
+) (bool, error) {
 	s := sub.core
+	id := strings.TrimSpace(sessionID)
 	protected, ok, err := protectQueuedSubmissionUpdates(ctx, s, updates)
 	if err != nil || !ok {
 		return ok, err
+	}
+	if mode != nil {
+		unlock, err := lockModeAdmission(ctx, s, id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				_, lookupErr := s.queries.GetSessionProjectID(ctx, id)
+				if db.IsNoRows(lookupErr) {
+					return false, ErrSessionNotFound
+				}
+			}
+			return false, err
+		}
+		defer unlock()
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin queued prompt input update: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if mode != nil {
+		if err := applyModeIntent(ctx, sqlModeRecords{core: s, tx: tx}, id, mode, false, nil); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				_, lookupErr := s.queries.WithTx(tx).GetSessionProjectID(ctx, id)
+				if db.IsNoRows(lookupErr) {
+					return false, ErrSessionNotFound
+				}
+			}
+			return false, err
+		}
+	}
 	queries := s.queries.WithTx(tx)
 	for i, update := range updates {
 		rows, updateErr := queries.UpdateQueuedPromptSubmissionInput(ctx, db.UpdateQueuedPromptSubmissionInputParams{
@@ -442,18 +488,38 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 			return false, nil
 		}
 	}
+	if releaseHold {
+		if err := queries.ReleaseSessionQueue(ctx, id); err != nil {
+			return false, fmt.Errorf("release the queue for send: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit queued prompt input update: %w", err)
+	}
+	if mode != nil {
+		s.outbox.Notify()
 	}
 	return true, nil
 }
 
 // CancelQueuedPromptSubmissions resolves one queue edit atomically.
 func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error {
+	_, err := sub.cancelQueuedSubmissions(ctx, "", ids)
+	return err
+}
+
+// CancelQueuedPromptSubmissionsInSession cancels queued receipts and, if no
+// queued user prompts remain for sessionID in the same transaction, releases
+// the session's queue hold. It returns whether the hold was released.
+func (sub *sqlSubmissions) CancelQueuedPromptSubmissionsInSession(ctx context.Context, sessionID string, ids []string) (bool, error) {
+	return sub.cancelQueuedSubmissions(ctx, sessionID, ids)
+}
+
+func (sub *sqlSubmissions) cancelQueuedSubmissions(ctx context.Context, sessionID string, ids []string) (bool, error) {
 	s := sub.core
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin queued prompt cancellation: %w", err)
+		return false, fmt.Errorf("begin queued prompt cancellation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := s.queries.WithTx(tx)
@@ -463,16 +529,29 @@ func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, id
 			CompletedAt: db.NullString(now),
 			ID:          id,
 		}); err != nil {
-			return fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
+			return false, fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
 		}
 	}
 	if err := interruptCanceledTurns(ctx, queries); err != nil {
-		return err
+		return false, err
+	}
+	released := false
+	if sessionID != "" {
+		remaining, err := queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
+		if err != nil {
+			return false, fmt.Errorf("check remaining queued prompts for session: %w", err)
+		}
+		if len(remaining) == 0 {
+			if err := queries.ReleaseSessionQueue(ctx, sessionID); err != nil {
+				return false, fmt.Errorf("release the queue after removing the last prompt: %w", err)
+			}
+			released = true
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit queued prompt cancellations: %w", err)
+		return false, fmt.Errorf("commit queued prompt cancellations: %w", err)
 	}
-	return nil
+	return released, nil
 }
 
 // interruptCanceledTurns ends the interrupted turns whose prompts were canceled

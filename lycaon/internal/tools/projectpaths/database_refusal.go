@@ -107,10 +107,12 @@ func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *
 }
 
 // RefineDatabaseAccess narrows a read of an entry by the refusing command's
-// catalog name and family. Write and launch are already decided by the producer.
-func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family string) {
-	if reject == nil || reject.Code != policycode.CommandDatabaseOperandProtected || reject.Data[string(DatabaseRawRead)] != true {
-		return
+// catalog name and family, returning an amended copy when it changes. Write
+// and launch are already decided by the producer.
+func RefineDatabaseAccess(cause error, command, family string) error {
+	existing := toolrejection.AsToolReject(cause)
+	if existing == nil || existing.Code != policycode.CommandDatabaseOperandProtected || existing.Data[string(DatabaseRawRead)] != true {
+		return cause
 	}
 	var access DatabaseAccess
 	switch family {
@@ -120,16 +122,21 @@ func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family stri
 		// Commands in the metadata family that read file bytes stay raw reads.
 		switch command {
 		case "wc", "diff", "cmp":
-			return
+			return cause
 		}
 		access = DatabaseMetadata
 	case "paths":
 		access = DatabaseResolve
 	default:
-		return
+		return cause
+	}
+	reject, amended := toolrejection.Amend(cause)
+	if reject == nil {
+		return cause
 	}
 	delete(reject.Data, string(DatabaseRawRead))
 	access.publish(reject.Data)
+	return amended
 }
 
 // DatabasePrivate reports an operand, or a SQLite URI alias, inside the
@@ -176,7 +183,12 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		hasWorkspaceRoot := false
 		var writable []string
 		writableMore := 0
+		discoveryReadOnly := false
 		for _, e := range visible {
+			// The records entry is offered only for a statement that read it.
+			if e.Records() {
+				continue
+			}
 			operand, _, entryReadOnly := frame.Operand(e.RootID(), e.Label)
 			if operand == "" {
 				continue
@@ -186,6 +198,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 					hasWorkspaceRoot = true
 					break
 				}
+			}
+			if len(out.Visible) == 0 {
+				discoveryReadOnly = entryReadOnly
 			}
 			if len(out.Visible) < toolrejection.DatabaseVisibleCap {
 				out.Visible = append(out.Visible, operand)
@@ -204,7 +219,7 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 			}
 		}
 		if recordsEntry {
-			out.Discovery, out.Relation, readOnly, entryMatched = workspace.QuotedOperand(frame.Namespace(), workspace.RecordsName), relation, true, true
+			out.Discovery, out.Relation, readOnly, entryMatched = frame.RecordsOperand(), relation, true, true
 		}
 		if entry != nil && !entryMatched && relation != "" {
 			return toolrejection.DatabaseRecovery{}, false
@@ -212,7 +227,7 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		if out.Discovery == "" && len(out.Visible) > 0 {
 			out.Discovery = out.Visible[0]
 			if !recordsEntry {
-				_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+				readOnly = discoveryReadOnly
 			}
 			out.Relation = ""
 		}

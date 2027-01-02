@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -24,22 +25,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func commitEvidenceFromStore(store *store.Repositories) func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
-	return func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+func commitEvidenceFromStore(store *store.Repositories) func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
+	return func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		if sess == nil {
-			return "", content, nil
+			return "", output.Body, nil
 		}
-		return store.Evidence.CommitVisualEvidenceToolResult(ctx, sessionID, sess.WorkspacePath, toolName, args, content, artifactID)
+		return store.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID, check)
 	}
 }
 
-func loopTestLimits(maxIter int) func(context.Context, *api.Session) settings.SessionLimits {
-	return func(context.Context, *api.Session) settings.SessionLimits {
+func loopTestLimits(maxIter int) func(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return func(context.Context, *api.Session) (settings.SessionLimits, error) {
 		lim := settings.DefaultSessionLimits()
 		if maxIter > 0 {
 			lim.MaxIterations = maxIter
 		}
-		return lim
+		return lim, nil
 	}
 }
 
@@ -310,16 +311,17 @@ func TestLoopMixedBatchSerializesWriteAfterParallelReads(t *testing.T) {
 func TestLoopDropsEmptyArgPhantomTaskBeforeExecution(t *testing.T) {
 	var taskInvocations int32
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("task", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+	want := startWorkerArgs("implementer", "work")
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 		atomic.AddInt32(&taskInvocations, 1)
-		if args["agent_type"] != "implementer" {
-			t.Fatalf("agent_type = %v", args["agent_type"])
+		if args["command"] != want["command"] {
+			t.Errorf("command = %v", args["command"])
 		}
 		return `{"job_id":"job-1","status":"enqueued"}`, nil
-	})
+	}))
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("spawn worker", []llm.MockToolCall{
-		{ID: "tc_valid", Name: "task", Args: taskCallArgs("implementer", "work")},
-		{ID: "tc_phantom", Name: "task", Args: nil},
+		{ID: "tc_valid", Name: "command", Args: want},
+		{ID: "tc_phantom", Name: "command", Args: nil},
 	})})
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := promptloop.StoreDeps(store)
@@ -403,9 +405,9 @@ func TestLoopStoresClassifiedResultWithItsEvidence(t *testing.T) {
 		}
 		return sessionStore.Transcript.AppendMessages(ctx, sessionID, msgs...)
 	}
-	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		note("evidence")
-		return sessionStore.Evidence.CommitVisualEvidenceToolResult(ctx, sessionID, sess.WorkspacePath, toolName, args, content, artifactID)
+		return sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID, check)
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
 	ctx := context.Background()

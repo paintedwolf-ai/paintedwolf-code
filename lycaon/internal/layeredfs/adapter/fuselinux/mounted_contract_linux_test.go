@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	"golang.org/x/sys/unix"
@@ -49,7 +48,6 @@ func prepareMountedView(t *testing.T, cfg fuselinux.Config, viewID string, seed 
 	}
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: v.backing, RuntimeDir: v.runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: v.trunk, IsPrimary: true}},
 	})
 	if err != nil {
@@ -245,14 +243,11 @@ func TestInaccessibleDirtyFileDoesNotWedgeCheckpointAndIsFlushed(t *testing.T) {
 	if err := os.Chmod(path, 0o000); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	rec, release, err := v.adp.CheckpointBarrier(t.Context(), v.viewID)
+	_, release, err := v.adp.CheckpointBarrier(t.Context(), v.viewID)
 	if err != nil {
 		t.Fatalf("barrier on a mode-000 dirty file: %v", err)
 	}
 	defer func() { _ = release() }()
-	if !rec.DirtyDataFlushed {
-		t.Fatalf("receipt: %+v", rec)
-	}
 	got, err := v.core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "mapped"})
 	if err != nil || string(got) != string(want) {
 		t.Fatalf("mapped bytes after barrier = %q err=%v", got, err)
@@ -315,6 +310,32 @@ func TestBusyMountReleaseSettlesWithoutSignalingTheHolder(t *testing.T) {
 	_ = stdin.Close()
 	if err := holder.Wait(); err != nil {
 		t.Fatalf("holder ended abnormally: %v", err)
+	}
+}
+
+// The mount table is kept between readings, so each change has to replace what was read before.
+func TestAReadMountTableFollowsMountsAndUnmounts(t *testing.T) {
+	mounted := func(path string) bool {
+		t.Helper()
+		found, err := fuselinux.MountedForTest(path)
+		if err != nil {
+			t.Fatalf("read the mount table: %v", err)
+		}
+		return found
+	}
+	first := prepareMountedView(t, fuselinux.Config{}, "view-table-1", nil)
+	if !mounted(first.mnt) {
+		t.Fatal("the first mount is missing")
+	}
+	second := prepareMountedView(t, fuselinux.Config{}, "view-table-2", nil)
+	if !mounted(first.mnt) || !mounted(second.mnt) {
+		t.Fatal("a mount is missing after the second one")
+	}
+	if out, err := exec.CommandContext(t.Context(), "fusermount3", "-u", "-z", "--", first.mnt).CombinedOutput(); err != nil {
+		t.Fatalf("unmount from outside: %v (%s)", err, out)
+	}
+	if mounted(first.mnt) || !mounted(second.mnt) {
+		t.Fatal("the table still holds the unmounted folder or lost the other")
 	}
 }
 

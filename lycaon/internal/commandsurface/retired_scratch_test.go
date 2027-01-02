@@ -276,8 +276,8 @@ func TestFindRetiredScratchOperandMatchesEscapesRedirectsAndCompounds(t *testing
 			wantPath: filepath.Join(scratchDir, "a.txt"),
 		},
 		{
-			name:     "pipeline array",
-			args:     map[string]any{"pipeline": []any{"sort @scratch/a.txt", "uniq"}},
+			name:     "pipeline",
+			args:     map[string]any{"command": "sort @scratch/a.txt | uniq"},
 			wantWord: "@scratch/a.txt",
 			wantSucc: `"$scratch"/a.txt`,
 			wantPath: filepath.Join(scratchDir, "a.txt"),

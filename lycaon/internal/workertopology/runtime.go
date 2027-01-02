@@ -10,7 +10,9 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,9 +20,13 @@ import (
 
 // Runtime binds topology units to worker records and the queue.
 type Runtime struct {
-	Records *workerrecords.Store
-	Queue   worker.WorkerQueue
-	Tasks   worker.WorkerTasks
+	Coordination *workeradmission.Coordination
+	Records      *workerrecords.Store
+	Queue        worker.WorkerQueue
+	Tasks        worker.WorkerTasks
+	Decisions    interface {
+		Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
+	}
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch
@@ -206,22 +212,20 @@ func (r *Runtime) loadOpenWorkflowUnits(ctx context.Context, workflowRunID strin
 	}
 	units := make([]orchestration.TopologyUnit, len(bound))
 	for i, w := range bound {
-		status, summary, jobID, wsID, wsRoot, pErr := r.projectWorkerUnit(ctx, w)
+		status, summary, jobID, pErr := r.projectWorkerUnit(ctx, w)
 		if pErr != nil {
 			return nil, nil, pErr
 		}
 		units[i] = orchestration.TopologyUnit{
-			ID:            w.ID,
-			WorkID:        w.WorkflowWorkID,
-			AgentType:     w.AgentType,
-			Prompt:        w.Charter.Goal,
-			Phase:         w.WorkflowPhase,
-			WorkspaceID:   wsID,
-			WorkspaceRoot: wsRoot,
-			WorkerID:      w.ID,
-			JobID:         jobID,
-			Status:        status,
-			Summary:       summary,
+			ID:        w.ID,
+			WorkID:    w.WorkflowWorkID,
+			AgentType: w.AgentType,
+			Prompt:    w.Charter.Goal,
+			Phase:     w.WorkflowPhase,
+			WorkerID:  w.ID,
+			JobID:     jobID,
+			Status:    status,
+			Summary:   summary,
 		}
 	}
 	return units, bound, nil
@@ -236,7 +240,7 @@ func (r *Runtime) GetBatch(ctx context.Context, batchID string) (*orchestration.
 	defer r.mu.Unlock()
 	b, ok := r.batches[batchID]
 	if !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", orchestration.ErrTopologyUnitNotFound, batchID)
 	}
 	out := *b
 	return &out, nil
@@ -253,7 +257,7 @@ func (r *Runtime) GetUnit(ctx context.Context, batchID, unitID string) (*orchest
 			return &out, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
+	return nil, fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 }
 
 func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestration.TopologyUnit, error) {
@@ -270,7 +274,7 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 	}
 	r.mu.Unlock()
 	if !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", orchestration.ErrTopologyUnitNotFound, batchID)
 	}
 	if workflowRunID != "" {
 		units, _, err := r.loadOpenWorkflowUnits(ctx, workflowRunID)
@@ -290,11 +294,14 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 		if snapshot[i].WorkerID == "" {
 			continue
 		}
-		w, err := r.Records.Worker(ctx, actor, snapshot[i].WorkerID)
+		w, err := r.Records.WorkerIdentity(ctx, actor, snapshot[i].WorkerID)
+		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+			return nil, fmt.Errorf("%w: unit %q in batch %q: %w", orchestration.ErrTopologyUnitNotFound, snapshot[i].ID, batchID, err)
+		}
 		if err != nil {
 			return nil, err
 		}
-		status, summary, jobID, wsID, wsRoot, err := r.projectWorkerUnit(ctx, w)
+		status, summary, jobID, err := r.projectWorkerUnit(ctx, w)
 		if err != nil {
 			return nil, err
 		}
@@ -302,12 +309,6 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 		snapshot[i].Summary = summary
 		if jobID != "" {
 			snapshot[i].JobID = jobID
-		}
-		if wsID != "" {
-			snapshot[i].WorkspaceID = wsID
-		}
-		if wsRoot != "" {
-			snapshot[i].WorkspaceRoot = wsRoot
 		}
 	}
 	r.mu.Lock()
@@ -334,7 +335,7 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 	return snapshot, nil
 }
 
-func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestration.TopologyUnit) error {
+func (r *Runtime) UpdateUnit(ctx context.Context, operationID, batchID string, unit orchestration.TopologyUnit) error {
 	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
 	b, ok := r.batches[batchID]
@@ -354,14 +355,18 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 	}
 	r.mu.Unlock()
 	if !ok || idx < 0 {
-		return fmt.Errorf("topology unit %q not found in batch %q: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound)
+		return fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unit.ID, batchID)
 	}
 	if strings.TrimSpace(unit.Prompt) != "" && unit.Prompt != prevPrompt && unit.WorkerID != "" {
 		actor := coordinatorActorForSession(sessionID)
-		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + uuid.NewString()}
+		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + operationID}
 		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
 			if errors.Is(err, workerrecords.ErrWorkerClosed) {
-				return fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound, err)
+				return fmt.Errorf("topology unit %q closed in batch %q: %w: %w: %w", unit.ID, batchID, orchestration.ErrTopologyChangeRefused, orchestration.ErrTopologyUnitNotFound, err)
+			}
+			var refusal workerrecords.RefusalError
+			if errors.As(err, &refusal) {
+				return fmt.Errorf("%w: %w", orchestration.ErrTopologyChangeRefused, err)
 			}
 			return err
 		}
@@ -376,6 +381,9 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 		}
 		if unit.JobID == "" && cur[idx].JobID != "" {
 			unit.JobID = cur[idx].JobID
+		}
+		if strings.TrimSpace(unit.Prompt) == "" {
+			unit.Prompt = cur[idx].Prompt
 		}
 		cur[idx] = unit
 	}

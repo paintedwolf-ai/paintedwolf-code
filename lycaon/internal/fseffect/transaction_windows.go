@@ -291,7 +291,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	}
 	ready = true
 	staged := &Replacement{result: result, close: cleanup}
-	staged.publish = func() (Result, error) {
+	staged.publish = func(folderSync) (Result, error) {
 		unlock := lockTarget(req.Location)
 		defer unlock()
 		mode, err := req.resolvedMode(windowsTarget{parent: parent, name: parent.name})
@@ -320,10 +320,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageValidated); err != nil {
 			return result, err
 		}
-		if req.ReviewStaged != nil {
-			if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("reviewed staging changed: %w", err)
-			}
+		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
+			return result, fmt.Errorf("staged file changed: %w", err)
 		}
 		if req.NoReplace {
 			if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, false); err != nil {
@@ -332,7 +330,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				}
 				return result, fmt.Errorf("commit exclusive create: %w", err)
 			}
-		} else if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
+		} else if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, !req.CreateOnly); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -350,7 +348,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer); err != nil {
 			return result, err
 		}
-		result.Publication = PublicationVerified
+		result.Verified = true
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
@@ -392,10 +390,6 @@ type fileRenameInformation struct {
 	RootDirectory   windows.Handle
 	FileNameLength  uint32
 	FileName        [1]uint16
-}
-
-func renameWindowsHandle(handle, parent windows.Handle, name string) error {
-	return renameWindowsEntry(handle, parent, name, true)
 }
 
 func renameWindowsEntry(handle, parent windows.Handle, name string, replace bool) error {
@@ -493,10 +487,10 @@ func Remove(req RemoveRequest) (PublicationState, error) {
 		return PublicationNotCommitted, err
 	}
 	if err := windows.CloseHandle(handle); err != nil {
-		return PublicationReplaced, afterRename(err)
+		return PublicationReplaced, WithOutcome(PerhapsMade, afterRename(err))
 	}
 	if err := windows.FlushFileBuffers(parent.handle); err != nil {
-		return PublicationReplaced, afterRename(err)
+		return PublicationReplaced, WithOutcome(Made, afterRename(err))
 	}
 	return PublicationDurable, nil
 }
@@ -572,9 +566,9 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 		return nil
 	}
 	if err := windows.FlushFileBuffers(from.handle); err != nil {
-		return afterRename(err)
+		return WithOutcome(Made, afterRename(err))
 	}
-	return afterRename(windows.FlushFileBuffers(to.handle))
+	return WithOutcome(Made, afterRename(windows.FlushFileBuffers(to.handle)))
 }
 
 // UpdateMode applies a guarded permission transition without reparse traversal.

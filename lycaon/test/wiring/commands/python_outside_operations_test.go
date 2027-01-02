@@ -3,6 +3,7 @@ package commands
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,10 +58,9 @@ func completedProbeStdout(t *testing.T, out *api.ToolResult, tool string) string
 func TestPythonOutsideOperationsCountEachReachedStageOnce(t *testing.T) {
 	run, _ := pythonRecordSession(t)
 	script := func(n int) string {
-		return fmt.Sprintf(`import os
-for i in range(%d):
-    try: os.stat(%q)
-    except FileNotFoundError: continue
+		return fmt.Sprintf(`for i in range(%d):
+    try: open(%q)
+    except PermissionError: continue
     raise AssertionError("unmounted path reached")
 print("checked", %d)`, n, "/"+uuid.NewString(), n)
 	}
@@ -89,5 +89,46 @@ print("checked", %d)`, n, "/"+uuid.NewString(), n)
 	stdout := completedProbeStdout(t, combined, "command")
 	if !strings.Contains(stdout, "checked 1") || !strings.Contains(stdout, "checked 3") || outsideAttempts(t, combined) != outsideAttempts(t, results[4])+outsideAttempts(t, results[5]) {
 		t.Error("the command did not retain both stages' operations")
+	}
+}
+
+// A program that asks for an outside path learns that its answer says nothing.
+// A library that looks around on the program's behalf says nothing.
+func TestPythonTellsTheProgramsOwnOutsideLook(t *testing.T) {
+	run, _ := pythonRecordSession(t)
+	outside := "/" + uuid.NewString()
+	programs := []struct {
+		body string
+		told bool
+	}{
+		{"import os.path\nprint('found', os.path.exists(%q))", true},
+		{"import pathlib\nprint('found', pathlib.Path(%q).is_file())", true},
+		{"import os\ntry: os.stat(%q)\nexcept FileNotFoundError: print('found', False)", true},
+		{"import shutil\nprint('found', shutil.which('tool', path=%q) is not None)", false},
+		{"import os.path\n%q\nprint('found', os.path.exists('absent-here'))", false},
+	}
+	var steps []wiring.CitableStep
+	for _, program := range programs {
+		steps = append(steps, recordScript(fmt.Sprintf(program.body, outside)))
+	}
+	for i, program := range programs {
+		name := fmt.Sprintf("test_look%d.py", i)
+		run.seed(t, name, "def test_look():\n    "+strings.ReplaceAll(fmt.Sprintf(program.body, outside), "\n", "\n    ")+"\n")
+		steps = append(steps, wiring.CitableStep{Command: "pytest -q -s " + name})
+	}
+	for i, out := range runRecordSteps(t, run, steps...) {
+		tool, program := "python", programs[i%len(programs)]
+		if i >= len(programs) {
+			tool = "command"
+		}
+		if stdout := completedProbeStdout(t, out, tool); !strings.Contains(stdout, "found False") {
+			t.Errorf("%s %q printed %q", tool, program.body, stdout)
+		}
+		told := slices.ContainsFunc(out.Feedback, func(fb api.ToolFeedback) bool {
+			return fb.Code == policycode.PythonLookOutsideFolders.String()
+		})
+		if told != program.told {
+			t.Errorf("%s %q: told = %v, want %v", tool, program.body, told, program.told)
+		}
 	}
 }

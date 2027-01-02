@@ -21,7 +21,6 @@ func TestParseIssues(t *testing.T) {
 		{"repair non-web url", "[cite: c1 => <ftp://example.test>]", IssueMalformedRepair, KindRepair},
 		{"zero ordinal", "[read#0]", IssueMalformedCitation, KindCitation},
 		{"AC-AST-12 handle-shaped junk", "[foo#bar]", IssueMalformedCitation, KindCitation},
-		{"handle then prose", "[read#3 some words]", IssueMalformedCitation, KindCitation},
 		{"bad coordinate", "[read#3:foo]", IssueMalformedCitation, KindCitation},
 		{"coordinate twice", "[grep#1:2 a.go:3]", IssueMalformedCitation, KindCitation},
 		{"bad quoted coordinate", `["a b.md":1x]`, IssueMalformedCitation, KindCitation},

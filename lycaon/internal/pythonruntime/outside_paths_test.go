@@ -65,7 +65,7 @@ func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
 		t.Fatal("first ViewGate.Activate must succeed")
 	}
 
-	// Post-activation metadata misses return ENOENT and record; open/enum/readlink/mutations return EACCES and record.
+	// A look after activation finds nothing and records nothing. Opens, listings and changes return EACCES and record.
 	if _, errno := root.OpenFile("etc/passwd", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("post-activation OpenFile: got %v, want EACCES", errno)
 	}
@@ -109,21 +109,21 @@ func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
 	if summary == nil {
 		t.Fatal("expected non-nil summary after post-activation denials")
 	}
-	if summary.Attempts != 12 {
-		t.Fatalf("attempts = %d, want 12", summary.Attempts)
+	if summary.Attempts != 9 {
+		t.Fatalf("attempts = %d, want 9", summary.Attempts)
 	}
 	if len(summary.Samples) != MaxOutsidePathSamples {
 		t.Fatalf("samples len = %d, want %d", len(summary.Samples), MaxOutsidePathSamples)
 	}
 	wantFirst := []string{
 		"/etc/passwd",
-		"/var/log/app.log",
-		"/opt/link",
 		"/srv/new",
 		"/srv/old",
 		"/srv/dir",
 		"/a/src",
-		"/b/sym",
+		"/c/newlink",
+		"/d/old",
+		"/e/time",
 	}
 	for i, want := range wantFirst {
 		if summary.Samples[i].Path != want {
@@ -138,8 +138,8 @@ func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
 	_, _ = root.OpenFile("etc/passwd", experimentalsys.O_RDONLY, 0)
 	_, _ = root.OpenFile("z/extra", experimentalsys.O_RDONLY, 0)
 	summary = rec.Summary()
-	if summary.Attempts != 14 {
-		t.Fatalf("attempts after repeats = %d, want 14", summary.Attempts)
+	if summary.Attempts != 11 {
+		t.Fatalf("attempts after repeats = %d, want 11", summary.Attempts)
 	}
 	if len(summary.Samples) != MaxOutsidePathSamples {
 		t.Fatalf("samples len after repeats = %d, want %d", len(summary.Samples), MaxOutsidePathSamples)
@@ -149,8 +149,34 @@ func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
 	if gate.Activate() {
 		t.Fatal("second ViewGate.Activate must return false")
 	}
-	if got := rec.Summary(); got == nil || got.Attempts != 14 {
+	if got := rec.Summary(); got == nil || got.Attempts != 11 {
 		t.Fatalf("observations altered by second Activate: %+v", got)
+	}
+}
+
+// Only the path that was just looked for outside counts as the submitted
+// code's own look, and a look is no refusal.
+func TestOwnLookIsTheLastOutsideLook(t *testing.T) {
+	t.Parallel()
+
+	gate := NewViewGate()
+	rec := NewOutsidePathRecorder(gate)
+	root := newRefusingRootFS(rec)
+	bridge := newControlBridgeFS(gate, rec, nil, nil)
+	own := func(p string) { _, _ = bridge.Stat(guestLookedDir + p) }
+
+	_, _ = root.Stat("opt/early")
+	own("/opt/early")
+	gate.Activate()
+	_, _ = root.Stat("opt/library")
+	_, _ = root.Lstat("opt/own")
+	own("/opt/library")
+	own("/opt/own")
+	own("/opt/own")
+
+	got := rec.Summary()
+	if got == nil || got.Attempts != 0 || len(got.Samples) != 0 || len(got.Looked) != 1 || got.Looked[0].Path != "/opt/own" {
+		t.Fatalf("summary = %+v, want the one look of the submitted code", got)
 	}
 }
 
@@ -183,7 +209,7 @@ func TestOutsidePathSummaryMergeAndSaturation(t *testing.T) {
 	gate := NewViewGate()
 	gate.Activate()
 	rec := NewOutsidePathRecorder(gate)
-	rec.attempts = math.MaxInt32
+	rec.summary.Attempts = math.MaxInt32
 	rec.Record("/overflow")
 	if got := rec.Summary(); got == nil || got.Attempts != math.MaxInt32 {
 		t.Fatalf("recorder saturation = %+v, want MaxInt32", got)
@@ -478,119 +504,56 @@ open("/workspace/stop.txt").read()
 		}
 	})
 
-	t.Run("mount_ancestor_stat_suppressed_while_open_and_sibling_recorded", func(t *testing.T) {
+	t.Run("own_looks_are_told_apart_from_refused_operations", func(t *testing.T) {
 		adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("hi")})
-		// 1. Path.resolve() on admitted file + explicit stat of strict ancestor -> refused with 0 advisory.
-		resQuiet, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "anc-quiet-" + name,
-			Mode:        ModeCode,
-			Code: `
-import os
+		run := func(code string) ExecutionResult {
+			t.Helper()
+			res, err := rt.Execute(ctx, Invocation{
+				ExecutionID: "look-" + name,
+				Mode:        ModeCode,
+				Code:        code,
+				CWD:         "/work/team/app",
+				Mounts:      []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+			})
+			testutil.FailErr(t, "execute", err)
+			if res.ExitCode != 0 {
+				t.Fatalf("exit=%d stderr=%q", res.ExitCode, res.GuestStderr)
+			}
+			return *res
+		}
+		looks := run(`
+import os, shutil
 from pathlib import Path
-p = Path("/work/team/app/hello.txt").resolve()
-assert str(p) == "/work/team/app/hello.txt", str(p)
-for anc in ("/work", "/work/team"):
-    try:
-        os.stat(anc)
-        raise AssertionError("ancestor stat unexpectedly succeeded: " + anc)
-    except FileNotFoundError:
-        pass
-`,
-			CWD:    "/work/team/app",
-			Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-		})
-		testutil.FailErr(t, "execute ancestor quiet check", err)
-		if resQuiet.ExitCode != 0 {
-			t.Fatalf("ancestor quiet exit=%d stderr=%q", resQuiet.ExitCode, resQuiet.GuestStderr)
+assert str(Path("/work/team/app/hello.txt").resolve()) == "/work/team/app/hello.txt"
+assert shutil.which("optional-decoder", path="/usr/bin:/bin") is None
+assert not os.path.exists("/usr/bin/optional-decoder")
+assert not os.path.lexists("/work2")
+os.path.realpath("/opt/optional/lib")
+`)
+		// The library's searches record nothing; only the program's own two looks are told.
+		own := []string{"/usr/bin/optional-decoder", "/work2"}
+		if got := looks.OutsidePaths; got == nil || got.Attempts != 0 || len(got.Samples) != 0 || len(got.Looked) != len(own) ||
+			got.Looked[0].Path != own[0] || got.Looked[1].Path != own[1] {
+			t.Fatalf("looks = %+v, want %v and no refused operation", got, own)
 		}
-		if !resQuiet.OutsidePaths.Empty() {
-			t.Fatalf("Path.resolve + ancestor stat must record zero outside paths, got %+v", resQuiet.OutsidePaths)
-		}
-
-		// 2. Open/listdir on ancestor -> PermissionError; stat/lstat on non-ancestors -> FileNotFoundError; all recorded.
-		resRec, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "anc-rec-" + name,
-			Mode:        ModeCode,
-			Code: `
+		refused := run(`
 import os
-for fn, want_exc in (
-    (lambda: os.listdir("/work/team"), PermissionError),
-    (lambda: open("/etc/hosts"), PermissionError),
-    (lambda: os.stat("/work/team/sibling"), FileNotFoundError),
-    (lambda: os.lstat("/work2"), FileNotFoundError),
-):
+for fn in (lambda: os.listdir("/work/team"), lambda: open("/etc/hosts"), lambda: os.mkdir("/opt/new")):
     try:
         fn()
-    except want_exc:
+    except PermissionError:
         pass
     else:
-        raise AssertionError("expected exception")
-`,
-			CWD:    "/work/team/app",
-			Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-		})
-		testutil.FailErr(t, "execute ancestor open and sibling stat", err)
-		if resRec.ExitCode != 0 {
-			t.Fatalf("ancestor record exit=%d stderr=%q", resRec.ExitCode, resRec.GuestStderr)
+        raise AssertionError("expected PermissionError")
+`)
+		want := []string{"/work/team", "/etc/hosts", "/opt/new"}
+		if refused.OutsidePaths.Empty() || len(refused.OutsidePaths.Samples) != len(want) {
+			t.Fatalf("refused paths = %+v, want %v", refused.OutsidePaths, want)
 		}
-		if resRec.OutsidePaths.Empty() || len(resRec.OutsidePaths.Samples) != 4 {
-			t.Fatalf("expected 4 recorded samples for ancestor open + open + stat + lstat, got %+v", resRec.OutsidePaths)
-		}
-		want := []string{"/work/team", "/etc/hosts", "/work/team/sibling", "/work2"}
 		for i, w := range want {
-			if resRec.OutsidePaths.Samples[i].Path != w {
-				t.Fatalf("sample[%d] = %q, want %q (all=%+v)", i, resRec.OutsidePaths.Samples[i].Path, w, resRec.OutsidePaths.Samples)
+			if refused.OutsidePaths.Samples[i].Path != w {
+				t.Fatalf("sample[%d] = %q, want %q", i, refused.OutsidePaths.Samples[i].Path, w)
 			}
 		}
 	})
-}
-
-func TestRefusingRootFSMountAncestorStatException(t *testing.T) {
-	t.Parallel()
-	gate := NewViewGate()
-	gate.Activate()
-	rec := NewOutsidePathRecorder(gate)
-	root := newRefusingRootFS(rec, "/work/team/app", "/usr/local/lib")
-
-	// Strict non-root ancestors: Stat/Lstat return ENOENT and record nothing.
-	for _, anc := range []string{"work", "work/team", "usr", "usr/local"} {
-		if _, errno := root.Stat(anc); errno != experimentalsys.ENOENT {
-			t.Fatalf("Stat(%q) errno = %v, want ENOENT", anc, errno)
-		}
-		if _, errno := root.Lstat(anc); errno != experimentalsys.ENOENT {
-			t.Fatalf("Lstat(%q) errno = %v, want ENOENT", anc, errno)
-		}
-	}
-	if !rec.Summary().Empty() {
-		t.Fatalf("strict ancestor Stat/Lstat must not record, got %+v", rec.Summary())
-	}
-
-	// Never suppress: root "/", traversal "..", prefix lookalike, descendant (ENOENT on Stat),
-	// or OpenFile/Readlink/Mkdir (EACCES).
-	if _, errno := root.Stat("/"); errno != experimentalsys.ENOENT {
-		t.Fatalf("Stat(/) errno = %v, want ENOENT", errno)
-	}
-	if _, errno := root.Stat("work/team/../team"); errno != experimentalsys.ENOENT {
-		t.Fatalf("Stat(traversal) errno = %v, want ENOENT", errno)
-	}
-	if _, errno := root.Stat("work2"); errno != experimentalsys.ENOENT {
-		t.Fatalf("Stat(lookalike) errno = %v, want ENOENT", errno)
-	}
-	if _, errno := root.Stat("work/team/other"); errno != experimentalsys.ENOENT {
-		t.Fatalf("Stat(descendant) errno = %v, want ENOENT", errno)
-	}
-	if _, errno := root.OpenFile("work/team", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
-		t.Fatalf("OpenFile(ancestor) errno = %v, want EACCES", errno)
-	}
-	if _, errno := root.Readlink("work/team"); errno != experimentalsys.EACCES {
-		t.Fatalf("Readlink(ancestor) errno = %v, want EACCES", errno)
-	}
-	if errno := root.Mkdir("work/team", 0o755); errno != experimentalsys.EACCES {
-		t.Fatalf("Mkdir(ancestor) errno = %v, want EACCES", errno)
-	}
-
-	got := rec.Summary()
-	if got == nil || got.Attempts != 7 {
-		t.Fatalf("expected 7 recorded denials for non-exempt ops, got %+v", got)
-	}
 }

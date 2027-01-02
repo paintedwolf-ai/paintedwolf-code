@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // TaskConfinement is what one retained job's boundary allowed and refused,
@@ -27,9 +28,9 @@ type TaskConfinement struct {
 }
 
 // Confinements reads the session's retained jobs.
-func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConfinement, error) {
+func (r *Output) Confinements(ctx context.Context, sessionID string, running map[string]bool) ([]TaskConfinement, error) {
 	var out []TaskConfinement
-	for _, job := range r.jobs.outputJobs(sessionID, nil, nil) {
+	for _, job := range r.jobs.outputJobs(sessionID, running, nil) {
 		proc := job.proc
 		r.jobs.mu.Lock()
 		confinement, running := proc.confinementLocked(), !proc.hasExit
@@ -38,16 +39,16 @@ func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConf
 		projector := r.projector
 		r.jobs.mu.Unlock()
 		if running {
-			reason, settled = "", 0
+			reason, settled = "", osprocess.Ended{}
 		}
 		screen := taskScreen{projector: projector, scope: processCaptureScope(proc)}
 		observed := confinement.RefusalContext(running, reason, settled)
 		observed.MediatedNetwork = network
 		refusal := confine.AttributeRefusal(confinement.Boundary, observed)
-		if confinement.Boundary.Applied && !running {
-			settled = confinement.MergedObservation(refusal.Observation).SettledProcesses
+		if !running {
+			settled = confinement.MergedObservation(refusal.Observation).Settled.Ended
 		}
-		task := TaskConfinement{TaskID: job.ID, Network: network, NetworkOmitted: omitted, SettledProcesses: settled}
+		task := TaskConfinement{TaskID: job.ID, Network: network, NetworkOmitted: omitted, SettledProcesses: settled.Count}
 		refusals := confinement.Refusals()
 		task.Refusals, task.Report = refusals.Counted(), confinement.Report.WithSandboxRefusals(refusals)
 		task.Report.BoundaryRefusal = string(refusal.Attribution)

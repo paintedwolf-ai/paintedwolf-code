@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -17,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
+	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,65 +59,73 @@ func splitStreamBudgets(totalBudget, stdoutBytes, stderrBytes int) (stdoutBudget
 	return stdoutBudget, stderrBudget
 }
 
-func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, error) {
+func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, programOutcomeFacts, error) {
 	programID := run.root.Identity.ProgramID
 	files, err := r.retainChangedFiles(ctx, run, outputs, scope)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	staged, err := r.screenProgramOutputs(ctx, run, stdout, stderr, scope, files)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	defer staged.close()
 	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
-	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
+	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID()}
 	for i := range staged {
-		if err := attachProgramStream(ctx, r.Recorder, run, outputs, &staged[i]); err != nil {
-			return ProgramOutcome{}, err
+		if err := attachProgramStream(ctx, r.Recorder, r.UnreadMessages, run, outputs, &staged[i]); err != nil {
+			return ProgramOutcome{}, programOutcomeFacts{}, err
 		}
 	}
 	preProjection, err := invocation.ProjectProgramForPublication(ctx, r.Recorder, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	assembled, err := buildProgramOutcome(programID, preProjection, result, run)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	facts.apply(&assembled)
-	assembled.OutputLimit = staged.screeningLimit(assembled.State, preProjection.Program.StatusCode)
 	fitted, err := fitReceipt(ctx, run, staged, assembled, files, facts)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	for _, stream := range staged {
 		if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
-			return ProgramOutcome{}, err
+			return ProgramOutcome{}, programOutcomeFacts{}, err
 		}
 	}
-	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
+	prov, err := run.programHTTPProvenance(ctx)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if err := r.Provenance.StageProgramPublication(ctx, target, prov); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
-	if err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
-		return ProgramOutcome{}, err
+	damaged, err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir)
+	if err != nil {
+		return ProgramOutcome{}, programOutcomeFacts{}, err
+	}
+	if damaged != "" {
+		_ = r.Provenance.MarkProgramPublicationDamaged(ctx, target.SessionID, programID, damaged)
+		return ProgramOutcome{}, programOutcomeFacts{}, fmt.Errorf("%w: %s", blobstore.ErrCorruptStream, damaged)
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	out, err := buildProgramOutcome(programID, projection, result, run)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
+	}
+	messageReads, err := staged.messageReads(ctx, run)
+	if err != nil {
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if run.tc.Effects.Out != nil {
 		receipt, activityErr := r.Recorder.ActivitySummary(ctx, run.tc.Identity.SessionID, programID)
@@ -121,56 +133,65 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			receipt = projection.Program
 		}
 		run.tc.Effects.Out.CommandProgram = &receipt
-		run.tc.Effects.Out.CommandStarted = projection.StartedChildren > 0
+		run.tc.Effects.Out.Command.Started = projection.StartedChildren > 0
+		run.tc.Effects.Out.Command.ChangedNothing = projection.ChangedNothing()
 		defer func() {
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
+			run.tc.Effects.Out.CommandProgram.MessageReads = messageReads
 		}()
+	}
+	outcomeFacts := programOutcomeFacts{
+		hasAdmittedActivity: projection.HasAdmittedActivity,
+		hasLostFailure:      projection.LostFailures > 0,
 	}
 	facts.apply(&out)
 	populateOutcomeStreams(&out, staged)
 	settledStdoutRecords := false
 	for _, stream := range staged {
-		err := r.recordProgramStreamDelivery(ctx, run, stream)
-		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
-		if err != nil {
-			if !recordOutputScreenLimit(run.tc, &out, projection.Program.StatusCode, err) {
-				return out, err
-			}
-			break
+		if err := r.recordProgramStreamDelivery(ctx, run, stream); err != nil {
+			return out, outcomeFacts, err
 		}
+		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
 	}
 	if !settledStdoutRecords {
 		settleRecordProvenance(run, nil, nil)
 	}
 	out = applyChangedFiles(out, fitted)
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	run.statePrintedPages()
-	return out, nil
+	return out, outcomeFacts, nil
 }
 
 func buildProgramOutcome(programID string, projection invocation.ProgramProjection, result toolcontract.ProducerResult, run *programRun) (ProgramOutcome, error) {
 	var settledProcesses int
 	if run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-			settledProcesses = o.Facts.Confine.SettledProcesses
+			settledProcesses = o.Facts.Confine.Settled.Count
 		})
 	}
+	out, err := projectProgramOutcome(programID, projection)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	out.Status, out.StopCode = result.Status, result.StopCode.String()
+	out.SettledProcesses = settledProcesses
+	return out, nil
+}
+
+// projectProgramOutcome reads the same ledger facts for an immediate
+// receipt and one delivered after the program was parked.
+func projectProgramOutcome(programID string, projection invocation.ProgramProjection) (ProgramOutcome, error) {
 	out := ProgramOutcome{
 		ProgramID:                programID,
-		hasAdmittedActivity:      projection.HasAdmittedActivity,
 		DetailRef:                projection.DetailReference,
 		State:                    projection.Program.State,
-		Status:                   result.Status,
-		StopCode:                 result.StopCode.String(),
 		ExecutedChildren:         projection.ExecutedChildren,
 		CompletedEffects:         projection.CompletedEffects,
 		UncertainEffects:         projection.UncertainEffects,
 		NativeGaps:               projection.NativeGaps,
 		OmittedNonzeroExecutions: projection.OmittedNonzero,
-		ProgressUpdate:           run.progressOutcome,
-		SettledProcesses:         settledProcesses,
 	}
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)
@@ -182,17 +203,17 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 	return out, nil
 }
 
-func (r *ProgramRuntime) retainProgramStream(ctx context.Context, run *programRun, stream *programStream, name string, scope captureprojection.Scope) (*tooloutput.StreamSpill, bool, error) {
+func (r *ProgramRuntime) retainProgramStream(ctx context.Context, run *programRun, stream *programStream, name string, scope captureprojection.Scope, observe func(context.Context, secretmatch.StreamSpan) error) (*tooloutput.StreamSpill, bool, error) {
 	raw, _, err := stream.snapshotInput()
 	if err != nil {
 		return nil, false, err
 	}
-	return r.retainScreenedOutput(ctx, run, raw, name, stream.limit, scope)
+	return r.retainScreenedOutput(ctx, run, raw, stream.wasCut(), name, stream.limit, scope, observe)
 }
 
 // retainScreenedOutput crosses durable screening once and gives its emitted
 // bytes directly to the invocation retention owner.
-func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programRun, raw io.Reader, name string, maximum int64, scope captureprojection.Scope) (*tooloutput.StreamSpill, bool, error) {
+func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programRun, raw io.Reader, cut bool, name string, maximum int64, scope captureprojection.Scope, observe func(context.Context, secretmatch.StreamSpan) error) (*tooloutput.StreamSpill, bool, error) {
 	type retained struct {
 		spill *tooloutput.StreamSpill
 		err   error
@@ -202,14 +223,15 @@ func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programR
 	go func() {
 		spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(input), tooloutput.StreamSpillOptions{
 			Store: r.Recorder.ProgramBlobStore(ctx, r.Blobs), ClaimID: run.root.Identity.ProgramID + ":" + name,
-			MaximumBytes: maximum, PreviewBytes: 4 << 10, Admission: r.sessionResources(scope.SessionID), WorkingMemory: r.sessionResources(scope.SessionID), RetainedState: r.sessionResources(scope.SessionID),
+			MaximumBytes: maximum, PreviewBytes: 4 << 10, Published: true, Admission: r.sessionResources(scope.SessionID), WorkingMemory: r.sessionResources(scope.SessionID), RetainedState: r.sessionResources(scope.SessionID),
 		})
 		_ = input.CloseWithError(err)
 		done <- retained{spill, err}
 	}()
 	metadata, screenErr := r.Projector.ScreenStream(ctx, scope, "capture.native", raw, output, captureprojection.StreamOptions{
-		Policy:        secretmatch.StreamPolicy{ManagedEchoes: true},
+		Policy:        secretmatch.StreamPolicy{ManagedEchoes: true, Cut: cut},
 		WorkingMemory: run.memory,
+		Observe:       observe,
 		Bounds:        secretmatch.StreamBounds{InputBytes: maximum, OutputBytes: maximum, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
 	})
 	_ = output.CloseWithError(screenErr)
@@ -247,45 +269,102 @@ type screenedProgramOutput struct {
 	name          string
 	budget        int
 	redacted      bool
-	sample        outputSample
+	redactions    []secretmatch.StreamSpan
+	sample        outputwindow.Sample
+	messages      messagereads.Rows
 	inline        string
 	window        api.CommandProgramOutputWindow
-	ranges        []deliveredOutputPart
+	ranges        []outputwindow.Part
 	releaseSample func()
+
+	releaseMessages []func()
 }
 
 type screenedProgramOutputs []screenedProgramOutput
+
+// observeRedactions keeps where a stream's screening notices are, so an unread
+// message one of them replaced is known. Only stdout carries message rows.
+func (o *screenedProgramOutput) observeRedactions(run *programRun) func(context.Context, secretmatch.StreamSpan) error {
+	if o.name != "stdout" {
+		return nil
+	}
+	return func(ctx context.Context, span secretmatch.StreamSpan) error {
+		release, err := run.memory.Reserve(ctx, 64)
+		if err != nil {
+			return err
+		}
+		o.redactions, o.releaseMessages = append(o.redactions, span), append(o.releaseMessages, release)
+		return nil
+	}
+}
+
+// complete reports whether the retained copy holds the whole stream.
+func (o *screenedProgramOutput) complete() bool {
+	return !o.stream.wasCut() && o.spill.Complete
+}
+
+// screeningStopped reports whether screening reached a limit of its own work
+// before the stream's end. What it released by then is screened.
+func (o *screenedProgramOutput) screeningStopped() bool {
+	limit := captureprojection.ScreeningLimit(o.spill.Failure)
+	return limit != nil && !limit.StreamVolume
+}
+
+// unreadMessages finds the messages the stream carries that the session has yet
+// to read. Only message delivery projects across redactions.
+func (o *screenedProgramOutput) unreadMessages(ctx context.Context, run *programRun, unread messagereads.Unread, mappings []toolcontract.StreamSourceMapping) (messagereads.Rows, error) {
+	if unread == nil || o.name != "stdout" {
+		return messagereads.Rows{}, nil
+	}
+	if o.redacted {
+		raw, err := o.stream.snapshotMappings(ctx, o.stream.Len())
+		if err != nil {
+			return messagereads.Rows{}, err
+		}
+		defer func() { _ = raw.Close() }()
+		mappings = raw.Mappings
+	}
+	return messagereads.Project(mappings, o.redactions).KeepUnread(ctx, run.tc.Identity.SessionID, unread)
+}
+
+// deliver cuts the stream to what sample shows of it.
+func (o *screenedProgramOutput) deliver(ctx context.Context, run *programRun, sample outputwindow.Sample) error {
+	program := run.root.Identity.ProgramID
+	readCommand, err := o.messages.ReadCommand(ctx, run.memory, sample.Parts(), CommandOutputBudget(run.tc.Host.ModelContextWindow))
+	if err != nil {
+		return err
+	}
+	o.inline, o.window, o.ranges, err = sample.Window(ctx, programRunOutputReach(ctx, run), outputwindow.Stream{
+		Name: o.name, Ref: invocation.ProgramOutputReference(program, o.name), Path: "$output/" + program + "." + o.name,
+		Complete: o.complete(), Cut: o.stream.wasCut(), Unchecked: o.screeningStopped(), ReadCommand: readCommand,
+	})
+	if err != nil {
+		return err
+	}
+	o.window.Limit = outputDeliveryLimit(o.spill.Failure)
+	return nil
+}
+
+// messageReads states what the delivered stdout carries of unread messages.
+func (outputs screenedProgramOutputs) messageReads(ctx context.Context, run *programRun) (*api.CommandMessageReads, error) {
+	for _, output := range outputs {
+		if output.name == "stdout" {
+			return output.messages.Reads(ctx, run.memory, output.ranges, CommandOutputBudget(run.tc.Host.ModelContextWindow), output.inline)
+		}
+	}
+	return nil, nil
+}
 
 func (outputs screenedProgramOutputs) close() {
 	for _, output := range outputs {
 		if output.releaseSample != nil {
 			output.releaseSample()
 		}
+		for _, release := range output.releaseMessages {
+			release()
+		}
 		_ = output.spill.Close()
 	}
-}
-
-// screeningLimit is the output limit the receipt states for the first stream
-// whose screening stopped at a limit, as delivery recording reports it.
-func (outputs screenedProgramOutputs) screeningLimit(state api.CommandProgramState, exit *int) *api.CommandProgramOutputLimit {
-	for _, output := range outputs {
-		if output.spill == nil {
-			continue
-		}
-		if limit, _ := outputScreenLimit(state, exit, nil, output.spill.Failure); limit != nil {
-			return limit
-		}
-	}
-	return nil
-}
-
-func (outputs screenedProgramOutputs) hasVisibleOutput() bool {
-	for _, output := range outputs {
-		if output.inline != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // screenProgramOutputs screens both streams with inline windows sized from the
@@ -307,7 +386,11 @@ func (r *ProgramRuntime) screenProgramOutputs(ctx context.Context, run *programR
 		if output.stream.Len() == 0 {
 			continue
 		}
-		spill, redacted, err := r.retainProgramStream(ctx, run, output.stream, output.name, scope)
+		var observe func(context.Context, secretmatch.StreamSpan) error
+		if r.UnreadMessages != nil {
+			observe = output.observeRedactions(run)
+		}
+		spill, redacted, err := r.retainProgramStream(ctx, run, output.stream, output.name, scope, observe)
 		if err != nil {
 			if spill != nil {
 				_ = spill.Close()
@@ -338,12 +421,8 @@ func programRunOutputReach(ctx context.Context, run *programRun) toolreach.Reque
 		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas)
 }
 
-func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
-	stream, spill, name, redacted := output.stream, output.spill, output.name, output.redacted
-	program := run.root.Identity.ProgramID
-	reference := invocation.ProgramOutputReference(program, name)
-	outputPath := "$output/" + program + "." + name
-	body, err := spill.Open(ctx)
+func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, unread messagereads.Unread, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
+	body, err := output.spill.Open(ctx)
 	if err != nil {
 		return err
 	}
@@ -353,29 +432,29 @@ func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, 
 		return err
 	}
 	output.releaseSample = releaseSample
-	sample, err := sampleOutput(body, output.budget)
+	output.sample, err = outputwindow.Read(body, output.budget)
 	if err := errors.Join(err, body.Close()); err != nil {
 		return err
 	}
-	complete := !stream.truncated && spill.Complete
-	output.sample = sample
-	output.inline, output.window, output.ranges, err = sample.window(ctx, programRunOutputReach(ctx, run), name, reference, outputPath, complete)
-	if err != nil {
-		return err
-	}
-	output.window.Limit = outputDeliveryLimit(spill.Failure)
+	complete := output.complete()
 	var mappings []toolcontract.StreamSourceMapping
-	if !redacted && complete {
-		snapshot, err := stream.snapshotMappings(ctx, spill.Blob.Size)
+	if !output.redacted && complete {
+		snapshot, err := output.stream.snapshotMappings(ctx, output.spill.Blob.Size)
 		if err == nil && snapshot != nil {
-			resolved := resolveOutputMappings(ctx, recorder, run, snapshot.Mappings, spill.Blob.Size)
+			resolved := resolveOutputMappings(ctx, recorder, run, snapshot.Mappings, output.spill.Blob.Size)
 			_ = snapshot.Close()
-			defer resolved.Close()
-			mappings = resolved.values
+			output.releaseMessages = append(output.releaseMessages, resolved.Close)
+			mappings = resolved.Values()
 		}
 	}
-	retained := invocation.RetainedOutput{Stream: name, Reference: reference, Complete: complete, Redacted: redacted, Mappings: mappings}
-	_, err = outputs.Attach(ctx, program, retained, spill)
+	if output.messages, err = output.unreadMessages(ctx, run, unread, mappings); err != nil {
+		return err
+	}
+	if err := output.deliver(ctx, run, output.sample); err != nil {
+		return err
+	}
+	retained := invocation.RetainedOutput{Stream: output.name, Reference: output.window.Ref, Complete: complete, Redacted: output.redacted, Mappings: mappings}
+	_, err = outputs.Attach(ctx, run.root.Identity.ProgramID, retained, output.spill)
 	return err
 }
 
@@ -389,17 +468,15 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	defer resolved.Close()
 	creditedRecords := map[string]bool{}
-	for _, part := range output.ranges {
-		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}}, creditedRecords)
+	// A line shown in part is no evidence of the line.
+	whole := make([]outputwindow.Part, len(output.ranges))
+	for i, part := range output.ranges {
+		whole[i] = part.WholeLines()
 	}
+	r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, whole, resolved.Mappings, creditedRecords)
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
-		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
-	}
-	if output.spill != nil {
-		if limit := captureprojection.ScreeningLimit(output.spill.Failure); limit != nil {
-			return limit
-		}
+		settleShownEnds(run)
 	}
 	return nil
 }

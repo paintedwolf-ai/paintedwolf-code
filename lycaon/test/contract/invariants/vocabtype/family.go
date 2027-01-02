@@ -28,6 +28,8 @@ var Family = invariants.Family{
 				{Call: "check", Finding: "violation", Key: "internal/scan/ledger.go:ledgerSortOrder", Reason: "a ledger request that names no column is ordered by severity"},
 				{Call: "check", Finding: "violation", Key: "internal/scan/ledger_projection.go:ledgerFactsFor", Reason: "unknown is the declared value for a finding without a severity"},
 				{Call: "check", Finding: "violation", Key: "internal/worker/sql_insert.go:insertTask", Reason: "a job enters the queue pending unless its writer states another status"},
+				{Call: "check", Finding: "violation", Key: "internal/session/decisions/rows.go:RequestPreparer.decision", Reason: "an omitted blocker_class defaults to decision as declared on decision_requests"},
+				{Call: "check", Finding: "violation", Key: "internal/session/decisions/store.go:normalizeDecision", Reason: "an omitted blocker_class defaults to decision as declared on decision_requests"},
 				{Call: "check", Finding: "violation", Key: "pkg/api/worker_types.go:ResolveExecutionTarget", Reason: "an omitted target is documented as local; an unknown one is refused"},
 			},
 			Check: checkVocabExhaustiveness,

@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"io"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -18,9 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -82,7 +81,7 @@ func newRecordsParityFixture(t *testing.T) (context.Context, *recordsParityFixtu
 
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	out.boundary = f.Boundary
-	out.entry, err = frame.Lookup(workspace.RecordsName)
+	out.entry, err = frame.Lookup(recordrelations.RecordsName)
 	testutil.FailErr(t, "lookup records entry", err)
 
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
@@ -103,7 +102,8 @@ func newRecordsParityFixture(t *testing.T) (context.Context, *recordsParityFixtu
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 		"python":  {"type": "object", "properties": map[string]any{"code": map[string]any{"type": "string"}, "module": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
 		),
@@ -210,8 +210,9 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 			if cmdStop.Code != c.code || pyStop.Code != c.code {
 				t.Fatalf("codes differ: cmd=%q py=%q want=%q", cmdStop.Code, pyStop.Code, c.code)
 			}
-			if code, text := databaseGuestRefusal(c.err); code != c.code.String() || text != code {
-				t.Fatalf("guest exception = %q %q, want %q", code, text, c.code)
+			guestRef := databaseGuestRefusalDetail(f.boundary, f.tc, f.tc.Host.Databases)(ctx, recordrelations.RecordsName, shell.Result{Status: 1}, c.err)
+			if guestRef.Code != c.code.String() || !strings.Contains(guestRef.Text, "Code: "+c.code.String()) {
+				t.Fatalf("guest exception = %q %q, want rendered refusal for %q", guestRef.Code, guestRef.Text, c.code)
 			}
 			if !maps.EqualFunc(cmdStop.Data, pyStop.Data, equalFactValue) {
 				t.Fatalf("facts differ:\ncmd=%+v\npy=%+v", cmdStop.Data, pyStop.Data)
@@ -256,28 +257,48 @@ func equalFactValue(a, b any) bool {
 	return a == b
 }
 
-// TestPythonObservedRefusalsWithholdCausalTerminalStop verifies at the response
-// boundary that host-observed records refusals never synthesize a causal
-// terminal stop, while host-proven latched CopyRefused does.
-func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
+// TestPythonObservedRefusalsSurfaceInToolResult verifies at the response
+// boundary that a caught database refusal does not turn the program's ending
+// into a terminal rejection, while CopyRefused still takes priority.
+func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-obs"
 	tc.Identity.Agent = "records-parity"
 	tc.Host.Databases = frame
 
-	obsResp := &portablepython.ToolResponse{ExitCode: 1, Workspace: portablepython.WorkspaceUsage{Refused: 1}}
-	if tr, code := resolvePythonTerminalReject(obsResp, tc, f.Boundary); tr != nil || code != "" {
-		t.Fatalf("observed records refusal synthesized causal stop: tr=%+v code=%q", tr, code)
+	noDetailResp := &portablepython.ToolResponse{ExitCode: 1, Workspace: portablepython.WorkspaceUsage{Refused: 1}}
+	if tr := pythonTerminalRejectionForTurn(noDetailResp, tc, f.Boundary); tr != nil {
+		t.Fatalf("refusal count without structured refusal synthesized stop: %+v", tr)
+	}
+
+	caughtResp := &portablepython.ToolResponse{
+		ExitCode:        0,
+		CleanCompletion: true,
+		DatabaseEffects: portablepython.DatabaseEffects{
+			Refusals: []portablepython.DatabaseRefusal{{
+				Code: policycode.WorkerEvidenceHandleUnknown.String(),
+				Text: "Refusal body",
+				Reject: &toolrejection.ToolReject{
+					Code: policycode.WorkerEvidenceHandleUnknown,
+					Data: map[string]any{"offender_count": 1},
+				},
+			}},
+		},
+	}
+	if caughtStop := pythonTerminalRejectionForTurn(caughtResp, tc, f.Boundary); caughtStop != nil {
+		t.Fatalf("caught database refusal turned program into terminal stop: %+v", caughtStop)
 	}
 
 	copyResp := &portablepython.ToolResponse{
-		ExitCode:    0,
-		CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
+		ExitCode: 0,
+		DatabaseEffects: portablepython.DatabaseEffects{
+			CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
+		},
 	}
-	tr, code := resolvePythonTerminalReject(copyResp, tc, f.Boundary)
-	if tr == nil || code != policycode.CommandRecordsCopyRefused.String() || tr.DatabaseRecovery == nil {
-		t.Fatalf("host-proven CopyRefused stop = (%+v, %q), want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr, code)
+	tr := pythonTerminalRejectionForTurn(copyResp, tc, f.Boundary)
+	if tr == nil || tr.Code != policycode.CommandRecordsCopyRefused || tr.DatabaseRecovery == nil {
+		t.Fatalf("host-proven CopyRefused stop = %+v, want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr)
 	}
 }
 
@@ -286,10 +307,9 @@ func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE work(id INTEGER)'`); got.Status != 0 {
 		t.Fatalf("create table: %+v", got)
 	}
-	dir := t.TempDir()
-	broker, err := frame.StoredBroker(dir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
-		return emptyGraph{}, io.NopCloser(strings.NewReader("")), nil
-	})
+	tc, mem, budget, parser := recordsBrokerFixture(t, f, frame)
+	dir := projectpaths.DatabaseDir(tc)
+	broker, err := databaseBroker(t.Context(), tc, f.Boundary, nil, mem, frame, parser, budget, "guest-write", false)
 	testutil.FailErr(t, "open read-only database", err)
 	in := shell.Invocation{Broker: broker, Budget: parityBudget{}, Args: []string{filepath.Join(dir, "root.db"), "INSERT INTO work VALUES (1)"}}
 	_, err = shell.Run(t.Context(), in)
@@ -297,10 +317,10 @@ func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
 		t.Fatalf("write through read-only broker: %v", err)
 	}
 	for reason, failure := range map[shell.ErrorKind]error{shell.ReadOnly: err, shell.Interrupted: context.Canceled} {
-		code, cause := databaseGuestRefusal(failure)
-		want := guidance.ReasonCause(policycode.CommandDatabaseStopped.String(), map[string]any{"database_reason": string(reason)})
-		if code != policycode.CommandDatabaseStopped.String() || want == "" || cause != want {
-			t.Fatalf("guest refusal for %s: code %q, cause %q, want %q", reason, code, cause, want)
+		code, rendered := databaseGuestRefusal(failure)
+		wantCause := guidance.ReasonCause(policycode.CommandDatabaseStopped.String(), map[string]any{"database_reason": string(reason)})
+		if code != policycode.CommandDatabaseStopped.String() || wantCause == "" || !strings.Contains(rendered, wantCause) || !strings.Contains(rendered, "Code: "+code) {
+			t.Fatalf("guest refusal for %s: code %q, rendered %q, want cause %q", reason, code, rendered, wantCause)
 		}
 	}
 }

@@ -33,7 +33,25 @@ func newEvaluationProcess(cmd *exec.Cmd) (*evaluationProcess, error) {
 	return process, nil
 }
 
-func (p *evaluationProcess) started(pid int) error {
+func (p *evaluationProcess) start() error {
+	if err := p.cmd.Start(); err != nil {
+		return err
+	}
+	if err := p.join(p.cmd.Process.Pid); err != nil {
+		p.kill()
+		_ = p.cmd.Wait()
+		return err
+	}
+	return nil
+}
+
+func (p *evaluationProcess) wait() error {
+	err := p.cmd.Wait()
+	p.kill()
+	return err
+}
+
+func (p *evaluationProcess) join(pid int) error {
 	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
 	if err != nil {
 		return err

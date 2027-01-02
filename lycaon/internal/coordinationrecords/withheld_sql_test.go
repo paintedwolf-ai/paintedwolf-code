@@ -34,7 +34,7 @@ func (reachRecordsBroker) Guard(_ context.Context, _ []string, fn func() error) 
 
 func (reachRecordsBroker) Publish(_ context.Context, _ []string, fn func() error) error { return fn() }
 
-func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach, sqlText string) (rows [][]any, withheldRelations []string) {
+func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach, sqlText string) (rows [][]any, withheldRelations []string, execErr error) {
 	t.Helper()
 	readers := &recordrelations.Readers{}
 	Bind(readers, deps)
@@ -50,7 +50,7 @@ func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach,
 
 	cur, err := conn.Execute(sqlText, shell.Parameters{})
 	if err != nil {
-		t.Fatalf("execute %q: %v", sqlText, err)
+		return nil, nil, err
 	}
 	for {
 		row, err := cur.Next()
@@ -90,7 +90,7 @@ func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach,
 			t.Fatalf("withheld coverage count = %#v, want int64(1)", row[2])
 		}
 	}
-	return rows, withheldRelations
+	return rows, withheldRelations, nil
 }
 
 func buildWithheldSQLSources(includeHiddenRoot bool) (Deps, *stubWorkerSource, *stubOverlaySource, *stubReviewSource) {
@@ -147,27 +147,25 @@ func buildWithheldSQLSources(includeHiddenRoot bool) (Deps, *stubWorkerSource, *
 	return base, wSrc, ovSrc, revSrc
 }
 
-// TestWithheldThroughSQLWithBoundReadersAndReach exercises coordinator, worker,
-// reviewer, and missing-identity worker roles through real SQL with both bound
-// readers and Reach attached, checking exact single withheld reporting when
-// rows or folders are left out and zero withheld when the query asks only for
-// the caller's own visible rows.
-func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
+type withheldSQLCase struct {
+	name           string
+	includeHid     bool
+	onlyOwnSubject bool
+	deps           func(Deps) Deps
+	reach          *recordrelations.Reach
+	relation       string
+	sql            string
+	wantRows       int
+	wantWithheld   int
+	wantFirstInt   *int64
+	wantDenied     bool
+}
+
+// withheldSQLCases reads each relation as a coordinator, a worker, a reviewer and
+// a worker without an identity.
+func withheldSQLCases() []withheldSQLCase {
 	allVisible := map[string]bool{"root-vis": true, "root-hidden": true}
 	onlyVis := map[string]bool{"root-vis": true}
-
-	type sqlCase struct {
-		name           string
-		includeHid     bool
-		onlyOwnSubject bool
-		deps           func(Deps) Deps
-		reach          *recordrelations.Reach
-		relation       string
-		sql            string
-		wantRows       int
-		wantWithheld   int
-		wantFirstInt   *int64
-	}
 
 	coordReach := &recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
@@ -233,7 +231,7 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 	}
 
 	oneInt := int64(1)
-	cases := []sqlCase{
+	return []withheldSQLCase{
 		// Coordinator sees all rows with zero withheld when all roots are visible.
 		{name: "coord/workers", deps: withAllRoots(nil), reach: coordReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 2, wantWithheld: 0},
 		{name: "coord/worker_paths", deps: withAllRoots(nil), reach: coordReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 2, wantWithheld: 0},
@@ -241,26 +239,29 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		{name: "coord/review_subjects", deps: withAllRoots(nil), reach: coordReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 2, wantWithheld: 0},
 		{name: "coord/workflows", deps: withAllRoots(nil), reach: coordReach, relation: "workflows", sql: "SELECT * FROM workflows", wantRows: 1, wantWithheld: 0},
 
-		// Worker: unfiltered gets own rows + 1 withheld; filtered to self gets 0;
-		// hidden folder stays 1 withheld even without sibling rows.
-		{name: "worker/workers/all", deps: asWorker, reach: workerReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
+		// Worker: unfiltered worker-narrowed relations return own rows with zero withheld;
+		// exact peer ID reports withheld; hidden folder stays 1 withheld; coordinator/reviewer-only
+		// relations refuse with records_not_available.
+		{name: "worker/workers/all", deps: asWorker, reach: workerReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 0},
 		{name: "worker/workers/self", deps: asWorker, reach: workerReach, relation: "workers", sql: "SELECT * FROM workers WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
-		{name: "worker/worker_paths/all", deps: asWorker, reach: workerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/workers/peer", deps: asWorker, reach: workerReach, relation: "workers", sql: "SELECT * FROM workers WHERE worker_id = 'w-2'", wantRows: 0, wantWithheld: 1},
+		{name: "worker/worker_paths/all", deps: asWorker, reach: workerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 0},
 		{name: "worker/worker_paths/self", deps: asWorker, reach: workerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths WHERE task_id = 'job-1'", wantRows: 1, wantWithheld: 0},
 		{name: "worker/worker_paths/self_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths WHERE task_id = 'job-1'", wantRows: 1, wantWithheld: 1},
 		{name: "worker/worker_paths/all_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
-		{name: "worker/overlay_paths/all", deps: asWorker, reach: workerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/overlay_paths/all", deps: asWorker, reach: workerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 0},
 		{name: "worker/overlay_paths/self", deps: asWorker, reach: workerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
 		{name: "worker/overlay_paths/self_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 1},
 		{name: "worker/overlay_paths/all_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
-		{name: "worker/review_subjects/all", deps: asWorker, reach: workerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
-		{name: "worker/workflows/all", deps: asWorker, reach: workerReach, relation: "workflows", sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+		{name: "worker/review_subjects/all", deps: asWorker, reach: workerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantDenied: true},
+		{name: "worker/workflows/all", deps: asWorker, reach: workerReach, relation: "workflows", sql: "SELECT * FROM workflows", wantDenied: true},
 
-		// Reviewer: unfiltered review_subjects gets own assignment + 1 withheld;
-		// filtered to own assignment gets 0; hidden fact alone (without sibling assign-2)
-		// keeps the visible fact and reports 1 withheld on review_subjects.
-		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
+		// Reviewer: unfiltered worker-narrowed relations return own rows with zero withheld;
+		// hidden folder stays 1 withheld; workflows refuses with records_not_available.
+		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 0},
 		{name: "reviewer/review_subjects/self", deps: asReviewer, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-1'", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/review_subjects/peer", deps: asReviewer, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-2'", wantRows: 0, wantWithheld: 1},
+		// A hidden fact alone keeps the visible fact and reports one withheld.
 		{name: "reviewer/review_subjects/hidden_fact_alone", includeHid: true, onlyOwnSubject: true, deps: asReviewer, reach: reviewerReach, relation: "review_subjects", sql: "SELECT json_array_length(facts) FROM review_subjects WHERE assignment_id = 'assign-1'", wantRows: 1, wantWithheld: 1, wantFirstInt: &oneInt},
 		{name: "reviewer/review_subjects/all_with_hidden_root", includeHid: true, deps: asReviewer, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
 		{name: "reviewer/review_subjects/no_active_run", deps: func(d Deps) Deps {
@@ -272,26 +273,34 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 			d = asReviewer(d)
 			d.ActiveRunID = "run-other"
 			return d
-		}, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		}, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 0},
 		{name: "reviewer/review_subjects/missing_job_id", deps: func(d Deps) Deps {
 			d = asReviewer(d)
 			d.WorkerJobID = ""
 			return d
 		}, reach: reviewerReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
-		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
-		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
-		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
-		{name: "reviewer/workflows/all", deps: asReviewer, reach: reviewerReach, relation: "workflows", sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/workflows/all", deps: asReviewer, reach: reviewerReach, relation: "workflows", sql: "SELECT * FROM workflows", wantDenied: true},
 
-		// Worker without identity: 0 rows and exact 1 withheld on all five relations.
-		{name: "anon/workers", deps: asAnon, reach: anonReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 0, wantWithheld: 1},
-		{name: "anon/worker_paths", deps: asAnon, reach: anonReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 0, wantWithheld: 1},
-		{name: "anon/overlay_paths", deps: asAnon, reach: anonReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 0, wantWithheld: 1},
-		{name: "anon/review_subjects", deps: asAnon, reach: anonReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
-		{name: "anon/workflows", deps: asAnon, reach: anonReach, relation: "workflows", sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+		// Worker without identity: 0 rows with zero withheld on unfiltered worker-narrowed
+		// relations; reviewer/coordinator-only relations refuse with records_not_available.
+		{name: "anon/workers", deps: asAnon, reach: anonReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 0, wantWithheld: 0},
+		{name: "anon/worker_paths", deps: asAnon, reach: anonReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 0, wantWithheld: 0},
+		{name: "anon/overlay_paths", deps: asAnon, reach: anonReach, relation: "overlay_paths", sql: "SELECT * FROM overlay_paths", wantRows: 0, wantWithheld: 0},
+		{name: "anon/review_subjects", deps: asAnon, reach: anonReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantDenied: true},
+		{name: "anon/workflows", deps: asAnon, reach: anonReach, relation: "workflows", sql: "SELECT * FROM workflows", wantDenied: true},
 	}
+}
 
-	for _, tc := range cases {
+// TestWithheldThroughSQLWithBoundReadersAndReach exercises coordinator, worker,
+// reviewer, and missing-identity worker roles through real SQL with both bound
+// readers and Reach attached, checking exact single withheld reporting when
+// rows or folders are left out and zero withheld when the query asks only for
+// the caller's own visible rows.
+func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
+	for _, tc := range withheldSQLCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			deps, _, _, revSrc := buildWithheldSQLSources(tc.includeHid)
 			if tc.onlyOwnSubject {
@@ -300,7 +309,16 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 			if tc.deps != nil {
 				deps = tc.deps(deps)
 			}
-			gotRows, gotWithheld := queryRowsAndWithheld(t, deps, tc.reach, tc.sql)
+			gotRows, gotWithheld, err := queryRowsAndWithheld(t, deps, tc.reach, tc.sql)
+			if tc.wantDenied {
+				if shell.Kind(err) != shell.RecordsNotAvailable {
+					t.Fatalf("%s (%s): err=%v, want RecordsNotAvailable", tc.name, tc.sql, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("execute %q: %v", tc.sql, err)
+			}
 			if len(gotRows) != tc.wantRows || len(gotWithheld) != tc.wantWithheld {
 				t.Fatalf("%s (%s): got rows=%d withheld=%v, want rows=%d withheld=%d", tc.name, tc.sql, len(gotRows), gotWithheld, tc.wantRows, tc.wantWithheld)
 			}

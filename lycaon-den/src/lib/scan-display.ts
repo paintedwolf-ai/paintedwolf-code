@@ -237,7 +237,7 @@ export function scanFindingsCounts(scan: CodeScan): string {
   if (scan.status !== CODE_SCAN_STATUS.COMPLETE) return "No completed results";
   const raw = scan.findings_count ?? 0;
   const stored = scan.findings_stored ?? scan.findings?.length;
-  if (stored !== undefined && raw > 0 && raw !== stored) {
+  if (stored !== undefined && raw > 0 && stored < raw) {
     return `${stored} of ${raw} findings`;
   }
   const n = stored ?? raw;

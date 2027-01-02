@@ -41,6 +41,7 @@ func (l *PromptLoop) prepareCloseoutRepair(ctx context.Context, setup *promptLoo
 	}
 	var appendErr error
 	st.history, appendErr = l.Nudges.appendHostNudge(ctx, setup.sessionID, history, HostNudge{
+		DraftID:  st.draftSlotID,
 		Content:  repair.refusal.Body,
 		Feedback: &api.ToolFeedback{Code: repair.refusal.Code().String(), Details: refusalDetails(repair.refusal)},
 	}, api.MessageKindCoordinatorGuidance, st)
@@ -78,12 +79,13 @@ func (l *turnCloseout) settleCloseoutBlocked(
 	st := setup.state
 	if l.Nudges != nil && strings.TrimSpace(refusal.Body) != "" && l.Projection != nil && l.Projection.Deps.AppendMessages != nil {
 		if updated, nudgeErr := l.Nudges.appendHostNudge(ctx, setup.sessionID, st.history, HostNudge{
+			DraftID:  st.draftSlotID,
 			Content:  refusal.Body,
 			Feedback: &api.ToolFeedback{Code: refusal.Code().String(), Details: refusalDetails(refusal)},
 		}, api.MessageKindCoordinatorGuidance, st); nudgeErr == nil {
 			st.history = updated
 		}
-		_ = l.Nudges.closeCoordinatorDraftSlot(ctx, setup.sessionID, st, st.draftSlotID)
+		st.closeCoordinatorDraftSlot(st.draftSlotID)
 	}
 	blocked := buildCloseoutBlocked(refusal, st.coordinatorFrame)
 	noticeMsg := api.Message{

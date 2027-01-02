@@ -15,7 +15,7 @@ func TestSessionListCursorFollowsTitleEquivalence(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "chats.db")
 	sessions := store.NewSQL(database).Sessions
-	service := New(sessions, nil, nil, nil, nil, Lifecycle{})
+	service := New(sessions, nil, nil, nil, Lifecycle{})
 	// Two ordinary sigmas guarantee a cursor even on a store that misses
 	// the final sigma. The second request then exercises cursor validation.
 	for id, title := range map[string]string{"a": "ΟΣ", "b": "οσ", "c": "ος", "d": "I", "e": "i", "f": "ı"} {

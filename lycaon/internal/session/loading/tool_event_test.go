@@ -31,8 +31,8 @@ func TestReadSkillForToolGatesStockSkillsByOfferedToolsAndCopiesResources(t *tes
 	m := &Service{
 		Ledger:  ledger,
 		decider: &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster, nil, nil
 		},
 	}
 	m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
@@ -77,7 +77,7 @@ func TestReadSkillForToolGatesStockSkillsByOfferedToolsAndCopiesResources(t *tes
 
 // Tool-event skill selection must honor projected schemas in both wide->narrow and narrow->wide orders.
 func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
-	wideVerify := map[string]any{
+	wideCommand := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"capability_request": map[string]any{
@@ -86,14 +86,14 @@ func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 			},
 		},
 	}
-	narrowVerify := map[string]any{
+	narrowCommand := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}},
 	}
 	roster := []skills.Skill{{
 		Name:        "deploy-to-a-hosting-platform",
 		Description: "Deploy with host CLI access.",
-		Body:        "Run `verify`.",
+		Body:        "Run `command`.",
 		Metadata:    map[string]string{"host_resources": "cloud-cli"},
 	}}
 	for _, order := range []struct {
@@ -109,33 +109,33 @@ func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 			m := &Service{
 				Ledger:  ledger,
 				decider: &decidetest.Fake{Scores: []float64{3.8}},
-				skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-					return roster, nil
+				skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+					return roster, nil, nil
 				},
 			}
 			m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
 				return sk.Body, nil
 			})
 			step := func(msgID string, wide bool) {
-				schema := narrowVerify
+				schema := narrowCommand
 				if wide {
-					schema = wideVerify
+					schema = wideCommand
 				}
 				ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 					OpeningMessageID: msgID,
 					Request:          "Deploy the app",
-					Loadable:         []string{"verify"},
+					Loadable:         []string{"command"},
 				}, turnload.Decision{})
 				m.ObserveToolCall(t.Context(), sess, tools.ToolContext{
 					Identity: tools.InvocationIdentity{Agent: "coordinator"},
-					Turn:     requestTurn(t, toolsurface.Compile([]string{"verify"}, nil), map[string]map[string]any{"verify": schema}),
-				}, "verify")
+					Turn:     requestTurn(t, toolsurface.Compile([]string{"command"}, nil), map[string]map[string]any{"command": schema}),
+				}, "command")
 				got := m.SkillPreload(sess.ID)
 				if wide && (got == nil || got.Name != "deploy-to-a-hosting-platform") {
-					t.Fatalf("wide verify missed preload: %+v", got)
+					t.Fatalf("wide command missed preload: %+v", got)
 				}
 				if !wide && got != nil {
-					t.Fatalf("narrow verify without host_resources preloaded %+v", got)
+					t.Fatalf("narrow command without host_resources preloaded %+v", got)
 				}
 			}
 			step("m1", order.wideFirst)
@@ -156,15 +156,13 @@ func TestReadSkillForToolReadsTheCarryingRequest(t *testing.T) {
 	m := &Service{
 		Ledger:  turnload.NewLedger(),
 		decider: &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster, nil, nil
 		},
 	}
 	readTool := &skilltools.SkillsReadTool{
-		TemplateVars: func(_ context.Context, tctx tools.ToolContext) map[string]any {
-			vars, err := prompts.SkillVars(tctx.Turn.Reader)
-			testutil.FailErr(t, "SkillVars", err)
-			return vars
+		TemplateVars: func(_ context.Context, tctx tools.ToolContext) (map[string]any, error) {
+			return prompts.SkillVars(tctx.Turn.Reader)
 		},
 	}
 	m.SetSkillBodyRenderer(readTool.RenderBody)
@@ -199,7 +197,7 @@ func requestTurn(t *testing.T, plan toolsurface.Plan, schemas map[string]map[str
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             plan,
 		Offered:          plan.ImmediateNames(),

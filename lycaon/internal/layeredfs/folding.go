@@ -205,35 +205,63 @@ func (s *viewState) heldSpelling(qpath QualifiedPath) (stored QualifiedPath, hel
 	return deleted, held || deletedHere
 }
 
-// canonicalSpelling is the spelling a mutation records for qpath on a folding root: each component
+// rootNames are the spellings that one root of a view holds.
+type rootNames struct {
+	core     *Core
+	rootID   string
+	folding  NameFolding
+	provider LowerProvider
+}
+
+func (c *Core) namesOf(rootID string) rootNames {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return rootNames{core: c, rootID: rootID, folding: c.state.folding(rootID), provider: c.roots.providers[rootID]}
+}
+
+// canonical is the spelling a mutation records for rel on a folding root: each component
 // takes the private spelling the view already holds or, failing that, the lower tree's, so one name
 // never becomes two entries. A component found in neither keeps the spelling given.
-func (c *Core) canonicalSpelling(qpath QualifiedPath) QualifiedPath {
-	c.mu.RLock()
-	folding := c.state.folding(qpath.RootID)
-	provider := c.roots.providers[qpath.RootID]
-	c.mu.RUnlock()
-	if !folding.Folds() || qpath.Rel == "." {
-		return qpath
+func (n rootNames) canonical(rel string) string {
+	if !n.folding.Folds() || rel == "." {
+		return rel
 	}
 	parent := "."
-	for _, name := range strings.Split(qpath.Rel, "/") {
-		next := QualifiedPath{RootID: qpath.RootID, Rel: joinRel(parent, name)}
-		c.mu.RLock()
-		stored, held := c.state.heldSpelling(next)
-		c.mu.RUnlock()
+	for _, name := range strings.Split(rel, "/") {
+		next := QualifiedPath{RootID: n.rootID, Rel: joinRel(parent, name)}
+		n.core.mu.RLock()
+		stored, held := n.core.state.heldSpelling(next)
+		n.core.mu.RUnlock()
 		if held {
 			parent = stored.Rel
 			continue
 		}
-		if provider != nil {
-			if lowerName, ok := lowerSpellingIn(provider, parent, name, folding); ok {
+		if n.provider != nil {
+			if lowerName, ok := lowerSpellingIn(n.provider, parent, name, n.folding); ok {
 				name = lowerName
 			}
 		}
 		parent = joinRel(parent, name)
 	}
-	return QualifiedPath{RootID: qpath.RootID, Rel: parent}
+	return parent
+}
+
+// lower is a missing path's last component under the spelling its lower directory holds,
+// on a folding root.
+func (n rootNames) lower(rel string) (string, bool) {
+	if !n.folding.Folds() || n.provider == nil || rel == "." {
+		return "", false
+	}
+	dir, name := path.Split(rel)
+	dir = path.Clean(dir)
+	if dir == "" {
+		dir = "."
+	}
+	lower, ok := lowerSpellingIn(n.provider, dir, name, n.folding)
+	if !ok || lower == name {
+		return "", false
+	}
+	return joinRel(dir, lower), true
 }
 
 func lowerSpellingIn(provider LowerProvider, dir, name string, folding NameFolding) (string, bool) {
@@ -258,26 +286,4 @@ func lowerSpellingIn(provider LowerProvider, dir, name string, folding NameFoldi
 // NameFolding is how the root rootID compares names.
 func (c *Core) NameFolding(rootID string) NameFolding {
 	return c.state.folding(rootID)
-}
-
-// lowerSpellingOf is a missing path's last component under the spelling its lower directory holds,
-// on a folding root.
-func (c *Core) lowerSpellingOf(qpath QualifiedPath) (QualifiedPath, bool) {
-	c.mu.RLock()
-	folding := c.state.folding(qpath.RootID)
-	provider := c.roots.providers[qpath.RootID]
-	c.mu.RUnlock()
-	if !folding.Folds() || provider == nil || qpath.Rel == "." {
-		return QualifiedPath{}, false
-	}
-	dir, name := path.Split(qpath.Rel)
-	dir = path.Clean(dir)
-	if dir == "" {
-		dir = "."
-	}
-	lower, ok := lowerSpellingIn(provider, dir, name, folding)
-	if !ok || lower == name {
-		return QualifiedPath{}, false
-	}
-	return QualifiedPath{RootID: qpath.RootID, Rel: joinRel(dir, lower)}, true
 }

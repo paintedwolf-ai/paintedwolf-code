@@ -30,7 +30,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 	live := false
 	procedureProfile := ""
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "command_output", Deferred: true}}},
+		Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "web_search", Deferred: true}}},
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: live}
 		},
@@ -55,7 +55,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 			t.Fatal("preparation omitted the callable tools' standing procedures")
 		}
 		actual, _ := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		if !reflect.DeepEqual(projected, actual) || containsMeta(projected, "command_output") != active {
+		if !reflect.DeepEqual(projected, actual) || !containsMeta(projected, "command") {
 			t.Fatalf("projected schemas differ from live plan: projected=%v actual=%v active=%v", namesOf(projected), namesOf(actual), active)
 		}
 	}
@@ -196,8 +196,8 @@ type i7PolicyStub struct {
 	metas []tools.ToolMeta
 }
 
-func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (i7PolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -269,10 +269,8 @@ func i7PolicyToolMetas() []tools.ToolMeta {
 		{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "python", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "read", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "edit", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "task", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "wait", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "update_progress", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "restore_version", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "skills_read", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "request_tools", ArgsSchema: map[string]any{"type": "object"}},
 	}
 }
@@ -338,8 +336,8 @@ func newI7Fixture(
 		Policy:                i7PolicyStub{metas: i7PolicyToolMetas()},
 		ImplementSessionState: stateSrc.ForSession,
 		LoadedTools:           func(string) map[string]bool { return map[string]bool{"command": true} },
-		ProjectRootCount:      func(context.Context, *api.Session) int { return 1 },
-		HostFacts:             func(context.Context, *api.Session) (prompts.HostFacts, error) { return hostFacts, nil },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return 1, nil },
+		HostFacts:             func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return hostFacts, nil },
 		ContextSurfaceDeps: ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return true },
 			CoordinatorFrame: frameSrc,

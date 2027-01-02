@@ -1,0 +1,31 @@
+spec_version: "1.0"
+id: SANDBOX_ONE_USE_TEMP_PATH
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.scratch_available]
+when: paintedwolf.rejection_code == "SANDBOX_ONE_USE_TEMP_PATH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox_capability
+x-paintedwolf-decided-by: host
+x-paintedwolf-families: [isolation]
+message: one-use temporary path cannot be approved
+what: 'The requested path `{{ paintedwolf.path }}` is a per-run generated temporary path.'
+cause: Its name is made anew for each run, so approving this exact path would not let the next run through.
+why: ''
+fix: '{% if paintedwolf.scratch_available %}Direct the program to stage its temporary files in `$scratch` (for example with `TMPDIR="$scratch"`) or an attached writable folder instead.{% else %}Direct the program to stage its temporary files in an attached writable folder instead.{% endif %}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: with_scratch
+    vars:
+      tool: command
+      capability: write_root
+      path: /private/var/folders/aa/bb/T/TemporaryItems/NSIRD_foo_123/out.tmp
+      scratch_available: true
+  - id: without_scratch
+    vars:
+      tool: command
+      capability: write_root
+      path: /private/var/folders/aa/bb/T/TemporaryItems/NSIRD_foo_123/out.tmp
+      scratch_available: false

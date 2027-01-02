@@ -139,7 +139,7 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 			f, draft := newCommittedSave(t, true)
 			reg := f.reopen(t)
 			engine := NewPromotionEngine(reg, nil)
-			lock := bloblifecycle.ForDevice(filepath.Dir(filepath.Dir(draft)))
+			lock := bloblifecycle.Folders(filepath.Dir(filepath.Dir(draft)))
 			done := make(chan error, 1)
 			late := filepath.Join(draft, "idea.txt")
 			func() {
@@ -310,10 +310,16 @@ func leaveOnlyFinderMetadata(t *testing.T, path string) {
 	testutil.FailErr(t, "write Finder metadata", os.WriteFile(filepath.Join(path, ".DS_Store"), []byte("view"), 0o600))
 }
 
-type unsupportedDraftMove struct{ diskPromotionFiles }
+type unsupportedDraftMove struct {
+	diskPromotionFiles
+	source string
+}
 
-func (unsupportedDraftMove) MoveDraft(string, string, string) error {
-	return fseffect.ErrUnsupported
+func (u unsupportedDraftMove) RenameGuarded(from, to, identity string) error {
+	if SamePath(from, u.source) {
+		return fseffect.ErrUnsupported
+	}
+	return u.diskPromotionFiles.RenameGuarded(from, to, identity)
 }
 
 func TestSaveCompletesWhenCleanupCannotRenameExclusively(t *testing.T) {
@@ -323,7 +329,7 @@ func TestSaveCompletesWhenCleanupCannotRenameExclusively(t *testing.T) {
 			engine := NewPromotionEngine(reg, nil)
 			kept := f.source
 			if step == "move draft" {
-				engine.files = unsupportedDraftMove{}
+				engine.files = unsupportedDraftMove{source: f.source}
 			} else {
 				kept = promotedDraftRemovalPath(f.source)
 				engine.stageHooks = &stageTestHooks{removeTree: func(string) error { return fseffect.ErrUnsupported }}

@@ -1272,12 +1272,13 @@ func (s *slowArithmeticTokenSource) Next() Token {
 
 func TestEOFDrainKeepsLiveReducedBranchAfterEarlyAccept(t *testing.T) {
 	lang := &Language{
-		Name:         "eof_drain_regression",
-		SymbolCount:  4,
-		TokenCount:   2,
-		StateCount:   5,
-		InitialState: 1,
-		SymbolNames:  []string{"end", "x", "low_root", "high_root"},
+		Name:                  "eof_drain_regression",
+		GeneratedByGrammargen: true,
+		SymbolCount:           4,
+		TokenCount:            2,
+		StateCount:            5,
+		InitialState:          1,
+		SymbolNames:           []string{"end", "x", "low_root", "high_root"},
 		SymbolMetadata: []SymbolMetadata{
 			{Name: "end", Visible: false},
 			{Name: "x", Visible: true},

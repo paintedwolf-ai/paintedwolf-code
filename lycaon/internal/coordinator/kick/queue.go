@@ -1,6 +1,7 @@
 package kick
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -65,23 +66,15 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 
 // Subjectless guidance covers all subjects of its kind.
 func (item kickQueueItem) covers(other kickQueueItem) bool {
-	return item.kickID == other.kickID && (item.subject == "" ||
-		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
+	return item.kickID == other.kickID && (item.subject == "" || item.subject == other.subject)
 }
 
 func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
 		return
 	}
-	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
-	for i, existing := range q.items {
-		if existing.covers(item) {
-			return
-		}
-		if item.subject != "" && item.covers(existing) {
-			q.items[i] = item
-			return
-		}
+	if slices.ContainsFunc(q.items, func(existing kickQueueItem) bool { return existing.covers(item) }) {
+		return
 	}
 	if len(q.items) >= MaxQueuedGuidance {
 		q.items = q.items[1:]
@@ -157,32 +150,6 @@ func (q *sessionKickQueue) dropKickID(kickID string) {
 	q.items = kept
 }
 
-func (q *sessionKickQueue) dropKickSubject(kickID, subject string) bool {
-	if kickID == "" || subject == "" {
-		return false
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	dropped := false
-	if q.staged != nil && q.staged.kickID == kickID && q.staged.subject == subject {
-		q.staged = nil
-		dropped = true
-	}
-	if len(q.items) == 0 {
-		return dropped
-	}
-	kept := q.items[:0]
-	for _, item := range q.items {
-		if item.kickID == kickID && item.subject == subject {
-			dropped = true
-			continue
-		}
-		kept = append(kept, item)
-	}
-	q.items = kept
-	return dropped
-}
-
 func (q *sessionKickQueue) dropForBatchSeq(seq int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -240,25 +207,56 @@ func (item kickQueueItem) observed() bool {
 // KickSkip reports queued guidance whose live obligation has cleared.
 type KickSkip func(kickID, subject string) bool
 
-func (q *sessionKickQueue) stage(skip KickSkip, leases *atomic.Uint64) string {
+// KickStanding is what a turn does with queued guidance.
+type KickStanding int
+
+const (
+	KickDue KickStanding = iota
+	// KickCleared guidance no longer applies and is dropped.
+	KickCleared
+	// KickUnread guidance stays queued for a later turn.
+	KickUnread
+)
+
+// KickCheck reads the standing of queued guidance.
+type KickCheck func(kickID, subject string) KickStanding
+
+func (q *sessionKickQueue) stage(check KickCheck, leases *atomic.Uint64) string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	standing := func(item *kickQueueItem) KickStanding {
+		if item.observed() {
+			return KickCleared
+		}
+		if check == nil {
+			return KickDue
+		}
+		return check(item.kickID, item.subject)
+	}
+	var unread []kickQueueItem
 	if q.staged != nil {
-		if !q.staged.observed() && (skip == nil || !skip(q.staged.kickID, q.staged.subject)) {
+		switch standing(q.staged) {
+		case KickDue:
 			return q.staged.kickID
+		case KickUnread:
+			unread = append(unread, *q.staged)
+		case KickCleared:
 		}
 		q.staged = nil
 	}
-	for len(q.items) > 0 {
-		item := q.items[0]
-		q.items = q.items[1:]
-		if item.observed() || (skip != nil && skip(item.kickID, item.subject)) {
-			continue
+	for i, item := range q.items {
+		switch standing(&item) {
+		case KickDue:
+			q.items = append(unread, q.items[i+1:]...)
+			item.lease = leases.Add(1)
+			q.staged = &item
+			return item.kickID
+		case KickUnread:
+			unread = append(unread, item)
+		case KickCleared:
 		}
-		item.lease = leases.Add(1)
-		q.staged = &item
-		return item.kickID
 	}
+	q.items = unread
 	return ""
 }
 
@@ -313,16 +311,18 @@ func (q *sessionKickQueue) dropStaged(item *kickQueueItem) {
 
 func (q *sessionKickQueue) ack(lease uint64) string {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	var observation DeliveryObservation
+	var subject string
 	if q.staged != nil && q.staged.lease == lease {
-		subject := q.staged.subject
-		if observation := q.staged.meta.observation; observation != nil {
-			observation.Observe()
-		}
+		subject = q.staged.subject
+		observation = q.staged.meta.observation
 		q.staged = nil
-		return subject
 	}
-	return ""
+	q.mu.Unlock()
+	if observation != nil {
+		observation.Observe()
+	}
+	return subject
 }
 
 // latest returns the kick held under latestKey, staged or queued.

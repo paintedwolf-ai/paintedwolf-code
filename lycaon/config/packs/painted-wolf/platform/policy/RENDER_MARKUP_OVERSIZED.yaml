@@ -10,12 +10,13 @@ when: paintedwolf.rejection_code == "RENDER_MARKUP_OVERSIZED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Authored markup or viewport exceeds raster bounds
 what: '{% if paintedwolf.render_viewport_exceeded %}The viewport exceeds current bounds of {{ paintedwolf.max_width }} by {{ paintedwolf.max_height }}.{% else %}Markup exceeds the {{ paintedwolf.max_bytes }}-byte input cap.{% endif %}'
 cause: Markup or viewport is larger than the offline raster sandbox allows.
 why: Bounded rasterization protects memory and perceive transport limits.
 fix: Reduce the dimension or markup input identified above while preserving required content. If partitioning the design or selecting a partial viewport, retain and report coverage.
-instead: Branch on Code RENDER_MARKUP_OVERSIZED; simplify the mockup or shrink viewport
+instead: Simplify the mockup or shrink viewport
 x-paintedwolf-scenarios:
   - id: default
     vars:

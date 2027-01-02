@@ -3,22 +3,31 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-var errStageIncomplete = errors.New("pipeline producer did not complete its stream")
+// ErrStageIncomplete ends the input of a stage whose producer was stopped or refused.
+// The producer reports that itself.
+var ErrStageIncomplete = errors.New("pipeline producer did not complete its stream")
 
 // pipelineStages flattens a | tree into its ordered stage statements. A stage
-// carrying its own modifiers or redirects is a stage, not a further pipe.
-func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
+// carrying its own modifiers or redirects is a stage, not a further pipe. A
+// caller may ask for the further pipes as well.
+func pipelineStages(c commandsurface.BinaryCommand, further ...func(commandsurface.Statement)) []commandsurface.Statement {
 	var out []commandsurface.Statement
 	var walk func(commandsurface.Statement)
 	walk = func(s commandsurface.Statement) {
 		if b, ok := s.Command.(commandsurface.BinaryCommand); ok && b.Operator == "|" && !s.Negated && !s.Background && len(s.Redirects) == 0 {
+			for _, visit := range further {
+				visit(s)
+			}
 			walk(b.Left)
 			walk(b.Right)
 			return
@@ -28,6 +37,18 @@ func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
 	walk(c.Left)
 	walk(c.Right)
 	return out
+}
+
+// pipelinePosition returns the source text on both sides of one stage.
+func pipelinePosition(stages []commandsurface.Statement, index int) toolcontract.PipelinePosition {
+	text := func(side []commandsurface.Statement) string {
+		commands := make([]string, len(side))
+		for i, stage := range side {
+			commands[i] = stage.PipelineText
+		}
+		return strings.Join(commands, " | ")
+	}
+	return toolcontract.PipelinePosition{Before: text(stages[:index]), After: text(stages[index+1:])}
 }
 
 type stageResult struct {
@@ -54,7 +75,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		return err
 	}
 	defer run.close(ctx)
-	pctx, cancel := context.WithCancel(ctx)
+	pctx, cancel := context.WithCancel(personwait.WithGroup(ctx))
 	defer cancel()
 	activities := make([]*ExecutionWait, len(stages))
 	for i := range activities {
@@ -65,26 +86,14 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			a.finish()
 		}
 	}()
-	pipes := make([]*BytePipe, len(stages)-1)
-	defer func() {
-		for _, pipe := range pipes {
-			if pipe != nil {
-				_ = pipe.CloseConsumer()
-				pipe.ReleaseMappings()
-			}
-		}
-	}()
-	for i := range pipes {
-		budget, err := NewByteBudget("stream_throughput_bytes", f.e.limits["stream_throughput_bytes"])
-		if err == nil {
-			pipes[i], err = NewBytePipe(pctx, budget, f.e.ports.Memory)
-		}
-		if err != nil {
-			return err
-		}
+	pipes, err := openPipelineLinks(pctx, stages, f.e.limits["stream_throughput_bytes"], f.e.ports.Memory)
+	if err != nil {
+		return err
 	}
+	defer pipes.close()
 	stderr := &syncWriter{w: f.io.streams.Error}
 	frames := make([]*frame, len(stages))
+	latches := make([]*OutcomeLatch, len(stages))
 	stageInputs := make([]*sharedInput, len(stages))
 	defer func() {
 		for _, in := range stageInputs {
@@ -100,7 +109,8 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}
 	}()
 	for i := range stages {
-		g, release, err := f.isolate(pctx, nil)
+		latches[i] = &OutcomeLatch{stage: true}
+		g, release, err := f.isolate(pctx, latches[i])
 		if err != nil {
 			return f.stateRefusal(pctx, s.SyntaxLocation, err)
 		}
@@ -108,8 +118,11 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		g.wait = activities[i]
 		g.io.wait = g.wait
 		g.parent, g.loops, g.returnable = run.inv, 0, false
+		g.pipelinePosition = pipelinePosition(stages, i).Within(f.pipelinePosition)
 		g.io.streams = f.io.streams
-		g.io.setWriter(2, stderr)
+		if !f.io.redirected(2) {
+			g.io.setWriter(2, stderr)
+		}
 		if i > 0 {
 			pipe := pipes[i-1]
 			in := newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
@@ -128,28 +141,75 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	defer unblock()
 	results := make([]stageResult, len(stages))
+	ended, readings := f.judgeStages(ctx, stages, frames, pipes, results)
 	var wg sync.WaitGroup
 	for i := range stages {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			defer frames[i].wait.finish()
-			results[i] = frames[i].stage(pctx, stages[i])
+			results[i] = frames[i].stage(judgedContext(pctx, readings[i]), stages[i])
 			if i < len(pipes) {
 				_ = pipes[i].CloseProducer(results[i].incomplete())
 			}
 			if stageInputs[i] != nil {
 				_ = stageInputs[i].closeScope()
 			}
+			if ended != nil {
+				close(ended[i])
+			}
 		}(i)
 	}
 	wg.Wait()
+	f.state.latch.settleStages(latches)
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 
-func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
-	outcomes := make([]PipelineStageOutcome, len(results))
-	var stageErr error
+// judgeStages gives each stage of a program with checks its own record of
+// unhandled failures and the stages before it, and reads the source for a check
+// that judges them. The channels it returns close as the stages end; they are nil
+// for a program without checks. The readings are those of the judged stages.
+func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Statement, frames []*frame, pipes []*BytePipe, results []stageResult) ([]chan struct{}, []SourceReading) {
+	readings := make([]SourceReading, len(stages))
+	if len(f.e.ports.Checks.All()) == 0 {
+		return nil, readings
+	}
+	enclosing := f.check
+	if f.failureHandled {
+		enclosing = nil
+	}
+	upstream := upstreamStages{}
+	checks := f.e.ports.Checks
+	judged := checks.judged(f.parent.SourceUnitID, stages)
+	if judged > 0 {
+		upstream.judged, upstream.directory = true, f.state.directory
+		upstream.moved, upstream.altered = f.started()
+		upstream.reading, upstream.work = checks.read(ctx), &judgedWork{parent: f.work}
+		for i := range judged {
+			readings[i] = upstream.reading
+		}
+	}
+	ended, scopes := make([]chan struct{}, len(frames)), make([]*checkScope, len(frames))
+	for i, stage := range frames {
+		ended[i], scopes[i] = make(chan struct{}), &checkScope{parent: enclosing}
+		stage.check, stage.failureHandled = scopes[i], false
+		stage.judged = stage.judged || i < judged
+		if i < judged {
+			stage.work = upstream.work
+		}
+		if i > 0 {
+			before := upstream
+			before.pipes, before.results, before.scopes, before.ended = pipes[:i], results[:i], scopes[:i], ended[:i]
+			stage.upstream = &before
+		}
+	}
+	return ended, readings
+}
+
+// stageOutcomes states what consecutive stages of a pipeline produced and the
+// first error among them. The last of them has no reader here to close it.
+func stageOutcomes(pipes []*BytePipe, results []stageResult) (outcomes []PipelineStageOutcome, stageErr error) {
+	outcomes = make([]PipelineStageOutcome, len(results))
 	for i, r := range results {
 		outcomes[i] = PipelineStageOutcome{ExecutionID: r.executionID, Result: r.result, RequiredInputComplete: true}
 		if i > 0 {
@@ -159,15 +219,20 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		// The native byte-endpoint exception never applies to an external
 		// producer; only the executor's own SIGPIPE classification may.
 		var executor ExecutorClosure
-		if i < len(pipes) && errors.As(r.cause, &executor) {
+		if i+1 < len(results) && errors.As(r.cause, &executor) {
 			outcomes[i].Closure = ExternalConsumerClosure(executor, r.executionID, results[i+1].executionID)
-		} else if i < len(pipes) && !r.external {
+		} else if i+1 < len(results) && !r.external {
 			outcomes[i].Closure = NativeConsumerClosure(pipes[i], r.cause, r.executionID, results[i+1].executionID)
 		}
 		if stageErr == nil && r.err != nil {
 			stageErr = r.err
 		}
 	}
+	return outcomes, stageErr
+}
+
+func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
+	outcomes, stageErr := stageOutcomes(pipes, results)
 	out, settleErr := SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
 	if ctx.Err() != nil && stageErr == nil {
 		stageErr = f.interrupt(ctx)
@@ -307,10 +372,53 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	return out
 }
 
+// A link owns the mappings it acquires, including during partial setup.
+type pipelineLinks []*BytePipe
+
+func openPipelineLinks(ctx context.Context, stages []commandsurface.Statement, limit int64, memory *toolcontract.ProgramMemory) (pipelineLinks, error) {
+	links := make(pipelineLinks, 0, len(stages)-1)
+	for i := 1; i < len(stages); i++ {
+		budget, err := NewByteBudget("stream_throughput_bytes", limit)
+		if err != nil {
+			links.close()
+			return nil, err
+		}
+		pipe, err := NewBytePipe(ctx, budget, memory)
+		if err != nil {
+			links.close()
+			return nil, err
+		}
+		if isPrivateNegotiableLink(stages[i-1], stages[i]) {
+			pipe.EnableStageNegotiation()
+		}
+		links = append(links, pipe)
+	}
+	return links, nil
+}
+
+func (links pipelineLinks) close() {
+	for _, pipe := range links {
+		_ = pipe.CloseConsumer()
+		pipe.ReleaseMappings()
+	}
+}
+
+func isPrivateNegotiableLink(left, right commandsurface.Statement) bool {
+	if left.Negated || left.Background || len(left.Redirects) > 0 {
+		return false
+	}
+	if right.Negated || right.Background || len(right.Redirects) > 0 {
+		return false
+	}
+	_, leftSimple := left.Command.(commandsurface.SimpleCommand)
+	_, rightSimple := right.Command.(commandsurface.SimpleCommand)
+	return leftSimple && rightSimple
+}
+
 func (r stageResult) incomplete() error {
 	t := r.result.Terminal
 	if r.err != nil || !r.result.StopCode.IsZero() || (t != toolcontract.ProducerCompleted && t != toolcontract.ProducerFailed) {
-		return errStageIncomplete
+		return ErrStageIncomplete
 	}
 	return nil
 }

@@ -1,13 +1,14 @@
 package workers
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -22,38 +23,29 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	const kept = "package long\n\nvar Kept = true\n"
 
 	f.scripts.Push("implementer", writes("long.go", kept),
-		api.ToolCall{ID: "note", Name: "message_coordinator", Args: map[string]any{"text": "The migration is larger than the brief says."}})
+		runsOnRecords("INSERT INTO notes(text) VALUES ('The migration is larger than the brief says.')"))
 	f.start("long-runner", "implementer", "Run the long edit.", "long.go")
 	f.drain()
-	failed := f.wantState("long-runner", workerstate.Failed, workerstate.ReasonNoReport)
+	failed := f.wantState("long-runner", api.WorkerStateFailed, workerstate.ReasonNoReport)
 	round := f.result("long-runner", 1)
 	if round.CheckpointID == "" {
 		t.Fatalf("the failed round kept no checkpoint: %+v", round)
 	}
 	f.wantPrimary("long.go", "package long\n")
 
-	unread := func() int {
-		n, err := f.h.Workers.Records.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
-		testutil.FailErr(t, "unread count", err)
-		return n
-	}
-	before := unread()
-	if before != 1 {
-		t.Fatalf("unread messages from the worker = %d, want its one note", before)
-	}
-	f.run("worker_history", map[string]any{"worker": "long-runner"})
-	if after := unread(); after != before {
-		t.Fatalf("reading history left %d unread messages, want %d", after, before)
+	unread, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
+	testutil.FailErr(t, "unread count", err)
+	if unread != 1 {
+		t.Fatalf("unread messages from the worker = %d, want its one note", unread)
 	}
 
-	var preview tooloutput.OverlayToolResult
-	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": round.ResultID})), &preview))
+	preview := f.changes(round.ResultID)
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 0 || len(preview.NotClean) != 0 {
 		t.Fatalf("kept work previews as not clean %+v (counts %v)", preview.NotClean, preview.StatusCounts)
 	}
-	f.run("shelve_overlay", map[string]any{"overlay_id": round.ResultID, "reason": "Hold what the failed round kept."})
+	f.shelve(round.ResultID, "Hold what the failed round kept.")
 	f.wantChange("long-runner", round.ResultID, workerrecords.ChangeShelved)
-	f.run("promote_overlay", map[string]any{"overlay_id": round.ResultID})
+	f.land(round.ResultID, nil)
 	f.wantPrimary("long.go", kept)
 }
 
@@ -70,22 +62,29 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	f.drain()
 	r1 := f.result("parser-fix", 1)
 
-	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": reason})
+	closure := f.h.Sessions.Manager.Coordinator.ProgressClosure
+	if pending := owedtest.Waiting(t, closure, f.sess.ID); len(pending) != 1 || pending[0].Handle != r1.ResultID {
+		t.Fatalf("expected pending result before shelving, got %+v", pending)
+	}
+	f.shelve(r1.ResultID, reason)
+	if pending := owedtest.Waiting(t, closure, f.sess.ID); len(pending) != 0 {
+		t.Fatalf("shelved result still pending on its parent: %+v", pending)
+	}
 	shelved := f.disposition("parser-fix", r1.ResultID)
 	if shelved.ChangeState != workerrecords.ChangeShelved || shelved.ShelveReason != reason || shelved.AccountedAt == "" {
 		t.Fatalf("disposition = %+v, want shelved, accounted, with its reason", shelved)
 	}
 	// Shelving resolves the changes: nothing is outstanding for closeout.
-	f.wantState("parser-fix", workerstate.Idle, workerstate.ReasonNone)
+	f.wantState("parser-fix", api.WorkerStateIdle, workerstate.ReasonNone)
 	f.wantPrimary("fix.go", "package fix\n")
 
-	var board api.BoardView
-	testutil.FailErr(t, "decode board", json.Unmarshal([]byte(f.run("pack_board", map[string]any{"detail_level": "compact"})), &board))
+	board, err := f.h.Boards.Snapshot.BuildView(f.ctx, f.sess.ProjectID, f.sess.WorkspacePath, f.sess.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
 	if len(board.Workers) != 1 || board.Workers[0].Name != "parser-fix" || board.Workers[0].ShelveReason != reason {
 		t.Fatalf("roster = %+v, want the shelved worker with its reason", board.Workers)
 	}
 
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("fix.go", ready)
 	f.wantChange("parser-fix", r1.ResultID, workerrecords.ChangeLanded)
 	if rounds := f.worker("parser-fix").Rounds; len(rounds) != 1 {
@@ -123,7 +122,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	readV1 := reads("handler.go")
 	tamper := writes("handler.go", "package h\n\nvar Tampered = true\n")
 	f.scripts.Push("code-reviewer", readV1, tamper, delivers("complete", "Version should be 2."))
-	f.run("task", map[string]any{
+	f.starts(map[string]any{
 		"name": "reviewer", "agent_type": "code-reviewer", "review_of": r1.ResultID,
 		"scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Review the handler.", "done_when": []any{"The handler is inspected."}},
@@ -134,10 +133,10 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 
 	// The implementer is sent back while the review is still queued.
 	f.scripts.Push("implementer", writes("handler.go", v2), delivers("complete", "Set version 2."))
-	f.run("instruct_worker", map[string]any{"worker": "impl", "instructions": "Set Version to 2."})
+	f.instruct("impl", "Set Version to 2.")
 	f.drain()
 
-	review := f.wantState("reviewer", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	review := f.wantState("reviewer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if round := f.result("reviewer", 1); round.CheckpointID != "" || len(review.Rounds) != 1 {
 		t.Fatalf("the reviewer's round changed files: %+v", round)
 	}
@@ -154,17 +153,19 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	}
 	f.wantPrimary("handler.go", seed)
 
+	f.account("first review read")
+
 	// After v2 exists, reading the sealed r1 result still returns v1.
 	r2 := f.result("impl", 2)
 	readAfterV2 := reads("handler.go")
 	f.scripts.Push("code-reviewer", readAfterV2, delivers("complete", "Sealed result still holds version 1."))
-	f.run("task", map[string]any{
+	f.starts(map[string]any{
 		"name": "reviewer-after-v2", "agent_type": "code-reviewer", "review_of": r1.ResultID,
 		"scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Re-read the sealed handler.", "done_when": []any{"The sealed handler is inspected."}},
 	})
 	f.drain()
-	afterReview := f.wantState("reviewer-after-v2", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	afterReview := f.wantState("reviewer-after-v2", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	afterRes := toolResultByCallID(t, f, afterReview.Worker.ChildSessionID, readAfterV2.ID)
 	if afterRes.Outcome != api.ToolResultOutcomeCompleted {
 		t.Fatalf("reviewer-after-v2 read outcome = %s (codes %v), want completed", afterRes.Outcome, afterRes.Codes)
@@ -174,7 +175,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	}
 
 	// Both results still hold exactly what their rounds wrote.
-	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	f.land(r2.ResultID, nil)
 	f.wantPrimary("handler.go", v2)
 	f.wantChange("impl", r1.ResultID, workerrecords.ChangeLanded)
 }
@@ -189,15 +190,15 @@ func TestFlowToolLessRoundFailsAndAnInstructionRecoversIt(t *testing.T) {
 	// No script: every response is prose.
 	f.start("silent", "path-explorer", "Read rec.go.")
 	f.drain()
-	failed := f.wantState("silent", workerstate.Failed, workerstate.ReasonNoReport)
+	failed := f.wantState("silent", api.WorkerStateFailed, workerstate.ReasonNoReport)
 	if len(failed.Rounds) != 1 || failed.Rounds[0].SettledAt == "" {
 		t.Fatalf("rounds = %+v, want one settled round", failed.Rounds)
 	}
 
 	f.scripts.Push("path-explorer", reads("rec.go"), delivers("complete", "Read rec.go."))
-	f.run("instruct_worker", map[string]any{"worker": "silent", "instructions": "Deliver your report."})
+	f.instruct("silent", "Deliver your report.")
 	f.drain()
-	recovered := f.wantState("silent", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	recovered := f.wantState("silent", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if len(recovered.Rounds) != 2 || recovered.Worker.ChildSessionID != failed.Worker.ChildSessionID {
 		t.Fatalf("recovered worker has %d rounds in session %s, want a second round in %s",
 			len(recovered.Rounds), recovered.Worker.ChildSessionID, failed.Worker.ChildSessionID)
@@ -216,20 +217,19 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 	f.start("token", "path-explorer", "Survey the token refresh path.")
 	f.drain()
 	f.account("token refresh surveyed")
-	surveyor := f.wantState("token", workerstate.Idle, workerstate.ReasonNone)
+	surveyor := f.wantState("token", api.WorkerStateIdle, workerstate.ReasonNone)
 	if surveyor.Worker.AgentType != "path-explorer" || surveyor.Worker.ScopeMode != workerrecords.ScopeRead {
 		t.Fatalf("surveyor = %+v", surveyor.Worker)
 	}
 
 	f.scripts.Push("implementer", writes("token.go", fixed), delivers("complete", "Fixed the race."))
-	f.run("instruct_worker", map[string]any{
-		"worker": "token", "agent_type": "implementer",
-		"scope":        map[string]any{"mode": "write", "paths": []any{"token.go"}},
-		"brief":        "Fix the refresh race in token.go.",
-		"instructions": "Apply the fix you identified.",
+	_, err := f.h.InstructWorker(t, f.newCall(), map[string]any{
+		"worker_id": "token", "agent_type": "implementer",
+		"goal": "Fix the refresh race in token.go.", "text": "Apply the fix you identified.",
 	})
+	testutil.FailErr(t, "reuse the surveyor", err)
 	f.drain()
-	implementer := f.wantState("token", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	implementer := f.wantState("token", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if implementer.Worker.ID != surveyor.Worker.ID || implementer.Worker.ChildSessionID != surveyor.Worker.ChildSessionID ||
 		implementer.Worker.AgentType != "implementer" || implementer.Worker.ScopeMode != workerrecords.ScopeWrite {
 		t.Fatalf("reused worker = %+v, want the surveyor's worker and session as a write implementer", implementer.Worker)
@@ -237,7 +237,7 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 	if f.workerCount() != 1 {
 		t.Fatalf("reuse created another worker: %d workers", f.workerCount())
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("token", 2).ResultID})
+	f.land(f.result("token", 2).ResultID, nil)
 	f.wantPrimary("token.go", fixed)
 }
 
@@ -249,7 +249,7 @@ func TestFlowSmallEditNeedsNoWorker(t *testing.T) {
 	wiring.AttachDefaultAmbient(t, f.h, f.ctx, f.sess.ID)
 	f.scripts.SetCoordinatorReply("Set Direct in direct.go. [command#1]\n[verify: inspection - edit applied]")
 	f.scripts.Push("coordinator", writes("direct.go", edited),
-		api.ToolCall{ID: "progress", Name: "update_progress", Args: f.h.ProgressUpdateArgs(t, f.ctx, f.sess.ID, "## Progress\n- [x] direct edit\n")})
+		api.ToolCall{ID: "progress", Name: "command", Args: f.h.PlanCommand(t, f.ctx, f.sess.ID, "## Progress\n- [x] direct edit\n")})
 	_, err := f.h.Sessions.Manager.Submissions.Prompt(f.ctx, f.sess.ID, "Set Direct to 1 in direct.go.")
 	testutil.FailErr(t, "coordinator turn", err)
 
@@ -259,32 +259,87 @@ func TestFlowSmallEditNeedsNoWorker(t *testing.T) {
 	}
 }
 
-// Flow 15, long wait. The worker delivers what it can; the coordinator
-// shelves it and waits on a timer. The wait starts no round, and one
-// instruction afterwards starts exactly one.
-func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
+// Flow 15, outside wait. The worker delivers what it can and the coordinator
+// shelves it. Nothing starts a round by itself, and one instruction afterwards
+// starts exactly one.
+func TestFlowAShelvedResultStartsNothingByItself(t *testing.T) {
 	f := newWorkerFlow(t, "flow-outside-wait")
 	f.seed("deploy.go", "package deploy\n")
 	const staged = "package deploy\n\nvar Staged = true\n"
 
-	f.scripts.Push("implementer", writes("deploy.go", staged), delivers("partial", "Staged; the external check is still running."))
+	f.scripts.Push("implementer", writes("deploy.go", staged), delivers("blocked", "Staged; the external check is still running."))
 	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
 	f.drain()
 	r1 := f.result("deployer", 1)
-	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": "Waiting on the external check."})
-
-	f.run("wait", map[string]any{"timeout_ms": float64(1000), "reason": "External check."})
+	f.shelve(r1.ResultID, "Waiting on the external check.")
 	f.drain()
-	if waited := f.wantState("deployer", workerstate.Idle, workerstate.ReasonNone); len(waited.Rounds) != 1 {
-		t.Fatalf("the wait started a round: %d rounds", len(waited.Rounds))
+	if shelved := f.wantState("deployer", api.WorkerStateIdle, workerstate.ReasonNone); len(shelved.Rounds) != 1 {
+		t.Fatalf("shelving started a round: %d rounds", len(shelved.Rounds))
 	}
 
 	f.scripts.Push("implementer", delivers("complete", "The external check passed."))
-	f.run("instruct_worker", map[string]any{"worker": "deployer", "instructions": "The check passed; finish."})
+	f.instruct("deployer", "The check passed; finish.")
 	f.drain()
 	if finished := f.worker("deployer"); len(finished.Rounds) != 2 {
 		t.Fatalf("one instruction started %d rounds, want 1 more", len(finished.Rounds)-1)
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("deploy.go", staged)
+}
+
+// Whoever reviews or decides on a result learns that its worker stopped before
+// it was done.
+func TestActingOnAResultTellsThatItsWorkerStoppedWithWorkLeft(t *testing.T) {
+	f := newWorkerFlow(t, "flow-stopped-short")
+	f.seed("deploy.go", "package deploy\n")
+	f.scripts.Push("implementer", writes("deploy.go", "package deploy\n\nvar Staged = true\n"), delivers("blocked", "Staged; the external check is still running."))
+	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
+	f.drain()
+	result, want := f.result("deployer", 1).ResultID, api.ResultWorkerState{Worker: "deployer", WorkerStoppedWithWorkLeft: true}
+
+	f.scripts.Push("code-reviewer", reads("deploy.go"), delivers("complete", "The change is right."))
+	started, err := f.h.StartWorker(t, f.newCall(), map[string]any{
+		"name": "reviewer", "agent_type": "code-reviewer", "review_of": result,
+		"brief": map[string]any{"goal": "Review the staged change.", "done_when": []any{"The change is judged."}}, "scope": map[string]any{"mode": "read"},
+	})
+	testutil.FailErr(t, "start the reviewer", err)
+	if started.ResultWorker != want {
+		t.Errorf("the start states %+v, want %+v", started.ResultWorker, want)
+	}
+	f.drain()
+	f.accountAny("review of deployer read")
+
+	call := f.newCall()
+	call.Effects.Out = &tools.ToolInvocationOut{}
+	_, err = f.h.Decide(t, call, recordrelations.Shelvings, map[string]any{"overlay_id": result, "reason": "Waiting on the external check."})
+	testutil.FailErr(t, "shelve the result", err)
+	if got := call.Effects.Out.Facts.ResultWorkers; len(got) != 1 || got[0] != want {
+		t.Errorf("the decision states %+v, want %+v", got, want)
+	}
+}
+
+// A worker whose assigned file lies in its scratch delivers as complete: the
+// file counts as its change, its starter is told that the file stays with it,
+// and its result brings nothing into the project.
+func TestAWorkerDeliversWhatItWroteInItsScratch(t *testing.T) {
+	f := newWorkerFlow(t, "scratch-delivery")
+	f.seed("main.go", "package main\n")
+	f.scripts.Push("implementer",
+		commandCall("write-list", `printf 'eggs\nflour\n' > "$scratch/list.md"`),
+		delivers("complete", "The list: eggs, flour."))
+	args := wiring.TaskToolArgs("implementer", "Write the list.", "$scratch/list.md")
+	args["name"] = "writer"
+	started, err := f.h.StartWorker(t, f.newCall(), args)
+	testutil.FailErr(t, "start the writer", err)
+	if started.ScratchWorker != "writer" {
+		t.Errorf("the start names %q as the worker that keeps its files", started.ScratchWorker)
+	}
+	f.drain()
+	got := f.settledReport("writer")
+	if got.Status != "complete" || got.HintCode != "" || got.CompletionReport == nil || got.CompletionReport.Brief != "The list: eggs, flour." {
+		t.Errorf("the round settled as %s %s with %+v", got.Status, got.HintCode, got.CompletionReport)
+	}
+	if changes := got.ChangeReport; changes != nil && len(changes.ChangedPaths) > 0 {
+		t.Errorf("the result would land %v", changes.ChangedPaths)
+	}
 }

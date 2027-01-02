@@ -4,8 +4,4 @@ description: Implementer persona on the editor file profile
 tool_profile: editor_file
 topology_roles:
   - worker
-dispatch_lanes:
-  - write
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/implementer.md

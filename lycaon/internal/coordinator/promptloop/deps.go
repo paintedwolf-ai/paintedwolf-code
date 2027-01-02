@@ -18,21 +18,19 @@ import (
 type DoomLoopGuard interface {
 	Check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, err error)
 	RecordAttempt(ctx context.Context, sessionID, responseID, tool string, args map[string]any, failure *api.InvocationFailure, mutated bool) error
+	RecordUnchanged(ctx context.Context, sessionID, responseID, tool string, args map[string]any) error
 	RecordSearchOutcome(ctx context.Context, sessionID, tool string, args map[string]any, foundMaterial bool) (int, error)
-}
-
-func rootModelRequestSessionID(sess *api.Session, sessionID string) string {
-	if sess != nil && strings.TrimSpace(sess.ParentSessionID) != "" {
-		return strings.TrimSpace(sess.ParentSessionID)
-	}
-	return strings.TrimSpace(sessionID)
 }
 
 func (l *modelTurn) sessionRoutingClient(sess *api.Session) modelcall.LLMClient {
 	client := llm.WithClientDispatch(l.Deps.LLM)
 	if l.Deps.LLMService != nil && l.Deps.LLMService.Registry != nil && l.Deps.LLMService.Router != nil {
 		client = llm.NewRoutingClient(l.Deps.LLMService.Registry, l.Deps.LLMService.Router, l.Deps.LLM, l.Deps.LLMService.Utility, l.Deps.LLMService.Capacity, l.Deps.LLMService.Refusals, func(ctx context.Context) (*llm.ModelSelection, error) {
-			router := l.Deps.LLMService.Router.WithOverlayRoots(l.Context.overlayRootPaths(ctx, sess))
+			paths, err := l.Context.overlayRootPaths(ctx, sess)
+			if err != nil {
+				return nil, err
+			}
+			router := l.Deps.LLMService.Router.WithOverlayRoots(paths)
 			return router.ResolveSession(ctx, sess)
 		})
 	}

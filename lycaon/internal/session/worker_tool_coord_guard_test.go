@@ -24,7 +24,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
+func TestWorkerScopeRejectsReadScopedMutation(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
@@ -44,7 +44,7 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue read worker", err)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-read"}, Turn: tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"}}
-	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go")
+	err = mgr.Workers.Workspaces.CheckWorkerScope(context.Background(), tctx, "src/foo.go")
 	if err == nil {
 		t.Fatal("expected read-scoped mutation reject")
 	}
@@ -57,7 +57,7 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	}
 }
 
-func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
+func TestWorkerScopeAllowsPathOutsideSuggestion(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
@@ -70,7 +70,7 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 		Scope: &writeScope, Status: api.WorkerStatusRunning,
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
-	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write"}}, "src/outside.go")
+	err = mgr.Workers.Workspaces.CheckWorkerScope(context.Background(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write"}}, "src/outside.go")
 	testutil.FailErr(t, "write outside suggested path", err)
 }
 

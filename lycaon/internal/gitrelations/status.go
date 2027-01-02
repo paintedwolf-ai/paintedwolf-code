@@ -92,7 +92,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		mapped := change.path
 		existing, exists := byPath[mapped]
 		if !exists && len(byPath) >= r.cfg.MaxStatusEntries {
-			return nil, nil, ErrWorkBudget
+			return nil, nil, workLimit("git_status", req, "path")
 		}
 		var hasDraft int64
 		if drafts[mapped] {
@@ -129,7 +129,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 			continue
 		}
 		if len(byPath) >= r.cfg.MaxStatusEntries {
-			return nil, nil, ErrWorkBudget
+			return nil, nil, workLimit("git_status", req, "path")
 		}
 		byPath[draftPath] = recordrelations.GitStatusRow{
 			RootId:         r.cfg.RootID,

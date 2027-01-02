@@ -44,7 +44,7 @@ func extractODFDirect(format docformat.Format, req boundedRequest) (Result, erro
 	}
 	raw, err := readZipFile(content, req.Bounds.MaxBodyBytes)
 	if err != nil {
-		return Result{}, attacherr.TooLarge("odf content.xml exceeds bound")
+		return Result{}, attacherr.OverLimit(attacherr.Limit{Kind: attacherr.LimitPartBytes, Allowed: req.Bounds.MaxBodyBytes}, "odf content.xml exceeds bound")
 	}
 
 	text, units, err := extractODFXML(raw, format)
@@ -56,9 +56,9 @@ func extractODFDirect(format docformat.Format, req boundedRequest) (Result, erro
 		maxUnits = req.Bounds.MaxSlides
 	}
 	if units > maxUnits {
-		return Result{}, attacherr.TooLarge("document exceeds page/slide cap")
+		return Result{}, overUnits(units, maxUnits)
 	}
-	return Result{Text: strings.TrimSpace(text), UnitCount: units}, nil
+	return Result{Text: strings.TrimSpace(text), UnitCount: units, UnitsRead: units}, nil
 }
 
 func extractODFXML(raw []byte, format docformat.Format) (text string, units int, err error) {

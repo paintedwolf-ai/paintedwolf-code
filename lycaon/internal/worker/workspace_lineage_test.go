@@ -49,11 +49,14 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	claimed, err := queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim worker branch", err)
 	testutil.FailErr(t, "edit decision branch", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "main.go"), []byte("package undecided\n"), 0o644))
-	testdbseed.InsertSession(t, queue.store.db, "child", p.ID)
+	testdbseed.InsertChildSession(t, queue.store.db, "child", "parent")
 	testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
-	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(queue.store.db).Put(t.Context(), api.WorkerDecisionRequest{
+	testdbseed.InsertWorkerRound(t, queue.store.db, id)
+	if _, putErr := sessiondecisions.NewSQL(queue.store.db).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child", WorkerID: id, Question: "Choose the implementation", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "request decision", putErr)
+	}
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision"})
 	testutil.FailErr(t, "complete decision turn", err)
 	if !won {
@@ -70,7 +73,7 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	checkpoints, formatErr := workspace.BranchUsesCheckpoints(task.WorkspaceRoot)
 	testutil.FailErr(t, "read folder format", formatErr)
 	attached := checkpoints || task.WorkspaceBaselinePath != ""
-	if task.WorkspaceRoot == "" || !workspace.BranchTreePresent(task.WorkspaceRoot) || !attached {
+	if present, readErr := workspace.BranchTreePresent(task.WorkspaceRoot); readErr != nil || task.WorkspaceRoot == "" || !present || !attached {
 		t.Fatalf("decision branch detached: %+v", task)
 	}
 	if task.MergeStatus != "" {
@@ -154,6 +157,7 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(ctx, round1.ID))
 
 	// 2. Between claims, trunk advances A (v1) -> B (v2) -> A (v3) so disk bytes return to "A\n".
 	testutil.FailErr(t, "write trunk B", os.WriteFile(filepath.Join(dir, "main.go"), []byte("B\n"), 0o644))
@@ -176,7 +180,7 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 
 	// 3. Round 2 reuses the same lane (still holding "A\n" from v1, NOT refreshed).
 	enqueue("job-round-2")
-	_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-round-2", ExecutionTarget: "local", Instruction: "retry on reused lane",
 	})
 	testutil.FailErr(t, "start round 2", err)

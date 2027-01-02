@@ -41,6 +41,11 @@ func ensureLiveRoot(t *testing.T, dir string) {
 	})
 	defer unbind()
 	repochange.EnsureRoot(t.Context(), dir)
+	// An opening reports the whole root, and no path that was pending with it.
+	repochange.AwaitReport(t, "the watch has opened", func(int) {}, func() bool {
+		repochange.ResetDebouncerForTest(t.Context())
+		return repochange.Coverage(dir).Complete
+	}, coverageOf(dir))
 	repochange.AwaitReport(t, "the watch reports its barrier", func(attempt int) {
 		testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), fmt.Appendf(nil, "%d", attempt), 0o644))
 	}, func() bool {

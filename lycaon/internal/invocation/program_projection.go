@@ -13,21 +13,26 @@ import (
 // ProgramProjection contains bounded ledger facts for operation-aware feedback.
 // OAR owns dispositions and copy; workflow owners supply outstanding obligations.
 // Static counts never predict future loop or function invocations.
+// Nonzero lists each failure once, at the command that failed.
 type ProgramProjection struct {
-	Progress            *api.CommandProgramProgressReceipt
-	ParentToolCallID    string
-	ParentTool          string
-	ParentSessionID     string
-	RootSourceUnitID    string
-	Program             api.CommandProgramReceipt
-	Effects             []ExecutionProjection
-	Unknown             []ExecutionProjection
-	Stopped             *ExecutionProjection
-	Nonzero             []ExecutionProjection
-	NonzeroExecutions   int
-	OmittedNonzero      int
-	CompletedEffects    int
-	UncertainEffects    int
+	ParentToolCallID  string
+	ParentTool        string
+	ParentSessionID   string
+	RootSourceUnitID  string
+	Program           api.CommandProgramReceipt
+	Effects           []ExecutionProjection
+	Unknown           []ExecutionProjection
+	Stopped           *ExecutionProjection
+	Nonzero           []ExecutionProjection
+	NonzeroExecutions int
+	OmittedNonzero    int
+	// LostFailures counts unhandled failures that were neither consumer-closed
+	// pipes nor complete catalog comparison/nothing-found exits.
+	LostFailures     int
+	CompletedEffects int
+	UncertainEffects int
+	// Unsettled executions have not recorded their effect yet.
+	Unsettled           int
 	ExecutedChildren    int
 	StartedChildren     int
 	HasAdmittedActivity bool
@@ -39,6 +44,12 @@ type ProgramProjection struct {
 	DetailReference           string
 	FreshInvocationReference  string
 	FreshInvocationLimitation string
+}
+
+// ChangedNothing reports whether the program ended and no execution had, or may
+// have had, an effect.
+func (p ProgramProjection) ChangedNothing() bool {
+	return p.Program.State == api.CommandProgramStateCompleted && p.Unsettled == 0 && p.CompletedEffects == 0 && p.UncertainEffects == 0
 }
 
 // ExecutionProjection keeps the real dynamic identity beside its static span.
@@ -90,15 +101,18 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 		return out, err
 	}
 	out.DetailReference = out.Program.DetailRef
-	out.Progress, err = readProgramProgress(ctx, tx, programID)
-	if err != nil {
-		return out, err
-	}
 	if err := tx.QueryRowContext(ctx, `SELECT r.tool_call_id,r.tool_name,r.session_id,p.source_unit_id FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE p.id=? AND r.session_id=?`, programID, sessionID).Scan(&out.ParentToolCallID, &out.ParentTool, &out.ParentSessionID, &out.RootSourceUnitID); err != nil {
 		return out, err
 	}
-	var unsettled int
-	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.NonzeroExecutions, &out.HasAdmittedActivity)
+	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &out.Unsettled, &out.NativeGaps, &out.HasAdmittedActivity)
+	if err != nil {
+		return out, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND `+failedExecution, programID).Scan(&out.NonzeroExecutions)
+	if err != nil {
+		return out, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND `+lostFailure, programID).Scan(&out.LostFailures)
 	if err != nil {
 		return out, err
 	}
@@ -143,7 +157,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	switch {
 	case out.StartedChildren > 0:
 		out.FreshInvocationLimitation = "reached_execution_requires_specific_remaining_action"
-	case unsettled > 0 || out.UncertainEffects > 0 || out.CompletedEffects > 0:
+	case out.Unsettled > 0 || out.UncertainEffects > 0 || out.CompletedEffects > 0:
 		out.FreshInvocationLimitation = "outcome_requires_owner_reconciliation"
 	case !exact:
 		out.FreshInvocationLimitation = "exact_source_not_retained"
@@ -206,7 +220,22 @@ func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind st
 }
 
 //go:embed execution_projection_selection.sql
-var executionProjectionSelection string
+var executionProjectionKinds string
+
+// failedExecution selects each failure once, at the command that failed.
+//
+//go:embed failed_execution.sql
+var failedExecution string
+
+// lostFailure selects each unhandled failure that was neither closed early by
+// its reader nor a complete catalog comparison/nothing-found exit.
+//
+//go:embed lost_failure.sql
+var lostFailure string
+
+// executionProjectionSelection takes the program first and then the kind once
+// for each kind it knows.
+var executionProjectionSelection = "(" + executionProjectionKinds + " OR (?='nonzero' AND " + failedExecution + "))"
 
 func validateExecutionProjectionKind(kind string) error {
 	switch kind {
@@ -222,3 +251,24 @@ var programCountsSQL string
 
 //go:embed execution_projection_sites.sql
 var executionProjectionSitesSQL string
+
+// StartedProgramExecutions counts the executions the program has begun.
+func (r *SQLRecorder) StartedProgramExecutions(ctx context.Context, programID string) (int64, error) {
+	if r == nil || r.database == nil {
+		return 0, fmt.Errorf("invocation recorder is not configured")
+	}
+	var started int64
+	err := r.database.QueryRowContext(ctx, `SELECT COALESCE(MAX(ordinal),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&started)
+	return started, err
+}
+
+// CountProgramLostFailures counts unhandled failures in the program that were
+// neither closed early by a reader nor complete catalog comparison exits.
+func CountProgramLostFailures(ctx context.Context, r *SQLRecorder, programID string) (int, error) {
+	if r == nil || r.database == nil {
+		return 0, fmt.Errorf("invocation recorder is not configured")
+	}
+	var count int
+	err := r.database.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND `+lostFailure, programID).Scan(&count)
+	return count, err
+}

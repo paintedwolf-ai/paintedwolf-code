@@ -1,0 +1,30 @@
+%YAML 1.2
+---
+name: orders
+on: { push: { branches: [main, 'rel/*'] }, schedule: [{ cron: "0 3 * * *" }] }
+defaults: &base
+  limit: 3
+  tags: [a, "b: c", 'd''e']
+jobs:
+  build:
+    <<: *base
+    if: ${{ github.ref == 'main' && !cancelled() || a > 3 }}
+    steps:
+      - name: Run
+        run: |
+          if [ "$a" -lt 3 ] && test -f b; then
+            echo "x: y" # not a comment
+          fi
+      - run: >-
+          folded
+          text
+      - { uses: a/b@v1, with: { k: v } }
+      -
+        - nested
+        - ? key
+          : value
+empty: ~
+date: 2026-01-02T03:04:05Z
+...
+---
+second: !!str 3

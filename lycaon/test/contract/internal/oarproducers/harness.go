@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	coordgrounding "github.com/lycaon/lycaon/internal/coordinator/grounding"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -79,14 +81,17 @@ func (c AuthCell) Context(base context.Context, sessionID string) context.Contex
 // Session builds an *api.Session matching c's role, posture, and mode.
 func (c AuthCell) Session(sessionID string) *api.Session {
 	sess := &api.Session{
-		ID:        sessionID,
-		ProjectID: "proj-oar-prod",
-		Posture:   c.Posture,
-		Mode:      c.Mode,
-		AgentType: c.AgentType,
+		ID:            sessionID,
+		RootSessionID: sessionID,
+		ProjectID:     "proj-oar-prod",
+		Posture:       c.Posture,
+		Mode:          c.Mode,
+		AgentType:     c.AgentType,
 	}
 	if c.Role == oar.SessionRoleWorker {
-		sess.ParentSessionID = "coord-parent-" + sessionID
+		rootID := "coord-parent-" + sessionID
+		sess.ParentSessionID = rootID
+		sess.RootSessionID = rootID
 		if sess.AgentType == "" {
 			sess.AgentType = "implementer"
 		}
@@ -104,6 +109,7 @@ type FiredOutcome struct {
 	RuleID           string
 	EventLabel       string
 	Cell             AuthCell
+	WhatCopy         string
 	FixCopy          string
 	ActionCopy       string
 	CheckClaims      bool
@@ -217,6 +223,7 @@ type Harness struct {
 	FactTypes         map[string]string
 	CapabilityFacts   map[string]bool
 	EvalCount         int
+	evalMu            sync.Mutex
 	advisoryMu        sync.Mutex
 	advisories        []*oar.Decision
 	edgeMu            sync.Mutex
@@ -226,7 +233,8 @@ type Harness struct {
 	// ignoreCredentials answers the ignored-credential lookup for a
 	// generated case.
 	ignoreCredentials bool
-	delivered         map[refusalDelivery]DeliveredRefusalObservation
+	deliveredMu       sync.Mutex
+	delivered         map[refusalDelivery]func() DeliveredRefusalObservation
 }
 
 // NewHarness constructs a production OAR hook harness for eff and schemas.
@@ -463,11 +471,10 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 			fmt.Fprintf(&toolBits, "|%s=%d", t, cell.Auth.Reach.Status(t))
 		}
 		sig := fmt.Sprintf(
-			"%s|%s|%s|%s|%s|cmd=%t|req=%t|ask=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
+			"%s|%s|%s|%s|%s|cmd=%t|req=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
 			cell.Role, cell.Mode, cell.Posture, surfPart, profPart,
 			slices.Contains(cell.Auth.Offered, "command"),
 			slices.Contains(cell.Auth.Offered, "request_tools"),
-			slices.Contains(cell.Auth.Offered, "ask_user"),
 			slices.Contains(cell.Auth.Offered, "measure_page"),
 			slices.Contains(cell.Auth.Offered, "fetch_url"),
 			slices.Contains(cell.Auth.Offered, "web_search"),
@@ -486,29 +493,33 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 
 // ObserveRejectedTool delivers an occurrence using the cell's current authority
 // and captures the model-visible refusal after the production block plane.
+//
+// Cells may be observed in parallel: every cell has its own session.
 func (h *Harness) ObserveRejectedTool(ctx context.Context, cell AuthCell, tool string, args map[string]any, rejection *toolrejection.ToolReject) DeliveredRefusalObservation {
 	sessID := "matrix-reject:" + cell.Label
 	h.bindSession(sessID, cell)
 	err := h.BlockPlane.RejectObservation(cell.Context(ctx, sessID), tool, cell.ProfileID, args, rejection)
+	h.evalMu.Lock()
 	h.EvalCount++
+	h.evalMu.Unlock()
 	refusal, _ := guidance.RefusalFromError(err)
 	return ObserveDeliveredRefusal(refusal)
 }
 
 // RunToolRejectedProducers discovers every compiled tool.rejected rule from
 // h.Rules and exercises real BlockPlane.RejectObservation and doom-loop
-// escalation producers across cells without rule-ID switches.
-func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell) ([]FiredOutcome, error) {
+// escalation producers across cells without rule-ID switches. It hands each
+// outcome to emit as it fires and keeps none.
+func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	ctx, restore := h.observeNextSteps(ctx)
 	defer restore()
-	var outcomes []FiredOutcome
 	if len(cells) == 0 {
-		return nil, nil
+		return nil
 	}
 
 	// Negative witness across distinct tool selectors so every tool.rejected rule records #when == false.
 	negCell := cells[0]
-	negTools := map[string]bool{"recall": true, "command": true, "verify": true}
+	negTools := map[string]bool{"command": true}
 	for _, r := range h.Rules.All() {
 		if r != nil && r.Anchor == oar.AnchorToolRejected {
 			for _, t := range r.Tools() {
@@ -581,25 +592,50 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				h.EvalCount++
 				evLabel := fmt.Sprintf("tool.rejected/%s[%d]", codes[0], vIdx)
 				if ref, ok := guidance.RefusalFromError(rErr); ok && ref != nil {
-					h.recordRefusal(&outcomes, oar.AnchorToolRejected, evLabel, cell, ref, admissible)
+					h.recordRefusal(emit, oar.AnchorToolRejected, evLabel, cell, ref, admissible)
 				}
-				h.drainAdvisoriesTo(&outcomes, oar.AnchorToolRejected, evLabel, cell, admissible)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolRejected, evLabel, cell, admissible)
 			}
 		}
 	}
 
-	if err := h.observeFindingBreaker(ctx, cells, &outcomes); err != nil {
-		return nil, err
+	if err := h.observeFindingBreaker(ctx, cells, emit); err != nil {
+		return err
 	}
-	outcomes = append(outcomes, h.runDoomLoopRejectedProducers(ctx, cells)...)
-	return outcomes, nil
+	h.observeCitedRecordVerdict(ctx, cells, emit)
+	h.runDoomLoopRejectedProducers(ctx, cells, emit)
+	return nil
+}
+
+// observeCitedRecordVerdict refuses a verdict whose citation names a record the
+// reviewer read without earning credit. The query that repeats the read
+// depends on the reader, so no fixed occurrence sample can carry it.
+func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
+	for idx, cell := range cells {
+		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolCommand) && !cell.IsBoundary {
+			continue
+		}
+		sessID := fmt.Sprintf("verdict-cited-%d", idx)
+		h.bindSession(sessID, cell)
+		data := citedRecordFacts(sessID, cell)
+		data["ungrounded_sample"] = []string{uncreditedHandle}
+		_ = h.takeAdvisories()
+		h.resetExercisedEdges()
+		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolCommand, cell.ProfileID, sessID, nil,
+			&toolrejection.ToolReject{Code: policycode.SubmitVerdictCitationUngrounded, Data: data})
+		h.EvalCount++
+		if ref, ok := guidance.RefusalFromError(err); ok && ref != nil {
+			h.recordRefusal(emit, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, ref, !cell.IsBoundary)
+		}
+		h.drainAdvisoriesTo(emit, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, !cell.IsBoundary)
+	}
 }
 
 // A diagnostic sample cannot stand in for a finding breaker's state. Use
 // the real audit and the same frozen request for all points in the sequence.
-func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, outcomes *[]FiredOutcome) error {
+func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	for _, cell := range cells {
-		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
+		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "command") {
 			continue
 		}
 		service := toolhost.GroundingService{
@@ -614,19 +650,19 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, o
 		cctx := cell.Context(ctx, session)
 		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: session}}
 		for attempt := 1; attempt <= 3; attempt++ {
-			auditErr := service.AuditFinding(cctx, "", "grep#99", tc)
+			auditErr := service.AuditFinding(cctx, "", "grep#99", false, tc)
 			tr := toolrejection.AsToolReject(auditErr)
 			if tr == nil {
 				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
 			}
 			h.resetExercisedEdges()
-			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
+			err := RejectObservation(cctx, h.BlockPlane, "command", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
 			h.EvalCount++
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref == nil {
 				return fmt.Errorf("finding audit attempt %d: expected refusal, got %w", attempt, err)
 			}
-			h.recordRefusal(outcomes, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
+			h.recordRefusal(emit, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
 		}
 		return nil
 	}
@@ -645,9 +681,9 @@ func (h *Harness) deriveRejectOccurrenceVariants(rule *oar.Rule) []rejectVariant
 	if refs["paintedwolf.admitted_command_forms"] || refs["paintedwolf.command_operation_reachable"] {
 		dRead := maps.Clone(base)
 		dRead["need"] = "read"
-		dEdit := maps.Clone(base)
-		dEdit["need"] = "edit"
-		return []rejectVariant{{data: dRead, need: "read"}, {data: dEdit, need: "edit"}}
+		dDelete := maps.Clone(base)
+		dDelete["need"] = "delete"
+		return []rejectVariant{{data: dRead, need: "read"}, {data: dDelete, need: "delete"}}
 	}
 	if refs["paintedwolf.shell_metacharacters"] || refs["paintedwolf.directory_change"] || refs["paintedwolf.env_assignment"] {
 		d1 := maps.Clone(base)
@@ -745,6 +781,16 @@ func buildToolNotOfferedVariants(base map[string]any) []rejectVariant {
 	return []rejectVariant{
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{"cat"}, "tool_loadable": false}),
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{}, "tool_loadable": false}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL", "tool_record_unplaced": []string{"force"}}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_schema": "sqlite3 \"$db/records.db\" '.schema workers'"}),
+		mk(map[string]any{"tool_retired_to_records": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "records_coordinator_writes": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "records_coordinator_writes": true, "records_directs_workers": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_command": "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT DISTINCT path FROM source_changes\nWHERE actor = 'you';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_opens": true, "tool_record_unplaced": []string{"offset"}, "tool_record_command": "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT version_path FROM source_changes\nWHERE version_id = 'v1';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_schema": "sqlite3 \"$db/app.db\" '.schema source_changes'"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": true}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": false, "tool_discovery_status": "mcp_disabled", "tool_discovery_available": false}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": false, "tool_discovery_status": "", "tool_discovery_available": true}),
@@ -772,6 +818,10 @@ func resolveRejectedInvocation(
 		}
 		return "", nil, nil, false
 	}
+	if code == policycode.VerifyCommandUndeclared.String() && !cell.Auth.Reach.Program(commandprogram.CheckCommand) {
+		// A turn that may run no check is refused for the effect instead.
+		return "", nil, nil, false
+	}
 	if v.need != "" {
 		return v.need, args, data, true
 	}
@@ -780,7 +830,7 @@ func resolveRejectedInvocation(
 			reqs := cell.Auth.Reader.Requestable()
 			if len(reqs) == 0 {
 				if cell.IsBoundary {
-					return "ask_user", args, data, false
+					return "recall", args, data, false
 				}
 				return "", nil, nil, false
 			}
@@ -788,15 +838,19 @@ func resolveRejectedInvocation(
 		}
 		return "unoffered_fixture_tool", args, data, true
 	}
+	if code == "TOOL_NOT_OFFERED" {
+		if cmd, _ := data["tool_record_command"].(string); strings.Contains(cmd, "UPDATE workers SET stop") {
+			if !cell.Auth.Reader.CanWriteRecordRelation(recordrelations.Workers, recordrelations.WriteFormUpdate, "stop") {
+				return "", nil, nil, false
+			}
+		}
+	}
 	if len(nativeOps) > 0 {
 		op := nativeOps[0]
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
 		admissible = hasCmd
-		switch op {
-		case "http_request":
+		if op == "http_request" {
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-		case "edit", "jq_edit":
-			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
 		}
 		if !admissible && !cell.IsBoundary {
 			return "", nil, nil, false
@@ -813,7 +867,7 @@ func resolveRejectedInvocation(
 		switch op {
 		case "http_request":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-		case "write", "edit", "replace_lines", "code_rewrite", "jq_edit", "restore_version":
+		case "write", "restore_version":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
 		}
 		if !admissible && !cell.IsBoundary {
@@ -912,12 +966,7 @@ func defaultOccurrenceSample(rule *oar.Rule) map[string]any {
 		"format":                  "toml",
 		"kind":                    "comment",
 		"line":                    "3",
-		"missing_paths":           []string{"missing.go"},
-		"old_string_chars":        int64(42),
 		"total_lines":             int64(120),
-		"change_count":            int64(2),
-		"replacement_matches":     int64(0),
-		"replacement_line":        int64(0),
 		"http_method":             "GET",
 		"http_requests_started":   int64(1),
 		"http_responses_received": int64(1),

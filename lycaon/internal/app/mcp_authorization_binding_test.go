@@ -26,9 +26,9 @@ func TestBuildSealsAcquiredMCPInventoryAndLiveChanges(t *testing.T) {
 	cfg.TestLLMClient = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "Hello."}}})
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build acquired MCP graph", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create inventory session", err)
 	handle, ok := app.DB.(db.Handle)
 	if !ok {

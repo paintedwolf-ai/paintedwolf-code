@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -36,8 +37,10 @@ type Start struct {
 
 // Settlement is the terminal receipt projection for the selected operation.
 type Settlement struct {
-	Status           api.InvocationStatus
+	Status api.InvocationStatus
+	// Invoked states that the tool ran; InvokedUnknown that the host cannot tell.
 	Invoked          bool
+	InvokedUnknown   bool
 	EvidenceKind     string
 	EvidenceRef      string
 	OwnerRef         string
@@ -47,6 +50,15 @@ type Settlement struct {
 	SourceVerdict string
 	Failure       *api.InvocationFailure
 	Isolation     *api.InvocationIsolation
+}
+
+// InvokedFact is the settlement's invoked fact as a receipt states it: nil when
+// the host does not know whether the tool ran.
+func (s Settlement) InvokedFact() *bool {
+	if s.InvokedUnknown {
+		return nil
+	}
+	return new(s.Invoked)
 }
 
 // UnansweredReceipt is a settled invocation missing its transcript result.
@@ -59,17 +71,19 @@ type UnansweredReceipt struct {
 // Recorder persists invocation receipts.
 type Recorder interface {
 	Begin(context.Context, Start) (*api.InvocationReceipt, error)
+	MarkStarted(context.Context, string) error
 	Settle(context.Context, string, Settlement) (*api.InvocationReceipt, error)
 	ListSession(context.Context, string) ([]api.InvocationReceipt, error)
 	ListSessionPage(ctx context.Context, sessionID string, cursor string, limit int) (api.InvocationReceiptList, error)
 	InterruptRunning(context.Context) (int64, error)
+	InterruptedCallRan(ctx context.Context, receiptID string) (*bool, error)
 }
 
-// ProjectionRecoveryRecorder finds settled receipts whose transcript
-// projection is missing without enumerating sessions or transcript history.
+// ProjectionRecoveryRecorder finds the sessions with settled receipts whose
+// transcript projection is missing.
 type ProjectionRecoveryRecorder interface {
-	Recorder
-	ListSettledWithoutResult(context.Context) ([]UnansweredReceipt, error)
+	SessionProjectionRecoveryRecorder
+	ListSessionsWithoutResults(ctx context.Context, after string, limit int) ([]string, error)
 }
 
 // SessionInterrupter closes in-flight receipts for one stopped session.
@@ -90,6 +104,14 @@ type SQLRecorder struct {
 	queries  *db.Queries
 	// roots lists a session's project roots for displaying recorded paths.
 	roots func(ctx context.Context, sessionID string) ([]projectroot.RootRef, string)
+}
+
+// OutputSpace describes the space a session's outputs share.
+func (r *SQLRecorder) OutputSpace(sessionID string, limits outputspace.Limits) *outputspace.Space {
+	if r == nil {
+		return outputspace.New(nil, sessionID, limits)
+	}
+	return outputspace.New(r.database, sessionID, limits)
 }
 
 // SetRoots names how a session's recorded host paths are displayed.
@@ -117,6 +139,22 @@ func NewSQLRecorder(database db.Handle) *SQLRecorder {
 	return &SQLRecorder{database: database, queries: db.New(database)}
 }
 
+// MarkStarted records that the call is being handed to its tool. Until the
+// call settles, whether the tool ran is not known.
+func (r *SQLRecorder) MarkStarted(ctx context.Context, id string) error {
+	if r == nil || r.queries == nil {
+		return fmt.Errorf("invocation recorder is not configured")
+	}
+	rows, err := r.queries.MarkInvocationReceiptStarted(ctx, id)
+	if err != nil {
+		return fmt.Errorf("mark invocation receipt started: %w", err)
+	}
+	if rows != 1 {
+		return fmt.Errorf("%w: %q", errReceiptNotRunning, id)
+	}
+	return nil
+}
+
 // Settle records one terminal outcome exactly once. A settlement the ledger
 // cannot accept is a host fault: the receipt settles as one and the returned
 // SettlementRefusedError carries it.
@@ -125,7 +163,7 @@ func (r *SQLRecorder) Settle(ctx context.Context, id string, in Settlement) (*ap
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
 	if violation := validateSettlement(in); violation != nil {
-		return nil, r.refuseSettlement(ctx, id, in.Invoked, violation)
+		return nil, r.refuseSettlement(ctx, id, in.Invoked, in.InvokedUnknown, violation)
 	}
 	receipt, err := r.writeSettlement(ctx, id, in)
 	if errors.Is(err, errReceiptNotRunning) {
@@ -153,6 +191,12 @@ func validateSettlement(in Settlement) error {
 	if err := validateIsolationSettlement(in); err != nil {
 		return err
 	}
+	if in.InvokedUnknown && in.Status != api.InvocationStatusInterrupted {
+		return fmt.Errorf("unknown invocation outcome requires interrupted status")
+	}
+	if in.InvokedUnknown && in.Invoked {
+		return fmt.Errorf("invocation outcome cannot be both invoked and unknown")
+	}
 	if !sourceVerdict(in.SourceVerdict) {
 		return fmt.Errorf("invocation source verdict %q is not a terminal reading", in.SourceVerdict)
 	}
@@ -161,9 +205,9 @@ func validateSettlement(in Settlement) error {
 
 func (r *SQLRecorder) writeSettlement(ctx context.Context, id string, in Settlement) (*api.InvocationReceipt, error) {
 	settled := time.Now().UTC()
-	invoked := int64(0)
+	invoked := sql.NullInt64{Valid: !in.InvokedUnknown}
 	if in.Invoked {
-		invoked = 1
+		invoked.Int64 = 1
 	}
 	tx, err := r.database.BeginTx(ctx, nil)
 	if err != nil {
@@ -286,24 +330,13 @@ func (r *SQLRecorder) ListSessionPage(ctx context.Context, sessionID string, cur
 	}, nil
 }
 
-// ListSettledWithoutResult returns one bounded repair page across sessions.
-func (r *SQLRecorder) ListSettledWithoutResult(ctx context.Context) ([]UnansweredReceipt, error) {
+// ListSessionsWithoutResults returns one page of the sessions after the given one
+// that hold a settled receipt without its result.
+func (r *SQLRecorder) ListSessionsWithoutResults(ctx context.Context, after string, limit int) ([]string, error) {
 	if r == nil || r.queries == nil {
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
-	rows, err := r.queries.ListSettledInvocationReceiptsWithoutResult(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]UnansweredReceipt, 0, len(rows))
-	for _, row := range rows {
-		receipt, convertErr := receiptFromRow(row)
-		if convertErr != nil {
-			return nil, convertErr
-		}
-		out = append(out, UnansweredReceipt{SessionID: row.SessionID, AssistantMessageID: row.AssistantMessageID.String, Receipt: *receipt})
-	}
-	return out, nil
+	return r.queries.ListSessionsWithUnansweredReceipts(ctx, db.ListSessionsWithUnansweredReceiptsParams{After: after, PageSize: int64(limit)})
 }
 
 // ListSettledWithoutResultForSession returns one bounded repair page for one session.
@@ -403,9 +436,12 @@ func receiptFromRow(row db.InvocationReceipts) (*api.InvocationReceipt, error) {
 	failure := invocationFailureFromRow(row)
 	boundary := invocationIsolationFromRow(row)
 	status := api.InvocationStatus(row.Status)
-	invoked := row.Invoked == 1
+	var invoked *bool
+	if row.Invoked.Valid {
+		invoked = new(row.Invoked.Int64 == 1)
+	}
 	if err := validateIsolationSettlement(Settlement{
-		Status: status, Invoked: invoked, Failure: failure, Isolation: boundary,
+		Status: status, Failure: failure, Isolation: boundary,
 	}); err != nil {
 		return nil, fmt.Errorf("read invocation receipt isolation: %w", err)
 	}

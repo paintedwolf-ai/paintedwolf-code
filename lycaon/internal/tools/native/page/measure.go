@@ -89,6 +89,7 @@ func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesessio
 		Metrics: in.Metrics, Wait: in.Wait, Annotate: in.Annotate, Caption: in.Caption,
 		CaptureScope: captureScope(tctx),
 		Loopback:     loopbackPolicy(tctx),
+		AdmitFile:    admitFile(tctx),
 	}
 	if in.Viewport != nil {
 		req.Width, req.Height = in.Viewport.Width, in.Viewport.Height
@@ -98,10 +99,10 @@ func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesessio
 		if err != nil {
 			return browser.MeasureResult{}, err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		return browser.MeasureHeld(ctx, entry.Held, in.ID, req)
 	}
-	if err := requireCaptureProcess(bg, tctx.Identity.SessionID, in.URL, in.ProcessHandle); err != nil {
+	if err := requireCaptureProcess(ctx, bg, tctx, in.URL, in.ProcessHandle); err != nil {
 		return browser.MeasureResult{}, err
 	}
 	if in.ProjectDir != "" {

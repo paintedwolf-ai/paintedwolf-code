@@ -21,10 +21,6 @@ func externalObservedURLs(secrets *secretcap.Resolution, spec requestSpec, final
 	if spec.socket != "" || spec.unixSocket != "" {
 		return nil
 	}
-	render := func(s string) string { return s }
-	if secrets != nil {
-		render = secrets.ReferenceValues
-	}
 	var candidates []*url.URL
 	if spec.target != nil {
 		candidates = append(candidates, spec.target)
@@ -40,7 +36,7 @@ func externalObservedURLs(secrets *secretcap.Resolution, spec requestSpec, final
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(raw string) {
-		u := strings.TrimSpace(render(raw))
+		u := strings.TrimSpace(secretcap.ReferenceURL(raw, secrets.ReferenceEchoes))
 		if u == "" {
 			return
 		}

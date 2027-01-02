@@ -3,11 +3,9 @@ package command
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -38,7 +36,7 @@ func assertResolvedProfileWriteScope(ctx context.Context, boundary *sandbox.Boun
 	}
 	profile := tctx.ProfileID()
 	projectDir, scopeRel := workerWriteScopeDir(tctx, resolved)
-	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
+	if profile == coordinatorProfileID && toolcontract.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
 				Code: policycode.CoordinatorProgressShadowBoard,
@@ -155,21 +153,9 @@ func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, t
 			"path":           path,
 			"tool":           tool,
 			"profile":        profileID,
-			"patterns_list":  formatGlobsMarkdown(globs),
+			"patterns_list":  toolrejection.PatternsList(globs),
 			"patterns_count": len(globs),
 			"kind":           "redirect",
 		},
 	}
-}
-
-func formatGlobsMarkdown(globs []string) string {
-	var b strings.Builder
-	for _, g := range globs {
-		g = strings.TrimSpace(g)
-		if g == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "- `%s`\n", g)
-	}
-	return strings.TrimRight(b.String(), "\n")
 }

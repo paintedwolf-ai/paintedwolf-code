@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,6 +36,7 @@ func TestStockLifecycleHintMappingsAndDelivery(t *testing.T) {
 	kicks := &kick.KickEngine{}
 	// Deliberately omit a template engine: stock hint delivery must not need Pongo.
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(reg)
 
 	cases := []struct {
@@ -48,7 +50,7 @@ func TestStockLifecycleHintMappingsAndDelivery(t *testing.T) {
 		{anchor.ComposeDone, "coordinator-compose-done", "WORKFLOW_COMPOSE_SUCCEEDED", "coordinator", "paraphrase `coordinator_brief`"},
 		{anchor.FeedbackPending, "coordinator-feedback-pending", "WORKFLOW_FEEDBACK_CARD_PENDING", "coordinator", "**pending_feedback**"},
 		{anchor.FeedbackReceived, "coordinator-feedback-received", "WORKFLOW_FEEDBACK_ANSWER_RECEIVED", "coordinator", "Prose is not the answer."},
-		{anchor.ReviewLoopContinue, "coordinator-review-loop-continue", "WORKFLOW_REVIEW_ROUND_CONTINUES", "phase", "`submit_verdict`"},
+		{anchor.ReviewLoopContinue, "coordinator-review-loop-continue", "WORKFLOW_REVIEW_ROUND_CONTINUES", "phase", "`verdicts`"},
 		{anchor.ReviewLoopDecide, "coordinator-review-loop-decide", "WORKFLOW_REVIEW_CAP_REACHED", "phase", "terminal verdict"},
 		{anchor.TurnSpendSoftStop, "coordinator-spend-soft-stop", "COORDINATOR_SPEND_WIND_DOWN", "coordinator", "[host:coordinator-spend-soft-stop]"},
 	}
@@ -104,17 +106,21 @@ func TestStockLifecycleHintMappingsAndDelivery(t *testing.T) {
 }
 
 func TestWorkflowTemplateOverrideWithSameStemPreservesTemplateRendering(t *testing.T) {
-	reg := loadTestRegistry(t)
-	wf := "custom-wf"
-	override, err := anchor.NewWorkflowBinding(anchor.WorkflowInject{
-		On:       string(anchor.ComposeDone),
-		Selector: anchor.Selector{Surface: "coordinator", Workflow: &wf},
-		Effect:   "inform",
-		Render:   "coordinator-compose-done", // Same render stem as stock hint binding.
-		Tier:     "workflow",
-	}, wf, "1.0.0")
-	testutil.FailErr(t, "new workflow override", err)
-	reg.IndexBinding(override)
+	// The workflow renders a template under the stock hint binding's own stem.
+	const wf = "custom-wf"
+	reg, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(extpackstest.StockCatalog(t), "workflows/"+wf, `
+id: custom-wf
+version: 1.0.0
+injects:
+  - on: compose.done
+    selector: {surface: coordinator}
+    effect: inform
+    render: coordinator-compose-done
+    tier: workflow
+`))
+	testutil.FailErr(t, "load the workflow's bindings", err)
+	anchor.SetDefaultRegistry(reg)
+	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
 
 	tpl := &stubTemplateEngine{templates: map[string]string{
 		"coordinator-compose-done": "Custom workflow v1.0.0 template copy.",
@@ -135,7 +141,7 @@ func TestWorkflowTemplateOverrideWithSameStemPreservesTemplateRendering(t *testi
 	}
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "make a validated reader", err)
 	text, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "sess-override", kick.CoordinatorKickRenderContext{Reader: reader})
@@ -167,36 +173,21 @@ func TestWorkflowTemplateOverrideWithSameStemPreservesTemplateRendering(t *testi
 	kicks.AckPendingNudge("sess-stock", stockLease)
 }
 
-func TestUnregisteredHintCodeRendersBareCodeInQueuedKick(t *testing.T) {
-	reg := loadTestRegistry(t)
-	wf := "missing-hint-wf"
-	override, err := anchor.NewWorkflowBinding(anchor.WorkflowInject{
-		On:       string(anchor.ComposeDone),
-		Selector: anchor.Selector{Surface: "coordinator", Workflow: &wf},
-		Effect:   "inform",
-		Render:   "coordinator-compose-done",
-		HintCode: "UNREGISTERED_WORKFLOW_HINT",
-		Tier:     "workflow",
-	}, wf, "1.0.0")
-	testutil.FailErr(t, "new workflow hint binding", err)
-	reg.IndexBinding(override)
-
-	kicks := &kick.KickEngine{}
-	bus := anchor.NewBus(kicks)
-	bus.SetRegistry(reg)
-
-	bus.EmitMatch(t.Context(), "sess-bare", anchor.ComposeDone, anchor.Envelope{}, anchor.MatchContext{
-		Surface:         "coordinator",
-		Workflow:        wf,
-		WorkflowVersion: "1.0.0",
-	})
-	_ = kicks.TakePendingKickIDUnless("sess-bare", nil)
-	text, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "sess-bare", kick.CoordinatorKickRenderContext{})
-	testutil.FailErr(t, "render unregistered hint", err)
-	if !ok || text != "UNREGISTERED_WORKFLOW_HINT" {
-		t.Fatalf("unregistered hint = (%q, %v), want bare code", text, ok)
+func TestAWorkflowWithAnUnregisteredHintIsRefused(t *testing.T) {
+	_, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(extpackstest.StockCatalog(t), "workflows/missing-hint-wf", `
+id: missing-hint-wf
+version: 1.0.0
+injects:
+  - on: compose.done
+    selector: {surface: coordinator}
+    effect: inform
+    render: coordinator-compose-done
+    hint_code: UNREGISTERED_WORKFLOW_HINT
+    tier: workflow
+`))
+	if err == nil || !strings.Contains(err.Error(), "UNREGISTERED_WORKFLOW_HINT") {
+		t.Fatalf("loading a binding without its hint = %v", err)
 	}
-	kicks.AckPendingNudge("sess-bare", lease)
 }
 
 func TestFeedbackPendingSuppressionPreservedBesideHint(t *testing.T) {
@@ -241,8 +232,8 @@ func TestRegistryHintLookupUsesAttachedRuleSet(t *testing.T) {
 	rsA := loadHintSet("Custom hint copy A.")
 	rsB := loadHintSet("Custom hint copy B.")
 
-	reg := &anchor.Registry{}
-	reg.SetRules(rsA)
+	reg, err := anchor.LoadRegistryFromConfigRootWithCatalogAndRules(&extpacks.EffectiveCatalog{}, rsA)
+	testutil.FailErr(t, "load registry rsA", err)
 	if got, ok := reg.HintMessage("CUSTOM_HINT"); !ok || got != "Custom hint copy A." {
 		t.Fatalf("HintMessage(rsA) = (%q, %v), want (%q, true)", got, ok, "Custom hint copy A.")
 	}
@@ -250,7 +241,8 @@ func TestRegistryHintLookupUsesAttachedRuleSet(t *testing.T) {
 		t.Fatalf("HintMessage(unknown) = (%q, %v), want (\"\", false)", got, ok)
 	}
 
-	reg.SetRules(rsB)
+	reg, err = anchor.LoadRegistryFromConfigRootWithCatalogAndRules(&extpacks.EffectiveCatalog{}, rsB)
+	testutil.FailErr(t, "load registry rsB", err)
 	if got, ok := reg.HintMessage("CUSTOM_HINT"); !ok || got != "Custom hint copy B." {
 		t.Fatalf("HintMessage(rsB) = (%q, %v), want (%q, true)", got, ok, "Custom hint copy B.")
 	}

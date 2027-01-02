@@ -6,8 +6,9 @@ import (
 )
 
 // Baseline spellings are the display grammar baseline manifests and overlay
-// change lists use: they qualify against the primary root, so bare rel paths
-// are primary-relative and "@label/rel" addresses another attached root.
+// change lists use: a bare path lies in the list's primary root and "@label/rel"
+// in another. In a worker's list the chat's own folder is the primary one, so
+// change lists read like every other path in that chat.
 
 // ParseBaselinePath maps a baseline-spelled display path to its root and
 // scope-relative path. Labels compare case-insensitively. Parent traversal and

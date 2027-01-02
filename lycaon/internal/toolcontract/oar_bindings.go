@@ -26,7 +26,7 @@ var toolPropertyBindings = []ToolPropertyBinding{
 		Property:     "state",
 		FactName:     "paintedwolf.tool_is_state",
 		SourceSymbol: ToolPropertySourceSymbol,
-		Description:  "catalog tool contract owner is workflow_state",
+		Description:  "an operation that proposes a workflow",
 		Read:         func(c InvocationClasses) bool { return c.State },
 	},
 	{
@@ -63,13 +63,6 @@ var toolPropertyBindings = []ToolPropertyBinding{
 		SourceSymbol: ToolPropertySourceSymbol,
 		Description:  "catalog tool contract chunkable_payload property",
 		Read:         func(c InvocationClasses) bool { return c.PayloadChunkable },
-	},
-	{
-		Property:     "handoff",
-		FactName:     "paintedwolf.tool_is_handoff",
-		SourceSymbol: ToolPropertySourceSymbol,
-		Description:  "catalog tool contract owner is handoff",
-		Read:         func(c InvocationClasses) bool { return c.Handoff },
 	},
 	{
 		Property:     "changes_files",

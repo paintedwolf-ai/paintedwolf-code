@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 
@@ -15,9 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/interactions"
 )
@@ -74,6 +72,8 @@ type CartesianSummary struct {
 	CacheMisses int
 	// setCase names the case the following renders belong to.
 	setCase func(string)
+	// tracker records the sweep that owns this summary while it runs.
+	tracker *hoststate.CoverageTracker
 }
 
 // mergeAccumulated folds every field accumulated by a sweep into sum.
@@ -136,12 +136,27 @@ func cloneBaseSpawnVars() map[string]any {
 	return maps.Clone(cachedBaseSpawnVars())
 }
 
+// hasSiteOverlayFiles reports whether site contains any prompt, kick, skill, or
+// template overlay files. Non-template project config files (such as
+// overlay.yaml, ignores.yaml, verify.yaml) do not override templates.
 func hasSiteOverlayFiles(site string) bool {
 	if strings.TrimSpace(site) == "" {
 		return false
 	}
 	entries, err := os.ReadDir(site)
-	return err == nil && len(entries) > 0
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return true
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".md", ".tmpl":
+			return true
+		}
+	}
+	return false
 }
 
 // RunCartesianMatrix executes the prompt, skill, inject, schema and OAR renders across
@@ -203,7 +218,7 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 			if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, part); err != nil {
 				return err
 			}
-			return checkWatchProjection(ctx, coordStates, part)
+			return checkSteadyRequests(ctx, s, coordStates, part)
 		},
 		func(ctx context.Context, part *CartesianSummary) error {
 			return runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, cache, part)
@@ -280,7 +295,11 @@ func registerStockTemplatesInTracker(s *Stock, tracker *hoststate.CoverageTracke
 		if err := tracker.RegisterTemplate("skills/"+sk.Name+"/SKILL.md", sk.Body, pongoplain.Isolated); err != nil {
 			return err
 		}
-		for _, rel := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return walkErr
+		}
+		for _, rel := range refs {
 			resBytes, rErr := sk.ReadResource(rel)
 			if rErr != nil {
 				return rErr
@@ -301,28 +320,23 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("guidance/gate-feedback-templates/_gate.md.tmpl@L5:C4:if", hoststate.ExpectedZeroFalse, gateReason)
 	tracker.ExpectZeroTemplateBranch("guidance/gate-feedback-templates/_gate.md.tmpl@L11:C4:else", hoststate.ExpectedZeroTrue, gateReason)
 
-	// coordinator-surfaces.yaml lists command and source_history only on
-	// floors, and a coordinator reader's requestable tools are its surface's
-	// loadable tools (prompts.NewReader projectReach), so neither is ever
-	// requestable on a coordinator turn.
+	// coordinator-surfaces.yaml lists command only on floors, and a coordinator
+	// reader's requestable tools are its surface's loadable tools
+	// (prompts.NewReader projectReach), so it is never requestable on a
+	// coordinator turn.
 	coordinatorFloorOnly := "coordinator-surfaces.yaml never lists %s as loadable; prompts.NewReader makes only the surface's loadable tools requestable"
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C142:if", hoststate.ExpectedZeroFalse,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C184:else", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C651:elif", hoststate.ExpectedZeroTrue,
-		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
-	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
-		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
-	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
-		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
-	runnerReach := "native-tools.yaml: command and verify each accept capability_request.socket_paths, " +
+	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
-	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C732:if", hoststate.ExpectedZeroFalse, runnerReach)
-	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C320:if", hoststate.ExpectedZeroFalse,
+	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C627:if", hoststate.ExpectedZeroFalse, runnerReach)
+	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C215:if", hoststate.ExpectedZeroFalse,
 		"this grammar is shown for stock workspace runners, whose schemas accept a write root")
-	tracker.ExpectZeroTemplateBranch("shared/partials/coordinator-parallel-fanout-dispatch@L1:C418:if", hoststate.ExpectedZeroTrue,
-		"the stock implement_dispatch surface renders coordinator-mode-implement-dispatch; coordinator-surfaces.yaml exposes preview_overlay on the promotion floor only")
+	const stockCodeTables = "every stock profile that queries folder databases reads the code tables and runs rg; only a profile of the user's own denies either"
+	tracker.ExpectZeroTemplateBranch("shared/partials/workspace-folders@L2:C166:if", hoststate.ExpectedZeroTrue, stockCodeTables)
+	tracker.ExpectZeroTemplateBranch("shared/partials/workspace-folders@L3:C72:if", hoststate.ExpectedZeroFalse, stockCodeTables)
 	const stockLocalNetwork = "stock native process runners project local_listen and loopback_connect together"
 	for _, id := range []string{
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",
@@ -332,61 +346,57 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"skills/inspect-a-kafka-topic/SKILL.md@L3:C224:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C358:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C478:if",
-		"skills/verify-visual-change/references/page-evidence.md@L10:C153:if",
 		"skills/work-with-kubernetes/references/stand_up_a_local_cluster.md@L3:C232:if",
 		"skills/work-with-supabase/SKILL.md@L3:C241:if",
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	}
-	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
-		"and includes large-file-write-discipline only under profile_command_mutation"
-	for _, id := range []string{"shared/units/native-edit-tool@L5:C305:if", "shared/partials/large-file-write-discipline@L1:C64:if",
-		"shared/partials/large-file-write-discipline@L2:C4:if", "shared/partials/large-file-write-discipline@L2:C207:if"} {
-		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
+	const stockRosterLimits = "no stock profile grants network without installed programs; TestRosterRowsShowWhatBuiltInWorkersCannotDo renders the rows of those that do"
+	for _, id := range []string{"guidance/implement-spawn@L13:C304:if", "guidance/implement-spawn@L13:C334:if"} {
+		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockRosterLimits)
 	}
+	tracker.ExpectZeroTemplateBranch("shared/partials/large-file-write-discipline@L1:C64:if", hoststate.ExpectedZeroFalse,
+		"prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool includes this partial only under profile_command_mutation")
 	commandRoots := "command reaches no turn without workspace roots: coordinator-surfaces.yaml no_folder_allowlist omits it, and internal/worker/task_tool.go refuses a rootless worker whose profile surveys with command (WORKER_WORKSPACE_REQUIRED)"
+	tracker.ExpectZeroTemplateBranch("shared/partials/command-search@L2:C15:if", hoststate.ExpectedZeroTrue,
+		"every stock profile that admits readtags also admits sqlite3, whose definitions table is the taught way to find a declaration")
 	tracker.ExpectZeroTemplateBranch("shared/partials/command-surface@L5:C4:if", hoststate.ExpectedZeroFalse, commandRoots)
 	tracker.ExpectZeroTemplateBranch("skills/run-a-throwaway-service/SKILL.md@L10:C402:if", hoststate.ExpectedZeroFalse,
 		"the stock recipients admit this host_resources skill with command offered and workspace roots; the shared process runner filter excludes a deferred-only command")
 	tracker.ExpectZeroTemplateBranch("skills/diagnose-performance/references/diagnose_resource_exhaustion.md@L17:C440:if", hoststate.ExpectedZeroFalse, commandRoots)
-	secretVarNaming := "stock secret_generate and ask_user schemas always declare the variable naming fields; can_name_secret_variable is false only when a custom overlay or build omits them"
+	secretVarNaming := "stock secret_generate schema always declares the variable naming fields; can_name_secret_variable is false only when a custom overlay or build omits them"
 	for _, id := range []string{
 		"shared/units/managed-secret-tools@L3:C225:if",
-		"shared/units/managed-secret-tools@L3:C1065:if",
+		"shared/units/managed-secret-tools@L3:C1004:if",
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, secretVarNaming)
 	}
 
 	// Each step.when below is computed from the same toolreach.Request
 	// predicate Sequence verifies, so .reach == false cannot occur.
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[0].reach", hoststate.ExpectedZeroFalse,
-		"step.when size(paintedwolf.admitted_process_capability_fields) > 0 requires request.AcceptsField(\"command\", ...), which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when size(paintedwolf.text_action_command_forms) > 0 requires gc.Reach.Status(\"command\") == Callable, which structurally implies Sequence(command) == true")
 	const loaderReach = "toolreach.Request.Status treats a deferred tool as loadable only when request_tools can accept that tool in need; the production guard and the step use that same request"
-	for _, rule := range []string{"CREDENTIAL_LITERAL", "WEAK_CREDENTIAL_LITERAL"} {
-		tracker.ExpectZeroRuleBranch(rule, "steps[2].reach", hoststate.ExpectedZeroFalse,
-			"ask_user_loadable_without_schema requires Status(ask_user) == Loadable; "+loaderReach)
-	}
-	tracker.ExpectZeroRuleBranch("SECRET_VARIABLE_UNSET", "steps[0].reach", hoststate.ExpectedZeroFalse,
-		"step.when paintedwolf.ask_user_secret_allowed requires ask_user to be callable or loadable, which structurally implies Sequence(ask_user) == true")
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[1].reach", hoststate.ExpectedZeroFalse,
-		"command_loadable_without_schema requires Status(command) == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch(policycode.SandboxTerminalOperationRefused.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
-	const dbDiscoveryReach = "BlockPlane sets database_discovery and database_relation only when gc.Reach.AcceptsField(\"command\", \"command\") && gc.Reach.ProgramMode(\"sqlite3\", \"query\"), which structurally implies Sequence(command, sqlite3 -readonly ...) == true"
+	const dbDiscoveryReach = "BlockPlane sets database_discovery and database_relation only when gc.Reach.AcceptsField(\"command\", \"command\") && gc.Reach.ProgramMode(\"sqlite3\", \"query\"), and these steps only list tables or schemas, which any reader of the database may run"
 	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
-	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
-	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_VERSION_UNREADABLE", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(policycode.CommandRecordsNotAvailable.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
-	tracker.ExpectZeroRuleBranch(policycode.ScanNotFound.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
-	tracker.ExpectZeroRuleBranch(policycode.ScanPassNotFound.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	const citedRecordReach = "ResolveUncreditedCitation fills citation_uncredited_query only when gc.Reach.RecordRelation admits the cited relation, which requires ProgramMode(\"sqlite3\", \"query\") on the same request, and the step runs exactly that query"
+	for _, code := range []policycode.Code{
+		policycode.InvestCitationUnverifiable, policycode.InvestHandleNotObserved, policycode.MidTurnNoteHandleUnground,
+		policycode.SubmitVerdictCitationUngrounded, policycode.SynthCitationUnverifiable, policycode.SynthHandleNotInLegs,
+		policycode.WorkerEvidenceHandleUnknown,
+	} {
+		tracker.ExpectZeroRuleBranch(code.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, citedRecordReach)
+	}
 	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
@@ -530,42 +540,4 @@ func projectCacheableValue(v reflect.Value) any {
 	default:
 		return v.Type().String()
 	}
-}
-
-func checkWatchProjection(ctx context.Context, states []hoststate.CoordinatorState, sum *CartesianSummary) error {
-	rootsSeen := map[int]bool{}
-	for _, st := range states {
-		if st.Excluded || st.PackOverlayID != "stock" || st.SessionMode != api.SessionModeAgent ||
-			st.TurnProfile.SurfaceID != "implement_investigate" || st.RootCount > 1 || rootsSeen[st.RootCount] {
-			continue
-		}
-		rootsSeen[st.RootCount] = true
-		for _, projectChat := range []bool{false, true} {
-			st.ProjectChat = projectChat
-			for _, live := range []bool{false, true} {
-				label := fmt.Sprintf("Watch projection roots=%d project=%t active=%t", st.RootCount, projectChat, live)
-				sum.markCase(label)
-				auth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, st, toolcontract.ResourcePresence{Watches: live})
-				if err != nil {
-					return err
-				}
-				if !slices.Contains(auth.Offered, "watch") ||
-					slices.Contains(auth.Offered, "watch_control") != live ||
-					auth.Reach.AcceptsField("watch", "standing") != projectChat {
-					sum.Violations = append(sum.Violations, label+": live Watch controls or project-only standing schema are incorrect")
-				}
-				for _, kind := range []string{"process_done", "file_change", "git_ref"} {
-					want := kind == "process_done" || st.RootCount > 0
-					if auth.Reach.AcceptsEnumValue("watch", "conditions.kind", kind) != want {
-						sum.Violations = append(sum.Violations, fmt.Sprintf("%s: Watch condition %s availability should be %t", label, kind, want))
-					}
-				}
-			}
-		}
-		if len(rootsSeen) == 2 {
-			return nil
-		}
-	}
-	sum.Violations = append(sum.Violations, "Watch projection needs stock recipients with and without an attached root")
-	return nil
 }

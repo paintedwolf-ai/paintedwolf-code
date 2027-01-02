@@ -81,7 +81,7 @@ func (m *JobMeta) markSettled() {
 // A folder may change hands only after discovery accounts for every
 // connection at that address, even one not attributed to the worker.
 func (m *Manager) CheckFolder(ctx context.Context, root string) error {
-	if err := BranchVolumeAvailable(m.stateRoot, root); err != nil {
+	if err := BranchVolumeAvailable(m.placement.stateRoot, root); err != nil {
 		return err
 	}
 	return m.connections.check(ctx, m, filepath.Clean(root))
@@ -172,7 +172,7 @@ func (c *startupConnections) check(ctx context.Context, m *Manager, root string)
 
 func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root string) error {
 	if c.index == nil {
-		idx, err := scanConnections(m.branchRoot)
+		idx, err := scanConnections(m.placement.branchRoot)
 		if err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}
@@ -194,7 +194,11 @@ func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root stri
 		return errNoRecoveryCoordinator
 	}
 	if d != nil {
-		if err := c.resume(coord, m.stateRoot, root, d); err != nil {
+		// Its record was out of reach when the engine started.
+		if err := endBranchWriters(ctx, root); err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
+		if err := c.resume(coord, m.placement.stateRoot, root, d); err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}
 		c.mu.Lock()
@@ -211,7 +215,7 @@ func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root stri
 		return err
 	}
 	if pending {
-		report := c.recoverFolder(ctx, m.stateRoot, coord, found)
+		report := c.recoverFolder(ctx, m.placement.stateRoot, coord, found)
 		if !report.Deletable() {
 			return &recovery.RuntimeBlockedError{Report: report}
 		}

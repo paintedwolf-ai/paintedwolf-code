@@ -10,7 +10,6 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -99,7 +98,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "auditor", JobID: "job-1"},
-					State: workerstate.Working,
+					State: api.WorkerStateWorking,
 				}},
 			},
 		},
@@ -110,7 +109,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:    workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-					State:  workerstate.Working,
+					State:  api.WorkerStateWorking,
 					Reason: workerstate.ReasonParked,
 					Parked: true,
 				}},
@@ -128,7 +127,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-					State:             workerstate.Delivered,
+					State:             api.WorkerStateDelivered,
 					Unaccounted:       true,
 					UnaccountedJobs:   []string{"job-7"},
 					LatestResultJobID: "job-7",
@@ -147,7 +146,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w2", WorkerName: "impl", JobID: "job-2"},
-					State:           workerstate.Asking,
+					State:           api.WorkerStateAsking,
 					DecisionPending: true,
 				}},
 			},
@@ -159,13 +158,13 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:          workeroutcomes.WorkerRoundKey{WorkerID: "w3", WorkerName: "dep", JobID: "job-3"},
-					State:        workerstate.Waiting,
+					State:        api.WorkerStateWaiting,
 					Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true},
 				}},
 			},
 		},
 		{name: "open required progress", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog", OpenRequiredProgress: true}, reading: workeroutcomes.ParentReading{Known: true}},
-		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressReadUnknown: true}, reading: workeroutcomes.ParentReading{Known: true}},
+		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressUnread: errors.New("progress unavailable")}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "unknown worker read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-worker-err"}, readErr: errors.New("sqlite busy")},
 		{name: "live dependency", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-dep", HasLiveDependency: true}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "explicit ordinary settled false", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-not-settled", OrdinarySettled: &boolFalse}, reading: workeroutcomes.ParentReading{Known: true}},
@@ -174,8 +173,6 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newWholeSetHarness(t, "sess-ineligible")
 			h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
-			h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-			h.loop.Nudges.maxReadRetryAttempts = 2
 			h.setReading(tc.reading, tc.readErr)
 			cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, tc.facts)
 			want := UserTurnContinues
@@ -294,7 +291,7 @@ func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) 
 					Generation: gen,
 					Workers: []workeroutcomes.WorkerReading{{
 						Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-						State:             workerstate.Delivered,
+						State:             api.WorkerStateDelivered,
 						Unaccounted:       true,
 						UnaccountedJobs:   []string{"job-7"},
 						LatestResultJobID: "job-7",
@@ -331,6 +328,7 @@ func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) 
 // Stale idle-after-host yields immediately.
 func TestStaleIdleAfterHostYieldsImmediately(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-stale-idle")
+	owed := h.trackOwed()
 	h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
 	if cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, HostTurnFacts()); cont != UserTurnSettled {
 		t.Fatalf("setup continuation = %v, want UserTurnSettled", cont)
@@ -339,10 +337,7 @@ func TestStaleIdleAfterHostYieldsImmediately(t *testing.T) {
 		t.Fatal("expected idle-after-host sleep armed before replay")
 	}
 
-	h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), h.sessionID, "job-7",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-	)
+	owed.finish(t, h.loop, h.sessionID, finishedWorker("job-7"))
 	testutil.WaitFor(t, "stale idle yields to owed worker result", func() bool {
 		return h.promptCount.Load() == 1
 	})
@@ -351,7 +346,7 @@ func TestStaleIdleAfterHostYieldsImmediately(t *testing.T) {
 	}
 }
 
-// Pending ask_user, human approval, and host obligation stay quiet
+// Pending question, human approval, and host obligation stay quiet
 // until released and then drain still-owed work once via DrainPending.
 func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 	genuineHoldCases := []struct {
@@ -361,7 +356,7 @@ func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 		hostOb   bool
 		wantKind SleepHoldKind
 	}{
-		{name: "pending ask_user", ask: true, wantKind: SleepHoldPendingAsk},
+		{name: "pending question", ask: true, wantKind: SleepHoldPendingAsk},
 		{name: "human approval", approval: true, wantKind: SleepHoldHumanApproval},
 		{name: "host obligation", hostOb: true, wantKind: SleepHoldHostObligation},
 	}
@@ -383,11 +378,11 @@ func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 			deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ParentReading{Known: true}, nil
 			}
-			deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return true, nil })
 			deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 				h.promptCount.Add(1)
 				return &promptresult.Result{}, nil
 			}
+			owed := trackOwed(&deps)
 			h.loop.SetDeps(deps)
 
 			if cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, HostTurnFacts()); cont != UserTurnContinues {
@@ -399,10 +394,7 @@ func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 			}
 
 			for range 2 {
-				h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-					t.Context(), h.sessionID, "job-held-1",
-					anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-				)
+				owed.finish(t, h.loop, h.sessionID, finishedWorker("job-held-1"))
 			}
 			h.loop.Turns.WaitForAsyncTurns(t.Context())
 			if h.promptCount.Load() != 0 {
@@ -431,46 +423,39 @@ func TestExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
 	t.Run("explicit stop never reopens on late worker finish", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-explicit-stop")
 		h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
+		owed := h.trackOwed()
 		h.loop.Waits.StopSleep(t.Context(), h.sessionID)
 
-		ticket := h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-			t.Context(), h.sessionID, "job-late",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-		)
+		owed.finish(t, h.loop, h.sessionID, finishedWorker("job-late"))
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
 		if h.promptCount.Load() != 0 {
 			t.Fatalf("prompts = %d after explicit stop, want 0", h.promptCount.Load())
-		}
-		if ticket == nil {
-			t.Fatal("expected wake ticket")
 		}
 	})
 
 	t.Run("active sibling work keeps all_workers_idle quiet until sibling finishes", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-active-sibling")
+		owed := h.trackOwed()
 		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
 		h.setReading(workeroutcomes.ParentReading{
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{{
 				Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w2", WorkerName: "sibling", JobID: "job-2"},
-				State: workerstate.Working,
+				State: api.WorkerStateWorking,
 			}},
 		}, nil)
 		h.loop.Waits.EnterSleep(t.Context(), h.sessionID, time.Now().UTC().Add(10*time.Minute),
 			"waiting on workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
-		h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-			t.Context(), h.sessionID, "job-1",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-		)
+		owed.finish(t, h.loop, h.sessionID, finishedWorker("job-1"))
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
 		if h.promptCount.Load() != 0 {
 			t.Fatalf("prompts = %d while sibling active, want 0", h.promptCount.Load())
 		}
 
-		// Sibling finishes -> deferred wake drains once.
+		// The sibling's own finish ends the wait, and one turn shows both.
 		h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
-		h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-2")
+		owed.finish(t, h.loop, h.sessionID, finishedWorker("job-2"))
 		testutil.WaitFor(t, "deferred wake drains when sibling finishes", func() bool {
 			return h.promptCount.Load() == 1
 		})
@@ -481,6 +466,7 @@ func TestExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
 // turn settlement and unrelated worker finishes preserve its deadline and delivery.
 func TestUnrelatedProcessWaitPreservesDeadlineAndDelivery(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-proc-lease")
+	owed := h.trackOwed()
 	h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
 	h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
 	deadline := time.Now().UTC().Add(15 * time.Minute)
@@ -517,10 +503,7 @@ func TestUnrelatedProcessWaitPreservesDeadlineAndDelivery(t *testing.T) {
 	}
 
 	// Unrelated worker finish must NOT break the process lease or alter its deadline.
-	h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), h.sessionID, "job-unrelated",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-	)
+	owed.finish(t, h.loop, h.sessionID, finishedWorker("job-unrelated"))
 	rec, ok = h.loop.Waits.ActiveSleepRecord(h.sessionID)
 	if !ok || rec.LeaseID != lease.ID || !rec.Until.Equal(deadline) {
 		t.Fatalf("unrelated worker finish altered process lease: %+v", rec)
@@ -538,71 +521,28 @@ func TestUnrelatedProcessWaitPreservesDeadlineAndDelivery(t *testing.T) {
 	}
 }
 
-// Deduplication keys by (owner, run, job, outcome, lease) and never
-// collapses distinct jobs for the same worker name; accounted completions and
-// stale batch generations cannot reopen a turn.
-func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
-	t.Run("duplicate deliveries for same job collapse while distinct jobs for same worker both run", func(t *testing.T) {
+// Whatever finishes while a turn runs is shown by one turn after it, however
+// often a finish is announced. A result that starts no turn starts none.
+func TestOneTurnShowsEverythingOwed(t *testing.T) {
+	t.Run("repeated and distinct finishes", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-dedup")
-		h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
-		deps := loopDepsForTest()
-		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		})
-		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-		}
-		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-			return workeroutcomes.ParentReading{Known: true}, nil
-		}
-		deps.WorkerName = func(context.Context, string) string { return "auditor" }
-		var deliveredJobs []string
-		var mu sync.Mutex
-		deps.RunPrompt = func(_ context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
-			mu.Lock()
-			deliveredJobs = append(deliveredJobs, in.CompletingJobID)
-			mu.Unlock()
-			h.promptCount.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		h.loop.SetDeps(deps)
-
+		owed := h.trackOwed()
 		finishExec := h.loop.Admission.BeginPromptExecution(t.Context(), h.sessionID)
-		// Duplicate delivery of job-1 (same owner, run, job, outcome, lease).
-		h.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), h.sessionID, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-		h.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), h.sessionID, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-		// Distinct second round job-2 for the SAME worker name "auditor".
-		h.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), h.sessionID, "job-2", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+		owed.finish(t, h.loop, h.sessionID, finishedWorker("job-1"))
+		h.loop.Owed.Ask(t.Context(), h.sessionID)
+		owed.finish(t, h.loop, h.sessionID, finishedWorker("job-2"))
 		finishExec()
-
-		testutil.WaitFor(t, "both distinct jobs run once each", func() bool {
-			return h.promptCount.Load() == 2
-		})
+		testutil.WaitFor(t, "a turn shows the finishes", func() bool { return h.promptCount.Load() == 1 })
+		h.loop.Owed.Ask(t.Context(), h.sessionID)
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
-		mu.Lock()
-		defer mu.Unlock()
-		if len(deliveredJobs) != 2 || deliveredJobs[0] != "job-1" || deliveredJobs[1] != "job-2" {
-			t.Fatalf("delivered jobs = %v, want [job-1 job-2]", deliveredJobs)
+		if h.promptCount.Load() != 1 {
+			t.Fatalf("prompts = %d, want one turn for both finishes", h.promptCount.Load())
 		}
 	})
 
-	t.Run("already accounted completion cannot reopen a turn", func(t *testing.T) {
+	t.Run("already accounted result", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-accounted")
-		deps := loopDepsForTest()
-		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		})
-		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-		}
-		deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return false, nil })
-		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-			h.promptCount.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		h.loop.SetDeps(deps)
-
-		h.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), h.sessionID, "job-done", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+		h.trackOwed().finish(t, h.loop, h.sessionID, OwedResult{Wake: anchor.WorkerTaskFinished, Subject: "job-done"})
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
 		if h.promptCount.Load() != 0 {
 			t.Fatalf("accounted completion reopened turn: prompts = %d", h.promptCount.Load())
@@ -610,235 +550,48 @@ func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 	})
 }
 
-// Fresh-process restart recovers unaccounted results
-// with zero sessions.worker_generation and no armed wait lease.
-func TestRestartRecoveryFromUnaccountedResult(t *testing.T) {
-	h := newWholeSetHarness(t, "sess-restart-owed")
-	_, err := h.db.ExecContext(t.Context(), `
-		INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES('job-7', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
-		h.projectID, h.sessionID)
-	testutil.FailErr(t, "seed worker_jobs", err)
-	_, err = h.db.ExecContext(t.Context(), `
-		INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
-		VALUES('res-7', 'job-7', 'complete', '{}', '2026-12-12T20:48:01Z')`)
-	testutil.FailErr(t, "seed worker_results", err)
-
-	fresh := NewLoopEngine()
-	fresh.Subscriptions.SetWaitStore(h.awaitDB)
-	var freshPrompts atomic.Int32
-	deps := loopDepsForTest()
-	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-	})
-	deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-	}
-	deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-		return workeroutcomes.ParentReading{
-			Known: true,
-			Workers: []workeroutcomes.WorkerReading{{
-				Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-				State:             workerstate.Delivered,
-				Unaccounted:       true,
-				UnaccountedJobs:   []string{"job-7"},
-				LatestResultJobID: "job-7",
-			}},
-		}, nil
-	}
-	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-		freshPrompts.Add(1)
-		return &promptresult.Result{}, nil
-	}
-	fresh.SetDeps(deps)
-
-	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
-	testutil.WaitFor(t, "fresh loop recovers an unaccounted outcome without armed lease", func() bool {
-		return freshPrompts.Load() == 1
-	})
-}
-
-// Fresh-process boot recovery retries transient read failure and
-// refuses to reawaken durably stopped or superseded assignments.
-func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
-	t.Run("transient read failure retries and wakes on recovery", func(t *testing.T) {
-		h := newWholeSetHarness(t, "sess-restart-retry")
-		_, err := h.db.ExecContext(t.Context(), `
-			INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES('job-r1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
-			h.projectID, h.sessionID)
-		testutil.FailErr(t, "seed worker_jobs", err)
-		_, err = h.db.ExecContext(t.Context(), `
-			INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
-			VALUES('res-r1', 'job-r1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
-		testutil.FailErr(t, "seed worker_results", err)
-
-		fresh := NewLoopEngine()
-		fresh.Subscriptions.SetWaitStore(h.awaitDB)
-		fresh.Nudges.retryBaseDelay = 5 * time.Millisecond
-		fresh.Nudges.maxReadRetryAttempts = 4
-		var reads atomic.Int32
-		var freshPrompts atomic.Int32
-		deps := loopDepsForTest()
-		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		})
-		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-		}
-		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-			if reads.Add(1) <= 2 {
-				return workeroutcomes.ParentReading{}, errors.New("transient sqlite busy during boot")
+// A loop that starts with no memory shows what the store says is owed, asks
+// again after a read that fails, and leaves a stopped session alone.
+func TestFreshLoopShowsWhatIsOwed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failedReads int32
+		stopped     bool
+		want        int32
+	}{
+		"owed":                  {want: 1},
+		"reads fail at first":   {failedReads: 2, want: 1},
+		"person stopped it all": {stopped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newWholeSetHarness(t, "sess-restart-owed")
+			owed := h.trackOwed()
+			owed.open[h.sessionID] = []OwedResult{finishedWorker("job-7")}
+			deps, list := h.deps, h.deps.OwedResults
+			var reads atomic.Int32
+			deps.OwedResults = func(ctx context.Context, sessionID string) ([]OwedResult, error) {
+				if reads.Add(1) <= tc.failedReads {
+					return nil, errors.New("store busy during boot")
+				}
+				return list(ctx, sessionID)
 			}
-			return workeroutcomes.ParentReading{
-				Known: true,
-				Workers: []workeroutcomes.WorkerReading{{
-					Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-r1"},
-					State:             workerstate.Delivered,
-					Unaccounted:       true,
-					UnaccountedJobs:   []string{"job-r1"},
-					LatestResultJobID: "job-r1",
-				}},
-			}, nil
-		}
-		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-			freshPrompts.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		fresh.SetDeps(deps)
-
-		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
-		testutil.WaitFor(t, "boot recovery retries transient read failure and wakes once", func() bool {
-			return freshPrompts.Load() == 1
-		})
-	})
-
-	for _, mode := range []string{"durably_stopped", "superseded_closed_batch"} {
-		t.Run(mode, func(t *testing.T) {
-			h := newWholeSetHarness(t, "sess-restart-"+mode)
-			_, err := h.db.ExecContext(t.Context(), `
-				INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-				VALUES('job-s1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
-				h.projectID, h.sessionID)
-			testutil.FailErr(t, "seed worker_jobs", err)
-			_, err = h.db.ExecContext(t.Context(), `
-				INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
-				VALUES('res-s1', 'job-s1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
-			testutil.FailErr(t, "seed worker_results", err)
-
+			deps.HostTurnBlocked = func(context.Context, string) bool { return tc.stopped }
 			fresh := NewLoopEngine()
 			fresh.Subscriptions.SetWaitStore(h.awaitDB)
-			var freshPrompts atomic.Int32
-			deps := loopDepsForTest()
-			wf := StubLoopWF{run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}}
-			if mode == "superseded_closed_batch" {
-				wf.vars = map[string]any{"coordinator_batch": map[string]any{"phase": string(batch.PhaseClosed), "seq": 2}}
-			}
-			deps.WorkflowSource = workflowFixturePorts(wf)
-			if mode == "durably_stopped" {
-				deps.HostTurnBlocked = func(context.Context, string) bool { return true }
-			}
-			deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-				return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-			}
-			deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-				return workeroutcomes.ParentReading{
-					Known: true,
-					Workers: []workeroutcomes.WorkerReading{{
-						Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-s1"},
-						State:             workerstate.Delivered,
-						Unaccounted:       true,
-						UnaccountedJobs:   []string{"job-s1"},
-						LatestResultJobID: "job-s1",
-					}},
-				}, nil
-			}
-			deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-				freshPrompts.Add(1)
-				return &promptresult.Result{}, nil
-			}
 			fresh.SetDeps(deps)
 
 			testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
+			fresh.Owed.Ask(t.Context(), h.sessionID)
+			for range tc.failedReads {
+				fresh.Subscriptions.AskAgain(t.Context())
+			}
+			testutil.WaitFor(t, "the owed rows are read", func() bool {
+				return reads.Load() > tc.failedReads && h.promptCount.Load() == tc.want
+			})
 			fresh.Turns.WaitForAsyncTurns(t.Context())
-			if freshPrompts.Load() != 0 {
-				t.Fatalf("mode=%s: fresh recovery reopened stopped/superseded assignment (%d prompts)", mode, freshPrompts.Load())
+			if h.promptCount.Load() != tc.want {
+				t.Fatalf("prompts = %d, want %d", h.promptCount.Load(), tc.want)
 			}
 		})
-	}
-}
-
-// Unknown state uses bounded recovery and surfaces host failure on exhaustion.
-func TestUnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
-	h := newWholeSetHarness(t, "sess-unknown-exhaust")
-	var readCalls atomic.Int32
-	var exhaustedCount atomic.Int32
-	var exhaustedErr atomic.Value
-	exhaustedDone := make(chan struct{})
-	var exhaustedOnce sync.Once
-	deps := loopDepsForTest()
-	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-	})
-	deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-	}
-	deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) {
-		readCalls.Add(1)
-		return true, errors.New("worker store temporarily unavailable")
-	})
-	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
-		if err != nil {
-			exhaustedErr.Store(err.Error())
-		}
-		exhaustedCount.Add(1)
-		exhaustedOnce.Do(func() { close(exhaustedDone) })
-	}
-	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-		h.promptCount.Add(1)
-		return &promptresult.Result{}, nil
-	}
-	h.loop.SetDeps(deps)
-	h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-	h.loop.Nudges.maxReadRetryAttempts = 3
-
-	h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), h.sessionID, "job-unknown",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-	)
-	testutil.AwaitClosed(t, "bounded read recovery exhausts and surfaces failure", exhaustedDone)
-	testutil.WaitFor(t, "read retry ownership drains after exhaustion", func() bool {
-		return !h.loop.Nudges.sessionPendingQueue(h.sessionID).retry.hasPending()
-	})
-	if h.loop.Nudges.readRetryArmed(h.sessionID) {
-		t.Fatal("read retry must not remain armed after exhaustion")
-	}
-	q := h.loop.Nudges.sessionPendingQueue(h.sessionID)
-	q.retry.mu.Lock()
-	timerScheduled := q.retry.timer != nil
-	inFlight := q.retry.inFlight
-	pendingLen := len(q.retry.pending)
-	episode := q.retry.episode
-	exhaustedEpisode := q.retry.exhaustedEpisode
-	q.retry.mu.Unlock()
-	if timerScheduled || inFlight != 0 || pendingLen != 0 || episode == 0 || exhaustedEpisode != episode {
-		t.Fatalf("retry state not cleanly drained after exhaustion: timer=%v inFlight=%d pending=%d episode=%d exhausted=%d",
-			timerScheduled, inFlight, pendingLen, episode, exhaustedEpisode)
-	}
-	if got := readCalls.Load(); got != 4 {
-		t.Fatalf("completion reads = %d, want 4 (1 initial + 3 retries)", got)
-	}
-	if exhaustedCount.Load() != 1 {
-		t.Fatalf("exhausted callbacks = %d, want 1 (no blind polling)", exhaustedCount.Load())
-	}
-	if h.promptCount.Load() != 0 {
-		t.Fatalf("prompts = %d during unknown state, want 0 (no model call to diagnose state)", h.promptCount.Load())
-	}
-	if h.loop.Waits.IsSleeping(h.sessionID) {
-		t.Fatal("unknown state must not fabricate idle sleep")
-	}
-	if got, _ := exhaustedErr.Load().(string); got == "" {
-		t.Fatal("expected non-empty error surfaced on exhaustion")
 	}
 }
 
@@ -846,6 +599,7 @@ func TestUnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 // duplicate deliveries, and DrainPending under -race.
 func TestConcurrentSettlementAndLateWorkerDeliveryRace(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-race-stress")
+	owed := h.trackOwed()
 	h.setReading(workeroutcomes.ParentReading{Known: true, Generation: 0}, nil)
 
 	var wg sync.WaitGroup
@@ -867,19 +621,13 @@ func TestConcurrentSettlementAndLateWorkerDeliveryRace(t *testing.T) {
 		for range 10 {
 			gen := h.bumpGen()
 			h.setReading(workeroutcomes.ParentReading{Known: true, Generation: gen}, nil)
-			h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-				t.Context(), h.sessionID, "job-race",
-				anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-			)
+			owed.finish(t, h.loop, h.sessionID, finishedWorker("job-race"))
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for range 10 {
-			h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-				t.Context(), h.sessionID, "job-race",
-				anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-			)
+			owed.finish(t, h.loop, h.sessionID, finishedWorker("job-race"))
 		}
 	}()
 	wg.Wait()
@@ -1007,10 +755,9 @@ func TestLivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T)
 	}
 }
 
-// Transient read failure at OnTurnComplete recovers via bounded
-// infrastructure retry and schedules the next turn; persistent read failure
-// exhausts bounded recovery and surfaces a recoverable host failure.
-func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
+// A settlement that could not be read is held and schedules the next turn when
+// the store answers.
+func TestReadFailureLivenessAtSettlement(t *testing.T) {
 	t.Run("transient read failure recovers and schedules next turn", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-transient-read")
 		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
@@ -1033,8 +780,6 @@ func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
 			return &promptresult.Result{}, nil
 		}
 		h.loop.SetDeps(deps)
-		h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-		h.loop.Nudges.maxReadRetryAttempts = 4
 
 		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
 			Origin: TurnOriginHost,
@@ -1047,52 +792,11 @@ func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
 		if h.loop.Waits.IsSleeping(h.sessionID) {
 			t.Fatal("transient read failure must not fabricate idle sleep")
 		}
+		for range 3 {
+			h.loop.Subscriptions.AskAgain(t.Context())
+		}
 		testutil.WaitFor(t, "recovered store schedules next coordinator turn", func() bool {
 			return h.promptCount.Load() == 1
 		})
-	})
-
-	t.Run("persistent read failure exhausts bounded recovery and surfaces host failure", func(t *testing.T) {
-		h := newWholeSetHarness(t, "sess-persistent-read")
-		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
-		var exhausted atomic.Int32
-		deps := loopDepsForTest()
-		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		})
-		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-		}
-		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-			return workeroutcomes.ParentReading{}, errors.New("database disk image malformed")
-		}
-		deps.OnReadRecoveryExhausted = func(context.Context, string, error) {
-			exhausted.Add(1)
-		}
-		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-			h.promptCount.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		h.loop.SetDeps(deps)
-		h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-		h.loop.Nudges.maxReadRetryAttempts = 3
-
-		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
-			Origin: TurnOriginHost,
-			TurnID: "turn-persistent",
-			RunID:  "run-1",
-		})
-		if cont != UserTurnSettleOnQuiescence {
-			t.Fatalf("continuation = %v, want UserTurnSettleOnQuiescence", cont)
-		}
-		testutil.WaitFor(t, "persistent read failure exhausts recovery", func() bool {
-			return exhausted.Load() == 1
-		})
-		if h.promptCount.Load() != 0 {
-			t.Fatalf("prompts = %d on persistent read failure, want 0", h.promptCount.Load())
-		}
-		if h.loop.Waits.IsSleeping(h.sessionID) {
-			t.Fatal("persistent read failure must not fabricate idle sleep")
-		}
 	})
 }

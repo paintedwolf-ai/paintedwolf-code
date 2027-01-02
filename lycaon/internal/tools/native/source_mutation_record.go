@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -20,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +38,12 @@ func checkAgentMutationPolicies(ctx context.Context, tc tools.ToolContext, mutat
 	return tc.CheckPolicyTargets(ctx, targets)
 }
 
-func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, target, from fseffect.Location, metadata bool) (sourceeffect.Pending, error) {
+// prepareAgentMutation records a change before it is made. checked says why the
+// change may take away what its path holds.
+func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, mutation agentMutation, target, from fseffect.Location, metadata bool) (sourceeffect.Pending, error) {
+	if err := mutation.admit(checked, metadata); err != nil {
+		return nil, err
+	}
 	if err := checkAgentMutationPolicies(ctx, tctx, mutation); err != nil {
 		return nil, err
 	}
@@ -55,6 +63,10 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	return journal, err
 }
 
+func (m agentMutation) admit(checked sourceview.Checked, metadata bool) error {
+	return checked.Admit(sourceview.Effect{Path: m.AbsPath, MovedTo: m.MovedToAbsPath, Op: m.Op, Folder: m.IsDir, Recursive: m.Recursive, Metadata: metadata})
+}
+
 var errMutationUnchanged = errors.New("file entry unchanged")
 
 func isOnlyMutationUnchanged(err error) bool {
@@ -72,10 +84,17 @@ func isOnlyMutationUnchanged(err error) bool {
 	return errors.Is(err, errMutationUnchanged)
 }
 
+func (m agentMutation) begin() {
+	if m.Begin != nil {
+		m.Begin()
+	}
+}
+
 func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() (writeOutcome, error)) error {
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	outcome := writeUnchanged
 	if err == nil {
+		mutation.begin()
 		outcome, err = applyWorkerEffectOutcome(ctx, tc, mutation, apply)
 	}
 	if outcome == writeUnchanged {
@@ -87,7 +106,7 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 			}
 			return finishErr
 		}
-		return finishAgentMutation(ctx, tc, mutation, journal, &notCommitted, err)
+		return fseffect.WithOutcome(fseffect.OutcomeOf(err), finishAgentMutation(ctx, tc, mutation, journal, &notCommitted, err))
 	}
 	var pub *fseffect.PublicationState
 	switch outcome {
@@ -102,7 +121,7 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 		pub = &state
 	case writeUnchanged:
 	}
-	return finishAgentMutation(ctx, tc, mutation, journal, pub, err)
+	return fseffect.WithOutcome(fseffect.OutcomeOf(err), finishAgentMutation(ctx, tc, mutation, journal, pub, err))
 }
 
 func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, publication *fseffect.PublicationState, effectErr error) error {
@@ -112,6 +131,10 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
+		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
+		if mutation.FromAbsPath == "" {
+			tctx.Files.ProgramReads.Rewritten(mutation.AbsPath)
+		}
 	}
 	if applied {
 		activityID := tctx.Identity.ToolCallID
@@ -143,25 +166,36 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 }
 
 type agentMutation struct {
+	// Begin, when set, is called immediately before the first change on disk.
+	Begin           func()
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
 	ChangeClass     string
 	Op              api.SourceChangeOp
 	AbsPath         string
 	FromAbsPath     string
+	MovedToAbsPath  string
 	After           []byte
 	Before          []byte
 	BeforeSHA256    string
 	AfterSHA256     string
 	BeforeSize      int64
 	AfterSize       int64
+	BeforeFromDraft bool
+	AfterFromDraft  bool
 	IsDir           bool
 	IsLink          bool
 	Recursive       bool
 	Unrecoverable   bool
+	// Repositories counts the Git repositories a person is asked about.
+	Repositories int
+	// Replaces is set when After is no edit of Before.
+	Replaces        bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
 	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
+	// Inside are files of the changed folder that the same review shows.
+	Inside []tools.FileChange
 }
 
 type agentFileEvidence struct {
@@ -174,8 +208,16 @@ type agentFileEvidence struct {
 	size    int64
 }
 
+// text returns the file's text, and false when it was not kept or is not text.
+func (e agentFileEvidence) text() (string, bool) {
+	if e.isDir || e.isLink || (e.content == nil && e.size > 0) {
+		return "", false
+	}
+	return DecodeEditableText(e.content)
+}
+
 func captureAgentFileAt(loc fseffect.Location, ctx context.Context, memory *toolcontract.ProgramMemory, retainBody bool) (agentFileEvidence, error) {
-	f, err := fseffect.OpenRead(loc)
+	f, err := projectpaths.OpenForHost(loc.Root, loc.Rel)
 	if os.IsNotExist(err) || errors.Is(err, os.ErrNotExist) {
 		return agentFileEvidence{}, nil
 	}
@@ -202,6 +244,7 @@ func captureAgentFile(ctx context.Context, f *os.File, memory *toolcontract.Prog
 	defer release()
 	h := sha256.New()
 	captured := revisionCapture{ctx: ctx, memory: memory}
+	retainBody = retainBody && info.Size() <= sourceblob.MaxRevisionContentBytes
 	var output io.Writer = h
 	if retainBody {
 		output = io.MultiWriter(h, &captured)
@@ -277,9 +320,18 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 		Turn:         tctx.Identity.UserTurn,
 		BeforeSHA256: m.BeforeSHA256, AfterSHA256: m.AfterSHA256, Before: m.Before, After: m.After,
 		BeforeSize: max(m.BeforeSize, int64(len(m.Before))), AfterSize: max(m.AfterSize, int64(len(m.After)))}
+	if m.Replaces {
+		in.Cause = sourceledger.CauseAgentReplacement
+	}
 	if m.Op == api.SourceChangeOpRename {
 		// The approval previews the overwritten target; history follows the moved entry.
 		in.Before, in.BeforeSHA256, in.BeforeSize = in.After, in.AfterSHA256, in.AfterSize
+	}
+	if m.MovedToAbsPath != "" {
+		toRoot, to, ok := tctx.RecordedWriteLocation(m.MovedToAbsPath)
+		if toBranch, err := tctx.SourceBranch(toRoot.ID); ok && err == nil {
+			in.MovedTo = &sourceledger.MovedTo{BranchID: toBranch, RootID: toRoot.ID, Path: to}
+		}
 	}
 	isDir := m.IsDir
 	if m.IsDir {

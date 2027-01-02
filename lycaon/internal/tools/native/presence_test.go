@@ -33,8 +33,6 @@ func (r *presenceRecorder) Intents(intents []agentpresence.Intent) {
 func (r *presenceRecorder) AwaitingApproval(string)         {}
 func (r *presenceRecorder) Approved()                       {}
 func (r *presenceRecorder) Landed([]agentpresence.Document) {}
-func (r *presenceRecorder) Reserved([]agentpresence.Target) {}
-func (r *presenceRecorder) Released([]agentpresence.Target) {}
 
 func presenceCtx(t *testing.T, files map[string]string) (tools.ToolContext, *presenceRecorder) {
 	t.Helper()
@@ -102,9 +100,9 @@ func TestLandedOutsideDocumentRecordsItsFileTarget(t *testing.T) {
 	tc.Identity.ProjectID = "project"
 	tc.Source.OutsideRoot = projectroot.OutsideRef("outside")
 	tc.Effects.Out = &tools.ToolInvocationOut{}
-	recordLandedDocument(tc, tools.EditorDocumentText{ID: "d1", FileID: "attached-file", RootID: "attached", Path: "notes.txt"})
-	recordLandedDocument(tc, tools.EditorDocumentText{ID: "d2", RootID: "outside", Path: "home/other.txt"})
-	recordLandedDocument(tc, tools.EditorDocumentText{ID: "d3", FileID: "outside-file", RootID: "outside", Path: "home/notes.txt"})
+	recordLandedDocument(tc, "/notes.txt", tools.EditorDocumentText{ID: "d1", FileID: "attached-file", RootID: "attached", Path: "notes.txt"})
+	recordLandedDocument(tc, "/home/other.txt", tools.EditorDocumentText{ID: "d2", RootID: "outside", Path: "home/other.txt"})
+	recordLandedDocument(tc, "/home/notes.txt", tools.EditorDocumentText{ID: "d3", FileID: "outside-file", RootID: "outside", Path: "home/notes.txt"})
 	want := api.NavigationTarget{ProjectID: "project", RootID: "outside", Path: "home/notes.txt", FileID: "outside-file", EntryKind: api.NavigationEntryKindFile}
 	got := tc.Effects.Out.SourceContext
 	if got == nil || len(got.Locations) != 1 || got.Locations[0] != want {

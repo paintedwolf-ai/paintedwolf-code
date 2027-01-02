@@ -1,11 +1,21 @@
 package command
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // programCall ties one command call to its program. The program follows the
@@ -41,12 +51,22 @@ type programPark struct {
 	threshold time.Duration
 	// parks carries the latest wait that should park the call.
 	parks chan *blockedWait
+	// wentOn hears that the program awaits something.
+	wentOn func()
+	// personWait is how long the program has waited on a person, which does
+	// not count as inline time.
+	personWait func(at time.Time) time.Duration
 
 	mu        sync.Mutex
 	blocked   *blockedWait
 	parked    bool
 	settled   bool
 	stopTimer func() bool
+	// plan records how to continue the program from a wait; resume is the
+	// latest record and keep puts a newer one on the lease.
+	plan   func(commandprogram.WaitState) json.RawMessage
+	resume json.RawMessage
+	keep   func(json.RawMessage)
 }
 
 // blockedWait is one reported wait; its identity is the claim token.
@@ -62,8 +82,14 @@ func (p *programPark) Block(_ context.Context, state commandprogram.WaitState) (
 	blocked := &blockedWait{state: state}
 	p.mu.Lock()
 	p.blocked = blocked
+	if p.parked {
+		p.planLocked()
+	}
 	p.considerLocked(blocked)
 	p.mu.Unlock()
+	if p.wentOn != nil {
+		p.wentOn()
+	}
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -74,16 +100,19 @@ func (p *programPark) Block(_ context.Context, state commandprogram.WaitState) (
 	}, nil
 }
 
-// considerLocked signals a wait that ends after the inline budget. A wait only
-// jobs can end has no known wake, so it signals if it still holds the program
+// considerLocked signals a wait that ends after the inline budget. A wait that
+// no timer ends has no known wake, so it signals if it still holds the program
 // when the budget runs out.
 func (p *programPark) considerLocked(blocked *blockedWait) {
 	if p.parked || p.settled {
 		return
 	}
 	p.stopTimerLocked()
-	inline := p.started.Add(p.threshold)
 	now := p.clock.Now()
+	inline := p.started.Add(p.threshold)
+	if p.personWait != nil {
+		inline = inline.Add(p.personWait(now))
+	}
 	waitInline := inline
 	if later := now.Add(p.threshold); later.After(waitInline) {
 		waitInline = later
@@ -124,6 +153,7 @@ func (p *programPark) claim(blocked *blockedWait) bool {
 		return false
 	}
 	p.parked = true
+	p.planLocked()
 	p.stopTimerLocked()
 	return true
 }
@@ -137,15 +167,64 @@ func (p *programPark) claimProgram() bool {
 		return false
 	}
 	p.parked = true
+	p.planLocked()
 	p.stopTimerLocked()
 	return true
+}
+
+// planLocked records how to continue the program from its current wait. The
+// lock keeps the program in that wait meanwhile.
+func (p *programPark) planLocked() {
+	if p.plan == nil {
+		return
+	}
+	var resume json.RawMessage
+	if p.blocked != nil {
+		resume = p.plan(p.blocked.state)
+	}
+	if bytes.Equal(resume, p.resume) {
+		return
+	}
+	p.resume = resume
+	if p.keep != nil {
+		p.keep(resume)
+	}
+}
+
+// planWith sets how waits are recorded once the call parks.
+func (p *programPark) planWith(plan func(commandprogram.WaitState) json.RawMessage) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.plan = plan
+}
+
+func (p *programPark) onWorkers() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blocked != nil && p.blocked.state.Workers
+}
+
+func (p *programPark) currentResume() json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.resume
+}
+
+// keepWith puts every record newer than stored on the lease.
+func (p *programPark) keepWith(stored json.RawMessage, keep func(json.RawMessage)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keep = keep
+	if !bytes.Equal(stored, p.resume) {
+		keep(p.resume)
+	}
 }
 
 // release returns a claim whose park did not happen; later waits signal again.
 func (p *programPark) release() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.parked = false
+	p.parked, p.resume = false, nil
 }
 
 func (p *programPark) stopTimerLocked() {
@@ -161,4 +240,106 @@ func (p *programPark) settle() {
 	defer p.mu.Unlock()
 	p.settled = true
 	p.stopTimerLocked()
+}
+
+// screenResume withholds a resume command that carries text the program's own
+// output would have been screened for.
+func screenResume(ctx context.Context, projector *captureprojection.Projector, run *programRun, resume *commandprogram.Resume) *commandprogram.Resume {
+	if resume == nil || resume.Command == "" {
+		return resume
+	}
+	text := resume.Command
+	if resume.Cwd != "" {
+		text += "\n" + resume.Cwd
+	}
+	if carriesSecret(ctx, projector, run, text) {
+		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapWithheld}
+	}
+	return resume
+}
+
+// screenSignaled fits the command lines of signaled programs for the receipt
+// and leaves out those that carry such text.
+func screenSignaled(ctx context.Context, projector *captureprojection.Projector, run *programRun, signaled []tools.SignaledProgram) {
+	for i := range signaled[:min(len(signaled), receiptSignaledPrograms)] {
+		line := strings.TrimSpace(signaled[i].Command)
+		if line != "" && carriesSecret(ctx, projector, run, line) {
+			line = ""
+		}
+		signaled[i].Command = runeclamp.FitBytes(line, signaledCommandBytes)
+	}
+}
+
+// screenUnstarted fits the command words of programs that did not start for the
+// receipt and leaves out those that carry such text.
+func screenUnstarted(ctx context.Context, projector *captureprojection.Projector, run *programRun, unstarted []tools.UnstartedProgram) {
+	for i := range unstarted[:min(len(unstarted), receiptUnstartedPrograms)] {
+		if word := unstarted[i].Program; word != "" && carriesSecret(ctx, projector, run, word) {
+			unstarted[i].Program = ""
+		}
+		unstarted[i].Program = runeclamp.FitBytes(unstarted[i].Program, signaledCommandBytes)
+	}
+}
+
+// carriesSecret reports text that output screening would redact or cannot screen.
+func carriesSecret(ctx context.Context, projector *captureprojection.Projector, run *programRun, text string) bool {
+	screening := run.capture.Screening
+	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true, Cut: false}
+	screened, err := projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(text), io.Discard, screening)
+	return err != nil || screened.Redacted
+}
+
+// storedResume is the record a parked program's lease keeps of how to continue
+// it. Executions are how many the program had started: once it starts another,
+// the plan no longer describes what is left.
+type storedResume struct {
+	Plan       commandprogram.ResumePlan `json:"plan"`
+	Executions int64                     `json:"executions"`
+}
+
+// recordStoredResume records how to continue a program held by state.
+func recordStoredResume(ctx context.Context, r *ProgramRuntime, run *programRun, state commandprogram.WaitState) json.RawMessage {
+	if state.Resume == nil {
+		return nil
+	}
+	programID := run.root.Identity.ProgramID
+	executions, err := r.Recorder.StartedProgramExecutions(ctx, programID)
+	if err != nil {
+		slog.WarnContext(ctx, "parked program keeps no resume command", "program_id", programID, "error", err)
+		return nil
+	}
+	plan := state.Resume()
+	if stated := screenResume(ctx, r.Projector, run, plan.At(r.clock().Now())); stated.Unavailable != "" {
+		plan = commandprogram.ResumePlan{Unavailable: stated.Unavailable}
+	}
+	stored, err := literaljson.Marshal(storedResume{Plan: plan, Executions: executions})
+	if err != nil {
+		slog.WarnContext(ctx, "parked program keeps no resume command", "program_id", programID, "error", err)
+		return nil
+	}
+	return stored
+}
+
+// lostResume states a stored plan after a restart, which ends every job and
+// keeps nothing of what the program did after the plan was made.
+func lostResume(ctx context.Context, r *ProgramRuntime, programID string, stored json.RawMessage) (*commandprogram.Resume, error) {
+	if len(stored) == 0 || string(stored) == "null" {
+		return nil, nil
+	}
+	var kept storedResume
+	if err := json.Unmarshal(stored, &kept); err != nil {
+		slog.WarnContext(ctx, "how to continue a lost program cannot be read", "program_id", programID, "error", err)
+		return nil, nil
+	}
+	executions, err := r.Recorder.StartedProgramExecutions(ctx, programID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case executions != kept.Executions:
+		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapProgress}, nil
+	case kept.Plan.Jobs:
+		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}, nil
+	}
+	return kept.Plan.At(r.clock().Now()), nil
 }

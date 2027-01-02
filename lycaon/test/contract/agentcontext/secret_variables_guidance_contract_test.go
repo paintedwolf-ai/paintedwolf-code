@@ -10,8 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -49,29 +47,6 @@ func TestSecretVariablesFactsDeclared_Card05(t *testing.T) {
 	}
 }
 
-func TestSecretUsageForTurnRespectsOfferedTools_Card05(t *testing.T) {
-	t.Parallel()
-	var tcCmdOnly tools.ToolContext
-	tcCmdOnly.Turn.TurnOfferedToolNames = []string{"command", "secret_generate"}
-	usage := native.SecretUsageForTurn(tcCmdOnly, "GRAFANA_PASS")
-	if !strings.Contains(usage, `"$GRAFANA_PASS"`) || !strings.Contains(usage, "command") {
-		t.Fatalf("command-only usage should mention command and $GRAFANA_PASS: %q", usage)
-	}
-	if strings.Contains(usage, "verify") || strings.Contains(usage, "terminal") || strings.Contains(usage, "argument tools") {
-		t.Fatalf("command-only usage must not name unoffered tools: %q", usage)
-	}
-
-	var tcEditOnly tools.ToolContext
-	tcEditOnly.Turn.TurnOfferedToolNames = []string{"edit", "write", "secret_generate"}
-	usageEdit := native.SecretUsageForTurn(tcEditOnly, "GRAFANA_PASS")
-	if strings.Contains(usageEdit, "command") || strings.Contains(usageEdit, "verify") || strings.Contains(usageEdit, "terminal") {
-		t.Fatalf("edit-only usage must not name unoffered command/verify/terminal: %q", usageEdit)
-	}
-	if !strings.Contains(usageEdit, "reference token") {
-		t.Fatalf("edit-only usage should mention reference token: %q", usageEdit)
-	}
-}
-
 func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 	t.Parallel()
 	eff := extpackstest.StockCatalog(t)
@@ -85,10 +60,10 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		byID[p.ID] = p
 	}
 
-	// Assert projected secret_use.services descriptions across all four tools retain
+	// Assert projected secret_use.services descriptions across the process tools retain
 	// a concrete HTTP origin example (Card 05 / Decision 037), and terminal_open.env
 	// preserves the reference-vs-$NAME distinction.
-	for _, toolName := range []string{"command", "verify", "terminal_open", "terminal_send"} {
+	for _, toolName := range []string{"command", "terminal_open", "terminal_send"} {
 		sc, ok := schemas.Tools[toolName]
 		if !ok {
 			t.Fatalf("schema %q missing from catalog", toolName)
@@ -118,9 +93,10 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 			t.Fatalf("required profile %q missing from catalog", id)
 		}
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			Schemas:   schemas,
-			RootCount: 1,
+			Profiles:    profiles,
+			Schemas:     schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: profile.ID,
 			Declared:  true,
@@ -129,26 +105,26 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		vars := reader.Facts()
 		rendered, err := engine.Render(context.Background(), "units/managed-secret-tools", vars)
 		contractcheck.FailErr(t, "render managed-secret-tools for "+profile.ID, err)
-		if strings.Contains(rendered, "command.env") || strings.Contains(rendered, "verify.env") {
+		if strings.Contains(rendered, "command.env") {
 			t.Errorf("profile %q rendered forbidden env field: %q", profile.ID, rendered)
 		}
 		if strings.Contains(rendered, `services: ["{{paintedwolf-secret:`) {
 			t.Errorf("profile %q rendered reference token inside secret_use example", profile.ID)
 		}
-		hasVarTool := profile.ToolAllowed("command") || profile.ToolAllowed("verify")
+		hasVarTool := profile.ToolAllowed("command")
 		if hasVarTool && !strings.Contains(rendered, `"$NAME"`) {
-			t.Errorf("profile %q with command/verify must render variable form \"$NAME\": %q", profile.ID, rendered)
+			t.Errorf("profile %q with command must render variable form \"$NAME\": %q", profile.ID, rendered)
 		}
 		if !hasVarTool && strings.Contains(rendered, `"$NAME"`) {
-			t.Errorf("profile %q without command/verify must not render variable form: %q", profile.ID, rendered)
+			t.Errorf("profile %q without command must not render variable form: %q", profile.ID, rendered)
 		}
 	}
 
 	// Explicit synthetic matrices required by Card 05 / Decision 009:
-	// 1. command + ask_user with external exec -> positive variable, secret.variable, KEY="$NAME"
-	// 2. ask_user only (no command/verify) -> negative variable form, no KEY="$NAME"
+	// 1. command + a question with external exec -> positive variable, question, KEY="$NAME"
+	// 2. question only (no command) -> negative variable form, no KEY="$NAME"
 	// 3. command with restricted external execution -> positive "$NAME", negative KEY="$NAME"
-	// 4. variable-feature-absent build -> negative "$NAME", negative secret.variable, negative KEY="$NAME"
+	// 4. variable-feature-absent build -> negative "$NAME", negative KEY="$NAME"
 	cases := []struct {
 		name           string
 		vars           map[string]any
@@ -156,29 +132,29 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		wantNotContain []string
 	}{
 		{
-			name: "command_and_ask_user_with_external_exec",
+			name: "command_and_question_with_external_exec",
 			vars: map[string]any{
 				"runner_secret_variable_tools": []string{"command"},
 				"can_name_secret_variable":     true,
 				"secret_process_env_admitted":  true,
-				"can_ask_user_secret":          true,
+				"can_write":                    map[string]any{"user_questions_insert_secret": true},
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{"command"},
 			},
-			wantContains:   []string{`"$NAME"`, `KEY="$NAME" ./program`, `secret.variable`, `http://127.0.0.1:8080`},
+			wantContains:   []string{`"$NAME"`, `KEY="$NAME" ./program`, `user_questions`, `http://127.0.0.1:8080`},
 			wantNotContain: []string{"command.env", "verify.env"},
 		},
 		{
-			name: "ask_user_only_without_command",
+			name: "question_only_without_command",
 			vars: map[string]any{
 				"runner_secret_variable_tools": []string{},
 				"can_name_secret_variable":     true,
 				"secret_process_env_admitted":  false,
-				"can_ask_user_secret":          true,
+				"can_write":                    map[string]any{"user_questions_insert_secret": true},
 				"profile_has_secret_generate":  false,
 				"runner_secret_use_tools":      []string{},
 			},
-			wantContains:   []string{`ask_user`, `{{paintedwolf-secret:`},
+			wantContains:   []string{`user_questions`, `{{paintedwolf-secret:`},
 			wantNotContain: []string{`"$NAME"`, `KEY="$NAME"`, `secret_use.services`},
 		},
 		{
@@ -187,12 +163,12 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 				"runner_secret_variable_tools": []string{"command"},
 				"can_name_secret_variable":     false,
 				"secret_process_env_admitted":  false,
-				"can_ask_user_secret":          false,
+				"can_write":                    map[string]any{},
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{},
 			},
 			wantContains:   []string{`"$NAME"`, `auth/header/data flags`},
-			wantNotContain: []string{`KEY="$NAME"`, `secret.variable`, `ask_user`},
+			wantNotContain: []string{`KEY="$NAME"`, `user_questions`},
 		},
 		{
 			name: "variable_feature_absent_build",
@@ -200,12 +176,12 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 				"runner_secret_variable_tools": []string{},
 				"can_name_secret_variable":     false,
 				"secret_process_env_admitted":  false,
-				"can_ask_user_secret":          true,
+				"can_write":                    map[string]any{"user_questions_insert_secret": true},
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{},
 			},
 			wantContains:   []string{`{{paintedwolf-secret:`, `secret_generate`},
-			wantNotContain: []string{`"$NAME"`, `KEY="$NAME"`, `secret.variable`},
+			wantNotContain: []string{`"$NAME"`, `KEY="$NAME"`},
 		},
 	}
 	for _, tc := range cases {

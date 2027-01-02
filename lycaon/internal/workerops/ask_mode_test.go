@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -40,7 +41,7 @@ func TestAskInstructionAdmissionUsesTheStoredWorkerScope(t *testing.T) {
 		{name: "write scope", worker: "write-worker", agent: "path-explorer", denied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := f.svc.CheckAskInstruction(t.Context(), f.coord.SessionID, map[string]any{"worker": tc.worker, "agent_type": tc.agent})
+			err := f.svc.CheckAskInstruction(t.Context(), f.coord.SessionID, map[string]any{"worker_id": tc.worker, "agent_type": tc.agent})
 			if tc.denied {
 				requireAskWorkerRefusal(t, err)
 			} else {
@@ -48,7 +49,7 @@ func TestAskInstructionAdmissionUsesTheStoredWorkerScope(t *testing.T) {
 			}
 		})
 	}
-	err = f.svc.CheckAskInstruction(t.Context(), f.coord.SessionID, map[string]any{"worker": "missing"})
+	err = f.svc.CheckAskInstruction(t.Context(), f.coord.SessionID, map[string]any{"worker_id": "missing"})
 	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		t.Fatalf("missing worker lookup = %v", err)
 	}
@@ -58,27 +59,27 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 
-	_, err := f.svc.Instruct(t.Context(), f.coord, op("denied"), workerops.Instruction{
+	_, err := f.instruct(t, "denied", workerops.Instruction{
 		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Goal: "Update the implementation", AskMode: true,
-		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+		Observed: onRound(1),
 	}, f.enqueue("job-2"))
 	requireAskWorkerRefusal(t, err)
 
-	history, err := f.records.History(t.Context(), f.coord, f.workerID, 0, 10)
+	history, err := f.records.Messages.History(t.Context(), f.coord, f.workerID, 0, 10)
 	testutil.FailErr(t, "read worker history after refusal", err)
 	if len(history) != 0 || len(f.enqueued) != 0 {
 		t.Fatalf("refusal changed history or queued work: history = %v, jobs = %v", history, f.enqueued)
 	}
-	if view := f.state(t); view.State != workerstate.Delivered || view.Reason != workerstate.ReasonUnaccounted {
+	if view := f.state(t); view.State != api.WorkerStateDelivered || view.Reason != workerstate.ReasonUnaccounted {
 		t.Fatalf("refusal changed the previous result: %+v", view)
 	}
 
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("allowed"), workerops.Instruction{
+	receipt, err := f.instruct(t, "allowed", workerops.Instruction{
 		Worker: "surveyor", Instructions: "Inspect the source", AskMode: true,
-		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+		Observed: onRound(1),
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct read-scoped worker", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {
+	if receipt.Outcome != recordrelations.InstructStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {
 		t.Fatalf("read instruction receipt = %+v, jobs = %v", receipt, f.enqueued)
 	}
 }

@@ -5,20 +5,30 @@ on: tool.rejected
 selector:
   tools:
     - command
-requires_facts: [paintedwolf.env_var, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.can_skills_read, paintedwolf.env_var, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SNAPSHOT_FILE_NOT_PRODUCED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command
+x-paintedwolf-decided-by: outside
 message: snapshot_capture target file was not produced
 what: The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed.
 cause: The command exited with status 0, but the host could not read a complete nonempty snapshot.
-why: '{% if paintedwolf.env_var %}This capture supplied its output path in `{{ paintedwolf.env_var }}`.{% endif %}'
-fix: ''
+why: '{% if paintedwolf.env_var %}This capture supplied its output path in `{{ paintedwolf.env_var }}`.{% endif %} Only the program''s own code can draw the snapshot.'
+fix: 'Ensure the program reads `{% if paintedwolf.env_var %}{{ paintedwolf.env_var }}{% else %}APP_SNAPSHOT{% endif %}`, writes a valid PNG there, and exits with status 0.{% if paintedwolf.can_skills_read %} Read the `verify-visual-change` skill for framework snapshot patterns.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
     vars:
       path: build/screen.png
+      env_var: APP_SNAPSHOT
+      can_skills_read: true
+      profile: coordinator
+      tool: command
+  - id: no-skills
+    vars:
+      path: build/screen.png
+      env_var: APP_SNAPSHOT
+      can_skills_read: false
       profile: coordinator
       tool: command

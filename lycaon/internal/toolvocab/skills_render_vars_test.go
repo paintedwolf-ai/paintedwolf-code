@@ -20,7 +20,8 @@ func TestSkillRenderVarsSkipsInvalidToolNames(t *testing.T) {
 		Profiles: []sandbox.ToolProfile{{
 			ID: "worker", Tools: map[string]bool{"command": true, "edit": true, "mcp_*": true}, CommandEffects: effects,
 		}},
-		RootCount: 1,
+		RootCount:   1,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{ProfileID: "worker", Offered: []string{"command", "edit"}, Declared: true})
 	testutil.FailErr(t, "reader", err)
 	vars, err := prompts.SkillVars(reader)

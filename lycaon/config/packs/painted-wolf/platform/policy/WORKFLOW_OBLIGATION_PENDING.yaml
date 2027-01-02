@@ -8,6 +8,7 @@ when: paintedwolf.tool_is_task && paintedwolf.phase_obligation_pending
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Worker dispatch blocked — host obligations are pending
 what: Tried to start a worker while workflow phase `{{ paintedwolf.phase }}` has unsettled host obligations ({{ paintedwolf.phase_obligation_kinds }}).
 cause: The obligation ledger still has pending host work for this phase.

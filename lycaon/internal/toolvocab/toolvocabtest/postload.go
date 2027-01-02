@@ -16,8 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -28,6 +30,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// recordsOperand is how a turn without a renamed namespace addresses the
+// session records.
+var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
 func currentCommandReach(auth ActorAuthority, held map[string]bool) toolreach.Request {
 	if !held[toolreach.ProgramTool] {
@@ -68,11 +74,22 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 	if reach.Status(toolreach.ProgramTool) == toolreach.Absent {
 		return false, fmt.Sprintf("command invocation %q is uncertified or command tool is not offered", seg)
 	}
-	cleaned := anglePlaceholderRe.ReplaceAllString(seg, "PLACEHOLDER")
+	header, body, hasHeredoc := toolvocab.SplitHeredoc(seg)
+	cleaned := anglePlaceholderRe.ReplaceAllStringFunc(header, func(m string) string {
+		switch strings.ToLower(m) {
+		case "<number>", "<line>", "<port>", "<count>", "<n>":
+			return "1"
+		default:
+			return "PLACEHOLDER"
+		}
+	})
 	if hasUnquotedOutputRedirect(cleaned) && !allowMut {
 		return false, fmt.Sprintf("output redirect in %q requires command mutation", seg)
 	}
-	words := normalizeProseCommandWords(toolvocab.SplitCommandWords(strings.TrimSpace(cleaned)))
+	words := normalizeProseCommandWords(commandmode.Words(strings.TrimSpace(cleaned)))
+	if hasHeredoc && len(words) > 0 && words[0] == "sqlite3" && strings.TrimSpace(body) != "" {
+		words = append(words, strings.TrimSpace(body))
+	}
 	if len(words) == 0 {
 		return true, ""
 	}
@@ -93,6 +110,14 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 	}
 	if len(words) == 3 && words[0] == "git" && words[1] == "-c" && strings.Contains(words[2], "=") {
 		if reach.Program("git status") {
+			return true, ""
+		}
+	}
+	if words[0] == "fzf" {
+		// Prose examples have no ambient FZF_DEFAULT_OPTS / FZF_DEFAULT_OPTS_FILE;
+		// classify pure filter/static examples against empty defaults while keeping
+		// runtime commandmode.Resolve conservative when env facts are absent.
+		if classified, err := commandmode.ClassifyFzfInvocation(words, map[string]string{}, nil, true); err == nil && classified.Known && classified.Mode == commandmode.FzfModeReadOnly && reach.Program("fzf") {
 			return true, ""
 		}
 	}
@@ -152,19 +177,20 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 	}
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return spec.RootCount },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return spec.RootCount, nil },
 	})
 	host := prompts.HostFacts{
-		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
+		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount, FolderDatabase: spec.RootCount > 0,
 		HasGit: spec.HasGit, HasAnyGitRoot: spec.HasGit, WebSearch: spec.WebSearch,
 		SpawnAllowlist: spec.SpawnAllowlist, CommandExternalHidden: spec.CommandExternalHidden,
+		RecordsDatabase: recordsOperand,
 	}
 	deps := promptloop.ContextDeps{
 		Tools:              reg,
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return maps.Clone(spec.Loaded) },
-		ProjectRootCount:   func(context.Context, *api.Session) int { return spec.RootCount },
-		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
+		ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return spec.RootCount, nil },
+		HostFacts:          func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return spec.WebSearch }},
 	}
 	sess := &api.Session{ID: "coord-check", Mode: mode, Posture: posture, AgentType: prompts.CoordinatorProfileID}
@@ -194,7 +220,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		return ActorAuthority{}, err
 	}
 	metas, surfaceID := turn.Metas, turn.SurfaceID
-	filter := platform.ToolFilter{ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, ProjectRootCount: spec.RootCount}
+	filter := platform.ToolFilter{ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, ProjectRootCount: spec.RootCount, RecordsDatabase: recordsOperand}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err
@@ -249,19 +275,20 @@ func ResolveWorkerAuthorityForSession(
 	rc := rootCount
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return rc },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rc, nil },
 	})
 	host := prompts.HostFacts{
-		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,
+		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc, FolderDatabase: rc > 0,
 		HasGit: hasGit, HasAnyGitRoot: hasGit, OnWorkerBranch: onWorkerBranch,
 		WebSearch: webSearch, CommandExternalHidden: externalHidden,
+		RecordsDatabase: recordsOperand,
 	}
 	deps := promptloop.ContextDeps{
 		Tools:              reg,
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return map[string]bool{} },
-		ProjectRootCount:   func(context.Context, *api.Session) int { return rc },
-		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
+		ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return rc, nil },
+		HostFacts:          func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return webSearch }},
 	}
 	workerSess := &api.Session{ID: "worker-check", ParentSessionID: "coord-check", Mode: sessionMode, Posture: posture, AgentType: target.ID, WorkspacePath: "/tmp/proj"}
@@ -271,7 +298,8 @@ func ResolveWorkerAuthorityForSession(
 		return ActorAuthority{}, err
 	}
 	metas := turn.Metas
-	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc}
+	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand,
+		RecordTopology: recordrelations.Topology{IsWorker: true}}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err
@@ -300,19 +328,11 @@ func buildTurnExecutor(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	var allowedEffects toolcontract.CommandEffects
-	foundPosture := false
-	for _, p := range postureReg.List() {
-		if p.ID == posture {
-			allowedEffects = p.CommandEffects
-			foundPosture = true
-			break
-		}
+	spec, err := postureReg.Get(posture)
+	if err != nil {
+		return nil, nil, nil, nil, err
 	}
-	if !foundPosture {
-		return nil, nil, nil, nil, fmt.Errorf("unknown session posture %q", posture)
-	}
-	narrowed, err := narrowPostureProfiles(profiles, allowedEffects, clampReadOnly)
+	narrowed, err := narrowPostureProfiles(profiles, spec.CommandEffects, clampReadOnly)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -328,7 +348,8 @@ func buildTurnExecutor(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, narrowed)), reg, toolprofiles.DefaultToolProfileID)
+	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(
+		toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, narrowed)), settings.NewBypassApprovalGate()), reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
 	return narrowed, schemas, reg, exec, nil
@@ -352,26 +373,12 @@ func normalizeProseCommandWords(words []string) []string {
 }
 
 func hasUnquotedOutputRedirect(seg string) bool {
-	var quote byte
-	for i := 0; i < len(seg); i++ {
-		ch := seg[i]
-		if quote != 0 {
-			if ch == '\\' && i+1 < len(seg) {
-				i++
-				continue
-			}
-			if ch == quote {
-				quote = 0
-			}
-			continue
+	found := false
+	commandmode.ScanShell(seg, func(at int, role commandmode.ByteRole) {
+		if role == commandmode.Plain && seg[at] == '>' &&
+			(at == 0 || (seg[at-1] != '-' && seg[at-1] != '=')) && (at+1 >= len(seg) || seg[at+1] != '&') {
+			found = true
 		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			continue
-		}
-		if ch == '>' && (i == 0 || (seg[i-1] != '-' && seg[i-1] != '=')) && (i+1 >= len(seg) || seg[i+1] != '&') {
-			return true
-		}
-	}
-	return false
+	})
+	return found
 }

@@ -1,29 +1,34 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// ProgramBackgroundJob carries the session handle, derived watch, and output cursor for an unjoined job.
+// ProgramBackgroundJob carries the session handle and output cursor for an unjoined job.
 type ProgramBackgroundJob struct {
-	Handle        string                `json:"handle"`
-	WatchHandle   string                `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
-	OutputCursor  int64                 `json:"output_cursor"`
+	Handle       string           `json:"handle"`
+	OutputCursor int64            `json:"output_cursor"`
+	NextCalls    []toolreach.Call `json:"next_calls,omitempty"`
 }
 
 // UnlistedExternalProcessWrites marks writes made by an external process the
@@ -32,7 +37,6 @@ const UnlistedExternalProcessWrites = "external_process_writes"
 
 // ProgramOutcome is the command tool's result for a settled program.
 type ProgramOutcome struct {
-	ResultVersion            int                              `json:"result_version,omitempty"`
 	Outcome                  string                           `json:"outcome,omitempty"`
 	ProgramID                string                           `json:"program_id"`
 	DetailRef                string                           `json:"detail_ref"`
@@ -48,15 +52,16 @@ type ProgramOutcome struct {
 	StdoutRef                string                           `json:"stdout_ref,omitempty"`
 	StderrRef                string                           `json:"stderr_ref,omitempty"`
 	Outputs                  []api.CommandProgramOutputWindow `json:"outputs,omitempty"`
-	OutputLimit              *api.CommandProgramOutputLimit   `json:"output_limit,omitempty"`
 	Truncated                bool                             `json:"truncated,omitempty"`
 	ExecutedChildren         int                              `json:"executed_children"`
-	CompletedEffects         int                              `json:"completed_effects"`
-	UncertainEffects         int                              `json:"uncertain_effects"`
-	ChangedFiles             []string                         `json:"changed_files,omitempty"`
-	OmittedChangedFiles      int                              `json:"omitted_changed_files,omitempty"`
-	ChangedFilesPath         string                           `json:"changed_files_path,omitempty"`
-	ChangedFilesTruncated    bool                             `json:"changed_files_truncated,omitempty"`
+	// CompletedEffects counts child commands in this program that completed with
+	// effects (e.g. one sqlite3 invocation storing multiple rows counts as 1).
+	CompletedEffects      int      `json:"completed_effects"`
+	UncertainEffects      int      `json:"uncertain_effects"`
+	ChangedFiles          []string `json:"changed_files,omitempty"`
+	OmittedChangedFiles   int      `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath      string   `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated bool     `json:"changed_files_truncated,omitempty"`
 	// UnlistedEffects names the kinds of file change the program may have made
 	// that changed_files does not list.
 	UnlistedEffects []string `json:"unlisted_effects,omitempty"`
@@ -68,8 +73,8 @@ type ProgramOutcome struct {
 	// Refusal is the host decision that stopped the program; the output and
 	// status of every child that ran before it stay in this outcome.
 	Refusal *ProgramRefusal `json:"refusal,omitempty"`
-	// ProgressUpdate is the independently settled optional progress_update result.
-	ProgressUpdate *ProgramProgressOutcome `json:"progress_update,omitempty"`
+	// Resume is how to continue an interrupted program from where it waited.
+	Resume *commandprogram.Resume `json:"resume,omitempty"`
 	// SourceWindow is the observation window of a program that launched an
 	// external process.
 	SourceWindow *hostcmd.SourceWindow `json:"source_window,omitempty"`
@@ -77,7 +82,38 @@ type ProgramOutcome struct {
 	// settled after the command's own process exited.
 	SettledProcesses int `json:"settled_processes,omitempty"`
 	toolcontract.LaunchDrafts
+	WaitedJobs
+	UnstartedPrograms
+	SignaledPrograms
+}
+
+// programOutcomeFacts carries host-only settlement facts alongside a
+// ProgramOutcome without expanding its JSON contract.
+type programOutcomeFacts struct {
 	hasAdmittedActivity bool
+	hasLostFailure      bool
+	verdictUnreadable   bool
+}
+
+// WaitedJobs reports the jobs whose end a program waited for and how many did
+// not fit in the result.
+type WaitedJobs struct {
+	EndedJobs        []ProgramEndedJob `json:"ended_jobs,omitempty"`
+	OmittedEndedJobs int               `json:"omitted_ended_jobs,omitempty"`
+}
+
+// UnstartedPrograms names programs that failed to start because their command
+// word held unset variables, and how many did not fit in the result.
+type UnstartedPrograms struct {
+	NotStarted        []tools.UnstartedProgram `json:"not_started,omitempty"`
+	OmittedNotStarted int                      `json:"omitted_not_started,omitempty"`
+}
+
+// SignaledPrograms lists what kill and pkill signaled. The end of those
+// programs is not part of the result.
+type SignaledPrograms struct {
+	Signaled        []tools.SignaledProgram `json:"signaled,omitempty"`
+	OmittedSignaled int                     `json:"omitted_signaled,omitempty"`
 }
 
 // ProgramRefusal is a typed host refusal at the program's stop point with its
@@ -89,12 +125,28 @@ type ProgramRefusal struct {
 	DeliveryFailure *toolexecution.ProgramRefusalDeliveryFailure `json:"delivery_failure,omitempty"`
 }
 
-// ProgramVerification binds a verdict to the complete submitted program.
+// Verification scopes: the whole program, or what its verify commands judged.
+const (
+	verificationScopeProgram = "program"
+	verificationScopeCheck   = "check"
+)
+
+// ProgramVerification is the verdict of a program's checks, and the decision on
+// the progress row they answer.
 type ProgramVerification struct {
-	Scope     string `json:"scope"`
-	ProgramID string `json:"program_id"`
-	SourceRef string `json:"source_ref"`
-	Verdict   string `json:"verdict"`
+	Scope       string `json:"scope"`
+	ProgramID   string `json:"program_id"`
+	SourceRef   string `json:"source_ref"`
+	Verdict     string `json:"verdict"`
+	ObjectiveID string `json:"objective_id,omitempty"`
+	Decision    string `json:"decision,omitempty"`
+	// RunDisposition is related when what ran was not the row's declared check.
+	RunDisposition string `json:"run_disposition,omitempty"`
+	// SourceChanged reports that files changed while the checks ran.
+	SourceChanged bool `json:"source_changed,omitempty"`
+	// OnlyChangedRecords reports that the checked commands only changed the
+	// session's own records, so nothing was checked.
+	OnlyChangedRecords bool `json:"only_changed_records,omitempty"`
 }
 
 // ProgramExecutionOutcome identifies a child without repeating its output body.
@@ -127,18 +179,33 @@ type ProgramExecutionOutput struct {
 // receipt lists before it counts the rest as omitted.
 const receiptNonzeroExecutions = 4
 
+// These bound what a receipt says of signaled programs and of programs that did
+// not start.
+const (
+	receiptUnstartedPrograms = 4
+	receiptSignaledPrograms  = 8
+	signaledCommandBytes     = 120
+)
+
 // receiptFacts are the receipt fields settlement knows before it publishes
 // the program's outputs, so the receipt is fitted with them in place.
 type receiptFacts struct {
 	refusal       *ProgramRefusal
 	cpuUnmeasured bool
+	resume        *commandprogram.Resume
 	sourceWindow  *hostcmd.SourceWindow
 	drafts        toolcontract.LaunchDrafts
-	resultVersion int
 	unlisted      []string
+	signaled      []tools.SignaledProgram
+	notStarted    []tools.UnstartedProgram
+	// endedJobs are the jobs the program waited for. Of omittedEnded more, the
+	// result has neither the output nor the room to tell.
+	endedJobs    []ProgramEndedJob
+	omittedEnded int
 	// verified reserves the verification verdict a settled verification run
 	// states after publication.
 	verified bool
+	checks   *programChecks
 	// backgroundJobs reserves the handoffs of jobs the call leaves running,
 	// which are registered once the call returns.
 	backgroundJobs []ProgramBackgroundJob
@@ -147,10 +214,15 @@ type receiptFacts struct {
 func (f receiptFacts) apply(out *ProgramOutcome) {
 	out.Refusal = f.refusal
 	out.CPUTimeUnmeasured = f.cpuUnmeasured
+	out.Resume = f.resume
 	out.SourceWindow = f.sourceWindow
 	out.LaunchDrafts = f.drafts
-	out.ResultVersion = f.resultVersion
 	out.UnlistedEffects = f.unlisted
+	shown := min(len(f.signaled), receiptSignaledPrograms)
+	out.Signaled, out.OmittedSignaled = f.signaled[:shown:shown], len(f.signaled)-shown
+	out.EndedJobs, out.OmittedEndedJobs = f.endedJobs, f.omittedEnded
+	shown = min(len(f.notStarted), receiptUnstartedPrograms)
+	out.NotStarted, out.OmittedNotStarted = f.notStarted[:shown:shown], len(f.notStarted)-shown
 }
 
 // reserveVerification states the widest verdict a verification run can
@@ -159,18 +231,23 @@ func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
 	if !f.verified {
 		return
 	}
-	var widest string
-	for _, v := range api.AllVerificationObservedVerdictValues() {
-		if verdict := string(v); len(verdict) > len(widest) {
-			widest = verdict
+	out.Outcome = widest(api.AllVerificationObservedVerdictValues())
+	out.Verification = f.checks.verification(out.ProgramID, out.Outcome, api.VerificationDecision(widest(api.AllVerificationDecisionValues())))
+	out.Verification.SourceChanged, out.Verification.OnlyChangedRecords = true, true
+}
+
+func widest[T ~string](values []T) string {
+	var out string
+	for _, value := range values {
+		if len(value) > len(out) {
+			out = string(value)
 		}
 	}
-	out.Outcome = widest
-	out.Verification = programVerification(out.ProgramID, widest)
+	return out
 }
 
 func programVerification(programID, verdict string) *ProgramVerification {
-	return &ProgramVerification{Scope: "program", ProgramID: programID, SourceRef: invocation.ProgramSourceReference(programID), Verdict: verdict}
+	return &ProgramVerification{Scope: verificationScopeProgram, ProgramID: programID, SourceRef: invocation.ProgramSourceReference(programID), Verdict: verdict}
 }
 
 // share is the inline budget the changed files take from total beside present
@@ -385,6 +462,16 @@ func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) 
 	}
 }
 
+// loss says how much of the program's output the receipt lacks.
+func (o ProgramOutcome) loss() api.ResultLoss {
+	for _, window := range o.Outputs {
+		if window.Truncated || !window.Complete {
+			return api.ResultCut
+		}
+	}
+	return api.ResultWhole
+}
+
 // reWindowProgramStream derives a tighter window directly from the already
 // retained output.sample without rereading the spill, clamping budget >= 1 so
 // InlineBudgetBytes always satisfies delivery window validation.
@@ -392,20 +479,10 @@ func reWindowProgramStream(ctx context.Context, run *programRun, output *screene
 	if budget < 1 {
 		budget = 1
 	}
-	program := run.root.Identity.ProgramID
-	reference := "output:program:" + program + ":" + output.name
-	outputPath := "$output/" + program + "." + output.name
-	complete := !output.stream.truncated && output.spill.Complete
-	sub := output.sample.shrink(budget)
-	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
-	if err != nil {
+	if err := output.deliver(ctx, run, output.sample.Shrink(budget)); err != nil {
 		return err
 	}
-	window.Limit = outputDeliveryLimit(output.spill.Failure)
 	output.budget = budget
-	output.inline = inline
-	output.window = window
-	output.ranges = ranges
 	return nil
 }
 
@@ -431,49 +508,111 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 	return limit
 }
 
-func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *int, err error) bool {
-	limit, reject := outputScreenLimit(out.State, exit, out.Outputs, err)
-	if limit == nil {
-		return false
-	}
-	out.OutputLimit = limit
-	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.CommandDeliveryReject = reject })
-	return true
+// EndedJobReport is what the host reported of a job's end. Line says only how it
+// ended. WithOutput reports that Report holds the last
+// bgprocess.ReportedOutputBytes of the output.
+type EndedJobReport struct {
+	Report, Line string
+	WithOutput   bool
 }
 
-// outputScreenLimit is the receipt limit and delivery rejection for a stream
-// whose screening stopped at a limit.
-func outputScreenLimit(state api.CommandProgramState, exit *int, saved []api.CommandProgramOutputWindow, err error) (*api.CommandProgramOutputLimit, *toolrejection.ToolReject) {
-	if state != api.CommandProgramStateCompleted {
-		exit = nil
-	}
-	limit := captureprojection.ScreeningLimit(err)
-	reject := rejectOutputScreenLimit(limit, exit, saved)
-	if reject == nil {
-		return nil, nil
-	}
-	return &api.CommandProgramOutputLimit{
-		Code: reject.Code.String(), LimitID: limit.Resource, Maximum: limit.Maximum, Observed: limit.Observed,
-	}, reject
+// ProgramEndedJob tells of a job whose end the program waited for. NextCalls read
+// its output when Report does not hold all of it.
+type ProgramEndedJob struct {
+	Handle    string           `json:"handle"`
+	Report    string           `json:"report,omitempty"`
+	NextCalls []toolreach.Call `json:"next_calls,omitempty"`
+	line      string
 }
 
-func rejectOutputScreenLimit(limit *captureprojection.LimitError, exit *int, saved []api.CommandProgramOutputWindow) *toolrejection.ToolReject {
-	if limit == nil {
+// endedJobs tells of each job that the program waited for. It leaves out a job
+// for which it has neither all the output nor the place to read it, so its end
+// stays owed.
+func endedJobs(ctx context.Context, supervisor *ProgramSupervisor, run *programRun, handles []string) []ProgramEndedJob {
+	session, reach := run.tc.Identity.SessionID, programRunOutputReach(ctx, run)
+	jobs := make([]ProgramEndedJob, 0, len(handles))
+	for _, handle := range handles {
+		var ended EndedJobReport
+		if supervisor.EndedJob != nil {
+			var err error
+			if ended, err = supervisor.EndedJob(ctx, session, handle); err != nil {
+				slog.WarnContext(ctx, "how a job ended cannot be read", "session_id", session, "handle", handle, "error", err)
+			}
+		}
+		job := ProgramEndedJob{Handle: handle, Report: ended.Report, line: ended.Line}
+		written, known := writtenOutput(ctx, supervisor.Background, session, handle)
+		if ended.Report == "" || !known || written > 0 && !(ended.WithOutput && written <= bgprocess.ReportedOutputBytes) {
+			job.NextCalls = outputRead(reach, handle)
+			if job.NextCalls == nil {
+				continue
+			}
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs
+}
+
+// writtenOutput is the size of all output of a job, if the host still holds it.
+func writtenOutput(ctx context.Context, background *bgprocess.Registry, session, handle string) (size int, known bool) {
+	snapshot, err := background.Output.ReadCommandOutput(ctx, session, handle, 0)
+	if err != nil || snapshot.Output.Truncated {
+		return 0, false
+	}
+	for _, chunk := range snapshot.Output.Chunks {
+		size += len(chunk.Text)
+	}
+	return size, true
+}
+
+// outputRead is the call that reads a job's output, or nothing when this turn
+// cannot make it.
+func outputRead(reach toolreach.Request, handle string) []toolreach.Call {
+	if reach.RecordsDatabase(recordrelations.Output) == "" {
 		return nil
 	}
-	details := map[string]any{"resource": limit.Resource, "maximum": limit.Maximum, "observed": limit.Observed}
-	if exit != nil {
-		details["command_exit_recorded"] = true
-		details["command_exit_status"] = *exit
+	read := schema.RecordRead(recordrelations.Output, map[string]string{"task_id": handle}, "end_offset", "text")
+	if read == "" {
+		return nil
 	}
-	var paths []string
-	for _, window := range saved {
-		if window.OutputPath != "" {
-			paths = append(paths, window.OutputPath)
+	call, ok := reach.RecordCall(read + " ORDER BY seq")
+	if !ok {
+		return nil
+	}
+	return []toolreach.Call{call}
+}
+
+// fitEndedJobs fits what the result tells of the jobs into limit: first the
+// longest reports of jobs whose output can be read become a line, then the last
+// jobs are left out.
+func fitEndedJobs(jobs []ProgramEndedJob, limit int) []ProgramEndedJob {
+	size := func(job ProgramEndedJob) int {
+		encoded, err := literaljson.Marshal(job)
+		if err != nil {
+			return limit + 1
+		}
+		return len(encoded) + 1
+	}
+	fitted, total := slices.Clone(jobs), 0
+	longest := make([]int, len(jobs))
+	for i, job := range jobs {
+		longest[i] = i
+		total += size(job)
+	}
+	slices.SortStableFunc(longest, func(a, b int) int { return cmp.Compare(len(jobs[b].Report), len(jobs[a].Report)) })
+	for _, i := range longest {
+		if total <= limit {
+			return fitted
+		}
+		if job := &fitted[i]; len(job.NextCalls) > 0 && len(job.line) < len(job.Report) {
+			total -= size(*job)
+			job.Report = job.line
+			total += size(*job)
 		}
 	}
-	if len(paths) != 0 {
-		details["saved_output_paths"] = paths
+	for total > limit {
+		last := len(fitted) - 1
+		total -= size(fitted[last])
+		fitted = fitted[:last]
 	}
-	return &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: details}
+	return fitted
 }

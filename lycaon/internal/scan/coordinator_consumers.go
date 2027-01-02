@@ -12,9 +12,9 @@ func (c *CoordinatorImpl) reuseDedup(
 	delegationID, canonicalPath, queueIdentity, scannerID string,
 	categories []api.ScanCategory,
 	paths []string,
-	reuseKey, supersedes, assessmentID, workflowRunID, sessionID string,
+	reuseKey, assessmentID, workflowRunID, sessionID string,
 ) (*api.CodeScan, error) {
-	existing, err := c.findDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, paths, reuseKey, supersedes)
+	existing, err := c.findDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, paths, reuseKey)
 	if err != nil || existing == nil {
 		return existing, err
 	}
@@ -31,7 +31,11 @@ func (c *CoordinatorImpl) bindContexts(ctx context.Context, rec *api.CodeScan, a
 	if assessmentID == "" && workflowRunID == "" && sessionID == "" {
 		return rec, nil
 	}
-	return c.runs.BindContexts(ctx, rec.ID, assessmentID, workflowRunID, sessionID)
+	bound, err := c.runs.BindContexts(ctx, rec.ID, assessmentID, workflowRunID, sessionID)
+	if err == nil && sessionID != "" {
+		c.reportEnded(ctx, rec.ID)
+	}
+	return bound, err
 }
 
 func projectScanContexts(rec *api.CodeScan, assessmentID, workflowRunID, sessionID string) *api.CodeScan {

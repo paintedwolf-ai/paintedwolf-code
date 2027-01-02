@@ -1,0 +1,143 @@
+package promptrender
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
+)
+
+// Invariant I8 + P35: RESULT_CHANGES_NOT_ADMITTED routes must follow the
+// operation asked for and the named result's own change state, not the
+// worker's state alone. Every route the refusal shows must be admitted for
+// that state and capable of unblocking or guiding the coordinator truthfully.
+func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	ctx := t.Context()
+	s, err := LoadStock(ctx)
+	if err != nil {
+		t.Fatalf("LoadStock: %v", err)
+	}
+	coordStates, err := hoststate.CoordinatorStates(ctx)
+	if err != nil {
+		t.Fatalf("CoordinatorStates: %v", err)
+	}
+	workerStates, err := hoststate.WorkerStates(ctx)
+	if err != nil {
+		t.Fatalf("WorkerStates: %v", err)
+	}
+	cells, err := buildOARAuthorityCells(ctx, s, coordStates, workerStates)
+	if err != nil {
+		t.Fatalf("buildOARAuthorityCells: %v", err)
+	}
+	harness, err := oarproducers.NewHarness(s.Catalog, s.Schemas, s.Engine())
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+
+	var coordCell oarproducers.AuthCell
+	var foundCell bool
+	for _, c := range selectBoundedWorkerRejectionCells(cells) {
+		if c.Role == "coordinator" && writesRow(c.Auth.Reader, "workers_stop") {
+			coordCell = c
+			foundCell = true
+			break
+		}
+	}
+	if !foundCell {
+		t.Fatal("no coordinator that can stop a worker")
+	}
+
+	workerCases := []struct {
+		name           string
+		facts          workerstate.Facts
+		laterUnsettled bool
+	}{
+		{"working", workerstate.Facts{Latest: &workerstate.Round{}}, true},
+		{"asking", workerstate.Facts{Latest: &workerstate.Round{DecisionPending: true}}, true},
+		{"waiting", workerstate.Facts{Latest: &workerstate.Round{Held: true}}, true},
+		{"delivered", workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
+		{"failed", workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: false}}, false},
+		{"recovering", workerstate.Facts{Recovery: workerstate.RecoveryNeeded, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
+		{"unreadable", workerstate.Facts{Recovery: workerstate.RecordUnavailable, Latest: &workerstate.Round{}}, true},
+		{"closed", workerstate.Facts{Closed: true, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
+	}
+
+	ops := []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve}
+
+	for _, wc := range workerCases {
+		view := workerstate.Derive(wc.facts)
+		for _, change := range workerstate.AllResultChangeValues() {
+			for _, inFlight := range []bool{false, true} {
+				if inFlight && change != workerstate.ResultChangeOpen && change != workerstate.ResultChangeShelved {
+					continue
+				}
+				rf := workerstate.ResultFacts{
+					Settled:             true,
+					Change:              change,
+					Reviewable:          change != workerstate.ResultChangeNone,
+					LaterRoundUnsettled: wc.laterUnsettled,
+					PromotionInFlight:   inFlight,
+				}
+				admitted := workerstate.DeriveResult(wc.facts, rf)
+				for _, op := range ops {
+					if slices.Contains(admitted, op) {
+						continue
+					}
+					ref := &workerops.Refusal{
+						Worker:        "parser-fix",
+						Op:            op,
+						View:          view,
+						ChangedResult: "result-1",
+						ResultScoped:  true,
+						ResultOps:     admitted,
+						ResultFacts:   rf,
+					}
+					var reject *toolrejection.ToolReject
+					if !errors.As(worker.ToolRejectFromError(t.Context(), "command", "parser-fix", "", ref, "result-1"), &reject) || reject.Code != policycode.ResultChangesNotAdmitted {
+						t.Fatalf("state=%s change=%s inFlight=%v op=%s: producer did not emit RESULT_CHANGES_NOT_ADMITTED: %v", view.State, change, inFlight, op, reject)
+					}
+					obs := harness.ObserveRejectedTool(ctx, coordCell, "command", nil, reject)
+					if strings.TrimSpace(obs.HostActions) == "" {
+						t.Fatalf("state=%s change=%s inFlight=%v op=%s: RESULT_CHANGES_NOT_ADMITTED rendered no host actions", view.State, change, inFlight, op)
+					}
+					label := fmt.Sprintf("RESULT_CHANGES_NOT_ADMITTED/%s/%s/inFlight=%v/%s", wc.name, change, inFlight, op)
+					if viols := checkClaimsOnce(s, label, obs.HostActions, coordCell.Auth, coordCell.Mode, coordCell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
+						t.Errorf("%s: claim violations: %v", label, viols)
+					}
+
+					// Stopping the worker is the right route ONLY when the operation
+					// is reject (on open or shelved) or shelve (on open), no promotion
+					// is in flight, the worker is not closed/recovering, and a later
+					// round is unsettled.
+					wantStop := !wc.facts.Closed && wc.facts.Recovery == workerstate.NoRecovery && !inFlight && wc.laterUnsettled &&
+						((op == workerstate.OpReject && (change == workerstate.ResultChangeOpen || change == workerstate.ResultChangeShelved)) ||
+							(op == workerstate.OpShelve && change == workerstate.ResultChangeOpen))
+
+					offersCancel := strings.Contains(obs.HostActions, "UPDATE workers")
+					offersAnswer := strings.Contains(obs.HostActions, "decision_answers")
+
+					if wantStop && !offersCancel {
+						t.Errorf("%s: expected the stop of the worker, got: %s", label, obs.HostActions)
+					}
+					if !wantStop && offersCancel {
+						t.Errorf("%s: unexpectedly offered the stop for %s on %s result: %s", label, op, change, obs.HostActions)
+					}
+					if offersAnswer {
+						t.Errorf("%s: unexpectedly offered an answer (answering never unblocks %s): %s", label, op, obs.HostActions)
+					}
+				}
+			}
+		}
+	}
+}

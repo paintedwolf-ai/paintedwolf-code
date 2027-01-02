@@ -3,26 +3,22 @@ id: SUBMIT_VERDICT_CITATIONS_REQUIRED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_expected_call, paintedwolf.review_observed_handles]
+requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_observed_handles, paintedwolf.session_records, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATIONS_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [ungrounded_sample]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
-message: Terminal verdict requires top-level cited_evidence or cited_urls from observed tool results.
-what: "The terminal verdict carried no usable top-level citations."
+message: A verdict that ends the review must cite observed results in cited_evidence or cited_urls.
+what: "The terminal verdict cites nothing that can be checked."
 cause: "cited_evidence and cited_urls were empty or absent."
 why: "Terminal adjudication must trace to observed evidence and every owed reviewer."
-fix: 'Use the current call shape: {{ paintedwolf.review_expected_call }}. Evidence-handle objects use handle. Available observed sample: {{ paintedwolf.review_observed_handles }}. {{ paintedwolf.next_steps }}'
-instead: "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them."
+fix: "Set `cited_evidence`, a JSON list of objects with `handle` or `path`, or `cited_urls`. Observed in this session, for example: {{ paintedwolf.review_observed_handles }}. {{ paintedwolf.next_steps }}\n\n{{ paintedwolf.verdict_kept_open }}"
+instead: "Cite what the review has read; do not invent handles or repeat completed reviews merely to cite them."
 x-paintedwolf-scenarios:
-  - id: recall_callable
-    vars:
-      can_recall: true
-  - id: recall_not_callable
-    vars:
-      can_recall: false
   - id: missing
     vars:
-      review_expected_call: 'submit_verdict(verdict={verdict: CHALLENGED}, cited_evidence=[{"handle":"reviewer:read#1"}], cited_urls=[])'
+      open_verdict: 1c9e6679-7425-40de-944b-e07fc1f90ae7
+      review_expected_call: '{verdict: CHALLENGED|SUPPORTED}'

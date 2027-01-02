@@ -69,14 +69,10 @@ func (q *Queries) GetFinding(ctx context.Context, arg GetFindingParams) (GetFind
 	return i, err
 }
 
-const insertFinding = `-- name: InsertFinding :execrows
-
+const insertFinding = `-- name: InsertFinding :one
 INSERT INTO findings (session_id, agent, summary, ref, body, created_at)
-SELECT ?1, ?2, ?3, ?4, ?5, ?6
-WHERE NOT EXISTS (
-  SELECT 1 FROM findings WHERE session_id = ?1
-    AND agent = ?2 AND summary = ?3 AND ref = ?4 AND body = ?5
-)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id
 `
 
 type InsertFindingParams struct {
@@ -88,9 +84,8 @@ type InsertFindingParams struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// Worker findings surfaced to the coordinator.
 func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertFinding,
+	row := q.db.QueryRowContext(ctx, insertFinding,
 		arg.SessionID,
 		arg.Agent,
 		arg.Summary,
@@ -98,10 +93,9 @@ func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) (i
 		arg.Body,
 		arg.CreatedAt,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const latestWorkerFindingDelivery = `-- name: LatestWorkerFindingDelivery :one
@@ -121,6 +115,7 @@ func (q *Queries) LatestWorkerFindingDelivery(ctx context.Context, workerJobID s
 }
 
 const listFindingsAfterID = `-- name: ListFindingsAfterID :many
+
 SELECT id, agent, summary, ref, body, created_at FROM findings
 WHERE session_id = ? AND id > ?
   AND (?3 = '' OR agent != ?3)
@@ -144,6 +139,7 @@ type ListFindingsAfterIDRow struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// Worker findings surfaced to the coordinator.
 func (q *Queries) ListFindingsAfterID(ctx context.Context, arg ListFindingsAfterIDParams) ([]ListFindingsAfterIDRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFindingsAfterID,
 		arg.SessionID,

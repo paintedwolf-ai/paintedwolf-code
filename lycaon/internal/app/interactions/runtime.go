@@ -8,12 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/preview"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
 	"time"
 )
 
@@ -22,7 +20,6 @@ type ResourceLifetime interface {
 }
 type Runtime struct {
 	Processes *bgprocess.Registry
-	Calls     *heldcall.Registry
 	Pages     *pagesession.Registry
 	Preview   *preview.Controller
 	publisher *events.Publisher
@@ -32,7 +29,7 @@ type Runtime struct {
 func New(publisher *events.Publisher, resources ResourceLifetime) *Runtime {
 	return &Runtime{publisher: publisher, resources: resources}
 }
-func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), runs processruns.Recorder, cleanup func(string, int, func(context.Context, string) error) error) error {
+func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, runs processruns.Recorder, cleanup func(string, int, func(context.Context, string) error) error) error {
 	var publishProcess bgprocess.StreamPublisher
 	var publishProject bgprocess.ProjectBackgroundPublisher
 	if r.publisher != nil {
@@ -52,13 +49,6 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 		defer cancel()
 		return processes.Lifecycle.Close(closeCtx)
 	})
-	r.Calls = heldcall.New(r.publisher.PublishProcess, settled)
-	calls := r.Calls
-	r.resources.Track("held-calls", 49, func(ctx context.Context) error {
-		closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		return calls.Close(closeCtx)
-	})
 	r.Pages = pagesession.NewRegistry(pagesession.DefaultConfig())
 	pages := r.Pages
 	r.resources.Track("browser-pages", 40, func(ctx context.Context) error { pages.Close(ctx); return nil })
@@ -72,9 +62,6 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 	return nil
 }
 func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool, objectives ...progress.Store) error {
-	if err := heldtools.Register(reg, r.Calls); err != nil {
-		return fmt.Errorf("held call tools: %w", err)
-	}
 	if err := native.RegisterTerminalSessionTools(reg, r.Processes); err != nil {
 		return fmt.Errorf("terminal session tools: %w", err)
 	}

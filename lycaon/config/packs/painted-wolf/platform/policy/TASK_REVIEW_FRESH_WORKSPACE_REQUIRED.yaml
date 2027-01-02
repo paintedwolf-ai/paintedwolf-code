@@ -2,14 +2,13 @@ spec_version: "1.0"
 id: TASK_REVIEW_FRESH_WORKSPACE_REQUIRED
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - task
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.workflow_work_id]
 when: paintedwolf.rejection_code == "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: A question reassessment requires a fresh worker workspace.
 what: A question reassessment requires a fresh worker workspace.
 cause: Investigation outputs must be propagated before the reviewer starts.
@@ -18,5 +17,5 @@ instead: Start a new reviewer worker with the registered work identity; retain e
 x-paintedwolf-scenarios:
   - id: rejected
     vars:
-      tool: task
+      tool: command
       workflow_work_id: review/question/c1/skeptic

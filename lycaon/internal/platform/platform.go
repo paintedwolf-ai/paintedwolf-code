@@ -3,29 +3,36 @@ package platform
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // PolicyContext is input for unified pre-tool policy evaluation.
 type PolicyContext struct {
+	// Row is the operation of a row change in the host's records, whose lasting
+	// name is ToolName. A tool call has none.
+	Row             *hitl.RowOperation
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	BoundStages     []toolcontract.ExecutionStage
-	EntryTool       string
-	ProfileID       string
-	ToolAccess      sandbox.ToolAccess
-	ToolName        string
-	ToolArgs        map[string]any
-	PathArguments   []string
-	// ResolvedFiles holds physical path identities for the invocation.
+	hitl.ActionEntry
+	ProfileID     string
+	ToolAccess    sandbox.ToolAccess
+	ToolName      string
+	ToolArgs      map[string]any
+	PathArguments []string
+	// EntryFiles and ResolvedFiles are the absolute places of the call's files
+	// before and after links are followed.
+	EntryFiles         []string
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
 	ApprovedFileAccess []pathgrant.Path
@@ -38,8 +45,10 @@ type PolicyContext struct {
 	// Durable leases bind to ProjectID, not ProjectDir.
 	ProjectID  string
 	ProjectDir string
-	SessionID  string
-	ActionID   string
+	// Folders are the project folders of the call.
+	Folders   []pathrule.Folder
+	SessionID string
+	ActionID  string
 	// ParentSessionID scopes worker grants to the coordinator session.
 	ParentSessionID string
 	RootSessionID   string
@@ -54,12 +63,8 @@ type PolicyContext struct {
 	AuthorizedExecutionCapabilities []string
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
 	CurrentActionReview *hitl.CurrentActionReview
-	// AuthorizedDirectIP is true when a current-call direct-IP permit covers this invocation.
-	AuthorizedDirectIP bool
-	// DirectIPRequested is true when the would-be confinement selects NetworkDirectIP.
-	DirectIPRequested    bool
-	DirectIPVisibility   string
-	DeclaredDestinations []string
+	// DirectIP holds direct-IP authorization and request state for this invocation.
+	DirectIP PolicyDirectIP
 	// BoundaryApprovalSatisfied is true when the current action's typed capability
 	// checkpoint already resolved the approval result produced for this boundary.
 	BoundaryApprovalSatisfied bool
@@ -67,6 +72,16 @@ type PolicyContext struct {
 	PolicyWritesReviewed bool
 	// PackageExecution is the resolved package action.
 	PackageExecution *packageexec.Execution
+}
+
+// PolicyDirectIP groups direct-IP policy state for a single invocation.
+type PolicyDirectIP struct {
+	// Authorized is true when a current-call direct-IP permit covers this invocation.
+	Authorized bool
+	// Requested is true when the would-be confinement selects NetworkDirectIP.
+	Requested            bool
+	Visibility           string
+	DeclaredDestinations []string
 }
 
 // ChatSessionID returns the chat's root session, the identity chat-lifetime
@@ -109,12 +124,30 @@ type PolicyEngine interface {
 // ToolFilter limits listed tools for a profile.
 type ToolFilter struct {
 	// SurfaceID pins the coordinator declaration for typed native operations.
-	SurfaceID         string
-	ProfileID         string
-	ToolAccess        sandbox.ToolAccess
-	Namespace         string
-	ProjectRootCount  int
-	PythonSession     toolcontract.PythonSession
-	Rootless          bool
-	OmitStandingDraft bool
+	SurfaceID string
+	// WorkflowPhase is the active workflow phase name, empty when no workflow runs.
+	WorkflowPhase string
+	// LaterPhaseSurfaces are the coordinator surfaces of non-terminal phases
+	// reachable after WorkflowPhase in the running workflow.
+	LaterPhaseSurfaces []string
+	ProfileID          string
+	ToolAccess         sandbox.ToolAccess
+	Namespace          string
+	ProjectRootCount   int
+	PythonSession      toolcontract.PythonSession
+	Rootless           bool
+	// ProjectID and ProjectDir select the approval rules a turn runs under.
+	ProjectID, ProjectDir string
+	// RecordsDatabase is the quoted command word by which the turn addresses the
+	// session records, or empty when it cannot.
+	RecordsDatabase string
+	// RootDatabases are the quoted command words by which the turn addresses the
+	// database of each folder, by root id.
+	RootDatabases map[string]string
+	// RecordTopology is the turn's session position, which decides the record
+	// relations it can have rows of.
+	RecordTopology recordrelations.Topology
+	// RecordWriteMode is the session mode for the turn's record writes, or empty
+	// for a turn that states none.
+	RecordWriteMode recordrelations.WriteMode
 }

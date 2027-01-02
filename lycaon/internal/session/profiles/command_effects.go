@@ -2,7 +2,8 @@ package profiles
 
 import (
 	"context"
-	"slices"
+	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -18,26 +19,6 @@ type effectiveModeResolver interface {
 
 var readOnlyCommandEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 
-// ForSession returns the effective tool profiles constrained by the session posture.
-func (m *Service) ForSession(ctx context.Context, sess *api.Session) []sandbox.ToolProfile {
-	var profiles []sandbox.ToolProfile
-	if m != nil && m.catalog != nil {
-		if view := m.catalog.ViewForSession(ctx, sess); view != nil {
-			if view.Unavailable != nil {
-				return nil
-			}
-			profiles = view.ToolProfiles
-		}
-	}
-	if len(profiles) == 0 {
-		profiles, _ = sandbox.LoadToolProfiles()
-	}
-	if sess == nil {
-		return profiles
-	}
-	return m.ConstrainCommandProfiles(ctx, sess.ID, profiles)
-}
-
 // ConstrainCommandProfiles freezes the actual session posture and round mode
 // restriction into the same effective profiles that the sandbox snapshots for
 // native admission. Lookup failure closes only the command surface; retained
@@ -50,58 +31,88 @@ func (m *Service) ConstrainCommandProfiles(ctx context.Context, sessionID string
 	return m.ConstrainSessionProfiles(ctx, sess, input)
 }
 
-// ConstrainSessionProfiles applies sess's posture restriction to input; a nil
-// session or an unresolved posture closes the command surface.
+// ConstrainSessionProfiles applies to input what sess's folders, posture and
+// mode leave of it; a nil session or an unresolved posture or mode closes the
+// command surface. Without a folder, a command reaches records only.
 func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Session, input []sandbox.ToolProfile) []sandbox.ToolProfile {
-	var allowed toolcontract.CommandEffects
+	var allowed, posture toolcontract.CommandEffects
+	askMode := false
 	if m != nil && sess != nil {
 		if registry, err := m.EffectivePostures(ctx, sess); err == nil {
-			if posture, err := registry.Get(sess.Posture); err == nil {
-				if mode, ok := m.sessionCommandMode(ctx, sess); ok {
-					allowed = posture.CommandEffects
+			if spec, err := registry.Get(sess.Posture); err == nil {
+				mode, modeErr := m.sessionCommandMode(ctx, sess)
+				if modeErr != nil {
+					slog.WarnContext(ctx, "command profile mode lookup failed; closing command surface", "session_id", sess.ID, "error", modeErr)
+				} else {
+					posture = spec.CommandEffects
+					allowed = posture
 					if mode == api.SessionModeAsk {
+						askMode = true
 						allowed &= readOnlyCommandEffects
 					}
 				}
 			}
 		}
 	}
-	output := slices.Clone(input)
+	output := sandbox.ProfilesFor(input, m.hasFolder(ctx, sess))
 	for index := range output {
-		output[index].CommandEffects &= allowed
+		granted := output[index].CommandEffects
+		output[index].CommandEffects = granted.RestrictClasses(allowed)
+		if posture != 0 {
+			afterPosture := granted.RestrictClasses(posture)
+			output[index].HeldByPosture = granted &^ afterPosture
+			if askMode {
+				output[index].HeldByAskMode = afterPosture &^ output[index].CommandEffects
+			}
+		}
 	}
 	return output
+}
+
+// hasFolder is false where the folders cannot be read: the narrower reach holds.
+func (m *Service) hasFolder(ctx context.Context, sess *api.Session) bool {
+	if m == nil || sess == nil {
+		return false
+	}
+	has, err := m.workspace.HasFolder(ctx, sess)
+	return err == nil && has
 }
 
 // sessionCommandMode is the mode sess's commands run in. A worker the spawn has
 // not created yet has no ID; it takes its parent chain's recorded mode, as the
 // created worker will, and never the round binding of its parent.
-func (m *Service) sessionCommandMode(ctx context.Context, sess *api.Session) (api.SessionMode, bool) {
+func (m *Service) sessionCommandMode(ctx context.Context, sess *api.Session) (api.SessionMode, error) {
 	if sess.IsWorkerChild() && strings.TrimSpace(sess.ID) == "" {
 		return m.recordedCommandMode(ctx, strings.TrimSpace(sess.ParentSessionID))
 	}
 	return m.effectiveCommandMode(ctx, sess.ID)
 }
 
-func (m *Service) effectiveCommandMode(ctx context.Context, sessionID string) (api.SessionMode, bool) {
+func (m *Service) effectiveCommandMode(ctx context.Context, sessionID string) (api.SessionMode, error) {
 	if mode, ok := hostctx.RoundMode(ctx, sessionID); ok {
-		return mode, mode == api.SessionModeAgent || mode == api.SessionModeAsk
+		if mode != api.SessionModeAgent && mode != api.SessionModeAsk {
+			return "", fmt.Errorf("unknown round session mode %q for %s", mode, sessionID)
+		}
+		return mode, nil
 	}
 	return m.recordedCommandMode(ctx, sessionID)
 }
 
-func (m *Service) recordedCommandMode(ctx context.Context, sessionID string) (api.SessionMode, bool) {
+func (m *Service) recordedCommandMode(ctx context.Context, sessionID string) (api.SessionMode, error) {
 	if m == nil || m.store == nil {
-		return "", false
+		return "", fmt.Errorf("session store required to read mode for %s", sessionID)
 	}
 	resolver, ok := m.store.(effectiveModeResolver)
 	if !ok {
-		return "", false
+		return "", fmt.Errorf("session store does not resolve effective mode for %s", sessionID)
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sessionID)
 	if err != nil {
-		return "", false
+		return "", fmt.Errorf("resolve effective mode for %s: %w", sessionID, err)
 	}
 	mode, err := root.WithModeIntent(nil)
-	return mode, err == nil
+	if err != nil {
+		return "", fmt.Errorf("resolve mode intent for %s: %w", sessionID, err)
+	}
+	return mode, nil
 }

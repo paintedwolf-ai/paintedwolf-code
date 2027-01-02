@@ -16,9 +16,9 @@ from snapshot import ROOT
 
 
 def empty_facts():
-    return {'version':1,'root_session_id':'root','project_id':'project','execution':None,'allowance':None,'workers':[],
+    return {'version':2,'root_session_id':'root','project_id':'project','execution':None,'allowance':None,'workers':[],
             'effects':[],'promotions':{},'snapshots':{},'verification':[],'delivered_paths':[],
-            'sessions':[{'id':'root','parent_id':'','messages':[],'invocations':[],'checkpoints':[],'workflows':[],'verdicts':[]}]}
+            'sessions':[{'id':'root','parent_id':'','messages':[],'invocations':[],'checkpoints':[],'workflows':[],'verdicts':[],'records':[],'waits':[]}]}
 
 
 class EvidenceCase(unittest.TestCase):
@@ -86,6 +86,11 @@ CREATE TABLE source_effects (
     operation_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL,
     entry_kind TEXT NOT NULL, op TEXT NOT NULL
 );
+CREATE TABLE record_commits (
+    session_id TEXT NOT NULL, operation_id TEXT NOT NULL, position INTEGER NOT NULL, tool_call_id TEXT NOT NULL,
+    commit_outcome TEXT, end_outcome TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE wait_leases (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE landed_changes (worker_job_id TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE source_snapshots (id TEXT PRIMARY KEY, roots_key TEXT NOT NULL, capture_quality TEXT NOT NULL);
 CREATE TABLE source_snapshot_roots (snapshot_id TEXT NOT NULL, root_path TEXT NOT NULL, ordinal INTEGER NOT NULL, manifest_id TEXT NOT NULL);
@@ -167,6 +172,11 @@ class EpisodeExportTests(unittest.TestCase):
                     'INSERT INTO source_operations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     ('op-1', 'proj', session, 'job-1', 'c1', 'write', '2026-09-07T12:00:01Z', '', 'agent'),
                 )
+                started = {'status': 'applied', 'rows': [{'relation': 'workers', 'row_id': 'w-1', 'job_id': 'job-1', 'outcome': 'started'}]}
+                refused = {'status': 'refused', 'relation': 'landings', 'refused': {'code': 'X'}}
+                db.execute('INSERT INTO record_commits VALUES (?, ?, 1, ?, ?, NULL, ?)', (session, 'op-a', 'c1', json.dumps(started), '2026-09-07T12:00:00Z'))
+                db.execute('INSERT INTO record_commits VALUES (?, ?, 1, ?, NULL, ?, ?)', (session, 'op-b', 'c2', json.dumps(refused), '2026-09-07T12:00:01Z'))
+                db.execute("INSERT INTO wait_leases VALUES ('w1', ?, 'c3', 'resolved', '2026-09-07T12:00:01Z')", (session,))
                 db.execute("INSERT INTO source_effects VALUES ('op-1', 1, 'app.py', 'file', 'write')")
                 db.execute("INSERT INTO landed_changes VALUES ('job-1', '2026-09-07T12:00:02Z')")
                 db.execute("INSERT INTO source_snapshots VALUES ('snap-1', 'rk-1', 'exact'), ('snap-2', 'rk-2', 'exact')")
@@ -189,6 +199,10 @@ class EpisodeExportTests(unittest.TestCase):
             self.assertEqual(facts['allowance']['exhausted_attempt_id'], 'att-2')
             self.assertEqual(len(facts['sessions']), 2)
             self.assertEqual(facts['workers'][0]['id'], 'job-1')
+            root = episode_evidence.member(facts, session)
+            self.assertEqual([(r['tool_call_id'], r['relation'], r['status'], r['job_id']) for r in root['records']],
+                             [('c1', 'workers', 'applied', 'job-1'), ('c2', 'landings', 'refused', '')])
+            self.assertEqual([w['status'] for w in root['waits']], ['resolved'])
             self.assertEqual(facts['promotions'], {'job-1': '2026-09-07T12:00:02Z'})
             self.assertEqual(len(facts['verification']), 1)
             with self.assertRaises(ValueError):

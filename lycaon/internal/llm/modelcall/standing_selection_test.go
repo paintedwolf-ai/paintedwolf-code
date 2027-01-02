@@ -16,8 +16,11 @@ func TestActivationsExplainAProcedureChangeAndAreJudgedOnlyForOne(t *testing.T) 
 			activation := StandingActivation{ID: 7, Authority: authority, Tools: []string{"task"}}
 			procedures := PromptSourceEntry{Tier: PromptSourceTierStanding, SourceID: StandingToolProceduresSourceID}
 			before := map[string]PromptSourceEntry{procedures.SourceID: procedures}
+			var offered []PromptSourceEntry
 			if f.sentBefore {
-				before[toolSourceID("task")] = PromptSourceEntry{Tier: PromptSourceTierTools, SourceID: toolSourceID("task")}
+				task := PromptSourceEntry{Tier: PromptSourceTierTools, SourceID: toolSourceID("task")}
+				before[task.SourceID] = task
+				offered = append(offered, task)
 			}
 			var previous StandingState
 			if f.seen {
@@ -37,7 +40,7 @@ func TestActivationsExplainAProcedureChangeAndAreJudgedOnlyForOne(t *testing.T) 
 				}
 				return nil
 			}}
-			receipts := current.TransitionReceipts(previous, before, []PromptSourceEntry{procedures})
+			receipts := current.TransitionReceipts(previous, before, append(offered, procedures))
 			wantJudged, wantReceipts := 0, 0
 			if !f.seen && !f.sentBefore && f.changed {
 				wantJudged = 1
@@ -54,5 +57,64 @@ func TestActivationsExplainAProcedureChangeAndAreJudgedOnlyForOne(t *testing.T) 
 				}
 			}
 		}
+	}
+}
+
+// Tools that leave the offer explain a change of the procedures; so do joining
+// tools that take part in them. An unchanged offer explains none.
+func TestOfferChangesExplainAProcedureChange(t *testing.T) {
+	tool := func(name string) PromptSourceEntry {
+		return PromptSourceEntry{Tier: PromptSourceTierTools, SourceID: toolSourceID(name)}
+	}
+	was := PromptSourceEntry{Tier: PromptSourceTierStanding, SourceID: StandingToolProceduresSourceID}
+	now := was
+	now.ContentDigest = sha256.Sum256([]byte("changed"))
+	state := StandingState{ProcedureTools: func(tools []string) []string {
+		return slices.DeleteFunc(slices.Clone(tools), func(name string) bool { return name == "unrelated" })
+	}}
+	for name, tc := range map[string]struct {
+		before, after []string
+		want          string
+	}{
+		"left":             {before: []string{"command", "worker_history"}, after: []string{"command"}, want: "worker_history"},
+		"joined":           {before: []string{"command"}, after: []string{"command", "worker_history"}, want: "worker_history"},
+		"unrelated joined": {before: []string{"command"}, after: []string{"command", "unrelated"}},
+		"unchanged":        {before: []string{"command"}, after: []string{"command"}},
+	} {
+		before := map[string]PromptSourceEntry{was.SourceID: was}
+		for _, tool := range tc.before {
+			before[toolSourceID(tool)] = PromptSourceEntry{Tier: PromptSourceTierTools, SourceID: toolSourceID(tool)}
+		}
+		after := []PromptSourceEntry{now}
+		for _, name := range tc.after {
+			after = append(after, tool(name))
+		}
+		receipts := state.TransitionReceipts(StandingState{}, before, after)
+		if tc.want == "" {
+			if len(receipts) != 0 {
+				t.Errorf("%s: receipts = %+v", name, receipts)
+			}
+			continue
+		}
+		if len(receipts) != 1 || receipts[0].RequestID != tc.want || !receipts[0].Covers(now) {
+			t.Errorf("%s: receipts = %+v", name, receipts)
+		}
+	}
+}
+
+// Only a changed input explains a changed standing row; the same inputs with
+// another text stay unexplained.
+func TestStandingInputsExplainOnlyTheirOwnChange(t *testing.T) {
+	was := PromptSourceEntry{Tier: PromptSourceTierStanding, SourceID: StandingSystemPromptSourceID, Inputs: map[string]string{"roster": "a", "mode": "b"}}
+	now := was
+	now.ContentDigest = sha256.Sum256([]byte("changed"))
+	before := map[string]PromptSourceEntry{was.SourceID: was}
+	if got := (StandingState{}).TransitionReceipts(StandingState{}, before, []PromptSourceEntry{now}); len(got) != 0 {
+		t.Fatalf("the same inputs explained a change: %+v", got)
+	}
+	now.Inputs = map[string]string{"roster": "c", "mode": "b"}
+	got := StandingState{}.TransitionReceipts(StandingState{}, before, []PromptSourceEntry{now})
+	if len(got) != 1 || got[0].RequestID != "roster" || !got[0].Covers(now) {
+		t.Fatalf("receipts = %+v", got)
 	}
 }

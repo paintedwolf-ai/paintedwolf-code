@@ -102,7 +102,7 @@ func (e *Capabilities) preflightSocketCapability(
 	if e.socketRuntime != nil {
 		chatGrants = e.socketRuntime.AppliedGrants(chatSession)
 	}
-	durableGrants := e.durableSocketGrants(tc)
+	durableGrants := e.durableSocketGrants(tc.Identity.ProjectID)
 	requested, reject := capabilityrequest.ResolveCapabilitySockets(&capabilityrequest.CapabilityRequest{SocketPaths: socketPaths})
 	if reject != nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
@@ -205,7 +205,7 @@ func (e *Capabilities) preflightSocketCapability(
 		if !capabilitygrants.GrantAuthorized(grant, authorized) {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 				Code: policycode.SandboxSocketPathChanged,
-				Data: map[string]any{"reason": "approval did not install current-call socket authority"},
+				Data: map[string]any{"path": grant.ApprovedPath, "reason": "approval did not install current-call socket authority"},
 			})
 		}
 	}
@@ -257,6 +257,7 @@ func socketCapabilityProposedAction(
 			Tool:          tool,
 			Args:          args,
 			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
+			EntryFiles:    EntryApprovalFiles(tool, args, tc),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
 			ActionID:      tc.EffectActionID(),
 		},
@@ -312,7 +313,9 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 		predicted.Socket.SocketScopes = maps.Clone(scopes)
 		review := e.buildDirectIPApprovalReview(ctx, tool, args, predicted, capReq.DirectIP.DeclaredDestinations)
 		if e.directIPRuntime == nil || !e.directIPRuntime.Authorized(tc.PermitIdentity(), review.Lease.ActionDigest) {
-			if !e.directIPLeaseAuthorizes(review.Action, predicted, review.Lease) {
+			if e.directIPLeaseCovers(review.Action, review.Lease) {
+				e.issueLeasedDirectIPPermit(review.Action, predicted, review.Lease)
+			} else {
 				direct = &review
 			}
 		}

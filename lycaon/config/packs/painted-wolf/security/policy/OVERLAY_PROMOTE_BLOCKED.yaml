@@ -1,0 +1,43 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_BLOCKED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_BLOCKED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: rule:overlay_promote
+x-paintedwolf-decided-by: outside
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is kept. Landing is blocked.'
+what: 'The worker result is saved but could not be landed.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The destination is not ready.{% endif %}'
+why: 'Landing now could overwrite changes or leave the project inconsistent.'
+fix: 'Keep the result and resolve the block before landing again. {{ paintedwolf.next_steps }}'
+instead: 'If the block needs attention, tell the user what prevented landing.'
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [git_boundary, transaction_unfinished, unknown_spelling]
+  words:
+    git_boundary:
+      cause: A path crosses a repository boundary.
+    transaction_unfinished:
+      cause: A previous landing transaction did not finish.
+    unknown_spelling:
+      cause: A path spelling could not be resolved safely in the destination.
+x-paintedwolf-scenarios:
+  - id: transaction_unfinished
+    vars:
+      overlay_id: result-recovery
+      worker: parser-fix
+      reason: transaction_unfinished
+  - id: unknown_spelling
+    vars:
+      overlay_id: result-spelling
+      worker: parser-fix
+      reason: unknown_spelling
+  - id: git_boundary
+    vars:
+      overlay_id: result-git-boundary
+      worker: parser-fix
+      reason: git_boundary

@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: NOT_A_WORKER
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.agent_type, paintedwolf.rejection_code, paintedwolf.workflow_allowed_agents]
+when: paintedwolf.rejection_code == "NOT_A_WORKER"
+effect: block
+x-paintedwolf-audience:
+  - coordinator
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
+message: Agent does not run as a worker
+what: '`{{ paintedwolf.agent_type }}` does not run as a worker.'
+cause: The definition of this agent gives it another role than worker.
+why: Only an agent that is defined as a worker can take work from the coordinator.
+fix: '{% if paintedwolf.workflow_allowed_agents %}Start one of these agents: {{ paintedwolf.workflow_allowed_agents }}.{% else %}No worker can start now. Do the work with your own tools, or tell the user that it needs a worker.{% endif %}'
+instead: Do not start this agent again.
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      agent_type: coordinator
+      tool: workers.insert
+      workflow_allowed_agents: [implementer]
+  - id: no_other_agent
+    vars:
+      agent_type: coordinator
+      tool: workers.insert

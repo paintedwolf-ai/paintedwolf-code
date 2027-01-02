@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcetree"
@@ -55,6 +56,7 @@ func (service *sourceViewService) projectGeneration(project string) uint64 {
 }
 
 type sourceView struct {
+	responses      *httpio.Responder
 	interests      pagedview.ViewportInterests
 	presentationMu sync.Mutex
 	intentMu       sync.RWMutex
@@ -101,7 +103,14 @@ type sourceViewNavigation struct {
 	workers              []wire.WorkerWorkspaceDescriptor
 	workerBranchRoots    map[string]struct{}
 	workerFamilySessions map[string]struct{}
-	workersUnavailable   bool
+	// workersUnread is set when the last read of the workers failed. Workers known
+	// from before stay shown.
+	workersUnread bool
+	// chatRefreshDue asks for the chat's places once the tree is prepared.
+	chatRefreshDue bool
+	// pendingSavedDisclosures holds saved chat disclosures whose worker or outside
+	// folder was not yet listed when the view was created or the chat was selected.
+	pendingSavedDisclosures []wire.SourceTreeDisclosure
 }
 
 type sourceViewReviewing struct {

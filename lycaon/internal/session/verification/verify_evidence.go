@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
@@ -62,18 +63,14 @@ func (m *Service) RecordSourceRunEvidence(
 	if strings.TrimSpace(run.Command) == "" {
 		return
 	}
-	if m.sessionStore == nil || sessionID == "" || sess.ID != sessionID {
+	if sessionID == "" || sess.ID != sessionID {
 		return
 	}
-	runID, err := sessiontree.ResolveRoot(ctx, m.sessionStore, sessionID)
-	if err != nil {
-		slog.WarnContext(ctx, "Cannot locate verification records", "session_id", sessionID, "error", err)
-		return
-	}
-	m.RecordSourceRunTerminal(ctx, sess, runID, tool, run, time.Now().UTC())
+	m.RecordSourceRunTerminal(ctx, sess, "", tool, run, time.Now().UTC())
 }
 
 const (
+	// ProducerVerify names records made while verify was a tool.
 	ProducerVerify  = "verify"
 	ProducerCommand = "command"
 )
@@ -96,7 +93,11 @@ func (m *Service) RecordSourceRunTerminal(
 		return
 	}
 	if strings.TrimSpace(runID) == "" {
-		runID = sess.ID
+		runID = sessiontree.Root(sess)
+		if runID == "" {
+			slog.WarnContext(ctx, "Cannot locate verification records", "session_id", sess.ID)
+			return
+		}
 	}
 	// Evidence persistence screens literal credentials independently of the transcript.
 	command = m.transcript.ScreenText(ctx, command)
@@ -121,6 +122,9 @@ func (m *Service) RecordSourceRunTerminal(
 	}
 	if run.ProgramID != "" {
 		rec.Artifacts["verdict_scope"] = "program"
+		if run.IsCheck {
+			rec.Artifacts["verdict_scope"] = "check"
+		}
 		rec.Artifacts["program_id"] = run.ProgramID
 	}
 	rec.Artifacts["source_revision"] = run.SourceRevision
@@ -150,20 +154,16 @@ func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) st
 	return strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 }
 
-func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
-	root, err := m.sourceEvidenceRoot(ctx, sess)
-	if err != nil {
-		return ""
-	}
-	return root
-}
-
 func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (string, error) {
 	if m == nil || sess == nil {
 		return "", nil
 	}
 	if m.workerQueue != nil && sess.IsWorkerChild() {
-		if task, ok := m.workerQueue.Get(workercontext.Job(ctx)); ok && task != nil {
+		task, ok, err := m.workerQueue.ReadTask(ctx, workercontext.Job(ctx))
+		if err != nil {
+			return "", err
+		}
+		if ok && task != nil {
 			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
 				return root, nil
 			}
@@ -183,6 +183,49 @@ func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (st
 	return strings.TrimSpace(root), nil
 }
 
+// SessionRevision leaves the revision unknown if the session's source cannot be established.
+func (m *Service) SessionRevision(ctx context.Context, sess *api.Session) (string, string) {
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return "", ""
+	}
+	return m.Revision(ctx, root)
+}
+
+// FolderContents identifies the contents of every folder the session works in, in
+// order. known is false when any attached folder's contents cannot be identified.
+func (m *Service) FolderContents(ctx context.Context, sess *api.Session) (contents []string, known bool, err error) {
+	active, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return nil, false, err
+	}
+	var folders []string
+	if active != "" {
+		folders = append(folders, active)
+	}
+	if !sess.IsWorkerChild() && m.workspace != nil {
+		roots, err := m.workspace.Roots(ctx, sess)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, root := range roots {
+			if root.Path != "" && !slices.Contains(folders, root.Path) {
+				folders = append(folders, root.Path)
+			}
+		}
+	}
+	contents = make([]string, len(folders))
+	known = true
+	for i, folder := range folders {
+		rev, _ := sourceledger.VerificationIdentity(sourceledger.FailureSourceSnapshot(ctx, m.sourceObservations, folder))
+		if rev == "" {
+			known = false
+		}
+		contents[i] = rev
+	}
+	return contents, known, nil
+}
+
 // EvidenceRootFor returns the host data dir when the session has a project_id.
 func (m *Service) EvidenceRootFor(sess *api.Session) string {
 	if sess == nil {
@@ -196,16 +239,8 @@ func (m *Service) EvidenceRootFor(sess *api.Session) string {
 }
 
 func BackgroundOutcome(completion bgprocess.Completion) string {
-	if completion.BoundaryRefusal != "" {
-		return api.SourceVerdictUnverifiable
-	}
-	if completion.TerminationReason.IsStopped() || completion.TerminationReason == bgprocess.TerminationTimedOut {
-		return api.SourceVerdictFailed
-	}
-	if completion.ExitCode == 0 && completion.Failure == nil {
-		return api.SourceVerdictPassed
-	}
-	return api.SourceVerdictFailed
+	verdict, _ := completion.TerminationReason.Verdict(completion.BoundaryRefusal, completion.ExitCode == 0 && completion.Failure == nil)
+	return verdict
 }
 
 func verifyVerdict(outcome string) evidence.GateVerdict {
@@ -331,15 +366,7 @@ func verificationExecutionUnavailable(reach toolreach.Request) bool {
 	if !reach.Known() {
 		return false
 	}
-	if reach.Status(ProducerVerify) != toolreach.Absent {
-		return false
-	}
-	if reach.Status(ProducerCommand) != toolreach.Absent {
-		if _, hasSchema := reach.ToolSchema(ProducerCommand); !hasSchema || reach.AcceptsField(ProducerCommand, "verification") {
-			return false
-		}
-	}
-	return true
+	return reach.Status(ProducerCommand) == toolreach.Absent || !reach.ProgramMode(commandprogram.CheckCommand, "always")
 }
 
 // GateState evaluates source-run evidence for the current run. An error means
@@ -375,29 +402,17 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return false, false, false, false, "", nil
 	}
-	runID := strings.TrimSpace(sess.ID)
-	if runID == "" {
-		return false, false, false, false, "", nil
-	}
-	if m.sessionStore != nil {
-		runID, err = sessiontree.ResolveRoot(ctx, m.sessionStore, runID)
-		if err != nil {
-			return false, false, false, false, "", fmt.Errorf("resolve verification root: %w", err)
-		}
-		runID = strings.TrimSpace(runID)
-		if runID == "" {
-			return false, false, false, false, "", nil
-		}
-	} else if strings.TrimSpace(sess.ParentSessionID) != "" {
-		return false, false, false, false, "", errors.New("verification session store unavailable")
-	}
 	declared := ""
 	if m.verifyConfig != nil {
-		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
+		projectDir, err := m.workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return false, false, false, false, "", err
+		}
+		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 	}
 	bound, currentTurnID := currentIntentBoundary(history)
 	var currentRevision, currentRootDigest string
-	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
+	records, err := m.ReadSourceRecords(ctx, sess)
 	if err != nil {
 		return false, false, false, false, "", fmt.Errorf("read verification evidence: %w", err)
 	}
@@ -429,23 +444,37 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 			}
 		}
 		// Settle once, only when there is an eligible check to compare.
+		var root string
 		if attempts == 0 {
-			evidenceRoot, rootErr := m.sourceEvidenceRoot(ctx, sess)
+			var rootErr error
+			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
 			if rootErr != nil {
 				return false, false, false, false, "", fmt.Errorf("resolve verification workspace root: %w", rootErr)
 			}
-			currentRevision, currentRootDigest = m.SettledRevision(ctx, evidenceRoot)
+			currentRevision, currentRootDigest = m.Revision(ctx, root)
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
 		rootDigest, _ := rec.Artifacts["source_root_digest"].(string)
+		cwd, _ := rec.Artifacts["cwd"].(string)
+		if revision == "" && rec.GateVerdict != string(evidence.GateVerdictPassed) {
+			// What it ran on is not known, so an earlier result no longer stands.
+			delete(latest, commandsurface.CheckKey(cmd, cwd))
+			continue
+		}
 		if currentRevision == "" || currentRootDigest == "" || revision != currentRevision || rootDigest != currentRootDigest {
 			continue
 		}
-		if checkStaleByObservation(m, ctx, sess, checkID) {
+		if root == "" {
+			var rootErr error
+			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
+			if rootErr != nil {
+				continue
+			}
+		}
+		if m.checkStaleByObservation(ctx, sess, root, checkID) {
 			continue
 		}
-		cwd, _ := rec.Artifacts["cwd"].(string)
 		latest[commandsurface.CheckKey(cmd, cwd)] = sourceGateOutcome{
 			passed:   rec.GateVerdict == string(evidence.GateVerdictPassed),
 			checkID:  checkID,
@@ -484,15 +513,6 @@ func (m *Service) Revision(ctx context.Context, root string) (string, string) {
 		return m.verificationSource(ctx, root)
 	}
 	return sourceledger.VerificationState(ctx, m.sourceObservations, root)
-}
-
-// SettledRevision flushes the root's watcher barrier before evaluating
-// authoritative verification gates.
-func (m *Service) SettledRevision(ctx context.Context, root string) (string, string) {
-	if m.verificationSource != nil {
-		return m.verificationSource(ctx, root)
-	}
-	return sourceledger.SettledVerificationState(ctx, m.sourceObservations, root)
 }
 
 // boundaryTime is the current user-intent boundary; older evidence does not count.

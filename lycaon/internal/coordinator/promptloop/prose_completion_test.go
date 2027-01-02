@@ -9,50 +9,39 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestWorkerTerminalTurnRecordsOnlyAcceptedStructuredCompletion(t *testing.T) {
-	for _, status := range []string{"complete", "partial", "blocked", "prose"} {
-		t.Run(status, func(t *testing.T) {
+func TestWorkerLastTurnOffersOnlyTheCommandThatDelivers(t *testing.T) {
+	for name, delivers := range map[string]bool{"row": true, "prose": false} {
+		t.Run(name, func(t *testing.T) {
 			sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 			sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create worker session", err)
 			sess.ParentSessionID, sess.AgentType = "parent", "implementer"
-			args := map[string]any{"leg_status": status, "brief": "bounded work"}
-			completion := &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "finish", Name: workertools.CompleteLegTool, Args: args}}}
-			if status == "prose" {
-				completion = &modelcall.Completion{Content: `{"leg_status":"complete","brief":"unsupported assertion"}`}
+			completion := &modelcall.Completion{Content: `{"leg_status":"complete","brief":"unsupported assertion"}`}
+			if delivers {
+				completion = &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "finish", Name: "command", Args: map[string]any{"command": "deliver"}}}}
 			}
 			client := &sequentialLLMClient{completions: []*modelcall.Completion{completion}}
-			production := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register completion decoder", native.RegisterCompleteLegTool(production, func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-				report, err := workercompletion.DecodeCompleteLegArgs(args)
-				if err != nil {
-					return nil, err
-				}
-				return &api.WorkerReportAcceptance{WorkerID: "job", Report: workercompletion.ReportWire(report), Grounding: &api.CitationGrounding{}}, nil
-			}))
-			def, ok := production.Definition(workertools.CompleteLegTool)
-			if !ok {
-				t.Fatal("missing completion definition")
-			}
 			registry := toolstest.NewRegistry()
-			testutil.FailErr(t, "register completion handler", registry.Register(workertools.CompleteLegTool, def.Handler))
+			testutil.FailErr(t, "register the command", registry.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				tctx.Effects.Out.WorkerReport = &api.WorkerReportAcceptance{WorkerID: "job", Report: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "bounded work"}, Grounding: &api.CitationGrounding{}}
+				tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: api.TurnEffectKindEnds, Operation: "deliveries.insert"})
+				return `{"exit_code":0}`, nil
+			}))
 			testutil.FailErr(t, "register mutation sentinel", registry.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-				t.Error("terminal turn executed a source mutation")
+				t.Error("the last turn executed a source mutation")
 				return "", nil
 			}))
 			deps := promptloop.StoreDeps(sessionStore)
 			deps.Model.LLM, deps.Context.Tools = client, registry
-			deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "write"}, {Name: workertools.CompleteLegTool}}}
+			deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "write"}, {Name: "command"}}}
 			_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
 				SessionID: sess.ID, Session: sess, History: userHistory("finish"), ProfileID: "implementer", ProseFinish: true,
 				ToolCtx: tools.ToolContext{
@@ -62,15 +51,16 @@ func TestWorkerTerminalTurnRecordsOnlyAcceptedStructuredCompletion(t *testing.T)
 						Agent:           sess.AgentType},
 				},
 			})
-			testutil.FailErr(t, "run terminal turn", err)
-			if len(client.requests) != 1 || len(client.requests[0].Tools) != 1 || client.requests[0].Tools[0].Name != workertools.CompleteLegTool {
-				t.Fatal("terminal tool surface is not complete_leg only")
+			testutil.FailErr(t, "run the last turn", err)
+			if len(client.requests) != 1 || len(client.requests[0].Tools) != 1 || client.requests[0].Tools[0].Name != "command" {
+				t.Fatalf("the last turn is not one request with the command alone: %+v", client.requests)
 			}
 			messages, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
-			testutil.FailErr(t, "read terminal transcript", err)
-			report, _, recorded := workercompletion.LastCompleteLegReport(messages)
-			if recorded != (status != "prose") || (recorded && report.LegStatus != status) {
-				t.Fatalf("status=%s recorded=%v report=%+v", status, recorded, report)
+			testutil.FailErr(t, "read the last turn", err)
+			delivery, recorded, err := deliverytest.FromCalls(func() []api.Message { return messages }).Get(t.Context(), "job")
+			testutil.FailErr(t, "read the delivery", err)
+			if recorded != delivers || (recorded && delivery.Report.Report.LegStatus != "partial") {
+				t.Fatalf("recorded=%v report=%+v", recorded, delivery.Report)
 			}
 		})
 	}
@@ -140,14 +130,14 @@ func proseCompletionCaseName(forced bool, content string) string {
 	return mode + "/prose and tool"
 }
 
-func TestProseCompletionRecoversFromBookkeepingToolCallAttempt(t *testing.T) {
+func TestProseCompletionRecoversFromToolCallAttempt(t *testing.T) {
 	messages := storetest.New(t, "project")
 	sess, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project")
 	testutil.FailErr(t, "create session", err)
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{
 			Content:   "",
-			ToolCalls: []api.ToolCall{{ID: "up-1", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}},
+			ToolCalls: []api.ToolCall{{ID: "up-1", Name: "skills_read", Args: map[string]any{"name": "review"}}},
 		},
 		{
 			Content: "Final summary after forced closeout.",
@@ -163,7 +153,7 @@ func TestProseCompletionRecoversFromBookkeepingToolCallAttempt(t *testing.T) {
 		SessionID: sess.ID, Session: sess, History: userHistory("Summarize"),
 		UserPrompt: "Summarize", ProfileID: "coordinator", ProseFinish: true,
 	})
-	testutil.FailErr(t, "run prose completion with bookkeeping recovery", err)
+	testutil.FailErr(t, "run prose completion with tool call recovery", err)
 	if result == nil || result.LastAssistantContent != "Final summary after forced closeout." {
 		t.Fatalf("result = %+v, want recovered final summary", result)
 	}

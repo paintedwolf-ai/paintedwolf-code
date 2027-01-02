@@ -78,7 +78,7 @@ func TestAssemblyKeepsEvidenceForCompleteRequestBudgeting(t *testing.T) {
 		t.Fatalf("assembly discarded evidence before measuring the complete request: %d of %d rows", len(out), len(history))
 	}
 	for _, row := range out {
-		if row.Content == guidance.ContextTrimNotice {
+		if row.Content == guidance.ContextTrimNotice(t.Context()) {
 			t.Fatal("assembly reported a trim before complete-request budgeting")
 		}
 	}

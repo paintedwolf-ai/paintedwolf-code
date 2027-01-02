@@ -29,7 +29,7 @@ func (s *Handler) HandleUpdateFileSummariesSettings(w http.ResponseWriter, r *ht
 			enabled = req.Enabled
 		}
 		if err := s.Sources.Briefings.FileBriefings.SetEnabled(r.Context(), enabled); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.SettingsSaveError(w, r, err)
 			return
 		}
 		if host := s.Sources.Briefings.Engine.Host(); !enabled && host != nil {

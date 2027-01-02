@@ -24,7 +24,7 @@ WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 -- prompts has, or the message stored under its own id. Empty when it opened
 -- nothing yet.
 -- name: ListPendingPromptOpenings :many
-SELECT receipt.id, receipt.status,
+SELECT receipt.id, receipt.project_id, receipt.status, receipt.input_json,
        CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
        CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
 FROM prompt_submissions receipt
@@ -59,7 +59,7 @@ INSERT INTO worker_turns (worker_job_id, turn_id) VALUES (?, ?);
 -- name: GetTurn :one
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at, continuation_handoff
+       created_at, updated_at, completed_at, progressed_at, continuation_handoff, stopped_by, loss_recovered
 FROM turns
 WHERE id = ?;
 
@@ -69,7 +69,8 @@ SELECT COALESCE(MAX(attempt), 0) + 1 FROM turn_attempts WHERE turn_id = ?;
 -- name: ResumeTurn :execrows
 UPDATE turns
 SET status = 'running', continuation_handoff = 0, revision = revision + 1, active_attempt_id = ?,
-    error = '', updated_at = ?, completed_at = NULL
+    error = '', updated_at = ?, completed_at = NULL, stopped_by = '',
+    loss_recovered = CASE WHEN status = 'recovering' THEN loss_recovered ELSE 0 END
 WHERE id = ? AND status IN (
     -- codegen:TurnStatus.resumable:start
     'recovering', 'failed', 'interrupted'
@@ -110,13 +111,13 @@ SELECT CAST(COALESCE(MAX(iteration), 0) AS INTEGER) AS max_iteration
 FROM model_outputs
 WHERE turn_attempt_id = ?;
 
--- name: ListPendingModelOutputs :many
-SELECT output.*
+-- name: ListSessionsWithPendingModelOutputs :many
+SELECT DISTINCT output.session_id
 FROM model_outputs output
 LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
-WHERE projection.model_output_id IS NULL
-ORDER BY output.settled_at, output.id
-LIMIT 256;
+WHERE output.session_id > sqlc.arg(after) AND projection.model_output_id IS NULL
+ORDER BY output.session_id
+LIMIT sqlc.arg(page_size);
 
 -- name: ListPendingModelOutputsForSession :many
 SELECT output.*
@@ -126,15 +127,11 @@ WHERE output.session_id = ? AND projection.model_output_id IS NULL
 ORDER BY output.settled_at, output.id
 LIMIT 256;
 
--- A live draft without a settled model output holds no response.
+-- A draft is live until the host shows, keeps or refuses it, and no call starts before that.
 -- name: ListUnsettledLiveDrafts :many
 SELECT message.id
 FROM messages message
 WHERE message.session_id = ? AND message.draft_status = 'live'
-  AND NOT EXISTS (
-    SELECT 1 FROM model_outputs output
-    WHERE output.session_id = message.session_id AND output.message_id = message.id
-  )
 ORDER BY message.ord;
 
 -- name: GetWorkerJobForTurnAttempt :one
@@ -170,100 +167,9 @@ SET status = sqlc.arg(status),
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
     result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
     updated_at = sqlc.arg(updated_at), completed_at = sqlc.arg(completed_at),
+    stopped_by = sqlc.arg(stopped_by),
     progressed_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND active_attempt_id = sqlc.arg(active_attempt_id) AND status = 'running';
-
--- name: CompleteFinalizingTurns :exec
-UPDATE turns
-SET status = 'complete', revision = revision + 1,
-    final_output_id = NULLIF(json_extract((
-        SELECT checkpoint_json FROM turn_attempts
-        WHERE turn_attempts.id = turns.active_attempt_id
-    ), '$.final_output_id'), ''),
-    result_json = json_extract((
-        SELECT checkpoint_json FROM turn_attempts
-        WHERE turn_attempts.id = turns.active_attempt_id
-    ), '$.result'),
-    error = '', updated_at = ?, completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1 FROM turn_attempts
-    WHERE turn_attempts.id = turns.active_attempt_id
-      AND turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing'
-);
-
--- name: CompleteFinalizingTurnAttempts :exec
-UPDATE turn_attempts
-SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
-WHERE status = 'running' AND phase = 'finalizing'
-  AND EXISTS (
-      SELECT 1 FROM turns
-      WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
-  );
-
--- name: CloseSubmissionsOfEndedTurns :exec
-UPDATE prompt_submissions
-SET status = (
-        SELECT turns.status
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    error = (
-        SELECT turns.error
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status NOT IN (
-          -- codegen:TurnStatus.unpublished:start
-          'running', 'recovering'
-          -- codegen:TurnStatus.unpublished:end
-      )
-);
-
--- name: InterruptRunningTurnAttempts :exec
-UPDATE turn_attempts
-SET status = 'interrupted', error = 'host stopped during turn execution',
-    updated_at = ?, completed_at = ?
-WHERE status = 'running';
-
--- name: RecoverRunningTurns :exec
-UPDATE turns
-SET status = CASE WHEN continuation_handoff >= 0 AND origin IN (
-    -- codegen:TurnOrigin.resumable:start
-    'user', 'worker'
-    -- codegen:TurnOrigin.resumable:end
-) THEN 'recovering' ELSE 'interrupted' END,
-    continuation_handoff = 0,
-    revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN continuation_handoff >= 0 AND origin IN (
-        -- codegen:TurnOrigin.resumable:start
-        'user', 'worker'
-        -- codegen:TurnOrigin.resumable:end
-    ) THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
-WHERE status = 'running';
-
--- name: ListRecoveringTurns :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
-       active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at, continuation_handoff
-FROM turns
-WHERE status = 'recovering'
-ORDER BY created_at, id
-LIMIT 256;
 
 -- name: DeleteTurnsFromSessionOrd :exec
 DELETE FROM turns
@@ -282,9 +188,17 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
 );
 
 -- name: GetLatestTurnHeadState :one
-SELECT turn.status, turn.continuation_handoff FROM session_turn_heads head
+SELECT turn.status, turn.origin, turn.stopped_by, turn.continuation_handoff FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?;
+
+-- A job whose turn the app lost twice is not claimed again.
+-- name: WorkerJobTurnLostAgain :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_turns link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.worker_job_id = ? AND turn.origin = 'worker'
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+);
 
 -- name: ClearSessionHeadContinuationHandoff :exec
 UPDATE turns

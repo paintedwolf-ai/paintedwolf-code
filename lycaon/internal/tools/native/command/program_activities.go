@@ -2,9 +2,11 @@ package command
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -27,7 +29,11 @@ func observeProgramActivities(ctx context.Context, recorder *invocation.SQLRecor
 		}
 		// Committed state is published even when the transition's own context ended.
 		receipt, err := recorder.LiveActivitySummary(context.WithoutCancel(ctx), tc.Identity.SessionID, program)
-		if err != nil || len(receipt.Activities) == 0 {
+		if err != nil {
+			slog.WarnContext(ctx, "command program activity summary unavailable", "session_id", tc.Identity.SessionID, "program_id", program, "error", err)
+			return nil
+		}
+		if len(receipt.Activities) == 0 {
 			return nil
 		}
 		tc.Effects.Out.MarkProgramProgressPublished()
@@ -74,29 +80,28 @@ func bindProgramRunOwners(
 	args map[string]any,
 	paths *projectpaths.ProgramPaths,
 	memory *toolcontract.ProgramMemory,
-) (context.Context, ProgramOwners, *commandFailureAttempt, *programVerificationSource, error) {
-	run.windows = &tools.ProgramWindows{}
-	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
+) (context.Context, ProgramOwners, *commandFailureAttempt, error) {
+	ctx = evidence.WithProgramReads(ctx)
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, path string) error {
+		run.observeProvenanceFileRead(ctx, path)
 		return nil
 	})
-	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
+	failureAttempt, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
 	if err != nil {
-		return ctx, ProgramOwners{}, nil, nil, err
+		return ctx, ProgramOwners{}, nil, err
 	}
-	run.drafts = tools.NewProgramDrafts(run.tool, verification.observeLaunch)
+	run.drafts = tools.NewProgramDrafts(run.tool)
 	ctx = tools.WithProgramDrafts(ctx, run.drafts)
 	var owners ProgramOwners
 	if r.Owners != nil {
 		if owners, err = r.Owners(tc, paths, memory, r.sessionResources(tc.Identity.SessionID)); err != nil {
-			return ctx, ProgramOwners{}, nil, nil, err
+			return ctx, ProgramOwners{}, nil, err
 		}
 	}
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
-	run.sessions, run.custody = r.Sessions, r.Provenance
+	run.sessions, run.custody, run.provenance.fallback = r.Sessions, r.Provenance, r.Provenance
 	run.externalHidden = r.ExternalHidden
 	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
-	return ctx, owners, failureAttempt, verification, nil
+	return ctx, owners, failureAttempt, nil
 }

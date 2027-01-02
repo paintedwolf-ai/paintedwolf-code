@@ -16,7 +16,7 @@ func TestCompletedScanReuseDoesNotCrossAChangedObservation(t *testing.T) {
 			first.CreatedAt = time.Now().Add(-time.Hour).UTC()
 			testutil.FailErr(t, "insert original scan", store.Runs.Insert(t.Context(), first, nil, ""))
 			completeNextScan(t, store)
-			key, err := scanReuseKey(first, "")
+			key, err := scanReuseKey(first, "", nil)
 			testutil.FailErr(t, "original reuse identity", err)
 			before, err := store.Reads.FindReusableByPathScanner(t.Context(), first.CanonicalPath, first.SourceSnapshotID, first.ScannerID, key)
 			testutil.FailErr(t, "reuse original", err)

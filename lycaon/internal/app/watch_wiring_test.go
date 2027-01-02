@@ -12,9 +12,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
@@ -49,9 +51,15 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		t.Fatal("expected watch store from database")
 	}
 
+	run, err := procs.Runs.Start(t.Context(), processruns.Start{
+		Handle: "cmd-done-1", SessionID: "sess-1", ProjectID: testdbseed.DefaultProjectID, Mode: "background", Backgrounded: true,
+		Command: "make", StartedAt: now,
+	})
+	testutil.FailErr(t, "record the command's start", err)
 	procs.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID:         "sess-1",
 		Handle:            "cmd-done-1",
+		Attempt:           run.Attempt,
 		OriginTool:        "command",
 		ExitCode:          0,
 		TerminationReason: bgprocess.TerminationStoppedByAgent,
@@ -76,23 +84,12 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	})
 	testutil.FailErr(t, "register live watch", err)
 
-	parkSessionRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
-		Owner:     owner,
-		Handles:   []string{liveReceipt.Handle},
-		AllowPark: true,
-		ParkLease: awaitstore.Lease{
-			ID:         "lease-sess",
-			SessionID:  "sess-1",
-			ProjectID:  testdbseed.DefaultProjectID,
-			ToolCallID: "call-sess",
-			Deadline:   time.Now().Add(5 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{liveReceipt.Handle}}},
-		},
-	})
-	testutil.FailErr(t, "park session lease", err)
-	if !parkSessionRes.Parked {
-		t.Fatal("expected session lease to park")
-	}
+	waits := &awaitstore.Store{DB: database}
+	awaittest.ArmOnWatches(t, waits, awaitstore.Lease{
+		ID: "lease-sess", SessionID: "sess-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-sess",
+		Deadline:   time.Now().Add(5 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{liveReceipt.Handle}}},
+	}, liveReceipt.Handle)
 
 	testdbseed.InsertChildSession(t, database, "sess-worker-1", "sess-1")
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
@@ -108,21 +105,11 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		Conditions:   []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-worker-1"}}},
 	})
 	testutil.FailErr(t, "register worker watch", err)
-	_, err = ws.SelectOrPark(t.Context(), watch.SelectRequest{
-		Owner:     workerOwner,
-		Handles:   []string{workerWatch.Handle},
-		AllowPark: true,
-		ParkLease: awaitstore.Lease{
-			ID:          "lease-worker",
-			SessionID:   "sess-worker-1",
-			WorkerJobID: "job-w1",
-			ProjectID:   testdbseed.DefaultProjectID,
-			ToolCallID:  "call-worker",
-			Deadline:    time.Now().Add(5 * time.Minute),
-			Conditions:  []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{workerWatch.Handle}}},
-		},
-	})
-	testutil.FailErr(t, "park worker lease", err)
+	awaittest.ArmOnWatches(t, waits, awaitstore.Lease{
+		ID: "lease-worker", SessionID: "sess-worker-1", WorkerJobID: "job-w1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-worker",
+		Deadline:   time.Now().Add(5 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{workerWatch.Handle}}},
+	}, workerWatch.Handle)
 
 	_, err = ws.Cancel(t.Context(), owner, liveReceipt.Handle)
 	testutil.FailErr(t, "cancel session watch", err)
@@ -146,7 +133,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 			return nil
 		},
 	})
-	ws.Heap().Upsert(watch.KindWakeRetry, owner.SessionID, ws.Clock().Now())
+	ws.OfferAmbientWake(owner.SessionID)
 	schedCtx, cancel := context.WithCancel(t.Context())
 	doneCh := make(chan error, 1)
 	go func() {
@@ -169,9 +156,10 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	}
 }
 
-// TestBuildWiresWatchProducers checks the event ingress paths owned by app
-// startup. Producer adapters are exercised through the assembled host.
-func TestBuildWiresWatchProducers(t *testing.T) {
+// buildWithWorkspace builds the host and starts a project watch on a new
+// folder, which prepare fills first.
+func buildWithWorkspace(t *testing.T, prepare func(root string)) (*ServeApp, string) {
+	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 
@@ -192,6 +180,18 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		}
 	})
 
+	prepare(root)
+	testdbseed.InsertProjectRootWithID(t, built.DB, testdbseed.DefaultProjectID, "repo", root)
+	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
+		t.Fatal("Watch fixture did not bind its workspace")
+	}
+	return built, root
+}
+
+// TestBuildWiresWatchProducers checks the event ingress paths owned by app
+// startup. Producer adapters are exercised through the assembled host.
+func TestBuildWiresWatchProducers(t *testing.T) {
+	built, root := buildWithWorkspace(t, func(string) {})
 	ws := built.CoordinatorRuntime.CoordinatorLoop().Waits.Subscriptions.WatchStore()
 	if ws == nil {
 		t.Fatal("expected watch store wired by Build")
@@ -201,11 +201,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		t.Fatal("expected background process registry wired by Build")
 	}
 
-	testdbseed.InsertProjectRootWithID(t, built.DB, testdbseed.DefaultProjectID, "repo", root)
-	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
-		t.Fatal("Watch fixture did not bind its workspace")
-	}
-	sess, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := built.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID}
@@ -224,7 +220,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	t.Run("worker lifecycle", func(t *testing.T) {
 		assertBuiltWatchWorkerProducers(t, built, probe)
 	})
-	probe.checkInventory(t, built)
+	probe.checkInventory(t)
 }
 
 func assertBuiltWatchProcessProducer(t *testing.T, built *ServeApp, probe watchIngressProbe) {

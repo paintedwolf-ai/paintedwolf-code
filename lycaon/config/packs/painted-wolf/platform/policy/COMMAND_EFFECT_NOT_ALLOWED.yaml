@@ -3,38 +3,43 @@ id: COMMAND_EFFECT_NOT_ALLOWED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.can_command, paintedwolf.can_request_tools, paintedwolf.class, paintedwolf.code_instead, paintedwolf.command, paintedwolf.execution_outcome, paintedwolf.expected_form, paintedwolf.mode, paintedwolf.mode_denied, paintedwolf.operator, paintedwolf.purpose_check_patch, paintedwolf.purpose_dry_run_preview, paintedwolf.purpose_inspect_target, paintedwolf.purpose_list_delete_targets, paintedwolf.purpose_preview_query, paintedwolf.purpose_preview_stream, paintedwolf.python_http_request, paintedwolf.python_invalid_prepared_url, paintedwolf.redirect, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.session_mode, paintedwolf.source_column, paintedwolf.source_line, paintedwolf.tool_is_program, paintedwolf.tool_is_python, paintedwolf.tool_loadable, paintedwolf.tool_profile, paintedwolf.worker_leg]
+requires_facts: [paintedwolf.allowed_effects, paintedwolf.can_command, paintedwolf.can_request_tools, paintedwolf.class, paintedwolf.code_instead, paintedwolf.command, paintedwolf.denied_external_exec, paintedwolf.denied_external_exec_cause, paintedwolf.denied_mutation, paintedwolf.denied_mutation_cause, paintedwolf.denied_network_egress, paintedwolf.denied_network_egress_cause, paintedwolf.execution_outcome, paintedwolf.expected_form, paintedwolf.later_step_allows_effect, paintedwolf.mode, paintedwolf.next_steps, paintedwolf.open_handles, paintedwolf.operator, paintedwolf.phase, paintedwolf.prior_statements_completed, paintedwolf.purpose_check_patch, paintedwolf.purpose_dry_run_preview, paintedwolf.purpose_inspect_target, paintedwolf.purpose_list_delete_targets, paintedwolf.purpose_preview_query, paintedwolf.purpose_preview_stream, paintedwolf.python_http_request, paintedwolf.python_invalid_prepared_url, paintedwolf.redirect, paintedwolf.refusal_cause_ask_mode, paintedwolf.refusal_cause_mixed, paintedwolf.refusal_cause_posture, paintedwolf.refusal_cause_profile, paintedwolf.refusal_cause_started_in_ask_mode, paintedwolf.refusal_cause_step, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.session_posture, paintedwolf.source_column, paintedwolf.source_line, paintedwolf.tool_is_program, paintedwolf.tool_is_python, paintedwolf.tool_loadable, paintedwolf.tool_profile, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "COMMAND_EFFECT_NOT_ALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_effect_admission
+x-paintedwolf-decided-by: outside
 message: >-
   {% if paintedwolf.python_invalid_prepared_url %}The prepared request URL is invalid.{% else %}The requested effect exceeds the authority of {{ tool }}.{% endif %}
 what: >-
-  {% if paintedwolf.python_invalid_prepared_url %}The bundled Python runtime rejected the prepared request URL.{% else %}{% if paintedwolf.python_http_request %}The requests call was refused under this invocation’s authority.{% else %}{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}.{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.python_invalid_prepared_url %}The bundled Python runtime rejected the prepared request URL.{% else %}{% if paintedwolf.python_http_request %}The requests call was refused under this invocation’s authority.{% else %}{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.refusal_cause_mixed %} is not allowed here{% else %}{% if paintedwolf.refusal_cause_started_in_ask_mode %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.refusal_cause_ask_mode %} is unavailable in Ask mode{% else %}{% if paintedwolf.refusal_cause_posture %} is not allowed in the **{{ paintedwolf.session_posture }}** posture{% else %}{% if paintedwolf.refusal_cause_step %} is not allowed in {% if paintedwolf.phase %}step **{{ paintedwolf.phase }}**{% else %}this step{% endif %}{% else %}{% if paintedwolf.refusal_cause_profile %} is outside profile **{{ paintedwolf.tool_profile }}**{% else %} is not allowed here{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.denied_external_exec %}`{{ tool }}` did not run, because {% if paintedwolf.refusal_cause_started_in_ask_mode %}this invocation started in Ask mode{% else %}{% if paintedwolf.refusal_cause_ask_mode %}Ask mode allows no installed programs{% else %}{% if paintedwolf.refusal_cause_posture %}the **{{ paintedwolf.session_posture }}** posture allows no installed programs{% else %}{% if paintedwolf.refusal_cause_step %}{% if paintedwolf.phase %}step **{{ paintedwolf.phase }}**{% else %}this step{% endif %} allows no installed programs{% else %}profile **{{ paintedwolf.tool_profile }}** allows no installed programs{% endif %}{% endif %}{% endif %}{% endif %}.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 cause: >-
-  {% if paintedwolf.python_invalid_prepared_url %}The URL could not be parsed.{% else %}{% if paintedwolf.tool_is_python %}{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The operation exceeds this invocation’s workspace or effect permissions.{% endif %}{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.mode_denied %}This invocation started while Ask mode was active and kept its launch-time read-only authority across the session upgrade{% if paintedwolf.class %}, which blocks `{{ paintedwolf.class }}`{% endif %}.{% else %}{% if paintedwolf.session_mode %}Ask mode permits only read-only inspection and blocks {% if paintedwolf.class %}`{{ paintedwolf.class }}`{% else %}file writes, network requests, and external execution{% endif %}.{% else %}Its bound effect set{% if paintedwolf.class %} (`{{ paintedwolf.class }}`){% endif %} is not permitted by the active command surface.{% endif %}{% endif %}{% else %}{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The current permissions exclude this operation.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.python_invalid_prepared_url %}The URL could not be parsed.{% else %}{% if paintedwolf.tool_is_python %}{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The operation exceeds this invocation’s workspace or effect permissions.{% endif %}{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.refusal_cause_mixed %}Multiple required effects are withheld: {% if paintedwolf.denied_mutation_cause %}`mutation` (by `{{ paintedwolf.denied_mutation_cause }}`){% if paintedwolf.denied_external_exec_cause %}, {% else %}{% if paintedwolf.denied_network_egress_cause %}, {% endif %}{% endif %}{% endif %}{% if paintedwolf.denied_external_exec_cause %}`external_exec` (by `{{ paintedwolf.denied_external_exec_cause }}`){% if paintedwolf.denied_network_egress_cause %}, {% endif %}{% endif %}{% if paintedwolf.denied_network_egress_cause %}`network_egress` (by `{{ paintedwolf.denied_network_egress_cause }}`){% endif %}.{% if paintedwolf.allowed_effects %} Allowed command effects here: {{ paintedwolf.allowed_effects }}.{% endif %}{% else %}{% if paintedwolf.refusal_cause_started_in_ask_mode %}This invocation started while Ask mode was active and kept its launch-time read-only authority after the session switched to Agent mode{% if paintedwolf.class %}, which blocks `{{ paintedwolf.class }}`{% endif %}.{% else %}{% if paintedwolf.refusal_cause_ask_mode %}Ask mode limits this invocation to read-only inspection{% if paintedwolf.class %} and blocks `{{ paintedwolf.class }}`{% endif %}.{% else %}{% if paintedwolf.denied_external_exec %}It starts an installed program (`external_exec`).{% else %}{% if paintedwolf.denied_mutation %}It makes a change (`mutation`).{% else %}{% if paintedwolf.denied_network_egress %}It uses the network (`network_egress`).{% else %}It requires `{{ paintedwolf.class }}`.{% endif %}{% endif %}{% endif %}{% if paintedwolf.allowed_effects %} Allowed command effects here: {{ paintedwolf.allowed_effects }}.{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}{% if paintedwolf.denied_external_exec %}A terminal runs an installed program (`external_exec`).{% if paintedwolf.allowed_effects %} Allowed command effects here: {{ paintedwolf.allowed_effects }}.{% endif %}{% else %}The current permissions exclude this operation.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 why: >-
-  {% if paintedwolf.python_invalid_prepared_url %}The request stopped before HTTP admission.{% else %}{% if paintedwolf.tool_is_python %}Earlier completed effects remain in place.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.execution_outcome %}Earlier statements in this program remain authoritative (`{{ paintedwolf.execution_outcome }}`); do not replay completed work.{% else %}Discovering a command or receiving an outer approval does not authorize its child effects. Earlier completed operations remain authoritative.{% endif %}{% else %}Earlier completed effects remain in place.{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.python_invalid_prepared_url %}The request stopped before HTTP admission.{% else %}{% if paintedwolf.tool_is_python %}{% if paintedwolf.prior_statements_completed %}Earlier completed effects remain in place.{% else %}Permissions are checked per effect before it runs.{% endif %}{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.prior_statements_completed %}Earlier statements in this program already completed{% if paintedwolf.execution_outcome %} (`{{ paintedwolf.execution_outcome }}`){% endif %} and remain in place; do not replay them.{% else %}Discovering a command or receiving an outer approval does not authorize its child effects.{% endif %}{% else %}{% if paintedwolf.prior_statements_completed %}Earlier completed effects remain in place.{% else %}Permissions are checked per effect before it runs.{% endif %}{% endif %}{% endif %}{% endif %}
 fix: >-
-  {% if paintedwolf.python_invalid_prepared_url %}Correct the URL before sending the prepared request again.{% else %}{% if paintedwolf.python_http_request %}Report the blocked network dependency to the caller and preserve any work already completed.{% else %}{% if paintedwolf.tool_is_python %}{% if paintedwolf.expected_form %}Use the permitted form `{{ paintedwolf.expected_form }}` for supported work.{% else %}Keep subsequent Python operations within the current permissions.{% endif %}{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.code_instead %}{% if paintedwolf.can_command %}Run {% else %}{% if paintedwolf.tool_loadable %}{% if paintedwolf.can_request_tools %}Load `command` via `request_tools` and run {% endif %}{% endif %}{% endif %}`{{ paintedwolf.code_instead }}`{% if paintedwolf.purpose_list_delete_targets %} to list the paths selected for deletion and report the affected files without deleting them{% else %}{% if paintedwolf.purpose_preview_stream %} to preview the transformed output on stdout without modifying the file in place{% else %}{% if paintedwolf.purpose_preview_query %} to evaluate the query and inspect the output on stdout without modifying the file{% else %}{% if paintedwolf.purpose_dry_run_preview %} to preview the matched changes in dry-run mode without modifying files{% else %}{% if paintedwolf.purpose_check_patch %} to check whether the patch applies cleanly without modifying the worktree{% else %}{% if paintedwolf.purpose_inspect_target %} to inspect the current contents of the target file so you can report the exact change needed{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.expected_form %}Available{% if paintedwolf.session_mode %} read-only{% endif %} forms on this surface: {{ paintedwolf.expected_form }}.{% else %}Do not retry this operation on the active{% if paintedwolf.session_mode %} read-only{% endif %} surface.{% endif %}{% endif %}{% else %}Use an operation permitted on this tool or report the blocked step.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.python_invalid_prepared_url %}Correct the URL before sending the prepared request again.{% else %}{% if paintedwolf.python_http_request %}Report the blocked network dependency to the caller{% if paintedwolf.prior_statements_completed %} and preserve any work already completed{% endif %}.{% else %}{% if paintedwolf.tool_is_python %}{% if paintedwolf.expected_form %}Use the permitted form `{{ paintedwolf.expected_form }}` for supported work.{% else %}Keep subsequent Python operations within the current permissions.{% endif %}{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.code_instead %}{% if paintedwolf.can_command %}Run {% else %}{% if paintedwolf.tool_loadable %}{% if paintedwolf.can_request_tools %}Load `command` via `request_tools` and run {% endif %}{% endif %}{% endif %}`{{ paintedwolf.code_instead }}`{% if paintedwolf.purpose_list_delete_targets %} to list the paths selected for deletion and report the affected files without deleting them{% else %}{% if paintedwolf.purpose_preview_stream %} to preview the transformed output on stdout without modifying the file in place{% else %}{% if paintedwolf.purpose_preview_query %} to evaluate the query and inspect the output on stdout without modifying the file{% else %}{% if paintedwolf.purpose_dry_run_preview %} to preview the matched changes in dry-run mode without modifying files{% else %}{% if paintedwolf.purpose_check_patch %} to check whether the patch applies cleanly without modifying the worktree{% else %}{% if paintedwolf.purpose_inspect_target %} to inspect the current contents of the target file so you can report the exact change needed{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.expected_form %}Available forms for this command here: {{ paintedwolf.expected_form }}.{% else %}{% if paintedwolf.later_step_allows_effect %}Finish {% if paintedwolf.phase %}step **{{ paintedwolf.phase }}**{% else %}this step{% endif %}; a later step of this workflow allows `{{ paintedwolf.class }}`.{% else %}No form of this operation can run here.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.denied_external_exec %}{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }} {% endif %}{% if paintedwolf.refusal_cause_posture %}A terminal can run only after this session leaves the **{{ paintedwolf.session_posture }}** posture. {% endif %}{% if paintedwolf.refusal_cause_step %}{% if paintedwolf.later_step_allows_effect %}A later step of this workflow allows installed programs. {% endif %}{% endif %}Continue with what is allowed here.{% else %}Use an operation permitted on this tool or report the blocked step.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 instead: >-
-  {% if paintedwolf.python_invalid_prepared_url %}Preserve earlier completed work.{% else %}{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}{% if paintedwolf.tool_is_python %}Report the blocked operation and preserve completed work.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.mode_denied %}Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.{% else %}{% if paintedwolf.session_mode %}Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.{% else %}Branch on Code; preserve earlier outcomes and use an operation permitted by the current profile{% if paintedwolf.worker_leg %} or report the required change to the coordinator{% endif %}. Do not retry through external execution or replay the whole program.{% endif %}{% endif %}{% else %}Preserve the authority of the original call.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.python_invalid_prepared_url %}{% if paintedwolf.prior_statements_completed %}Preserve earlier completed work.{% else %}Fix the URL and retry.{% endif %}{% else %}{% if paintedwolf.python_http_request %}Report the blocked request{% if paintedwolf.prior_statements_completed %} and preserve completed effects{% endif %}.{% else %}{% if paintedwolf.tool_is_python %}Report the blocked operation{% if paintedwolf.prior_statements_completed %} and preserve completed work{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.refusal_cause_mixed %}Use an alternative within the allowed effects, or report each blocked effect and its cause.{% if paintedwolf.prior_statements_completed %} Do not repeat statements that already completed.{% endif %}{% else %}{% if paintedwolf.refusal_cause_started_in_ask_mode %}Agent mode is now active for new calls; if the operation is still needed, issue a fresh Agent-mode call under current permissions{% if paintedwolf.prior_statements_completed %} without repeating statements that already completed{% endif %}.{% else %}{% if paintedwolf.refusal_cause_ask_mode %}{% if paintedwolf.worker_leg %}Report to the coordinator what requires `{{ paintedwolf.class }}`; it decides whether to wait for Agent mode.{% else %}Use what you can read here to answer, and explain that the user can switch to Agent mode if they want this operation to run.{% endif %}{% else %}{% if paintedwolf.worker_leg %}If the work needs it, report to the coordinator what requires `{{ paintedwolf.class }}`; it decides who runs it. {% endif %}{% if paintedwolf.refusal_cause_posture %}It can run only after this session leaves the **{{ paintedwolf.session_posture }}** posture. {% endif %}{% if paintedwolf.refusal_cause_step %}{% if not paintedwolf.later_step_allows_effect %}{% if paintedwolf.phase %}Step **{{ paintedwolf.phase }}**{% else %}This step{% endif %} does not permit this effect. {% endif %}{% endif %}Another spelling of the same operation is refused too.{% if paintedwolf.prior_statements_completed %} Do not repeat statements that already completed.{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.denied_external_exec %}{% if paintedwolf.worker_leg %}If the work needs the program, report to the coordinator what has to run; it decides who does it.{% else %}{% if paintedwolf.refusal_cause_ask_mode %}Explain that the user can switch to Agent mode to run installed programs.{% else %}{% if paintedwolf.refusal_cause_started_in_ask_mode %}Agent mode is now active; issue a fresh Agent-mode call if the program is still needed.{% else %}If the work needs the program now, tell the user what has to run and why it cannot run here.{% endif %}{% endif %}{% endif %}{% else %}Preserve the authority of the original call.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 x-paintedwolf-scenarios:
   - id: read-only-write
     vars:
       tool: command
       profile: worker_readonly
+      refusal_cause: profile
+      class: mutation
+      allowed_effects: read_only
       expected_form: read_only
       source_line: 2
       source_column: 3
   - id: ask-mode-alternative
     vars:
       tool: command
-      session_mode: ask
+      refusal_cause: ask_mode
       command: find
       mode: -delete
       class: mutation
+      allowed_effects: read_only
       code_instead: "find src -name '*.tmp'"
       next_action: list_delete_targets
       can_command: true
@@ -43,49 +48,160 @@ x-paintedwolf-scenarios:
   - id: ask-mode-no-alternative
     vars:
       tool: command
-      session_mode: ask
+      refusal_cause: ask_mode
       command: mkdir
       mode: create
       class: mutation
+      allowed_effects: read_only
       can_command: true
       source_line: 1
       source_column: 1
   - id: ask-mode-query-preview
     vars:
       tool: command
-      session_mode: ask
+      refusal_cause: ask_mode
       command: jq
+      class: mutation
+      allowed_effects: read_only
       code_instead: "jq '.name' package.json"
       next_action: preview_query
   - id: ask-mode-dry-run
     vars:
       tool: command
-      session_mode: ask
+      refusal_cause: ask_mode
       command: git
+      class: mutation
+      allowed_effects: read_only
       code_instead: "git clean --dry-run"
       next_action: dry_run_preview
   - id: ask-mode-check-patch
     vars:
       tool: command
-      session_mode: ask
+      refusal_cause: ask_mode
       command: git
+      class: mutation
+      allowed_effects: read_only
       code_instead: "git apply --check changes.patch"
       next_action: check_patch
   - id: ask-mode-inspect-target
     vars:
       tool: command
-      session_mode: ask
+      refusal_cause: ask_mode
       command: cat
+      class: mutation
+      allowed_effects: read_only
       code_instead: "cat README.md"
       next_action: inspect_target
+  - id: worker-needs-installed-program
+    vars:
+      tool: command
+      profile: explore_readonly
+      refusal_cause: profile
+      command: external
+      class: external_exec
+      allowed_effects: read_only
+      worker_leg: true
+  - id: coordinator-needs-network
+    vars:
+      tool: command
+      profile: coordinator
+      refusal_cause: profile
+      command: curl
+      class: network_egress
+      allowed_effects: read_only, mutation, external_exec
+  - id: coordinator-posture-holds-program
+    vars:
+      tool: command
+      profile: coordinator
+      refusal_cause: posture
+      command: external
+      class: external_exec
+      allowed_effects: read_only
+      session_posture: spec
+  - id: coordinator-step-holds-program
+    vars:
+      tool: command
+      profile: coordinator
+      refusal_cause: step
+      phase: plan
+      command: external
+      class: external_exec
+      allowed_effects: read_only
+      later_step_allows_effect: true
+  - id: coordinator-step-without-workflow
+    vars:
+      tool: command
+      profile: coordinator
+      refusal_cause: step
+      command: external
+      class: external_exec
+      allowed_effects: read_only
+  - id: mixed-causes
+    vars:
+      tool: command
+      profile: coordinator
+      refusal_cause_mixed: true
+      phase: plan
+      command: curl
+      class: mutation, network_egress
+      denied_mutation_cause: step
+      denied_network_egress_cause: profile
+      allowed_effects: read_only
+  - id: terminal-held-by-step
+    vars:
+      tool: terminal_open
+      profile: coordinator
+      refusal_cause: step
+      phase: plan
+      class: external_exec
+      allowed_effects: read_only
+      later_step_allows_effect: true
+  - id: terminal-held-by-posture
+    vars:
+      tool: terminal_open
+      profile: coordinator
+      refusal_cause: posture
+      class: external_exec
+      allowed_effects: read_only
+      session_posture: spec
+  - id: open-terminal-held-by-posture
+    vars:
+      tool: terminal_send
+      profile: coordinator
+      refusal_cause: posture
+      class: external_exec
+      allowed_effects: read_only
+      session_posture: spec
+      none_open: false
+      open_handles: [pty-2]
+      can_terminal_read: true
+      can_terminal_close: true
+  - id: open-terminal-without-its-tools
+    vars:
+      tool: terminal_open
+      profile: coordinator
+      refusal_cause: posture
+      class: external_exec
+      allowed_effects: read_only
+      session_posture: vet
+      none_open: false
+      open_handles: [pty-2, pty-5]
+  - id: worker-terminal
+    vars:
+      tool: terminal_send
+      profile: explore_readonly
+      refusal_cause: profile
+      class: external_exec
+      allowed_effects: read_only
+      worker_leg: true
   - id: delayed-after-upgrade
     vars:
       tool: command
-      session_mode: agent
-      mode_denied: true
+      refusal_cause: started_in_ask_mode
       command: sed
       mode: -i
       class: mutation
+      allowed_effects: read_only
       code_instead: "sed 's/a/b/' README.md"
       next_action: preview_stream
       can_command: true
@@ -96,12 +212,14 @@ x-paintedwolf-scenarios:
       tool: python
       python_guest: true
       python_http_request: true
+      command_execution: observed
     expect_contains: ["Report the blocked network dependency to the caller and preserve any work already completed."]
   - id: pytest_request
     vars:
       tool: command
       python_guest: true
       python_http_request: true
+      command_execution: observed
     expect_contains: ["Report the blocked network dependency to the caller and preserve any work already completed."]
   - id: python_non_request
     vars:
@@ -119,6 +237,9 @@ x-paintedwolf-scenarios:
   - id: native_with_variables
     vars:
       profile: implement
+      refusal_cause: profile
+      class: network_egress
+      allowed_effects: read_only, mutation, external_exec
       tool: command
       python_guest: false
       python_http_request: false

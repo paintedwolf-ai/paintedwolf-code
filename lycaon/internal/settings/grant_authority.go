@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,70 +14,104 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return g.offersForCard(action, result, true)
+func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return g.offersNamingRules(action, result, true)
 }
 
 // AbsorbedGrantOffers omits the time rung supplied by the capability card.
-func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return g.offersForCard(action, result, false)
+func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return g.offersNamingRules(action, result, false)
 }
 
-func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) []hitl.ApprovalGrantOffer {
+// offersNamingRules names the path rules of the card in each offered approval of
+// a path, which answers those rules later and no others.
+func (g *RuleApprovalGate) offersNamingRules(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
+	offers, err := g.offersForCard(action, result, ownsCard)
+	if err != nil || len(offers) == 0 {
+		return offers, err
+	}
+	rules := hitl.PathRuleKeys(result.MatchedRules)
+	for i := range offers {
+		if len(rules) == 0 || offers[i].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
+			continue
+		}
+		grant := canonicalizePathGrant(offers[i].Grant)
+		if grant.Predicate.Path != nil {
+			grant.Predicate.Path.Rules = rules
+			offers[i].Grant = grant
+		}
+	}
+	return offers, nil
+}
+
+func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
 	if g == nil || g.store == nil || !result.Required() {
-		return nil
+		return nil, nil
 	}
 	reuse := result.Decision.Reuse()
 	if !reuse.Offered() {
-		return nil
+		return nil, nil
 	}
 	// Secret release uses exact fingerprint authority.
 	for _, fired := range result.Decision.Gates() {
 		if fired == api.GateSecretOutbound {
-			return nil
+			return nil, nil
 		}
 	}
 	group := ""
 	if !ownsCard {
 		group = hitl.GroupAlsoAllow
 	}
+	ruled := slices.ContainsFunc(result.MatchedRules, func(rule hitl.ApprovalRuleMatch) bool {
+		return rule.Category == string(ApprovalCategoryPath)
+	})
+	if ruled {
+		action = withRuledFiles(g.policyFor(context.Background(), action).layers, action)
+	}
 	if executionCapabilityDecision(result) {
-		return g.executionCapabilityOffers(action, result, ownsCard, group)
+		return g.executionCapabilityOffers(action, result, ownsCard, group), nil
 	}
 	if action.Execution.PackageExecution != nil && (slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecution) || slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecutionKnown)) {
 		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	predicate := GrantPredicateForAction(action)
+	if row := action.Invocation.Row; row != nil {
+		predicate.Pattern = rowAnswerSubject(action.Invocation, result.MatchedRules)
+	}
 	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
 		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		predicate := agentPolicyPredicate(action, result.Decision.Posture)
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if action.Invocation.Tool == hitl.NetworkEgressTool && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
 		target := result.Decision.File
 		if target == nil {
-			return g.hostResourceGroupOffers(action, false)
+			return g.hostResourceGroupOffers(action, false), nil
 		}
-		offers := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		offers, err := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
+		if err != nil {
+			return nil, err
+		}
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	matchedHostResource := false
 	matchedOrdinaryRule := false
@@ -91,12 +126,14 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	if hostResourcePrimary {
 		predicate = hostResourceGrantPredicate(action)
 	}
-	if ownsCard && (predicate.Category == ApprovalCategoryCommand || predicate.Pattern == "") {
-		offers := withinReuse(exactActionGrantOffers(action, reuse, true, ""), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...)
+	// Approving a tool or a command as such would not answer a path rule.
+	exact := predicate.Category == ApprovalCategoryCommand || predicate.Pattern == ""
+	if ownsCard && exact || ruled && !exact && predicate.Category != ApprovalCategoryPath {
+		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
+		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 	}
 	offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...)
+	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 }
 
 // hostResourceGroupOffers is the Host resources ladder. Reuse is predicate ×
@@ -205,6 +242,9 @@ func groupOffers(offers []hitl.ApprovalGrantOffer, group string) []hitl.Approval
 func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule ApprovalRule, scope hitl.ApprovalGrantScope, witness hitl.ApprovalGrantWitness, group string) hitl.ApprovalGrantOffer {
 	now := time.Now().UTC()
 	coverage := coverageForRule(rule)
+	if rule.Category == ApprovalCategoryTool && action.Invocation.Row.StandsFor(rule.Pattern) {
+		coverage = "“" + strings.Join(recordrelations.ActsOf(rule.Pattern), "”, “") + "”"
+	}
 	idChat, idProject, idWitness, reaskWhen := bindPredicateOfferIdentity(action, rule, scope, witness)
 	predicate := hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(rule.Category), Pattern: rule.Pattern}
 	if rule.Category == ApprovalCategoryHost {
@@ -230,7 +270,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		// Single-use permits are minted per call, never offered as a lease.
 	case hitl.ApprovalGrantScopeChat:
 		rung = hitl.ApprovalRungChat
-		grant.Title = hitl.TitleAllowForThisChat
+		grant.Title = predicate.ChatTitle()
 		grant.ExpiresWhen = hitl.ExpiresWhenChatDeleted
 	case hitl.ApprovalGrantScopeProject:
 		rung = hitl.ApprovalRungProject
@@ -267,7 +307,9 @@ func deviceSpatialCategory(cat ApprovalCategory) bool {
 func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	root := pathgrant.Canonical(rawRoot)
 	if root == "" {
-		root = strings.TrimSpace(rawRoot)
+		if strings.TrimSpace(rawRoot) != "" {
+			root = rawRoot
+		}
 	}
 	if root == "" {
 		return nil
@@ -289,8 +331,8 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 		coverage := "writes within `" + root + "`"
 		approvedPath := ""
-		if raw := strings.TrimSpace(rawRoot); raw != "" && raw != root {
-			approvedPath = raw
+		if strings.TrimSpace(rawRoot) != "" && rawRoot != root {
+			approvedPath = rawRoot
 		}
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
@@ -351,8 +393,11 @@ func bindPredicateOfferIdentity(
 	reaskWhen = "the destination, project, tool definition, or confinement changes"
 	switch rule.Category {
 	case ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability):
-		idWitness = hitl.ApprovalGrantWitness{}
+		idWitness = hitl.ApprovalGrantWitness{UnheldPathRules: witness.UnheldPathRules}
 		reaskWhen = "the permission expires or is revoked, the chat is deleted, or a different capability is requested"
+		if rule.Pattern == string(hitl.ExecutionCapabilityHostExecution) {
+			reaskWhen += ", or a path rule that this card does not name denies something"
+		}
 	case ApprovalCategoryHostResource:
 		idWitness = hitl.ApprovalGrantWitness{}
 		switch scope {
@@ -391,6 +436,9 @@ func coverageForRule(rule ApprovalRule) string {
 	case ApprovalCategoryHostResource:
 		return "use of host resources `" + strings.ReplaceAll(rule.Pattern, ",", "`, `") + "`"
 	case ApprovalCategoryTool:
+		if approval, ok := recordrelations.ApprovalOf(rule.Pattern); ok {
+			return "“" + approval.Title + "”"
+		}
 		return "the `" + rule.Pattern + "` tool"
 	case ApprovalCategoryCommand, ApprovalCategorySocketPath,
 		ApprovalCategorySecret, ApprovalCategorySecretRedact, ApprovalCategoryActionSet,
@@ -504,7 +552,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
 		cp := *grant.Predicate.Path
-		raw := strings.TrimSpace(cp.Path)
+		raw := cp.Path
 		if canonical := pathgrant.Canonical(raw); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
@@ -516,7 +564,7 @@ func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 		return grant
 	}
 	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
-		raw := strings.TrimSpace(grant.Predicate.Pattern)
+		raw := grant.Predicate.Pattern
 		if canonical := resolveGrantPath(raw, grant.ProjectDir); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
@@ -597,7 +645,7 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 // approvalScopeRef resolves the settings layer an action is evaluated against.
 // An action carrying either project identity reads the project layer.
 func approvalScopeRef(action hitl.ProposedAction) (llm.SettingsScope, ProjectRef) {
-	return ScopeForProjectRef(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir})
+	return ScopeForProjectRef(projectRef(action.Scope))
 }
 
 // effectiveConfig is the merged device-and-project approval policy for one action.
@@ -605,7 +653,7 @@ func (g *RuleApprovalGate) effectiveConfig(action hitl.ProposedAction) ApprovalC
 	if g == nil || g.store == nil {
 		return ApprovalConfig{}
 	}
-	return g.store.EffectiveConfig(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir})
+	return g.store.EffectiveConfig(projectRef(action.Scope))
 }
 
 func (g *RuleApprovalGate) GrantCovers(action hitl.ProposedAction) bool {
@@ -712,13 +760,6 @@ func (g *RuleApprovalGate) ConsumeOnceGrant(key string, check func(hitl.Approval
 	return g.grants.consumeOnce(key, check)
 }
 
-func (g *RuleApprovalGate) RevokeOnceGrantByKey(key string) bool {
-	if g == nil || g.grants == nil {
-		return false
-	}
-	return g.grants.revokeOnceByKey(key)
-}
-
 func (g *RuleApprovalGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
 	if g == nil || g.grants == nil {
 		return nil
@@ -798,7 +839,7 @@ func matchingDurableGrant(grants []ApprovalGrant, action hitl.ProposedAction, wi
 }
 
 func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitness) bool {
-	if hitl.WitnessEqual(grant.Witness, witness) {
+	if grant.Witness.Covers(witness) {
 		return true
 	}
 	// Durable grants minted without an active sandbox (from Settings or
@@ -810,7 +851,8 @@ func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitnes
 	return withoutRoots &&
 		grant.Witness.RootsDigest == "" &&
 		grant.Witness.FSJailed == witness.FSJailed &&
-		grant.Witness.Egress == witness.Egress
+		grant.Witness.Egress == witness.Egress &&
+		grant.Witness.NamesRules(witness.UnheldPathRules)
 }
 
 // withinReuse applies the decision's subject and scope ceilings.

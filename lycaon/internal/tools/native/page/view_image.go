@@ -36,8 +36,6 @@ type ViewImageDeps struct {
 	HandleStore renderhandle.Store
 	VisualStore visual.Store
 	Screen      *visualscreen.Gate
-	// RootSessionID maps a session to the tree root that owns its artifacts.
-	RootSessionID func(ctx context.Context, sessionID string) string
 }
 
 type viewImageArgs struct {
@@ -95,13 +93,7 @@ func handleViewImageByHandle(ctx context.Context, deps ViewImageDeps, tctx tools
 	if deps.VisualStore == nil {
 		return "", renderHandleNotFound(in.Handle)
 	}
-	root := tctx.Identity.SessionID
-	if deps.RootSessionID != nil {
-		if r := strings.TrimSpace(deps.RootSessionID(ctx, tctx.Identity.SessionID)); r != "" {
-			root = r
-		}
-	}
-	_, res := visual.ResolveRef(ctx, deps.VisualStore, root, in.Handle)
+	_, res := visual.ResolveRef(ctx, deps.VisualStore, tctx.Identity.RootSessionID, in.Handle)
 	if !res.IsPresent() {
 		return "", renderHandleNotFound(in.Handle)
 	}
@@ -226,7 +218,7 @@ func handleViewImageByPath(ctx context.Context, deps ViewImageDeps, tctx tools.T
 			},
 		}
 	}
-	rawBytes, err := readWorkspaceImage(resolved, in.Path, visual.MaxBytesForMime(declared))
+	rawBytes, err := readWorkspaceImage(ctx, tctx, resolved, in.Path, visual.MaxBytesForMime(declared))
 	if err != nil {
 		return "", err
 	}
@@ -248,8 +240,8 @@ func handleViewImageByPath(ctx context.Context, deps ViewImageDeps, tctx tools.T
 }
 
 // readWorkspaceImage reads an image of at most maxBytes, decoded when it is stored compressed.
-func readWorkspaceImage(resolved projectpaths.Resolved, modelPath string, maxBytes int) ([]byte, error) {
-	raw, err := resolved.ReadBounded(int64(maxBytes))
+func readWorkspaceImage(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, modelPath string, maxBytes int) ([]byte, error) {
+	raw, err := resolved.ReadBounded(ctx, tctx, int64(maxBytes))
 	var tooLarge *projectpaths.FileTooLargeError
 	switch {
 	case err == nil:

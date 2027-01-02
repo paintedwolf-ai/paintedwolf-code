@@ -2,7 +2,6 @@ package promptloop_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -16,27 +15,16 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type stubTxReconciler struct{}
-
-func (stubTxReconciler) Reconciliation(string) *progress.Reconciliation         { return nil }
-func (stubTxReconciler) UnaccountedResults(string) []progress.UnaccountedResult { return nil }
-func (stubTxReconciler) AcknowledgeTx(_ context.Context, _ *sql.Tx, _, _ string, handles []string) (progress.AckOutcome, error) {
-	return progress.AckOutcome{AccountedJobIDs: handles}, nil
-}
-func (stubTxReconciler) Release(string, []string) {}
 
 func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	ctx := t.Context()
 	steps := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("Card 1", "Card 2", "Card 3")}}},
-		{toolCalls: []api.ToolCall{{ID: "tc-close1", Name: "update_progress", Args: map[string]any{
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: progressSeedArgs("Card 1", "Card 2", "Card 3")}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-close1", Name: "command", Args: map[string]any{
 			"update": []any{map[string]any{"id": "p1", "state": "done"}},
 		}}}},
 		{content: "Done."},
@@ -83,7 +71,7 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 		Session:   h.sess,
 		History:   intentHistory("u-order-1", "Complete cards"),
 		ProfileID: "coordinator",
-		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 	})
 	testutil.FailErr(t, "loop.Run", err)
 
@@ -213,82 +201,20 @@ func assertCueOnWire(t *testing.T, messages []api.Message, reqTools []tools.Tool
 	}
 }
 
-func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAlone(t *testing.T) {
-	ctx := t.Context()
-
-	t.Run("p1 transition plus six acknowledgements yields one eligible event", func(t *testing.T) {
-		steps := []scriptedStep{
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("P1", "P2", "P3")}}},
-			{toolCalls: []api.ToolCall{{ID: "tc-ack-p1", Name: "update_progress", Args: map[string]any{
-				"update":              []any{map[string]any{"id": "p1", "state": "done"}},
-				"acknowledge_results": []any{"r1", "r2", "r3", "r4", "r5", "r6"},
-			}}}},
-			{content: "Continuing."},
-		}
-		h := newCompletionCueHarness(t, true, steps)
-		_ = h.reg.Register("update_progress", reporting.ProgressHandler(
-			h.progress,
-			func(_ context.Context, id string) string { return id },
-			stubTxReconciler{},
-		))
-		_, err := h.loop.Run(ctx, promptloop.PromptRunInput{
-			SessionID: h.sess.ID,
-			Session:   h.sess,
-			History:   intentHistory("u-ack-1", "Review 6 workers"),
-			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
-		})
-		testutil.FailErr(t, "loop.Run", err)
-		got := cueCodesInRequests(h.llm.requests)
-		if len(got) != 3 || got[0] != "" || got[1] != "" || got[2] != policycode.PlanOutcomeCoverage.String() {
-			t.Fatalf("cue sequence = %v, want ['', '', %q]", got, policycode.PlanOutcomeCoverage.String())
-		}
-	})
-
-	t.Run("six acknowledgements alone yield zero events", func(t *testing.T) {
-		steps := []scriptedStep{
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("P1", "P2", "P3")}}},
-			{toolCalls: []api.ToolCall{{ID: "tc-ack-only", Name: "update_progress", Args: map[string]any{
-				"acknowledge_results": []any{"r1", "r2", "r3", "r4", "r5", "r6"},
-			}}}},
-			{content: "Continuing."},
-		}
-		h := newCompletionCueHarness(t, true, steps)
-		_ = h.reg.Register("update_progress", reporting.ProgressHandler(
-			h.progress,
-			func(_ context.Context, id string) string { return id },
-			stubTxReconciler{},
-		))
-		_, err := h.loop.Run(ctx, promptloop.PromptRunInput{
-			SessionID: h.sess.ID,
-			Session:   h.sess,
-			History:   intentHistory("u-ack-2", "Review 6 workers"),
-			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
-		})
-		testutil.FailErr(t, "loop.Run", err)
-		for i, code := range cueCodesInRequests(h.llm.requests) {
-			if code != "" {
-				t.Fatalf("request %d emitted cue %q on plain acknowledgements", i, code)
-			}
-		}
-	})
-}
-
 func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("policy feedback suppresses cue and expires event without marking delivered", func(t *testing.T) {
 		policyFeedbackOnce := true
 		steps := []scriptedStep{
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("P1", "P2", "P3", "P4")}}},
+			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: progressSeedArgs("P1", "P2", "P3", "P4")}}},
 			// Close p1 -> triggers eligible completion event, but policy feedback arrives on decision 2.
-			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "update_progress", Args: map[string]any{
+			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "command", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
 			}}}},
 			// Decision 2: policy feedback directs this turn -> cue suppressed and event expired.
 			// Close p2 -> triggers a fresh event for decision 3 (still 2 pending).
-			{toolCalls: []api.ToolCall{{ID: "tc-p2", Name: "update_progress", Args: map[string]any{
+			{toolCalls: []api.ToolCall{{ID: "tc-p2", Name: "command", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p2", "state": "done"}},
 			}}}},
 			// Decision 3: ordinary decision -> PLAN_OUTCOME_COVERAGE MUST still be delivered!
@@ -318,7 +244,7 @@ func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *tes
 			Session:   h.sess,
 			History:   intentHistory("u-sup-1", "Complete four items"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		got := cueCodesInRequests(h.llm.requests)
@@ -336,8 +262,8 @@ func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *tes
 
 	t.Run("citation repair path emits no completion cue", func(t *testing.T) {
 		steps := []scriptedStep{
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("P1", "P2", "P3")}}},
-			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "update_progress", Args: map[string]any{
+			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: progressSeedArgs("P1", "P2", "P3")}}},
+			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "command", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
 			}}}},
 			{content: "[cite: c1 => read#1]"},
@@ -351,7 +277,7 @@ func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *tes
 			Session:   h.sess,
 			History:   intentHistory("u-cite-1", "Repair citations"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		for i, code := range cueCodesInRequests(h.llm.requests) {
@@ -367,8 +293,8 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 
 	t.Run("child session emits no cue", func(t *testing.T) {
 		steps := []scriptedStep{
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("P1", "P2")}}},
-			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "update_progress", Args: map[string]any{
+			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: progressSeedArgs("P1", "P2")}}},
+			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "command", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
 			}}}},
 			{content: "Done."},
@@ -380,7 +306,7 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 			Session:   h.sess,
 			History:   intentHistory("u-child-1", "Child task"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		for i, code := range cueCodesInRequests(h.llm.requests) {
@@ -392,8 +318,8 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 
 	t.Run("forced closeout prose turn emits no cue", func(t *testing.T) {
 		steps := []scriptedStep{
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: progressSeedArgs("P1", "P2")}}},
-			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "update_progress", Args: map[string]any{
+			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: progressSeedArgs("P1", "P2")}}},
+			{toolCalls: []api.ToolCall{{ID: "tc-p1", Name: "command", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
 			}}}},
 			{content: "Forced closeout."},
@@ -405,7 +331,7 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 			Session:   h.sess,
 			History:   intentHistory("u-force-1", "Force closeout"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		if len(h.llm.requests) != 3 {

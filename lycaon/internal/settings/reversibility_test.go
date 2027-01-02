@@ -19,10 +19,23 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 		want   settings.ReversibilityTier
 	}{
 		{
-			name: "reversible edit in project",
+			name: "file written by a command",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
+					Files: []string{"/proj/src/a.go"},
+				},
+				Scope: hitl.ActionScope{
+					ProjectDir: "/proj",
+				},
+			},
+			want: settings.TierReversible,
+		},
+		{
+			name: "file restored to an earlier version",
+			action: hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{
+					Tool:  "restore_version",
 					Files: []string{"/proj/src/a.go"},
 				},
 				Scope: hitl.ActionScope{
@@ -47,7 +60,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "structured path escape",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
 					Files: []string{"/etc/hosts"},
 				},
 				Scope: hitl.ActionScope{
@@ -118,31 +131,6 @@ func TestClassifyTierCommandUsesContainmentFact(t *testing.T) {
 					t.Fatalf("tier=%v, want %v", got, tc.want)
 				}
 			})
-		}
-	}
-}
-
-func TestCoordinatorInternalToolsNeverGate(t *testing.T) {
-	internal := []string{
-		"update_progress", "record_finding", "request_decision", "answer_decision",
-		"worker_cancel",
-		"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay",
-		"instruct_worker", "worker_history",
-		"plan_from_blueprint", "read_findings", "read_review",
-		"state_start",
-		"workflow_catalog_summaries", "pack_board", "wait",
-		"scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare",
-	}
-	for _, tool := range internal {
-		if tier := settings.ClassifyTier(hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: tool,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: "/proj",
-			},
-		}); tier == settings.TierIrreversible {
-			t.Errorf("%s classifies irreversible", tool)
 		}
 	}
 }

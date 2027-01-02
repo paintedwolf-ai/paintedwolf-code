@@ -8,7 +8,8 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:extract_archive
-message: extract_archive exceeds max_uncompressed_bytes
+x-paintedwolf-decided-by: outside
+message: archive is too large when unpacked
 what: The next entry would exceed the {{ paintedwolf.max_uncompressed_bytes }}-byte uncompressed limit; that entry was not committed.
 cause: The uncompressed byte budget bounds extraction even when the archive is highly compressed.
 why: Bounded unpack protects disk and memory from hostile archives.

@@ -43,15 +43,7 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
 		return
 	}
-	resolved, err := s.Workspaces.Resolve(
-		r.Context(),
-		requestscope.Caller(r),
-		sess.ProjectID,
-		sessionID,
-		workspaceKey,
-		"",
-		workerworkspace.IntentRestore,
-	)
+	resolved, err := s.Workspaces.Restore(r.Context(), requestscope.Caller(r), sess.ProjectID, sessionID, workspaceKey)
 	if err != nil {
 		s.writeRestoreError(w, r, err)
 		return

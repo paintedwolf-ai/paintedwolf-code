@@ -52,7 +52,7 @@ func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.Invocati
 	}
 	return loop.Batch.settleRejectedToolCall(
 		context.Background(), &api.Session{ID: "s1"}, "s1",
-		api.ToolCall{ID: "call-1", Name: "task"}, "a1", run,
+		api.ToolCall{ID: "call-1", Name: "command"}, "a1", run,
 	)
 }
 
@@ -148,9 +148,9 @@ func TestRepetitionContextUsesTypedProgressIndependentOfDisplay(t *testing.T) {
 		advanced   *bool
 		want       bool
 	}{
-		{"changed deliverable", "update_progress", &yes, true},
-		{"bookkeeping", "update_progress", &no, false},
-		{"missing fact", "update_progress", nil, false},
+		{"changed deliverable", "command", &yes, true},
+		{"bookkeeping", "command", &no, false},
+		{"missing fact", "command", nil, true},
 		{"write", "write", nil, true},
 		{"read", "read", &yes, false},
 	} {
@@ -171,15 +171,15 @@ func TestRepetitionContextUsesTypedProgressIndependentOfDisplay(t *testing.T) {
 
 func TestBatchProgressSeparatesNeutralResultsAndRefusals(t *testing.T) {
 	outcome := batchProgressOutcome{}
-	outcome.observe(false, &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeCompleted, Content: `{"state_changed":true}`})
+	outcome.observe(false, &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeCompleted, Content: `{"state_changed":true}`})
 	if outcome.Advanced || outcome.Blocked {
 		t.Fatalf("display overrode neutral fact: %+v", outcome)
 	}
-	outcome.observe(false, &api.ToolResult{Tool: "edit", Outcome: api.ToolResultOutcomeRejected})
+	outcome.observe(false, &api.ToolResult{Tool: "restore_version", Outcome: api.ToolResultOutcomeRejected})
 	if outcome.Advanced || !outcome.Blocked {
 		t.Fatalf("no-op masked rejected work: %+v", outcome)
 	}
-	outcome.observe(true, &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeCompleted})
+	outcome.observe(true, &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeCompleted})
 	if !outcome.Advanced {
 		t.Fatal("stated advancement was lost")
 	}
@@ -197,15 +197,15 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 		tools                       []string
 		advanced, refused, parallel bool
 	}{
-		{"neutral", []string{"update_progress"}, false, false, false},
-		{"advancing", []string{"update_progress"}, true, false, false},
-		{"neutral and rejected", []string{"update_progress", "edit"}, false, true, false},
+		{"neutral", []string{"command"}, false, false, false},
+		{"advancing", []string{"command"}, true, false, false},
+		{"neutral and rejected", []string{"command", "restore_version"}, false, true, false},
 		{"parallel neutral", []string{"read", "read"}, false, false, true},
 		{"parallel advancing", []string{"read", "read"}, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := toolstest.NewRegistry()
-			for _, name := range []string{"update_progress", "read", "edit"} {
+			for _, name := range []string{"command", "read", "restore_version"} {
 				testutil.FailErr(t, "register typed result producer", registry.Register(name, func(_ context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
 					advanced := tc.advanced
 					call.Effects.Out.Facts.WorkflowAdvanced = &advanced
@@ -215,7 +215,7 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{Tools: registry}, Tools: ToolsDeps{
 				PolicyCode: stockPolicyCode,
 				BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, name string, _ map[string]any) (string, bool, error) {
-					if tc.refused && name == "edit" {
+					if tc.refused && name == "restore_version" {
 						return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "Rejected fixture")
 					}
 					return "", false, nil

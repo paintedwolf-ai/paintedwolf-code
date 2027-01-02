@@ -18,8 +18,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/decide"
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -38,7 +36,7 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with staged engine-root image", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -142,6 +140,7 @@ func copyTree(t *testing.T, src, dst string) {
 	testutil.FailErr(t, "copy tree "+src, err)
 }
 
+// acceptanceEditorStub is an editor that saves each edit.
 type acceptanceEditorStub struct {
 	tools.EditorDocuments
 	mu       sync.Mutex
@@ -161,6 +160,79 @@ func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourc
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (e *acceptanceEditorStub) VisitUnsavedDocuments(
+	_ context.Context,
+	_ string,
+	_ sourcebranch.ID,
+	rootID, relPath string,
+	recursive bool,
+	visit func(tools.EditorDocumentState) error,
+) error {
+	e.mu.Lock()
+	snapshot := make([]tools.EditorDocumentText, 0, len(e.docs))
+	for _, d := range e.docs {
+		snapshot = append(snapshot, d)
+	}
+	e.mu.Unlock()
+	for _, doc := range snapshot {
+		if doc.IsItsFile {
+			continue
+		}
+		if rootID != "" && doc.RootID != rootID {
+			continue
+		}
+		if relPath != "" {
+			if recursive {
+				if doc.Path != relPath && !strings.HasPrefix(doc.Path, relPath+"/") {
+					continue
+				}
+			} else if doc.Path != relPath {
+				continue
+			}
+		}
+		if err := visit(tools.EditorDocumentState{
+			ID:         doc.ID,
+			RootID:     doc.RootID,
+			Path:       doc.Path,
+			Revision:   doc.Revision,
+			BaseSHA256: doc.BaseSHA256,
+			Absent:     doc.Absent,
+			DraftBytes: int64(len(doc.Text)),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *acceptanceEditorStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]tools.EditorDocumentPreview, len(edits))
+	for i, edit := range edits {
+		for _, d := range e.docs {
+			if d.ID == edit.DocumentID {
+				out[i] = tools.EditorDocumentPreview{Before: d, After: edit.Content}
+			}
+		}
+		if out[i].Before.ID == "" {
+			return nil, tools.ErrEditorDocumentMoved
+		}
+	}
+	return out, nil
+}
+
+func (e *acceptanceEditorStub) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, d := range e.docs {
+		if d.ID == documentID && (revision == 0 || d.Revision == revision) {
+			return tools.EditorDraftFile{Document: d, Content: d.Text, Bytes: []byte(d.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -171,16 +243,36 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 			}
 			d.Revision++
 			d.Text = edit.Content
-			d.Dirty = true
+			d.IsItsFile = true
 			e.docs[k] = d
 			e.pubCount++
-			return tools.EditorDocumentApplied{Document: d, Saved: false}, nil
+			return tools.EditorDocumentApplied{Document: d, Saved: true}, nil
 		}
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
 
-func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+func (e *acceptanceEditorStub) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]int64{}
+	for _, d := range e.docs {
+		out[d.ID] = d.Revision
+	}
+	return out, nil
+}
+
+func (*acceptanceEditorStub) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
+
+func (*acceptanceEditorStub) RetainRevision(context.Context, string, string, int64) error { return nil }
+
+func (*acceptanceEditorStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+
+func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]int64 {
 	return nil
 }
 
@@ -464,7 +556,7 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	testutil.FailErr(t, "plant orphan scratch file", os.WriteFile(filepath.Join(orphanDir, "leftover.tmp"), []byte("stale"), 0o600))
 
 	catalog := extpackstest.StockCatalog(t)
-	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	restarted, err := execution.Build(nil, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "restart execution.Build for orphan scratch sweep", err)
 	t.Cleanup(func() {
 		if svc := restarted.Host.Commands.PortablePython(); svc != nil {
@@ -541,7 +633,6 @@ func checkInstalledCalculatedEditorWrite(t *testing.T, ctx context.Context, rt e
 				Path:     "draft.txt",
 				Revision: 3,
 				Text:     "EDITOR_UNSAVED_REV3\n",
-				Dirty:    true,
 			},
 		},
 	}

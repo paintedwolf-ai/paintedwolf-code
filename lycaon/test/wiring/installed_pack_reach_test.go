@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extensionstate"
@@ -20,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	"gopkg.in/yaml.v3"
 )
 
 var reachInstalledExamplePacks = []string{
@@ -98,9 +100,18 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 		testutil.FailErr(t, "declared reader for pack agent", err)
 		body, err := prompts.RenderPersona(ctx, engine, "example-docs-writer", reader, map[string]any{})
 		testutil.FailErr(t, "render pack agent persona", err)
-		for _, want := range []string{"complete_leg", "Example Docs Writer"} {
+		for _, want := range []string{"deliveries", "Example Docs Writer"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("rendered persona omits %q; pack agents get the worker protocol through their persona row", want)
+			}
+		}
+	})
+
+	// The docs writer edits files through command alone.
+	t.Run("agents + tools/profiles → file-changing worker", func(t *testing.T) {
+		for agent, want := range map[string]bool{"example-docs-writer": true, "code-reviewer": false} {
+			if got := conditions.NamedAgentChangesFiles("workers.insert", map[string]any{"agent_type": agent}); got != want {
+				t.Errorf("%s changes files = %t, want %t", agent, got, want)
 			}
 		}
 	})
@@ -133,7 +144,7 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 		if err := boundary.AssertToolAllowed(ctx, "example_docs_only", "command", sandbox.ToolAccessAll); err != nil {
 			t.Fatalf("example_docs_only should allow command tool: %v", err)
 		}
-		for _, denied := range []string{"verify", "git_commit", "git_restore", "delete"} {
+		for _, denied := range []string{"git_commit", "git_restore", "delete"} {
 			if err := boundary.AssertToolAllowed(ctx, "example_docs_only", denied, sandbox.ToolAccessAll); err == nil {
 				t.Fatalf("example_docs_only should deny tool %q", denied)
 			}

@@ -18,7 +18,6 @@ const (
 	// Fixed overhead ceilings above MaxChangedPathSummaryBytes for host-computed
 	// path presentations (I1).
 	fixedEnvelopeProofOverhead = 1024 // pretty-print indentation + proof_json keys
-	fixedDigestOverhead        = 512  // header + labels + group formatting
 	fixedKickChangedOverhead   = 256  // backticks, commas, " and N more"
 )
 
@@ -180,12 +179,6 @@ func TestSummarizeChangedEntries_I1_ByteCeilingProperty(t *testing.T) {
 			}
 			if len(proofRaw) > workercompletion.MaxChangedPathSummaryBytes+fixedEnvelopeProofOverhead {
 				t.Fatalf("envelope proof_json = %d bytes, exceeds %d", len(proofRaw), workercompletion.MaxChangedPathSummaryBytes+fixedEnvelopeProofOverhead)
-			}
-
-			// Verify digest byte ceiling.
-			digest := workercompletion.FormatWorkerDigest("implementer", "worker-1", "open", "done", proof, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
-			if len(digest) > workercompletion.MaxChangedPathSummaryBytes+fixedDigestOverhead {
-				t.Fatalf("digest = %d bytes, exceeds %d", len(digest), workercompletion.MaxChangedPathSummaryBytes+fixedDigestOverhead)
 			}
 
 			// Verify kick changed list byte ceiling.

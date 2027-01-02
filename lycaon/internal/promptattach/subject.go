@@ -34,9 +34,8 @@ func SubjectBindingNotice(sources []string) string {
 func uniqueDisplayNames(sources []string) []string {
 	seen := make(map[string]struct{}, len(sources))
 	out := make([]string, 0, len(sources))
-	for _, raw := range sources {
-		name := strings.TrimSpace(raw)
-		if name == "" {
+	for _, name := range sources {
+		if strings.TrimSpace(name) == "" {
 			continue
 		}
 		if _, ok := seen[name]; ok {

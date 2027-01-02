@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -73,10 +74,15 @@ func TestHostSelectedModesResolve(t *testing.T) {
 		{[]string{"sed", "w out", "file.txt"}, "w-command"},
 		{[]string{"curl", "https://example.test"}, "request"},
 		{[]string{"curl", "-o", "page.html", "https://example.test"}, "-o--D--c-to-file"},
+		{[]string{"fzf", "--preview", "cat"}, "effect"},
 	} {
 		if got, ok := Resolve(t.Context(), tc.words); !ok || got.Mode != tc.mode {
 			t.Errorf("Resolve(%v) = (%+v, %t), want mode %q", tc.words, got, ok, tc.mode)
 		}
+	}
+	// Defaults the resolver cannot see could give fzf an effect.
+	if got, ok := Resolve(t.Context(), []string{"fzf", "-f", "alpha"}); ok {
+		t.Errorf("fzf with unknown defaults resolved to %+v", got)
 	}
 	if KnownMode("sed", "unknown-mode") || KnownMode("unknown-cmd", "always") {
 		t.Fatal("KnownMode admitted undeclared mode")
@@ -215,6 +221,121 @@ func TestBindSearchArgvPreservesSignedCountOperandPositions(t *testing.T) {
 			testutil.FailErr(t, "BindSearchArgv", err)
 			if got := bound.Operands().Values(); !slices.Equal(got, tc.want) {
 				t.Fatalf("BindSearchArgv(%q) operands = %q, want %q", tc.argv, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSelectSedModeManagedSecretReferences(t *testing.T) {
+	completeRef := secretmatch.ReferenceToken("11111111-1111-1111-1111-111111111111")
+	malformedRef := completeRef[:len(completeRef)-4] + "ZZZZ"
+	if !secretmatch.ContainsReferenceToken(completeRef) {
+		t.Fatalf("completeRef precondition failed")
+	}
+	if secretmatch.ContainsReferenceToken(malformedRef) || !secretmatch.ContainsMalformedReferenceToken(malformedRef) {
+		t.Fatalf("malformedRef precondition failed")
+	}
+
+	spec := loadCatalogLookup().specs["sed"]
+	binder := commandprogram.CatalogBinder{}
+
+	cases := []struct {
+		name     string
+		words    []string
+		wantMode string
+		wantOK   bool
+	}{
+		{
+			name:     "positional_complete_ref_in_place",
+			words:    []string{"sed", "-i", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "positional_complete_ref_without_in_place",
+			words:    []string{"sed", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "positional_malformed_ref_in_place",
+			words:    []string{"sed", "-i", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "positional_malformed_ref_without_in_place",
+			words:    []string{"sed", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "option_e_complete_ref_in_place",
+			words:    []string{"sed", "-i", "-e", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "option_e_complete_ref_without_in_place",
+			words:    []string{"sed", "-e", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "option_e_malformed_ref_in_place",
+			words:    []string{"sed", "-i", "-e", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "option_e_malformed_ref_without_in_place",
+			words:    []string{"sed", "-e", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "nonsecret_positional_in_place_control",
+			words:    []string{"sed", "-i", "s/old/new/", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_positional_stream_control",
+			words:    []string{"sed", "s/old/new/", "app.env"},
+			wantMode: "stream-script",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_option_e_stream_control",
+			words:    []string{"sed", "-e", "s/old/new/", "app.env"},
+			wantMode: "stream-script",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_option_e_in_place_control",
+			words:    []string{"sed", "-i", "-e", "s/old/new/", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_option_e_w_command_control",
+			words:    []string{"sed", "-e", "w out.txt", "app.env"},
+			wantMode: "w-command",
+			wantOK:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := make(commandprogram.Fields, len(tc.words))
+			for i, w := range tc.words {
+				fields[i] = commandprogram.Field{Value: w}
+			}
+			bound, err := binder.Bind(spec, fields)
+			testutil.FailErr(t, "Bind", err)
+			mode, ok := SelectSedMode(t.Context(), bound)
+			if mode != tc.wantMode || ok != tc.wantOK {
+				t.Fatalf("SelectSedMode(%q) = (%q, %v), want (%q, %v)", tc.name, mode, ok, tc.wantMode, tc.wantOK)
 			}
 		})
 	}

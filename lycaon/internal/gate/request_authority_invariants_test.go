@@ -18,11 +18,11 @@ func TestRequestAuthorityPreservesIndependentReasons(t *testing.T) {
 					facts := reviewedRequestFacts(opaque)
 					var want []api.ApprovalGate
 					if mask&1 != 0 {
-						facts.UserRule = &UserRule{Category: "network", Pattern: "service.test"}
+						facts.UserRules = []UserRule{{Category: "network", Pattern: "service.test"}}
 						want = append(want, api.GateUserRule)
 					}
 					if mask&2 != 0 {
-						facts.Detection = &Match{PackID: "fixture", RuleID: "independent-policy", Level: "critical", External: true, Unrecoverable: true}
+						facts.Detections = []Match{{PackID: "fixture", RuleID: "independent-policy", Level: "critical", External: true, Unrecoverable: true}}
 						want = append(want, api.GateAuthorityMisuse)
 					}
 					verdict, decision := Evaluate(facts, posture)

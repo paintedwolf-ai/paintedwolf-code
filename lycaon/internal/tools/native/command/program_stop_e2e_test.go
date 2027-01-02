@@ -32,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,37 +48,33 @@ func (s stubProjects) Get(_ context.Context, id string) (*project.Project, error
 	return p, nil
 }
 
-func runCommandStopTool(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) (toolkit.ProcessStopResult, error) {
+// killJob stops a job of the fixture's session from a program of its own.
+func killJob(t *testing.T, f *programtest.Fixture, handle string) {
 	t.Helper()
-	tool := &command.CommandStopTool{Registry: reg}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
-	raw, err := tool.Run(t.Context(), map[string]any{"handle": handle}, tc)
-	if err != nil {
-		return toolkit.ProcessStopResult{}, err
+	prev := f.Runtime.Evaluate
+	f.Runtime.Evaluate = commandprogram.Evaluate
+	defer func() { f.Runtime.Evaluate = prev }()
+	raw, err := f.Call(t, t.Context(), "kill "+handle)
+	testutil.FailErr(t, "run kill", err)
+	if out := decodeOutcome(t, raw); out.Status != 0 || out.Refusal != nil {
+		t.Fatalf("kill %s outcome = %+v", handle, out)
 	}
-	var out toolkit.ProcessStopResult
-	testutil.FailErr(t, "decode command_stop result", json.Unmarshal([]byte(raw), &out))
-	return out, nil
 }
 
-func runCommandOutputTool(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) map[string]any {
+func readJob(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) bgprocess.OutputSnapshot {
 	t.Helper()
-	tool := &command.CommandOutputTool{Registry: reg}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
-	raw, err := tool.Run(t.Context(), map[string]any{"handle": handle}, tc)
-	testutil.FailErr(t, "run command_output", err)
-	var out map[string]any
-	testutil.FailErr(t, "decode command_output", json.Unmarshal([]byte(raw), &out))
-	return out
+	read, err := reg.Output.ReadCommandOutput(t.Context(), sessionID, handle, 0)
+	testutil.FailErr(t, "read the job's output", err)
+	return read
 }
 
 // TestProgramStopWinsAdmissionAndAllowsSubsequentCommand verifies that at the
-// instant Stop acknowledges (both via command_stop and processcontrol),
+// instant Stop acknowledges (both via kill and processcontrol),
 // AdmitChild and Hold are refused, no subsequent statement runs, and another
 // command in the same session completes normally.
 func TestProgramStopWinsAdmissionAndAllowsSubsequentCommand(t *testing.T) {
 	for _, viaUser := range []bool{false, true} {
-		name := "agent_command_stop"
+		name := "agent_kill"
 		wantReason := bgprocess.TerminationStoppedByAgent
 		if viaUser {
 			name = "user_processcontrol"
@@ -136,11 +131,7 @@ func TestProgramStopWinsAdmissionAndAllowsSubsequentCommand(t *testing.T) {
 					t.Fatalf("user stop ack = %+v", res)
 				}
 			} else {
-				res, err := runCommandStopTool(t, registry, f.Session, running.Handle)
-				testutil.FailErr(t, "agent command_stop", err)
-				if !res.StopRequested || !res.Running || res.TerminationReason != string(wantReason) {
-					t.Fatalf("agent stop ack = %+v", res)
-				}
+				killJob(t, f, running.Handle)
 			}
 
 			// Immediately at acknowledgment (while cleanup is still held), AdmitChild and Hold must be refused.
@@ -212,7 +203,7 @@ func TestProgramStopDuringContinuationRegistrationViaProjectEvent(t *testing.T) 
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 
-	projSvc = projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	projSvc = projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
 	projSvc.SetProjects(stubProjects{byID: map[string]*project.Project{
 		testdbseed.DefaultProjectID: {ID: testdbseed.DefaultProjectID, Name: "test"},
 	}})
@@ -262,7 +253,7 @@ func TestProgramStopIsolationAndAccessChecks(t *testing.T) {
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 
-	projSvc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	projSvc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
 	projSvc.SetProjects(stubProjects{byID: map[string]*project.Project{
 		testdbseed.DefaultProjectID: {ID: testdbseed.DefaultProjectID, Name: "p1"},
 		"other-project":             {ID: "other-project", Name: "p2"},
@@ -332,8 +323,7 @@ func TestProgramStopIsolationAndAccessChecks(t *testing.T) {
 	}
 
 	// Stop P1 via agent control; P2 (sibling in same session) and other (unrelated session) remain running.
-	_, err := runCommandStopTool(t, registry, f1.Session, p1.Handle)
-	testutil.FailErr(t, "stop p1", err)
+	killJob(t, f1, p1.Handle)
 	_, stopped, err := registry.Lifecycle.Wait(t.Context(), f1.Session, p1.Handle)
 	testutil.FailErr(t, "wait p1", err)
 	if !stopped {
@@ -397,9 +387,8 @@ func TestProgramIndividualJobStopPreservesSiblingAndParent(t *testing.T) {
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "decode parent", json.Unmarshal([]byte(got.content), &running))
 
-	// Stop ONLY the first & job via command_stop; sibling & job and parent program keep authority.
-	_, err := runCommandStopTool(t, reg, f.Session, jobHandles[0])
-	testutil.FailErr(t, "stop first job", err)
+	// Stop ONLY the first & job; sibling & job and parent program keep authority.
+	killJob(t, f, jobHandles[0])
 	_, stoppedFirst, err := reg.Lifecycle.Wait(t.Context(), f.Session, jobHandles[0])
 	testutil.FailErr(t, "wait first job", err)
 	if !stoppedFirst {
@@ -536,8 +525,7 @@ func TestProgramInterruptKeepsBackgroundJobAndStopCancelsApproval(t *testing.T) 
 		close(ask)
 		waitCtx := testutil.Receive(t, "approval entered", approval.entered)
 
-		_, err := runCommandStopTool(t, f.Background, f.Session, running.Handle)
-		testutil.FailErr(t, "stop during approval", err)
+		killJob(t, f, running.Handle)
 		testutil.AwaitClosed(t, "approval wait released", waitCtx.Done())
 		// Subsequent approval arrives after Stop; operation must not launch.
 		close(approval.answer)
@@ -648,8 +636,7 @@ func TestProgramStopExternalTreeAndNativeJob(t *testing.T) {
 				_, err := pc.StopBackgroundProcess(f.Session, running.Handle)
 				testutil.FailErr(t, "user stop program", err)
 			} else {
-				_, err := runCommandStopTool(t, registry, f.Session, running.Handle)
-				testutil.FailErr(t, "agent command_stop program", err)
+				killJob(t, f, running.Handle)
 			}
 
 			// Wait for the continued program and every held job handle to settle.
@@ -659,12 +646,12 @@ func TestProgramStopExternalTreeAndNativeJob(t *testing.T) {
 				if !stopped {
 					t.Fatalf("handle %s did not settle as stopped", job.Handle)
 				}
-				out := runCommandOutputTool(t, registry, f.Session, job.Handle)
-				if out["running"] != false {
-					t.Fatalf("command_output for %s still running: %+v", job.Handle, out)
+				out := readJob(t, registry, f.Session, job.Handle)
+				if out.Output.Running {
+					t.Fatalf("job %s still running: %+v", job.Handle, out)
 				}
-				if out["termination_reason"] != string(wantReason) {
-					t.Fatalf("handle %s termination_reason = %v, want %q", job.Handle, out["termination_reason"], wantReason)
+				if out.TerminationReason != wantReason {
+					t.Fatalf("handle %s termination_reason = %v, want %q", job.Handle, out.TerminationReason, wantReason)
 				}
 			}
 
@@ -697,7 +684,7 @@ func TestProgramStopExternalTreeAndNativeJob(t *testing.T) {
 //   - An earlier committed file write and its receipt survive Stop.
 //   - A later statement's marker is prevented.
 //   - Immediate acknowledgment reports running while an admitted child is held at cleanup.
-//   - After cleanup finishes, terminal receipt, command_output, process exit event,
+//   - After cleanup finishes, terminal receipt, the job's output, process exit event,
 //     exit code, reason, and owner-reported EffectCertainty agree.
 func TestProgramStopEffectsAndCleanupSettlement(t *testing.T) {
 	completed := make(chan bgprocess.Completion, 2)
@@ -780,7 +767,7 @@ func TestProgramStopEffectsAndCleanupSettlement(t *testing.T) {
 		t.Fatalf("immediate ack = %+v, want stop_requested=true running=true stopped_by_user", ack)
 	}
 
-	// Release cleanup and verify settlement across receipt, command_output, and exit event.
+	// Release cleanup and verify settlement across receipt, the job's output, and exit event.
 	unlockCleanup()
 	exitCode, stopped, err := registry.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 	testutil.FailErr(t, "wait settled program", err)
@@ -793,9 +780,9 @@ func TestProgramStopEffectsAndCleanupSettlement(t *testing.T) {
 		t.Fatalf("completion reason=%q exit=%d", c.TerminationReason, c.ExitCode)
 	}
 
-	out := runCommandOutputTool(t, registry, f.Session, running.Handle)
-	if out["running"] != false || out["termination_reason"] != string(bgprocess.TerminationStoppedByUser) {
-		t.Fatalf("command_output = %+v", out)
+	out := readJob(t, registry, f.Session, running.Handle)
+	if out.Output.Running || out.TerminationReason != bgprocess.TerminationStoppedByUser {
+		t.Fatalf("job = %+v", out)
 	}
 
 	var sawExitEvent bool

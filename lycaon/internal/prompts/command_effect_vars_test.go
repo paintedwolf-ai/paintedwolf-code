@@ -59,6 +59,7 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 					Tools:          toolSetMap(tc.offered),
 					CommandEffects: effectSet(t, tc.effects...),
 				}},
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: "worker",
 				Plan:      toolsurface.Compile(tc.offered, nil),
@@ -98,7 +99,7 @@ func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
 			Tools:          map[string]bool{"python": true},
 			CommandEffects: effectSet(t, classes...),
 		}
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, SessionMode: "agent"}, prompts.TurnProjection{
 			ProfileID: profile.ID,
 			Plan:      toolsurface.Compile([]string{"python"}, nil),
 			Offered:   []string{"python"},
@@ -125,6 +126,7 @@ func TestCommandEffectRestrictionsIntersect(t *testing.T) {
 			Tools:          toolSetMap(offered),
 			CommandEffects: reaches,
 		}},
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "decision_adjudicate",
@@ -166,19 +168,21 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	renderCommandSurface := func(t *testing.T, readOnly bool) string {
 		t.Helper()
-		offered := []string{"command", "command_output", "command_stop", "wait", "summarize", "survey_repo", "code_rewrite"}
-		effects := toolcontract.AllCommandEffects()
+		offered := []string{"command"}
+		effects := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 		if readOnly {
-			effects = effectSet(t, toolcontract.CommandReadOnly)
+			effects = effectSet(t, toolcontract.CommandReadOnly) | toolcontract.AllCommandTokens()
 		}
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
 			ID:             prompts.CoordinatorProfileID,
 			Tools:          toolSetMap(offered),
 			CommandEffects: effects,
 		}},
-			RootCount: len(roots),
-			HasGit:    true,
-			WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
+			RootCount:   len(roots),
+			HasGit:      true,
+			WebSearch:   true,
+			SessionMode: "agent",
+		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
 			Plan:    toolsurface.Compile(offered, nil),
 			Offered: offered})
 		testutil.FailErr(t, "new reader", err)
@@ -197,14 +201,14 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	readOnlySurface := renderCommandSurface(t, true)
 	for _, want := range []string{
-		"`command_output`", "`next_cursor`", "`command_stop`", "`wait`", "`jobs`",
+		"`kill %1`", "`wait %1`", "`jobs`",
 	} {
 		if !strings.Contains(readOnlySurface, want) {
 			t.Fatalf("read-only command-surface.md missing %q:\n%s", want, readOnlySurface)
 		}
 	}
 	for _, forbidden := range []string{
-		"replace-lines", "code-rewrite", "jq-edit", "kill %1", "kill $!", "`kill`",
+		"`sed -i ", "`yq -i ",
 	} {
 		if strings.Contains(readOnlySurface, forbidden) {
 			t.Fatalf("read-only command-surface.md leaked mutating guidance %q:\n%s", forbidden, readOnlySurface)
@@ -216,7 +220,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	mutatingSurface := renderCommandSurface(t, false)
 	for _, want := range []string{
-		"replace-lines", "code-rewrite", "jq-edit", "kill %1", "kill $!", "`kill`",
+		"`sed -i ", "`yq -i ",
 	} {
 		if !strings.Contains(mutatingSurface, want) {
 			t.Fatalf("mutating command-surface.md missing %q:\n%s", want, mutatingSurface)
@@ -228,14 +232,16 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	askReader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
 		ID:             prompts.CoordinatorProfileID,
-		Tools:          toolSetMap([]string{"command", "source_history", "task", "request_tools"}),
+		Tools:          toolSetMap([]string{"command", "task", "request_tools"}),
 		CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
 	}},
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
-		Plan:    toolsurface.Compile([]string{"command", "source_history", "task", "request_tools"}, nil),
-		Offered: []string{"command", "source_history", "task", "request_tools"}})
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
+	}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
+		Plan:    toolsurface.Compile([]string{"command", "task", "request_tools"}, nil),
+		Offered: []string{"command", "task", "request_tools"}})
 	testutil.FailErr(t, "new ask coordinator reader", err)
 	askVars, err := prompts.Vars(askReader, nil)
 	testutil.FailErr(t, "ask coordinator vars", err)
@@ -251,7 +257,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	allTools := []string{"command", "command_output", "command_stop", "source_history", "task", "request_tools", "wait", "summarize", "survey_repo"}
+	allTools := []string{"command", "task", "request_tools", "web_search"}
 
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()
@@ -260,9 +266,11 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 			Tools:          toolSetMap(allTools),
 			CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
 		}},
-			RootCount: rootCount,
-			HasGit:    hasGit,
-			WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
+			RootCount:   rootCount,
+			HasGit:      hasGit,
+			WebSearch:   true,
+			SessionMode: "agent",
+		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "observe_investigate",
 			Plan:      toolsurface.Compile(floor, deferred),
 			Offered:   floor})
@@ -283,21 +291,18 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	// 1. Offered vs discoverable-only vs absent (varying tool reach one dimension at a time).
-	floorOut, floorCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 1, true)
+	floorOut, floorCmd := renderAsk(t, []string{"command"}, nil, 1, true)
 	for _, want := range []string{
 		"`command`",
-		"`source_history`",
 	} {
 		if !strings.Contains(floorOut, want) {
 			t.Fatalf("offered floor render missing %q:\n%s", want, floorOut)
 		}
 	}
 
-	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "source_history", "task"}, 1, true)
+	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command"}, 1, true)
 	for _, want := range []string{
 		"`request_tools(need=\"command\")`",
-		"`request_tools(need=\"source_history\")`",
-		"`request_tools(need=\"task\")`",
 	} {
 		if !strings.Contains(deferredOut, want) {
 			t.Fatalf("discoverable-only render missing %q:\n%s", want, deferredOut)
@@ -305,22 +310,21 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 	for _, forbidden := range []string{
 		"`command`",
-		"`source_history`",
 	} {
 		if strings.Contains(deferredOut, forbidden) {
 			t.Fatalf("discoverable-only render claimed offered floor tool %q:\n%s", forbidden, deferredOut)
 		}
 	}
 
-	noFolderOut, _ := renderAsk(t, []string{"wait"}, nil, 0, false)
-	for _, forbidden := range []string{"`command`", "`source_history`", "`task`", "Git status"} {
+	noFolderOut, _ := renderAsk(t, []string{"web_search"}, nil, 0, false)
+	for _, forbidden := range []string{"`command`", "`source_changes`", "Git status"} {
 		if strings.Contains(noFolderOut, forbidden) {
 			t.Fatalf("no-folder render leaked unreachable %q:\n%s", forbidden, noFolderOut)
 		}
 	}
 
 	// 2. Single Git root vs non-Git root vs multi-root (varying only has_git / root_count).
-	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 1, false)
+	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command"}, nil, 1, false)
 	if !strings.Contains(nonGitAsk, "`command`") {
 		t.Fatalf("non-Git Ask render missing file-read guidance:\n%s", nonGitAsk)
 	}
@@ -330,7 +334,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 		}
 	}
 
-	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 2, true)
+	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command"}, nil, 2, true)
 	if multiGitAsk == floorOut {
 		t.Fatal("changing from one Git root to multiple roots did not change Ask guidance")
 	}
@@ -346,16 +350,8 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 			for _, resolver := range []bool{false, true} {
 				for _, network := range []bool{false, true} {
 					for _, secretField := range []bool{false, true} {
-						t.Run(fmt.Sprintf("%s/offered=%t/resolver=%t/network=%t/secret_field=%t", profileID, offered, resolver, network, secretField), func(t *testing.T) {
-							names := []string{"recall", "ask_user"}
-							responseTypes := []any{"text"}
-							if secretField {
-								responseTypes = append(responseTypes, "secret")
-							}
-							schemas := map[string]map[string]any{"ask_user": {"type": "object", "properties": map[string]any{
-								"response_type": map[string]any{"type": "string", "enum": responseTypes},
-								"secret":        map[string]any{"type": "object"},
-							}}}
+						t.Run(fmt.Sprintf("%s/offered=%t/resolver=%t/network=%t/secret_question=%t", profileID, offered, resolver, network, secretField), func(t *testing.T) {
+							names := []string{"recall"}
 							if offered {
 								names = append(names, "python")
 							}
@@ -364,9 +360,9 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 								effects |= effectSet(t, toolcontract.CommandNetworkEgress)
 							}
 							profile := sandbox.ToolProfile{ID: profileID, Tools: toolSetMap(names), CommandEffects: effects}
-							host := prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, PythonSession: toolcontract.PythonSession{HasProject: true}, PythonServices: toolcontract.PythonServices{Runtime: true, Resolver: resolver}, RootCount: 1}
+							host := prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, PythonSession: toolcontract.PythonSession{HasProject: true}, PythonServices: toolcontract.PythonServices{Runtime: true, Resolver: resolver}, RootCount: 1, SessionMode: "agent"}
 							reader, err := prompts.NewReader(host, prompts.TurnProjection{
-								ProfileID: profileID, Offered: names, ProjectedSchemas: schemas, Plan: toolsurface.Compile(names, nil),
+								ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil),
 							})
 							testutil.FailErr(t, "create reader", err)
 							facts := reader.Facts()
@@ -374,15 +370,14 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 							if facts["python_resolves_secrets"] != want {
 								t.Fatal("reader capability differs from request authority")
 							}
+							facts["can_write"] = map[string]bool{"user_questions_insert_secret": secretField}
 							unit, err := engine.Render(t.Context(), "units/python-managed-requests", facts)
 							testutil.FailErr(t, "render managed-secret unit", err)
 							if strings.Contains(unit, `os.environ["NAME"]`) != want {
 								t.Fatal("managed-secret sentence differs from request authority")
 							}
-							if strings.Contains(unit, "Never write a credential into code") != want ||
-								strings.Contains(unit, "response_type: secret") != (want && secretField) ||
-								strings.Contains(unit, "report that it is missing") != (want && !secretField) {
-								t.Fatal("credential guidance does not match the accepted secret field")
+							if strings.Contains(unit, "a question for a secret") != (want && secretField) {
+								t.Fatal("credential guidance does not match whether a secret may be asked for")
 							}
 							t.Logf("rendered unit (%d bytes): %s", len(unit), unit)
 						})
@@ -417,6 +412,7 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 				PythonSession:  toolcontract.PythonSession{HasProject: missing != "project", AskMode: missing == "ask", Source: source},
 				PythonServices: toolcontract.PythonServices{Runtime: missing != "runtime", Resolver: missing != "resolver"},
 				Profiles:       []sandbox.ToolProfile{profile},
+				SessionMode:    "agent",
 			}
 			if missing == "ask" {
 				host.SessionMode = "ask"

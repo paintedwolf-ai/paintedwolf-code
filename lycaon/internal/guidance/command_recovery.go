@@ -1,6 +1,8 @@
 package guidance
 
 import (
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -12,7 +14,7 @@ var commandRecoveryCounts = []string{"program_completed_effects", "program_uncer
 // commandRecoveryView exposes consistent producer-stated execution observations.
 func commandRecoveryView(data map[string]any) map[string]any {
 	tool, _ := data["tool"].(string)
-	if !toolcontract.ProgramResultTool(tool) {
+	if !toolcontract.ProgramResultTool(tool) && !toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
 		return nil
 	}
 	stated, _ := data["command_execution"].(string)
@@ -62,3 +64,20 @@ func commandRecoveryView(data map[string]any) map[string]any {
 	}
 	return nil
 }
+
+// statementResume says what an SQL script saved before the host refused one of
+// its rows, and where to continue. The policy of a row's refusal also serves
+// other tools, so it cannot be left to say this. It is empty for a policy whose
+// fix says it, and when nothing ran before the refused statement.
+func statementResume(data map[string]any, fix string) string {
+	if coded, _ := data["database_query"].(bool); !coded {
+		return ""
+	}
+	words, _ := oarcopy.BindWords(nil, oarcopy.FactsFromData(data))[databaseResumeFact].(string)
+	if words = strings.TrimSpace(words); words == "" || strings.Contains(fix, words) {
+		return ""
+	}
+	return words
+}
+
+const databaseResumeFact = "paintedwolf.database_resume"

@@ -42,7 +42,7 @@ func TestSecretReferenceResolutionFollowsTheDeclaredSurface(t *testing.T) {
 	mcp := toolcontract.External("mcp:fixture")
 	mcp.SecretReferenceSurface = toolcontract.SecretSurfaceMCP
 	contracts := map[string]toolcontract.Contract{"mcp_fixture_post": mcp, "undeclared_dynamic": toolcontract.External("fixture")}
-	for _, tool := range []string{"read", "wait", "secret_generate", "secret_list", "secret_revoke"} {
+	for _, tool := range []string{"read", "secret_generate", "secret_list", "secret_revoke"} {
 		contracts[tool] = catalogContract(t, tool)
 	}
 	for _, tool := range accepting {
@@ -58,7 +58,7 @@ func TestSecretReferenceResolutionFollowsTheDeclaredSurface(t *testing.T) {
 			t.Errorf("%s: declared surface %q, resolution error %v", tool, contract.SecretReferenceSurface, err)
 		}
 	}
-	for _, tool := range []string{"read", "wait", "secret_generate", "secret_list", "secret_revoke"} {
+	for _, tool := range []string{"read", "secret_generate", "secret_list", "secret_revoke"} {
 		if contracts[tool].AcceptsSecretReferences() {
 			t.Errorf("%s must keep references as literal text", tool)
 		}
@@ -126,7 +126,7 @@ func TestSecretRevokeKeepsReferenceUnresolved(t *testing.T) {
 
 func TestLiteralReferenceTextDoesNotNeedAResolver(t *testing.T) {
 	const reference = "{{paintedwolf-secret:9451ac87-2ef0-4647-b55d-92fda6921ec9}}"
-	for _, tool := range []string{"read", "wait", "secret_revoke"} {
+	for _, tool := range []string{"read", "secret_revoke"} {
 		args := map[string]any{"content": reference, reference: "literal key"}
 		got, err := (NewExecutor(nil, nil, "")).Secrets.resolveSecretReferences(t.Context(), tool, args, invokedAs(catalogContract(t, tool)))
 		testutil.FailErr(t, "carry literal reference through "+tool, err)
@@ -135,8 +135,8 @@ func TestLiteralReferenceTextDoesNotNeedAResolver(t *testing.T) {
 		}
 	}
 	// File-writing tools carry literal reference text when resolve_secret_references is false.
-	for _, tool := range []string{"write", "edit", "replace_lines", "jq_edit"} {
-		args := map[string]any{"content": reference, "old_string": reference, "new_string": reference, "resolve_secret_references": false}
+	for _, tool := range []string{"write"} {
+		args := map[string]any{"content": reference, "resolve_secret_references": false}
 		got, err := (NewExecutor(nil, nil, "")).Secrets.resolveSecretReferences(t.Context(), tool, args, invokedAs(catalogContract(t, tool)))
 		testutil.FailErr(t, "carry literal reference through "+tool+" with resolve_secret_references: false", err)
 		if !reflect.DeepEqual(got.Arguments, args) {
@@ -271,15 +271,6 @@ func TestSecretFileMutationToolsDeclareFileReferenceSurface(t *testing.T) {
 		{"write",
 			map[string]any{"path": "a.txt", "content": "TOKEN=" + slotReference},
 			map[string]any{"path": slotReference, "content": "plain"}},
-		{"edit",
-			map[string]any{"path": "a.txt", "old_string": "x", "new_string": slotReference},
-			map[string]any{"path": slotReference, "old_string": "x", "new_string": "y"}},
-		{"replace_lines",
-			map[string]any{"path": "a.txt", "operations": []any{map[string]any{"start_line": 1, "end_line": 1, "new_content": slotReference}}},
-			map[string]any{"path": slotReference, "operations": []any{map[string]any{"start_line": 1, "end_line": 1, "new_content": "y"}}}},
-		{"jq_edit",
-			map[string]any{"path": "c.json", "query": ".k = $s", "vars": map[string]any{"s": slotReference}},
-			map[string]any{"path": slotReference, "query": ".k = 1"}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			if !resolves(t, tc.tool, tc.declared) {
@@ -289,17 +280,6 @@ func TestSecretFileMutationToolsDeclareFileReferenceSurface(t *testing.T) {
 				t.Fatal("reference in the path was resolved")
 			}
 		})
-	}
-}
-
-// code_rewrite keeps a reference as literal text in the slot where write
-// resolves it.
-func TestCodeRewriteExcludesSecretReferenceSurface(t *testing.T) {
-	if !resolves(t, "write", map[string]any{"path": "a.txt", "content": slotReference}) {
-		t.Fatal("control: write did not resolve its reference")
-	}
-	if resolves(t, "code_rewrite", map[string]any{"path": "a.go", "content": slotReference, "rewrite": slotReference}) {
-		t.Fatal("code_rewrite resolved a secret reference")
 	}
 }
 

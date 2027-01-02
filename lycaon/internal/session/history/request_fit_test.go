@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -18,9 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -33,18 +33,20 @@ import (
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
-func recallToolMeta(t testing.TB) tools.ToolMeta {
+func commandToolMeta(t testing.TB) tools.ToolMeta { return stockToolMeta(t, "command") }
+
+func stockToolMeta(t testing.TB, name string) tools.ToolMeta {
 	t.Helper()
-	return tools.ToolMeta{
-		Name:       "recall",
-		ArgsSchema: promptstest.ProjectedToolSchemas(t, "recall")["recall"],
-	}
+	return tools.ToolMeta{Name: name, ArgsSchema: promptstest.ProjectedToolSchemas(t, name)[name]}
 }
 
-func recallReachCtx(t testing.TB) context.Context {
+func recordsReachCtx(t testing.TB) context.Context {
 	t.Helper()
-	return toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
+	return toolreach.WithRequest(t.Context(), promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
 }
+
+// recordQuery opens the command that reads this session's records back.
+const recordQuery = `sqlite3 -readonly "$db/records.db" "SELECT `
 
 type nativeRequestBudgets struct{ provider *ollama.Provider }
 
@@ -89,15 +91,15 @@ func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
 	req := modelcall.CompletionRequest{Model: sess.Model, Messages: messages, Tools: []tools.ToolMeta{
 		{Name: "read", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{
 			"type": "string", "description": strings.Repeat("Recorded file path. ", 650)}}}},
-		recallToolMeta(t),
+		commandToolMeta(t),
 	}}
 	if _, _, err := provider.Prepare(t.Context(), req, true); !errors.Is(err, failure.ErrProviderContextTooSmall) {
 		t.Fatalf("fixture must overflow before request fitting: %v", err)
 	}
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 12288})
-	history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction, Compactor: compaction.NewSimpleCompactor(cfg, nil), recallAvailable: func(context.Context, *api.Session) bool { return true }}
-	fitted, err := history.FitRequest(t.Context(), sess, rows, req, nativeRequestBudgets{provider}, nil)
+	history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction, Compactor: compaction.NewSimpleCompactor(cfg, nil), recordsReadable: func(context.Context, *api.Session) bool { return true }}
+	fitted, err := history.FitRequest(recordsReachCtx(t), sess, rows, req, nativeRequestBudgets{provider}, nil)
 	testutil.FailErr(t, "fit complete request", err)
 	payload, _, err := provider.Prepare(t.Context(), fitted, true)
 	testutil.FailErr(t, "prepare fitted native request", err)
@@ -115,7 +117,7 @@ func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
 				t.Fatal("fitting changed the original human instruction")
 			}
 		}
-		recovery = recovery || strings.Contains(row.Content, `recall(history=`)
+		recovery = recovery || strings.Contains(row.Content, recordQuery)
 	}
 	if current != 1 || !recovery {
 		t.Fatal("fitted request lost the active instruction or canonical recovery")
@@ -221,13 +223,13 @@ func TestActiveToolBodyCanBecomeARecoverableProjection(t *testing.T) {
 		_, _ = w.Write([]byte(`{"models":[]}`))
 	}))
 	defer server.Close()
-	provider := ollama.New("local", server.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma4:e4b", ContextLength: 16384}})
+	provider := ollama.New("local", server.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma4:e4b", ContextLength: 32768}})
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "local", Model: "gemma4:e4b"}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create active session", err)
 	args := map[string]any{"path": "observations.txt", "offset": float64(650), "limit": float64(151)}
 	body := strings.Repeat("Recorded observation. ", 6000)
-	recallBody := strings.Repeat("Recovered page. ", 200)
+	pageBody := strings.Repeat("Recovered page. ", 200)
 	testutil.FailErr(t, "append active exchange", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID,
 		api.Message{ID: "earlier", Role: api.MessageRoleAssistant, Content: strings.Repeat("Earlier work. ", 120)},
 		api.Message{ID: "current", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, ContextPinned: true, Content: "Read the observations"},
@@ -235,87 +237,40 @@ func TestActiveToolBodyCanBecomeARecoverableProjection(t *testing.T) {
 		api.Message{ID: "result", Role: api.MessageRoleTool, Content: body, TrustTier: api.ContentTrustTierTrusted,
 			ContentParts: []api.MessageContentPart{{Content: body, TrustTier: api.ContentTrustTierUntrusted}},
 			ToolResult:   &api.ToolResult{Tool: "read", ToolCallID: "read-call", AssistantMessageID: "call", ToolArgs: args, Content: body, Outcome: api.ToolResultOutcomeCompleted}},
-		api.Message{ID: "recall-call", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "rc-1", Name: "recall"}}},
-		api.Message{ID: "recall-result", Role: api.MessageRoleTool, Content: recallBody, TrustTier: api.ContentTrustTierUntrusted,
-			ToolResult: &api.ToolResult{Tool: "recall", ToolCallID: "rc-1", AssistantMessageID: "recall-call", Content: recallBody, Outcome: api.ToolResultOutcomeCompleted}}))
+		api.Message{ID: "page-call", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "rc-1", Name: "fetch_url"}}},
+		api.Message{ID: "page-result", Role: api.MessageRoleTool, Content: pageBody, TrustTier: api.ContentTrustTierUntrusted,
+			ToolResult: &api.ToolResult{Tool: "fetch_url", ToolCallID: "rc-1", AssistantMessageID: "page-call", Content: pageBody, Outcome: api.ToolResultOutcomeCompleted}}))
 	rows, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "load active exchange", err)
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, ContextPinned: true, Content: strings.Repeat("Standing instructions. ", 1200)}
-	req := modelcall.CompletionRequest{Model: sess.Model, Messages: append([]api.Message{standing}, rows...), Tools: []tools.ToolMeta{recallToolMeta(t)}}
-	history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
-	fitted, err := history.FitRequest(t.Context(), sess, rows, req, nativeRequestBudgets{provider}, nil)
+	req := modelcall.CompletionRequest{Model: sess.Model, Messages: append([]api.Message{standing}, rows...), Tools: []tools.ToolMeta{commandToolMeta(t)}}
+	history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction, recordsReadable: func(context.Context, *api.Session) bool { return true }}
+	fitted, err := history.FitRequest(recordsReachCtx(t), sess, rows, req, nativeRequestBudgets{provider}, nil)
 	testutil.FailErr(t, "fit active observation", err)
 	_, _, err = provider.Prepare(t.Context(), fitted, true)
 	testutil.FailErr(t, "prepare projected active observation", err)
-	call, result, recallKept := false, false, false
+	call, result, pageKept := false, false, false
 	for _, row := range fitted.Messages {
 		if row.ID == "call" {
 			call = reflect.DeepEqual(row.ToolCalls, rows[2].ToolCalls)
 		}
 		if row.ID == "result" {
 			result = row.ToolResult != nil && row.ToolResult.ToolCallID == "read-call" && row.ToolResult.AssistantMessageID == "call" && row.ToolResult.Outcome == api.ToolResultOutcomeCompleted && reflect.DeepEqual(row.ToolResult.ToolArgs, args)
-			if !strings.Contains(row.Content, `recall(history=`) || row.TrustTier != api.ContentTrustTierUntrusted || row.Authority != api.ContentAuthorityNone {
+			if !strings.Contains(row.Content, recordQuery) || row.TrustTier != api.ContentTrustTierUntrusted || row.Authority != api.ContentAuthorityNone {
 				t.Fatal("active projection lost recovery or promoted observation trust")
 			}
 		}
-		if row.ID == "recall-result" {
-			recallKept = row.Content == recallBody
+		if row.ID == "page-result" {
+			pageKept = row.Content == pageBody
 		}
 	}
-	if !call || !result || !recallKept {
-		t.Fatal("active projection changed call pairing, arguments, outcome, or bounded recall result")
+	if !call || !result || !pageKept {
+		t.Fatal("active projection changed call pairing, arguments, outcome, or the short result")
 	}
 	canonical, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload original observation", err)
 	if !reflect.DeepEqual(rows, canonical) {
 		t.Fatal("active projection changed canonical tool records")
-	}
-}
-
-func TestReviewRecallPageProjectionKeepsCursorContiguous(t *testing.T) {
-	body := strings.Repeat("😀", 4096)
-	raw, err := json.Marshal(map[string]any{"history": map[string]any{"format": "record", "entries": []any{map[string]any{"message_id": "original", "ord": 1, "content": body, "runes": 9000, "offset": 4096, "seq": 1}}, "next_offset": 8192, "through_ord": 1, "recorded": true}})
-	testutil.FailErr(t, "encode record page", err)
-	rows := projectRecordedToolBodies(t.Context(), true, []api.Message{{ID: "recall-result", Ord: 3, Role: api.MessageRoleTool, Content: string(raw), ToolResult: &api.ToolResult{Tool: "recall", Content: string(raw)}}})
-	var page struct {
-		History struct {
-			Entries []struct {
-				Content string `json:"content"`
-				Offset  int    `json:"offset"`
-			} `json:"entries"`
-			Next int `json:"next_offset"`
-		} `json:"history"`
-	}
-	testutil.FailErr(t, "decode projected page", json.Unmarshal([]byte(rows[0].Content), &page))
-	if len(page.History.Entries) == 0 {
-		t.Fatalf("projection discarded page entries: %s", rows[0].Content)
-	}
-	entry := page.History.Entries[0]
-	if got := entry.Offset + utf8.RuneCountInString(entry.Content); got != page.History.Next {
-		t.Fatalf("projected page has %d Unicode characters and offset %d but next_offset=%d; %d characters are skipped", utf8.RuneCountInString(entry.Content), entry.Offset, page.History.Next, page.History.Next-got)
-	}
-	indexRaw, err := json.Marshal(map[string]any{"history": map[string]any{"format": "index", "entries": []any{
-		map[string]any{"message_id": "m1", "ord": 1, "content": strings.Repeat("a", 800)},
-		map[string]any{"message_id": "m2", "ord": 2, "content": strings.Repeat("b", 800)},
-		map[string]any{"message_id": "m3", "ord": 3, "content": strings.Repeat("c", 800)},
-		map[string]any{"message_id": "m4", "ord": 4, "content": strings.Repeat("d", 15000)},
-	}, "through_ord": 4, "recorded": true}})
-	testutil.FailErr(t, "encode index page", err)
-	indexArgs := map[string]any{"history": map[string]any{"through_ord": 4, "search": "needle"}, "limit": 4}
-	indexRows := projectRecordedToolBodies(t.Context(), true, []api.Message{{ID: "recall-index", Ord: 4, Role: api.MessageRoleTool, Content: string(indexRaw), ToolResult: &api.ToolResult{Tool: "recall", Content: string(indexRaw), ToolArgs: indexArgs}}})
-	var indexPage struct {
-		History     recall.HistoryPage          `json:"history"`
-		NextRequest *recall.HistoryContinuation `json:"next_request"`
-	}
-	testutil.FailErr(t, "decode projected index page", json.Unmarshal([]byte(indexRows[0].Content), &indexPage))
-	if len(indexPage.History.Entries) == 0 || indexPage.History.Entries[len(indexPage.History.Entries)-1].Ord != indexPage.History.NextAfterOrd {
-		t.Fatalf("projected index page lost contiguous next_after_ord: %+v", indexPage.History)
-	}
-	if next := indexPage.NextRequest; next == nil || next.History.AfterOrd != indexPage.History.NextAfterOrd || next.History.Search != "needle" || next.Limit != 4 {
-		t.Fatalf("projected index lost its complete continuation: %+v", next)
-	}
-	if _, changed := indexArgs["history"].(map[string]any)["after_ord"]; changed {
-		t.Fatal("projection changed the recorded invocation")
 	}
 }
 
@@ -390,7 +345,7 @@ func TestRequestFittingKeepsToolBodyWhenOutputCanYield(t *testing.T) {
 	req := modelcall.CompletionRequest{Model: "small", Messages: rows, Tools: toolDefs}
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "small", ContextLength: 16384}})}
 	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
-	service := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
+	service := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recordsReadable: func(context.Context, *api.Session) bool { return true }}
 	sess := &api.Session{ID: "s", Model: "small"}
 	initialTranscript := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(rows[:1]))
 	toolTokens := modelcall.EstimateRequestInput(modelcall.CompletionRequest{Tools: toolDefs})
@@ -434,27 +389,27 @@ func TestRequestFittingDiscardsOtherReceiverCalibration(t *testing.T) {
 	}
 }
 
-func TestRequestFittingCanProjectRecallBelowSixteenKilobytes(t *testing.T) {
+func TestRequestFittingCanProjectAResultBelowSixteenKilobytes(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{"resolution": "matched", "hits": []any{map[string]any{"snippet": strings.Repeat("recorded observation ", 500)}}})
-	testutil.FailErr(t, "encode recall observation", err)
+	testutil.FailErr(t, "encode observation", err)
 	if len(raw) <= 2048 || len(raw) >= 16384 {
-		t.Fatal("fixture must exercise the medium recall size")
+		t.Fatal("fixture must exercise a medium size")
 	}
 	rows := []api.Message{
 		{ID: "current", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, ContextPinned: true, Content: "Recover the original observation"},
-		{ID: "call", Ord: 2, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "recall-call", Name: "recall"}}},
-		{ID: "result", Ord: 3, Role: api.MessageRoleTool, Content: string(raw), ToolResult: &api.ToolResult{ToolCallID: "recall-call", Tool: "recall", Content: string(raw)}},
+		{ID: "call", Ord: 2, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "read-call", Name: "read"}}},
+		{ID: "result", Ord: 3, Role: api.MessageRoleTool, Content: string(raw), ToolResult: &api.ToolResult{ToolCallID: "read-call", Tool: "read", Content: string(raw)}},
 	}
 	frame := api.Message{ID: "frame", Role: api.MessageRoleSystem, Content: strings.Repeat("standing instruction ", 800)}
-	req := modelcall.CompletionRequest{Model: "small", MaxTokens: 512, Messages: append([]api.Message{frame}, rows...), Tools: []tools.ToolMeta{recallToolMeta(t)}}
+	req := modelcall.CompletionRequest{Model: "small", MaxTokens: 512, Messages: append([]api.Message{frame}, rows...), Tools: []tools.ToolMeta{commandToolMeta(t)}}
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "small", ContextLength: 8192}})}
 	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
-	service := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
-	fitted, err := service.FitRequest(t.Context(), &api.Session{ID: "s", Model: "small"}, rows, req, budgets, nil)
-	testutil.FailErr(t, "fit medium recall around required frame", err)
+	service := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recordsReadable: func(context.Context, *api.Session) bool { return true }}
+	fitted, err := service.FitRequest(recordsReachCtx(t), &api.Session{ID: "s", Model: "small"}, rows, req, budgets, nil)
+	testutil.FailErr(t, "fit a medium result around required frame", err)
 	budget := budgets.RequestBudget(t.Context(), "fixture", fitted)
 	if budget.Input+budget.Output+budget.Headroom > budget.Window {
-		t.Fatalf("recall exceeded receiver window: %+v", budget)
+		t.Fatalf("the result exceeded receiver window: %+v", budget)
 	}
 	var result string
 	for _, row := range fitted.Messages {
@@ -462,8 +417,8 @@ func TestRequestFittingCanProjectRecallBelowSixteenKilobytes(t *testing.T) {
 			result = row.Content
 		}
 	}
-	if result == "" || result == string(raw) || !strings.Contains(result, "recall(history=") {
-		t.Fatal("active recall result lost its bounded canonical recovery")
+	if result == "" || result == string(raw) || !strings.Contains(result, recordQuery) {
+		t.Fatal("active result lost its bounded canonical recovery")
 	}
 	if rows[2].Content != string(raw) || rows[2].ToolResult.Content != string(raw) {
 		t.Fatal("request fitting changed the recorded observation")
@@ -503,15 +458,15 @@ func TestRequestProjectionReplaceKeepsTrailingFrameAfterOpenerFirstAndMovedCover
 func TestFitRequestRecipientAuthorityOverridesCallbackAndBroadContext(t *testing.T) {
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "small", ContextLength: 4096}})}
 
-	t.Run("callback true but recall absent from completion request omits recall calls", func(t *testing.T) {
-		assertFitRequestCallbackWithoutRecallTool(t, budgets)
+	t.Run("callback true but no command in the request names no query", func(t *testing.T) {
+		assertFitRequestCallbackWithoutCommand(t, budgets)
 	})
 	t.Run("broad context reach is overridden by query-only completion request", func(t *testing.T) {
-		assertFitRequestBroadContextOverriddenByQueryOnly(t, budgets)
+		assertFitRequestWithoutSessionRecords(t, budgets)
 	})
 }
 
-func assertFitRequestCallbackWithoutRecallTool(t *testing.T, budgets RequestBudgets) {
+func assertFitRequestCallbackWithoutCommand(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
 	repos := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "fixture", Model: "small"}, testdbseed.DefaultProjectID)
@@ -556,7 +511,7 @@ func assertFitRequestCallbackWithoutRecallTool(t *testing.T, budgets RequestBudg
 		sessionStore:    repos.Sessions,
 		transcriptStore: repos.Transcript,
 		compactionStore: repos.Compaction,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
 	loaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load session history", err)
@@ -567,18 +522,18 @@ func assertFitRequestCallbackWithoutRecallTool(t *testing.T, budgets RequestBudg
 		Tools:     []tools.ToolMeta{{Name: "read", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}}},
 	}
 	fitted, err := svc.FitRequest(t.Context(), sess, loaded, req, budgets, nil)
-	testutil.FailErr(t, "FitRequest without recall tool", err)
+	testutil.FailErr(t, "FitRequest without command", err)
 
 	joined := joinMessageContents(fitted.Messages)
 	if !strings.Contains(joined, "service port is 8080") || !strings.Contains(joined, "`read#3`") || !strings.Contains(joined, "[host:omitted history ordinals ") {
 		t.Fatalf("recipient messages lost summary, source handle, or omission interval:\n%s", joined)
 	}
-	if strings.Contains(joined, "recall(") {
-		t.Fatalf("callback true leaked unoffered recall(...) into recipient messages:\n%s", joined)
+	if strings.Contains(joined, "sqlite3") {
+		t.Fatalf("callback true named unoffered records to recipient messages:\n%s", joined)
 	}
 }
 
-func assertFitRequestBroadContextOverriddenByQueryOnly(t *testing.T, budgets RequestBudgets) {
+func assertFitRequestWithoutSessionRecords(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
 	repos := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "fixture", Model: "small"}, testdbseed.DefaultProjectID)
@@ -626,34 +581,25 @@ func assertFitRequestBroadContextOverriddenByQueryOnly(t *testing.T, budgets Req
 		sessionStore:    repos.Sessions,
 		transcriptStore: repos.Transcript,
 		compactionStore: repos.Compaction,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
-	broadCtx := recallReachCtx(t)
-	queryOnlyRecall := tools.ToolMeta{
-		Name: "recall",
-		ArgsSchema: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"query": map[string]any{"type": "string"}},
-		},
-	}
+	coordinationOnly := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}}
+	ctx := toolreach.WithRequest(t.Context(), promptstest.RecordsReach(t, coordinationOnly, "command"))
 	req := modelcall.CompletionRequest{
 		Model:     "small",
 		MaxTokens: 256,
 		Messages:  append([]api.Message{{ID: "standing", Role: api.MessageRoleSystem, ContextPinned: true, Content: "Standing"}}, canonical...),
-		Tools:     []tools.ToolMeta{queryOnlyRecall},
+		Tools:     []tools.ToolMeta{commandToolMeta(t)},
 	}
-	fitted, err := svc.FitRequest(broadCtx, sess, canonical, req, budgets, nil)
-	testutil.FailErr(t, "FitRequest with query-only recall", err)
+	fitted, err := svc.FitRequest(ctx, sess, canonical, req, budgets, nil)
+	testutil.FailErr(t, "FitRequest without session records", err)
 
 	joined := joinMessageContents(fitted.Messages)
-	if !strings.Contains(joined, `recall(query="handle:read#3")`) {
-		t.Fatalf("query-only completion request lost admitted recall(query=...) instruction:\n%s", joined)
-	}
-	if strings.Contains(joined, "recall(history=") {
-		t.Fatalf("broad context reach leaked unprojected recall(history=...) into query-only request:\n%s", joined)
+	if !strings.Contains(joined, "`read#3`") || strings.Contains(joined, recordQuery) {
+		t.Fatalf("a reader without session records lost its handles or got their query:\n%s", joined)
 	}
 	if !strings.Contains(joined, "[host:omitted history ordinals ") {
-		t.Fatalf("query-only completion request lost omitted ordinal range:\n%s", joined)
+		t.Fatalf("request without session records lost omitted ordinal range:\n%s", joined)
 	}
 }
 
@@ -692,6 +638,73 @@ func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
 			if (len(kept) == 0) != role.Properties().HistoryBoundary {
 				t.Fatalf("%s with ID %q left %d rows after cut", role, id, len(kept))
 			}
+		}
+	}
+}
+
+// A published summary stores the rows it retains. They stay in the request as
+// earlier requests sent them, a spent host instruction does not return, and an
+// exchange with one call still running is not touched.
+func TestPublishedViewKeepsRetainedRowsAsSent(t *testing.T) {
+	installRewordedContinuationRenderer(t)
+	cfg := limitstest.Budget(t, boundaryTestConfig(t), limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
+	svc, sqlStore, sess := newTurnSession(t, cfg)
+	sess.ProviderID, sess.Model = "fixture", "large"
+	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
+	instruction := api.MessageContentPart{Content: "Read the finished report.", Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceKickInstruction}
+	report := api.MessageContentPart{Content: "The garden survey finished.", Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceWorkerResultData}
+	signal := func(id string, kind api.MessageKind, content string, parts ...api.MessageContentPart) api.Message {
+		return api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem,
+			TrustTier: api.ContentTrustTierTrusted, Visibility: api.MessageVisibilityInternal, Kind: kind,
+			Content: content, ContentParts: parts}
+	}
+	canonical := seedBoundaryRows(t, sqlStore, sess.ID, []api.Message{
+		{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Survey the garden."},
+		{ID: "started", Role: api.MessageRoleAssistant, Content: "Started the survey."},
+		signal("wake", api.MessageKindHostLoopWake, "Wait ended."),
+		signal("report", api.MessageKindHostKick, instruction.Content+"\n\n"+report.Content, instruction, report),
+		signal("instruction", api.MessageKindHostKick, instruction.Content, instruction),
+		{ID: "answer", Role: api.MessageRoleAssistant, Content: "The survey is done."},
+		{ID: "next", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Plan the planting."},
+		{ID: "calls", Role: api.MessageRoleAssistant, Content: "Reading both plans.", ToolCalls: []api.ToolCall{{ID: "ended", Name: "read"}, {ID: "running", Name: "read"}}},
+		{ID: "result", Role: api.MessageRoleTool, Content: "Sow in spring.",
+			ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "ended", AssistantMessageID: "calls", Content: "Sow in spring."}},
+	})
+	request := func() map[string]api.Message {
+		t.Helper()
+		loaded, err := svc.Load(t.Context(), sess)
+		testutil.FailErr(t, "load history", err)
+		fitted, err := svc.FitRequest(t.Context(), sess, loaded, requestFor(sess, "Standing instructions.", api.FilterProviderPromptHistory(loaded)), budgets, nil)
+		testutil.FailErr(t, "fit request", err)
+		rows := make(map[string]api.Message)
+		for _, row := range transcript.Project(fitted.Messages) {
+			if row.Ord > 0 {
+				rows[row.ID] = row
+			}
+		}
+		return rows
+	}
+	before := request()
+	covered := canonical[5]
+	testutil.FailErr(t, "publish view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
+		Generation: 1, CoveredThroughOrd: covered.Ord, CoveredThroughID: covered.ID, SourceSeq: canonical[len(canonical)-1].Seq,
+		Messages: append([]api.Message{{
+			ID: "summary", Role: api.MessageRoleAssistant, Content: "The garden was surveyed.",
+			ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "The garden was surveyed."}},
+		}}, canonical[:6]...),
+	}))
+	after := request()
+	if sess.CompactionGeneration != 1 {
+		t.Fatal("the published view was not applied")
+	}
+	if len(before) != 8 || len(after) != len(before) {
+		t.Fatalf("stored rows sent = %d before and %d after the view, want 8", len(before), len(after))
+	}
+	for id, sent := range before {
+		if now := after[id]; now.Role != sent.Role || now.Content != sent.Content || !reflect.DeepEqual(now.ToolCalls, sent.ToolCalls) {
+			t.Errorf("%s changed from %s %q %v to %s %q %v", id, sent.Role, sent.Content, sent.ToolCalls, now.Role, now.Content, now.ToolCalls)
 		}
 	}
 }

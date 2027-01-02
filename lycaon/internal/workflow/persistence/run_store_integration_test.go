@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +42,7 @@ func TestListBySessionOrderAndFilter(t *testing.T) {
 			completed := run.CreatedAt.Add(time.Minute)
 			run.CompletedAt = &completed
 		}
-		testutil.FailErr(t, "CreateState", store.State.CreateState(ctx, run, "", nil))
+		testutil.FailErr(t, "CreateState", runstatetest.Start(ctx, store, run, "", nil))
 	}
 
 	all, err := store.Runs.ListBySession(ctx, sessionID, 10, nil)
@@ -77,7 +78,7 @@ func TestListPageBySessionKeepsFirstPageWatermark(t *testing.T) {
 	create := func(id string, at time.Time) {
 		t.Helper()
 		run := &api.WorkflowRun{ID: id, SessionID: sessionID, WorkflowID: "plan", WorkflowVersion: "1", Status: api.WorkflowRunStatusComplete, CurrentPhase: "done", CreatedAt: at, CompletedAt: &at}
-		testutil.FailErr(t, "CreateState", store.State.CreateState(ctx, run, "", nil))
+		testutil.FailErr(t, "CreateState", runstatetest.Start(ctx, store, run, "", nil))
 	}
 	create("00000000-0000-4000-8000-000000000001", base)
 	create("00000000-0000-4000-8000-000000000003", base)

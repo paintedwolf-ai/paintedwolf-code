@@ -31,8 +31,10 @@ type CoordinatorKickRenderContext struct {
 	DecisionPending bool
 	// DirectWorkReturns reports whether direct product writes return once workers and results settle.
 	DirectWorkReturns bool
-	// PartialWorkers counts workers whose latest report is partial.
-	PartialWorkers     int
+	// PartialWorkers counts workers that currently need the coordinator.
+	PartialWorkers int
+	// PartialWorkerNames lists the names of workers that need the coordinator.
+	PartialWorkerNames []string
 	PromotedPaths      []string
 	AdvanceWhenGateMet string
 	FailedLeaves       []string
@@ -40,8 +42,6 @@ type CoordinatorKickRenderContext struct {
 	// Progress fields keep guidance behind the checklist latch.
 	ProgressOpenItems    int
 	ProgressClosureArmed bool
-	// CanResumeWait reports whether an unconsumed interrupted wait lease can be resumed.
-	CanResumeWait bool
 	// SuppressGroupAction omits the repeated group-level instruction on additional
 	// worker-finished notices delivered in the same wake.
 	SuppressGroupAction bool

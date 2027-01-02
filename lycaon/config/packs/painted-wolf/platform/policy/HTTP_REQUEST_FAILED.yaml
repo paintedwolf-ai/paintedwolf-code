@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HTTP_REQUEST_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request
+x-paintedwolf-decided-by: outside
 message: The HTTP request did not complete
 what: >-
   {% if paintedwolf.python_guest %}The host stopped the requests call.{% else %}The HTTP request did not complete.{% if paintedwolf.http_requests_started %} The host started {{ paintedwolf.http_requests_started }} exchange attempts for {{ paintedwolf.http_method }}.{% endif %}{% if paintedwolf.http_responses_received %} It received {{ paintedwolf.http_responses_received }} responses; the last status was {{ paintedwolf.http_last_status }}.{% endif %}{% endif %}{% if paintedwolf.redirect_secret_references %} The redirect destination contained credentials for {{ paintedwolf.redirect_secret_references }}. The host refused that hop.{% endif %}

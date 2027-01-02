@@ -2,9 +2,20 @@ package store
 
 import (
 	"time"
+)
 
-	"github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/pkg/api"
+// TurnStop is what stopped an interrupted turn. It is empty for a turn that was
+// not stopped and when the source is not known.
+type TurnStop string
+
+const (
+	// TurnStopPerson is a person's stop.
+	TurnStopPerson TurnStop = "person"
+	// TurnStopAppExit is the app shutting down in order.
+	TurnStopAppExit TurnStop = "app_exit"
+	// TurnStopAppLoss is the app ending without shutting down. Only recovery
+	// writes it.
+	TurnStopAppLoss TurnStop = "app_loss"
 )
 
 // TurnPhase is the last durable restart boundary reached by an attempt.
@@ -32,7 +43,11 @@ type TurnStart struct {
 
 // TurnHeadState is the durable head state checked before automatic host turns.
 type TurnHeadState struct {
-	Status              TurnStatus
+	Status    TurnStatus
+	Origin    TurnOrigin
+	StoppedBy TurnStop
+	// ContinuationHandoff holds when the host's own interruption authorized
+	// automatic continuation.
 	ContinuationHandoff bool
 }
 
@@ -80,25 +95,20 @@ type TurnExecution struct {
 
 // ModelOutput is immutable provider output after settlement.
 type ModelOutput struct {
-	WorkerClaims    await.BatchClaims
-	WorkerNotices   []string
-	WorkerSummaries []string
-	ResumeLease     string
-	WorkerResults   []api.WorkerResultRef
-	Scripted        bool
-	ID              string
-	TurnAttemptID   string
-	SessionID       string
-	Iteration       int
-	MessageID       string
-	ProviderID      string
-	Model           string
-	Content         string
-	ToolCallsJSON   string
-	ReasoningJSON   string
-	FinishReason    string
-	CreatedAt       time.Time
-	SettledAt       time.Time
+	Scripted      bool
+	ID            string
+	TurnAttemptID string
+	SessionID     string
+	Iteration     int
+	MessageID     string
+	ProviderID    string
+	Model         string
+	Content       string
+	ToolCallsJSON string
+	ReasoningJSON string
+	FinishReason  string
+	CreatedAt     time.Time
+	SettledAt     time.Time
 }
 
 // PendingModelOutputProjection awaits read-model projection.

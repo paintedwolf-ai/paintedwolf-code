@@ -83,9 +83,10 @@ agents:
 		t.Fatalf("LoadToolProfiles: %v", err)
 	}
 	noWebReader, err := NewReader(HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: false,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   false,
+		SessionMode: "agent",
 	}, TurnProjection{
 		ProfileID: "explore_readonly",
 		Offered:   []string{"command"},

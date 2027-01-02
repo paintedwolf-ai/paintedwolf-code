@@ -2,14 +2,15 @@ package toolfeedback
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -150,7 +151,7 @@ func TestHTTPRejectCopyPreservesReasonAndRetryDecision(t *testing.T) {
 
 func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, tool := range []string{"read", "edit", "write", "replace_lines", "code_rewrite", "diff"} {
+	for _, tool := range []string{"read", "write", "diff"} {
 		t.Run(tool+"/missing path", func(t *testing.T) {
 			reject := &toolrejection.ToolReject{Code: policycode.ReadPathNotFound, Data: map[string]any{"path": "src/missing.py"}}
 			err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, tool, "implement", nil, reject)
@@ -165,15 +166,15 @@ func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 			}
 		})
 	}
-	t.Run("edit/missing substring", func(t *testing.T) {
+	t.Run("sed/missing match", func(t *testing.T) {
 		reject := &toolrejection.ToolReject{Code: policycode.EditOldStringNotFound, Data: map[string]any{
-			"path": "src/existing.py", "old_string_chars": 42, "total_lines": 120,
+			"path": "src/existing.py", "total_lines": 120,
 		}}
-		err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "edit", "implement", nil, reject)
+		err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "command", "implement", nil, reject)
 		if err == nil {
 			t.Fatal("missing substring must produce actionable feedback")
 		}
-		for _, want := range []string{"Code: EDIT_OLD_STRING_NOT_FOUND", "src/existing.py", "42 chars", "120 lines"} {
+		for _, want := range []string{"Code: EDIT_OLD_STRING_NOT_FOUND", "src/existing.py", "120 lines"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("missing substring feedback lacks %q: %v", want, err)
 			}
@@ -209,65 +210,141 @@ func TestArgumentCheckFactsExcludeOperationalFailures(t *testing.T) {
 	}
 }
 
-func TestRecallRejectionsRenderRecoveryForTheActualField(t *testing.T) {
-	bp := stockBlockPlane(t)
-	for _, tc := range []struct {
-		name   string
-		code   policycode.Code
-		field  string
-		want   string
-		absent string
-	}{
-		{"time", policycode.RecallQueryInvalid, "after", "time filter", "Correct the reported field"},
-		{"unknown query", policycode.RecallQueryInvalid, "mystery", "current filter fields", "is a time filter"},
-		{"history bounds", policycode.RecallHistoryInvalid, "history.after_ord", "no ordinal bound is needed", "time filter"},
-		{"body identity", policycode.RecallHistoryInvalid, "history.message_id", "returned message_id", "Use a positive through_ord"},
-		{"mixed scope", policycode.RecallHistoryInvalid, "history", "omit query and widen", "widen: project"},
-		{"literal search", policycode.RecallHistoryInvalid, "history.search", "at most eight literal terms", "time filter"},
-		{"fallback", policycode.RecallHistoryInvalid, "", "rejected history arguments", "Correct  using"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			facts := map[string]any{"field": tc.field, "reason": "invalid request", "recall_allowed_fields": []string{"after", "handle", "path"}}
-			flag := map[string]string{"after": "recall_query_time_invalid", "history.after_ord": "recall_history_bounds_invalid", "history.message_id": "recall_history_body_missing", "history": "recall_history_mode_invalid", "history.search": "recall_history_search_invalid"}[tc.field]
-			if flag != "" {
-				facts[flag] = true
-			}
-			reject := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "recall", "coordinator", nil, &toolrejection.ToolReject{Code: tc.code, Data: facts})
-			if reject == nil {
-				t.Fatal("recall rejection was lost")
-			}
-			text := reject.Error()
-			if !strings.Contains(text, tc.want) || strings.Contains(text, tc.absent) || !strings.Contains(text, "Code: "+tc.code.String()) {
-				t.Fatalf("incorrect contextual recovery: %s", text)
-			}
-		})
-	}
-}
-
-func TestLaunchTimeAskRefusalReachesItsRuleAsModeDenied(t *testing.T) {
+func TestLaunchTimeAskRefusalReachesItsRuleAsStartedInAskMode(t *testing.T) {
 	bp := stockBlockPlane(t)
 	code := policycode.CommandEffectNotAllowed
 	copies := map[bool]map[string]string{}
-	for _, denied := range []bool{false, true} {
-		data := map[string]any{commandsurface.RejectSessionMode: string(api.SessionModeAsk), "command": "printf"}
-		if denied {
-			data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-			data[commandsurface.RejectModeDenied] = true
+	for _, upgraded := range []bool{false, true} {
+		cause := toolrejection.RefusalCauseAskMode
+		if upgraded {
+			cause = toolrejection.RefusalCauseStartedInAskMode
 		}
+		data := map[string]any{commandsurface.RejectRefusalCause: string(cause), "command": "printf", "class": "mutation"}
 		gc := oar.NewGuardContext()
 		gc.ObserveToolCall("command", nil)
 		ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: code, Data: data})
-		if gc.Rejection.ModeDenied != denied {
-			t.Fatalf("denied=%t observed ModeDenied=%t", denied, gc.Rejection.ModeDenied)
-		}
 		result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 		testutil.FailErr(t, "evaluate Ask refusal", err)
 		if result.Decision == nil || result.Decision.Code.String() != code.String() || len(result.Decision.Copy) == 0 {
 			t.Fatalf("Ask refusal resolved as %+v", result.Decision)
 		}
-		copies[denied] = result.Decision.Copy
+		copies[upgraded] = result.Decision.Copy
 	}
 	if maps.Equal(copies[false], copies[true]) {
 		t.Fatal("Ask refusal copy ignores launch-time Ask authority")
+	}
+}
+
+func TestApplyToolRejectObservationsDoesNotClassifyMCPByNamePrefix(t *testing.T) {
+	nonMCP := oar.NewGuardContext()
+	nonMCP.ObserveToolCall("mcp_local_helper", nil)
+	ApplyToolRejectObservations(nonMCP, &toolrejection.ToolReject{
+		Code: policycode.ReadPathNotFound,
+		Data: map[string]any{"path": "missing.txt"},
+	})
+	if nonMCP.MCP.MCPErrorCode != "" {
+		t.Fatalf("non-MCP tool with mcp_ prefix set MCPErrorCode = %q, want empty", nonMCP.MCP.MCPErrorCode)
+	}
+
+	cataloged := oar.NewGuardContext()
+	cataloged.ObserveToolCall("custom_alias", nil)
+	cataloged.MCP.MCPServerID = "fixture"
+	ApplyToolRejectObservations(cataloged, &toolrejection.ToolReject{
+		Code: policycode.HttpRequestFailed,
+		Data: map[string]any{"detail": "timed out"},
+	})
+	if cataloged.MCP.MCPErrorCode != policycode.HttpRequestFailed.String() || cataloged.MCP.MCPCallOK {
+		t.Fatalf("cataloged MCP tool got code=%q ok=%v, want %q/false", cataloged.MCP.MCPErrorCode, cataloged.MCP.MCPCallOK, policycode.HttpRequestFailed.String())
+	}
+
+	serverCoded := oar.NewGuardContext()
+	serverCoded.ObserveToolCall("custom_alias", nil)
+	ApplyToolRejectObservations(serverCoded, &toolrejection.ToolReject{
+		Code:          policycode.McpToolError,
+		MCPServerCode: "MCP_SERVER_DENIED",
+		Data:          map[string]any{"detail": "denied"},
+	})
+	if serverCoded.MCP.MCPErrorCode != "MCP_SERVER_DENIED" || serverCoded.ObservedRejectCode != policycode.McpCallFailed {
+		t.Fatalf("server-coded reject got mcpCode=%q rejectCode=%q", serverCoded.MCP.MCPErrorCode, serverCoded.ObservedRejectCode)
+	}
+
+	serverIdentified := oar.NewGuardContext()
+	serverIdentified.ObserveToolCall("custom_alias", nil)
+	ApplyToolRejectObservations(serverIdentified, &toolrejection.ToolReject{
+		Code:        policycode.McpTransportUnavailable,
+		MCPServerID: "fixture",
+		Data:        map[string]any{"detail": "breaker open"},
+	})
+	if serverIdentified.MCP.MCPServerID != "fixture" || serverIdentified.MCP.MCPErrorCode != policycode.McpTransportUnavailable.String() || serverIdentified.MCP.MCPCallOK {
+		t.Fatalf("server-identified reject got server=%q code=%q ok=%v", serverIdentified.MCP.MCPServerID, serverIdentified.MCP.MCPErrorCode, serverIdentified.MCP.MCPCallOK)
+	}
+
+	prefixOnly := oar.NewGuardContext()
+	prefixOnly.ObserveToolCall("read", nil)
+	ApplyToolRejectObservations(prefixOnly, &toolrejection.ToolReject{
+		Code: policycode.McpTransportUnavailable,
+		Data: map[string]any{"detail": "not from mcp"},
+	})
+	if prefixOnly.MCP.MCPErrorCode != "" {
+		t.Fatalf("MCP_ prefix without structured MCP identity set MCPErrorCode = %q, want empty", prefixOnly.MCP.MCPErrorCode)
+	}
+}
+
+func TestAskModeDatabaseChangeRefusalRendersThroughBlockPlane(t *testing.T) {
+	bp := stockBlockPlane(t)
+	for _, tc := range []struct {
+		name       string
+		modeDenied bool
+	}{
+		{name: "ask_mode", modeDenied: false},
+		{name: "upgraded_agent_mode", modeDenied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := map[string]any{
+				"command":                         "sqlite3",
+				"change_in_ask_mode":              true,
+				"database_relation":               "hidden_table",
+				commandsurface.RejectRefusalCause: string(toolrejection.RefusalCauseAskMode),
+			}
+			if tc.modeDenied {
+				data[commandsurface.RejectRefusalCause] = string(toolrejection.RefusalCauseStartedInAskMode)
+			}
+			reject := &toolrejection.ToolReject{
+				Code:       policycode.SessionAskModeActive,
+				Data:       data,
+				NoFallback: true,
+				DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+					return toolrejection.DatabaseRecovery{Relation: "workers"}, true
+				},
+			}
+			err := bp.RejectObservation(t.Context(), "command", "coordinator", nil, reject)
+			refusal, ok := guidance.RefusalFromError(err)
+			if !ok || refusal.Code() != policycode.SessionAskModeActive || len(refusal.Copy) == 0 || strings.TrimSpace(refusal.Body) == "" {
+				t.Fatalf("refusal = %v, want rendered %s with policy copy", err, policycode.SessionAskModeActive)
+			}
+			if strings.Contains(refusal.Body, "hidden_table") {
+				t.Fatalf("unscrubbed database_relation leaked into refusal body: %s", refusal.Body)
+			}
+		})
+	}
+}
+
+func TestWorkflowTransitionNotArmedRendersObservedPhase(t *testing.T) {
+	bp := stockBlockPlane(t)
+	reject := &toolrejection.ToolReject{
+		Code: policycode.WorkflowTransitionNotArmed,
+		Data: map[string]any{
+			"phase":           "plan",
+			"blocked":         "fanout_planned",
+			"next_phase_open": false,
+		},
+	}
+	err := bp.RejectObservation(t.Context(), "command", "coordinator", nil, reject)
+	refusal, ok := guidance.RefusalFromError(err)
+	if !ok || refusal.Code() != policycode.WorkflowTransitionNotArmed {
+		t.Fatalf("refusal = %v, want %s", err, policycode.WorkflowTransitionNotArmed)
+	}
+	if !strings.Contains(refusal.Body, "in phase `plan`") {
+		t.Fatalf("refusal body lost phase name: %s", refusal.Body)
 	}
 }

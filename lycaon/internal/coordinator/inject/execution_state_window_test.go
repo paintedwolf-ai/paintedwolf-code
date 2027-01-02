@@ -51,7 +51,7 @@ func TestWindowWorkStaysBoundedOverLongTurns_ACEXEC04(t *testing.T) {
 			if canonical.reads != 1 || canonical.got > executionStatePageRows {
 				t.Fatalf("reads=%d rows=%d", canonical.reads, canonical.got)
 			}
-			if got := projectExecutionState(window, ""); len(got.Operations) != 0 {
+			if got := projectExecutionState(t.Context(), window, ExecutionStateScope{}); len(got.Operations) != 0 {
 				t.Fatalf("old reminder returned: %+v", got.Operations)
 			}
 		})
@@ -68,7 +68,7 @@ func TestWindowExtendsToCompleteLiveBatches_ACEXEC04(t *testing.T) {
 	}
 	window, err := ReadExecutionStateWindow(t.Context(), newCanonicalRows(rows).read, "sess")
 	testutil.FailErr(t, "read window", err)
-	got := projectExecutionState(window, "")
+	got := projectExecutionState(t.Context(), window, ExecutionStateScope{})
 	if !sameCalls(got.Operations, "failed") || got.Operations[0].Age != 3 {
 		t.Fatalf("wide batches lost the reminder: %+v", got.Operations)
 	}
@@ -80,13 +80,13 @@ func TestWindowStopsAtIntentAndCap_ACEXEC04(t *testing.T) {
 	canonical := newCanonicalRows([]api.Message{prior, user, rejectedWrite("current", "a.go")})
 	window, err := ReadExecutionStateWindow(t.Context(), canonical.read, "sess")
 	testutil.FailErr(t, "read intent", err)
-	if got := projectExecutionState(window, ""); !sameCalls(got.Operations, "current") {
+	if got := projectExecutionState(t.Context(), window, ExecutionStateScope{}); !sameCalls(got.Operations, "current") {
 		t.Fatalf("prior intent leaked: %+v", got.Operations)
 	}
 
 	polls := []api.Message{rejectedWrite("buried", "b.go")}
 	for i := range 2 * executionStateMaxRows {
-		polls = append(polls, receiptMessage(receiptSpec{batch: fmt.Sprintf("p%d", i), call: fmt.Sprintf("p%d", i), tool: "command_output", digest: "p"}))
+		polls = append(polls, receiptMessage(receiptSpec{batch: fmt.Sprintf("p%d", i), call: fmt.Sprintf("p%d", i), tool: "terminal_read", digest: "p"}))
 	}
 	canonical = newCanonicalRows(polls)
 	window, err = ReadExecutionStateWindow(t.Context(), canonical.read, "sess")
@@ -141,7 +141,7 @@ func TestAgesSurviveCompactionAndRestartInTheStore_ACEXEC04(t *testing.T) {
 		st = store.NewSQL(database)
 		window, err := ReadExecutionStateWindow(t.Context(), st.Transcript.ReadMessageWindow, sess.ID)
 		testutil.FailErr(t, "read window", err)
-		got := projectExecutionState(window, "")
+		got := projectExecutionState(t.Context(), window, ExecutionStateScope{})
 		if age < MaxRejectedOperationStepAge {
 			if !sameCalls(got.Operations, "failed") || got.Operations[0].Age != age || got.Operations[0].Path != `"a.go"` {
 				t.Fatalf("age %d lost across compaction and restart: %+v", age, got.Operations)

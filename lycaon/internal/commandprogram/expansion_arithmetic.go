@@ -303,7 +303,7 @@ func (r *expansionRun) arithmeticOperand(ctx context.Context, n commandsurface.A
 		text, _ = r.scope.Variable(text)
 		text = strings.TrimSpace(text)
 	}
-	if toolcontract.SecretReferenceTokenPattern.MatchString(text) {
+	if HoldsSecretMark(text) {
 		return 0, opaqueSecretError(n.Span, varName, "arithmetic")
 	}
 	if text == "" {

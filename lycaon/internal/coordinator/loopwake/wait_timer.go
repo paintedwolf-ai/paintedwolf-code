@@ -2,10 +2,12 @@ package loopwake
 
 import (
 	"context"
-	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"slices"
 	"strings"
 	"time"
+
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
 
 func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) {
@@ -18,12 +20,14 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	}
 	defer finish()
 	leaseID := strings.TrimSpace(arm.leaseID)
-	leaseLookupFailed := false
+	leaseUnread := false
 	if leaseID == "" {
 		if store := l.Subscriptions.durableWaitStore(); store != nil {
 			lease, active, err := store.ForSession(ctx, sessionID)
 			if err != nil {
-				leaseLookupFailed = true
+				// A parked program knows its own wait.
+				leaseID = l.Subscriptions.parkedLeaseID(sessionID)
+				leaseUnread = leaseID == ""
 			} else if active {
 				leaseID = strings.TrimSpace(lease.ID)
 			}
@@ -36,7 +40,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	}
 	triggers := arm.triggers
 	if triggers == nil {
-		triggers = DefaultCoordinatorWaitTriggers(l.Subscriptions.overlayPromoteDue(ctx, sessionID))
+		triggers = DefaultCoordinatorWaitTriggers(l.Subscriptions.overlayMayBeDue(ctx, sessionID))
 	}
 	st := l.sleep.state(sessionID)
 	// Preserve context values for the later timer wake.
@@ -80,6 +84,9 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		until:      st.until,
 	})
 	generation := st.timerGeneration
+	waitTriggers := st.waitTriggers
+	processHandles := st.processHandles
+	refusalHandles := st.refusalHandles
 	st.mu.Unlock()
 	l.sleep.mu.Unlock()
 
@@ -92,11 +99,46 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 
 	st.mu.Lock()
 	if st.armed && st.timerGeneration == generation && st.activityID == opened.ActivityID {
-		l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason, leaseLookupFailed)
+		l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason, leaseUnread)
 	}
 	st.mu.Unlock()
+	if leaseID != "" {
+		checkUntoldProcessRefusals(wakeCtx, l.loopDeps().CheckProcessRefusals, sessionID, waitTriggers, processHandles, refusalHandles)
+	}
 }
-func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string, leaseLookupFailed bool) {
+
+func checkUntoldProcessRefusals(
+	ctx context.Context,
+	check func(ctx context.Context, sessionID string, handles []string, anyProcess bool),
+	sessionID string,
+	triggers []WaitTrigger,
+	processHandles []string,
+	refusalHandles []string,
+) {
+	if check == nil {
+		return
+	}
+	if handles, anyProcess := awaitedProcesses(triggers, processHandles, refusalHandles); len(handles) > 0 || anyProcess {
+		check(ctx, sessionID, handles, anyProcess)
+	}
+}
+
+// awaitedProcesses are the jobs a wait is for or watches, or any job.
+func awaitedProcesses(triggers []WaitTrigger, processHandles, refusalHandles []string) (handles []string, anyProcess bool) {
+	subscribesProcess := waitSubscribesProcessDone(triggers)
+	anyProcess = subscribesProcess && len(processHandles) == 0
+	if subscribesProcess {
+		handles = append(handles, processHandles...)
+	}
+	for _, h := range refusalHandles {
+		if !slices.Contains(handles, h) {
+			handles = append(handles, h)
+		}
+	}
+	return handles, anyProcess
+}
+
+func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string, leaseUnread bool) {
 	if _, ok := waitTriggerSet(st.waitTriggers)[WaitTriggerTimer]; !ok {
 		st.timer = nil
 		return
@@ -126,6 +168,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 			return
 		}
 		until := st.until
+		handles, anyProcess := awaitedProcesses(st.waitTriggers, st.processHandles, st.refusalHandles)
 		st.timer = nil
 		st.timerGeneration++
 		// The deadline also retires the activity lease.
@@ -134,97 +177,79 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		if hadLease {
 			l.publishWaitLease(wakeCtx, expired)
 		}
-		shouldWake, settleErr := l.settleExpiredTimer(wakeCtx, sessionID, armedLeaseID, leaseLookupFailed, until)
-		if settleErr != nil {
-			if wakeCtx.Err() != nil {
-				return
-			}
-			if l.Nudges != nil {
-				pending := pendingLoopWake{
-					wake:              anchor.WaitTimerFired,
-					inform:            anchor.WaitTimerFired,
-					leaseID:           armedLeaseID,
-					retryTimerSettle:  true,
-					leaseLookupFailed: leaseLookupFailed,
-					timerReason:       reason,
-					timerUntil:        until,
-				}
-				if armedLeaseID != "" {
-					pending.dedupKey = buildWakeDedupKey(sessionID, "", anchor.WaitTimerFired, "", "", armedLeaseID, anchor.Envelope{})
-				}
-				l.Nudges.deferForReadRetry(wakeCtx, sessionID, pending, settleErr)
-			}
-			return
-		}
-		if !shouldWake || wakeCtx.Err() != nil {
-			return
-		}
-		loopLogSleep(sessionID, "timer_fire", reason, until)
-		_ = l.Nudges.Nudge(wakeCtx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
+		l.expire(wakeCtx, sessionID, expiredSleep{leaseID: armedLeaseID, leaseUnread: leaseUnread, until: until, reason: reason, processes: handles, anyProcess: anyProcess})
 	})
 }
 
-func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID string, leaseLookupFailed bool, timerUntil time.Time) (bool, error) {
-	armedLeaseID = strings.TrimSpace(armedLeaseID)
+// expiredSleep is a sleep whose deadline has passed.
+type expiredSleep struct {
+	// leaseID names the wait the sleep was armed for, if there was one.
+	leaseID string
+	// leaseUnread holds if the store could not say which wait that was.
+	leaseUnread bool
+	until       time.Time
+	reason      string
+	// processes are the jobs the sleep was for; anyProcess holds for a sleep that
+	// any of them ends.
+	processes  []string
+	anyProcess bool
+}
+
+// expire ends the wait of an expired sleep, never a newer one, and wakes the
+// session. A wait that ended otherwise has its own wake.
+func (l *Waits) expire(ctx context.Context, sessionID string, sleep expiredSleep) {
+	wake := func(ctx context.Context) {
+		if ctx.Err() != nil {
+			return
+		}
+		loopLogSleep(sessionID, "timer_fire", sleep.reason, sleep.until)
+		_ = l.Nudges.Nudge(ctx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
+	}
 	store := l.Subscriptions.durableWaitStore()
-	if armedLeaseID == "" {
-		if !leaseLookupFailed || store == nil {
-			return true, nil
-		}
-		lease, active, readErr := store.ForSession(ctx, sessionID)
-		if readErr != nil {
-			return false, readErr
-		}
-		if !active {
-			if !timerUntil.IsZero() {
-				settled, settledErr := store.HasSettledWithDeadline(ctx, sessionID, timerUntil)
-				if settledErr != nil {
-					return false, settledErr
-				}
-				if settled {
-					return false, nil
-				}
-			}
-			return true, nil
-		}
-		if timerUntil.IsZero() || !lease.Deadline.Equal(timerUntil) {
-			return false, nil
-		}
-		armedLeaseID = strings.TrimSpace(lease.ID)
-		if armedLeaseID == "" {
-			return true, nil
-		}
+	if store == nil || sleep.leaseID == "" && !sleep.leaseUnread {
+		wake(ctx)
+		return
 	}
-	// Only interrupt a parked program or settle a durable lease owned by this timer.
-	res, intErr := l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, armedLeaseID, true, true)
-	if intErr != nil {
-		return false, intErr
+	// A program parked on this wait stops, and the wake's turn receives its result.
+	switch l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, sleep.leaseID) {
+	case parkEnded:
+		wake(ctx)
+		return
+	case parkDeferred:
+		l.Nudges.hold(sessionID, &pendingLoopWake{wake: anchor.WaitTimerFired, inform: anchor.WaitTimerFired}, true)
+		return
+	case parkIgnored:
 	}
-	if res == parkAcceptSettled {
-		return true, nil
-	}
-	if res == parkAcceptDeferred {
-		return false, nil
-	}
-	if store == nil {
-		return true, nil
-	}
-	lease, active, readErr := store.ForSession(ctx, sessionID)
-	if readErr != nil {
-		return false, readErr
-	}
-	if !active || strings.TrimSpace(lease.ID) != armedLeaseID {
-		return false, nil
-	}
+	unrecorded := false
 	winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
-	won, settleErr := store.SettleLease(ctx, lease.ID, "timed_out", winner)
-	if settleErr != nil {
-		return false, settleErr
+	if refused := l.loopDeps().RefusedWhileRunning; refused != nil && (len(sleep.processes) > 0 || sleep.anyProcess) {
+		winner.Report = refused(sessionID, sleep.processes, sleep.anyProcess)
 	}
-	if !won {
-		return false, nil
-	}
-	l.Subscriptions.settleRefreshLease(lease)
-	l.Deliveries.rememberWaitWinner(ctx, sessionID, lease.ProjectID, lease.ID, winner)
-	return true, nil
+	l.Subscriptions.end(ctx, &waitEnding{
+		lease: awaitstore.Lease{SessionID: sessionID}, status: "timed_out", winner: winner,
+		find: func(ctx context.Context) (awaitstore.Lease, bool, error) {
+			lease, armed, err := store.ForSession(ctx, sessionID)
+			switch {
+			case err != nil:
+				return awaitstore.Lease{}, false, err
+			case !sleep.leaseUnread:
+				return lease, armed && lease.ID == sleep.leaseID, nil
+			case armed:
+				return lease, lease.Deadline.Equal(sleep.until), nil
+			}
+			// Nothing is armed: the wait ended, or it was never stored.
+			settled, err := store.HasSettledWithDeadline(ctx, sessionID, sleep.until)
+			unrecorded = !settled
+			return awaitstore.Lease{}, false, err
+		},
+		settled: func(ctx context.Context, answer waitAnswer) {
+			if answer.won {
+				l.Subscriptions.settleRefreshLease(answer.lease)
+				l.Deliveries.rememberWaitWinner(ctx, sessionID, answer.lease.ProjectID, answer.lease.ID, winner)
+			}
+			if answer.won || unrecorded {
+				wake(ctx)
+			}
+		},
+	})
 }

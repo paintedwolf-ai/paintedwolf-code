@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
 	"github.com/lycaon/lycaon/internal/session/verification"
@@ -25,20 +24,19 @@ import (
 )
 
 type Closeout struct {
-	Batch              *batchcontrol.Service
-	Closeout           *closeoutassembly.Service
-	Closeouts          *closeouts.Service
-	Evidence           *closeoutevidence.Service
-	MidTurnNoteRepairs store.MidTurnNoteRepairRepository
-	Guards             *turnguards.Service
-	Hints              *guidance.HintConfig
-	Nudges             *turnnudges.Service
-	Policy             *policyfacts.Service
-	Rejects            *guidance.StaticRejectFormatter
-	RenderRepairKick   func(context.Context, prompts.Reader, string, map[string]any) (string, error)
-	RenderKick         func(context.Context, prompts.Reader, string, map[string]any) (string, error)
-	Reports            ReportDocuments
-	Verification       *verification.Service
+	Batch            *batchcontrol.Service
+	Closeout         *closeoutassembly.Service
+	Closeouts        *closeouts.Service
+	Evidence         *closeoutevidence.Service
+	Guards           *turnguards.Service
+	Hints            *guidance.HintConfig
+	Nudges           *turnnudges.Service
+	Policy           *policyfacts.Service
+	Rejects          *guidance.StaticRejectFormatter
+	RenderRepairKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	RenderKick       func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	Reports          ReportDocuments
+	Verification     *verification.Service
 }
 
 func (m *Closeout) Build() promptloop.CloseoutDeps {
@@ -75,7 +73,6 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		}
 		return m.Closeout.ProgressSnapshot(ctx, sessionID)
 	}
-	deps.MidTurnNoteRepairs = m.MidTurnNoteRepairs
 	deps.MaxCloseoutCitationGroundingRetries = limits.DefaultCitationGroundingRetries
 	deps.RenderHostKick = m.RenderKick
 	deps.RenderRepairKick = m.RenderRepairKick
@@ -92,6 +89,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		deps.VerificationSummary = m.Verification.VerificationSummary
 	}
 	deps.ClearCloseoutStall = m.Closeouts.ClearCloseoutStall
+	deps.AnswerCommitted = m.Batch.AnswerCommitted
 	deps.AssembleLedgerCloseout = func(ctx context.Context, sessionID, surfaceID string, forcedBy []string, draft guidance.CloseoutDraft, retryCount int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 		return m.Closeout.Assemble(ctx, sessionID, surfaceID, forcedBy, draft, retryCount)
 	}

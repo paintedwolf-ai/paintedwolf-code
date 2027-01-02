@@ -1,8 +1,8 @@
 steps:
   - when: "paintedwolf.worker != ''"
-    tool: "worker_cancel"
-    args:
-      worker: "{{ paintedwolf.worker }}"
+    record: "workers"
+    where: {name: "{{ paintedwolf.worker }}"}
+    set: {stop: "requested"}
     complete: true
-    say: "Wait for the round to finish, or stop it with {% if load %}{{ load }}, then {% endif %}{{ call }}; then reject again, which also rejects the later results that carry these changes."
-    otherwise: "Wait for the round to finish; then reject again, which also rejects the later results that carry these changes."
+    say: "Stop the worker with {% if load %}{{ load }}, then {% endif %}{{ call }}, then reject again, which also rejects the later results that carry these changes."
+    otherwise: "Stop the worker first, then reject again, which also rejects the later results that carry these changes."

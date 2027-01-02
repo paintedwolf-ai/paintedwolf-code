@@ -44,10 +44,10 @@ func checkProcessHistory(t *testing.T, service *secretcap.Service, ref, outcome 
 }
 
 func TestProgramOwnersRecordTargetAcceptance(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, check := range []string{"", " | verify"} {
 		for _, outcome := range []string{secretcap.DeliveryHandedOff, secretcap.DeliveryNotDispatched} {
-			t.Run(tool+"/"+outcome, func(t *testing.T) {
-				f := programtest.New(t, programtest.Options{Tools: []string{tool}})
+			t.Run(outcome+check, func(t *testing.T) {
+				f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
 				service, ref := processFixtureService(t, f.Database, f.Session)
 				f.Runtime.Executor.Secrets.SetSecretResolver(service)
 				drafts := &nativefixture.DiskDrafts{}
@@ -55,15 +55,17 @@ func TestProgramOwnersRecordTargetAcceptance(t *testing.T) {
 					drafts.Err = errors.New("fixture draft save unavailable")
 				}
 				f.Configure = func(tc *tools.ToolContext) { tc.Source.EditorDocuments = drafts }
-				handler := (&VerifyTool{Programs: f.Runtime}).Run
-				if tool == "command" {
-					handler = (&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner()}).Run
-				}
-				_, err := f.Invoke(t, t.Context(), tool, map[string]any{"command": "external -- /usr/bin/true " + strconv.Quote(ref)}, handler)
+				handler := (&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner()}).Run
+				_, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "external -- /usr/bin/true " + strconv.Quote(ref) + check}, handler)
 				if outcome == secretcap.DeliveryHandedOff {
 					testutil.FailErr(t, "run inert external target", err)
 				}
-				if len(drafts.Calls()) != 1 {
+				// A check saves the drafts before it reads the source.
+				saves := 1
+				if check != "" {
+					saves = 2
+				}
+				if len(drafts.Calls()) != saves {
 					t.Fatalf("draft gate calls=%d, err=%v", len(drafts.Calls()), err)
 				}
 				checkProcessHistory(t, service, ref, outcome)

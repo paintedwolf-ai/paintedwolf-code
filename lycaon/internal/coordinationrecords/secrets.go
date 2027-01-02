@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // readSecrets projects secretcap.Service.List onto secrets rows.
@@ -33,7 +34,7 @@ func (d Deps) readSecrets(ctx context.Context, req recordrelations.Request) ([]r
 			Name:            m.Name,
 			Variable:        strPtr(m.Variable),
 			Purpose:         strPtr(m.Purpose),
-			Scope:           m.Scope,
+			Scope:           api.ManagedSecretScope(m.Scope),
 			ChatTitle:       strPtr(m.ChatTitle),
 			ChatDeleted:     boolInt64(m.ChatDeleted),
 			Origin:          m.Origin,

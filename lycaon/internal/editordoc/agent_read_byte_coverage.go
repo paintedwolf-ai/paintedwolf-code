@@ -18,7 +18,9 @@ type agentReadByteCoverage struct {
 
 // RememberAgentReadBytes accumulates verified, delivered ranges of one source.
 // Partial ranges do not grant a basis. Complete coverage becomes a whole read
-// of the same document revision through the ordinary frozen-basis path.
+// of the same document revision through the ordinary frozen-basis path. Part of
+// a newer revision withdraws an older whole read: the chat now writes from text
+// it knows in part, and a merge from the older text would drop what it put back.
 func (a *AgentService) RememberAgentReadBytes(projectID, sessionID, documentID string, revision int64, source documentcore.ReadSource, start, end int64) {
 	if sessionID == "" || revision <= 0 || source.ID == "" || source.SHA256 == "" || source.Representation == "" ||
 		start < 0 || end <= start || end > source.Bytes {
@@ -30,12 +32,12 @@ func (a *AgentService) RememberAgentReadBytes(projectID, sessionID, documentID s
 	c.ensureMapLocked()
 	key := agentReadKey{projectID, sessionID, documentID}
 	basis := c.bases[key]
-	if revision < basis.revision || revision < basis.pending.revision || (revision == basis.revision && basis.whole) {
+	if revision <= basis.revision || revision < basis.pending.revision {
 		return
 	}
 	c.evictIfNeededLocked(key)
 	c.clock++
-	basis.used = c.clock
+	basis.revision, basis.used = 0, c.clock
 	if basis.pending.revision != revision || basis.pending.source != source {
 		basis.pending = agentReadByteCoverage{revision: revision, source: source}
 	}
@@ -45,7 +47,7 @@ func (a *AgentService) RememberAgentReadBytes(projectID, sessionID, documentID s
 		// Keep the revision and source identity even after dropping coverage.
 		basis.pending.ranges = nil
 	case len(ranges) == 1 && ranges[0].start == 0 && ranges[0].end == source.Bytes:
-		basis = agentReadBasis{revision: revision, whole: true, used: c.clock}
+		basis = agentReadBasis{revision: revision, used: c.clock}
 	default:
 		basis.pending.ranges = ranges
 	}

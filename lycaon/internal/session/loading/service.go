@@ -39,13 +39,13 @@ type Workflow interface {
 	ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error)
 }
 type Workers interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Models interface {
 	ModelResident(context.Context, string, string) (bool, bool)
 	PromptCachePolicy(string, string) (providerprofile.PromptCachePolicy, bool)
 }
-type SkillRoster func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic)
+type SkillRoster func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error)
 type ImplementState func(context.Context, *api.Session) surface.ImplementSessionState
 
 // Service selects additions to the standing tool and instruction surface.
@@ -64,8 +64,9 @@ type Service struct {
 	implement        ImplementState
 	workflows        Workflow
 	workerQueue      Workers
+	workerBriefs     func(ctx context.Context, jobID string) (string, bool, error)
 	skillBody        SkillBodyRenderer
-	hostFacts        func(context.Context, *api.Session) (prompts.HostFacts, error)
+	hostFacts        func(context.Context, *api.Session, string) (prompts.HostFacts, error)
 	screenText       func(context.Context, string, string) string
 	webSearchEnabled func() bool
 	events           *events.Publisher
@@ -74,10 +75,13 @@ type Service struct {
 func New(sessionStore Sessions, compactionStore Compaction, turnStore Turns, workspace *sessionscope.Service, router *llm.StaticModelRouter, models Models, cost cost.CostTracker, policy func() toolpolicy.Engine, skills SkillRoster, implement ImplementState) *Service {
 	return &Service{sessionStore: sessionStore, compactionStore: compactionStore, turnStore: turnStore, Workspace: workspace, router: router, models: models, cost: cost, policy: policy, skills: skills, implement: implement}
 }
-func (m *Service) SetWorkflow(workflow Workflow)         { m.workflows = workflow }
-func (m *Service) SetWorkers(workers Workers)            { m.workerQueue = workers }
+func (m *Service) SetWorkflow(workflow Workflow) { m.workflows = workflow }
+func (m *Service) SetWorkers(workers Workers)    { m.workerQueue = workers }
+func (m *Service) SetWorkerBriefs(fn func(ctx context.Context, jobID string) (string, bool, error)) {
+	m.workerBriefs = fn
+}
 func (m *Service) SetPublisher(events *events.Publisher) { m.events = events }
-func (m *Service) SetHostFacts(hostFacts func(context.Context, *api.Session) (prompts.HostFacts, error)) {
+func (m *Service) SetHostFacts(hostFacts func(context.Context, *api.Session, string) (prompts.HostFacts, error)) {
 	m.hostFacts = hostFacts
 }
 

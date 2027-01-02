@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -393,6 +394,121 @@ func TestProxyMediatesLoopbackWithinTheGrantedPorts(t *testing.T) {
 	defer func() { _ = resp2.Body.Close() }()
 	if resp2.StatusCode != http.StatusForbidden {
 		t.Fatalf("port outside the grant status=%d, want 403", resp2.StatusCode)
+	}
+}
+
+type heldCloseConn struct {
+	net.Conn
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *heldCloseConn) Close() error {
+	c.once.Do(func() {
+		close(c.closing)
+		<-c.release
+	})
+	return c.Conn.Close()
+}
+
+func TestCloseJoinsForwardedConnectionStillClosing(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The transport then closes the connection on its own goroutine, after the
+		// whole answer has been passed on.
+		w.Header().Set("Connection", "close")
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+	closing, release := make(chan struct{}), make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(release) })
+	defer releaseClose()
+
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	addrs, err := p.Start(egressproxy.Options{DialEndpoint: func(ctx context.Context, ep egressproxy.Endpoint) (net.Conn, error) {
+		conn, err := dialLocalEndpoint(ctx, ep)
+		if err != nil {
+			return nil, err
+		}
+		return &heldCloseConn{Conn: conn, closing: closing, release: release}, nil
+	}})
+	testutil.FailErr(t, "start HTTP broker", err)
+	resp, err := clientVia(addrs.HTTP).Get(upstream.URL)
+	testutil.FailErr(t, "forward request", err)
+	_ = resp.Body.Close()
+	<-closing
+
+	closed := make(chan error, 1)
+	go func() { closed <- p.Close() }()
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned %v while a forwarded connection was still closing", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseClose()
+	testutil.FailErr(t, "close broker", <-closed)
+}
+
+func TestForwardedAnswerArrivesPieceByPiece(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).Flush()
+		for _, piece := range []string{"first", "last"} {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, piece)
+			_ = http.NewResponseController(w).Flush()
+		}
+	}))
+	defer upstream.Close()
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialLocalEndpoint})
+	testutil.FailErr(t, "start HTTP broker", err)
+	defer p.Close()
+
+	client := clientVia(addrs.HTTP)
+	client.Timeout = testutil.WaitTimeout(t)
+	resp, err := client.Get(upstream.URL)
+	testutil.FailErr(t, "receive the head before any content", err)
+	defer func() { _ = resp.Body.Close() }()
+	for _, piece := range []string{"first", "last"} {
+		release <- struct{}{}
+		got := make([]byte, len(piece))
+		_, err := io.ReadFull(resp.Body, got)
+		testutil.FailErr(t, "receive a piece before the next one is sent", err)
+		if string(got) != piece {
+			t.Fatalf("received %q, want %q", got, piece)
+		}
+	}
+	rest, err := io.ReadAll(resp.Body)
+	testutil.FailErr(t, "receive the end", err)
+	if len(rest) != 0 {
+		t.Fatalf("received %q after the last piece", rest)
+	}
+}
+
+func TestForwardedAnswerThatBreaksOffIsNotComplete(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "half")
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer upstream.Close()
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialLocalEndpoint})
+	testutil.FailErr(t, "start HTTP broker", err)
+	defer p.Close()
+
+	resp, err := clientVia(addrs.HTTP).Get(upstream.URL)
+	if err != nil {
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got, err := io.ReadAll(resp.Body); err == nil {
+		t.Fatalf("a broken answer was passed on as complete: %q", got)
 	}
 }
 

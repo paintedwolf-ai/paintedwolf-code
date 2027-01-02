@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -46,8 +49,10 @@ import (
 
 // Options select the fixture's session, process registry and native owners.
 type Options struct {
-	Session     string
-	Background  *bgprocess.Registry
+	Session    string
+	Background *bgprocess.Registry
+	// Processes makes the process registry over the fixture's own store.
+	Processes   func(*db.Store) *bgprocess.Registry
 	Natives     func(dir string) map[string]command.NativeOperation
 	Input       func(dir string) commandprogram.InputRedirection
 	Sources     commandprogram.SourceCapture
@@ -55,6 +60,9 @@ type Options struct {
 	Context     func(dir string, tc *tools.ToolContext)
 	Owners      func(OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error)
 	Tools       []string
+	// Effects are the profile's command effects and tokens; zero allows every
+	// token and every class but network egress.
+	Effects toolcontract.CommandEffects
 }
 
 // OwnerPorts are the fixture's shared dependencies for composed owners.
@@ -73,7 +81,7 @@ type Fixture struct {
 	Dir         string
 	ScratchDir  string
 	OutputDir   string
-	progress    progress.Store
+	progress    *progresstest.Store
 	Background  *bgprocess.Registry
 	Boundary    *sandbox.Boundary
 	Context     func(string, *tools.ToolContext)
@@ -100,6 +108,28 @@ func (s sourceDeliveries) CommitDeliveredSource(_ context.Context, _ string, obs
 	return fmt.Sprintf("read#%d", len(s.fixture.delivered)), nil
 }
 
+// DeliveredSources returns the sources of a file's confirmed deliveries, newest first.
+func (f *Fixture) DeliveredSources(_ context.Context, _, _, path string) ([]toolcontract.SourcePin, error) {
+	var pins []toolcontract.SourcePin
+	for _, rec := range slices.Backward(f.Delivered()) {
+		if rec.Path == path && rec.SourceDelivery != nil {
+			pins = append(pins, rec.SourceDelivery.Source)
+		}
+	}
+	return pins, nil
+}
+
+// DeliveredSourcePaths names the files in one folder with a confirmed delivery.
+func (f *Fixture) DeliveredSourcePaths(_ context.Context, _, _, folder string) ([]string, error) {
+	var paths []string
+	for _, rec := range f.Delivered() {
+		if rec.SourceDelivery != nil && (folder == "" || strings.HasPrefix(rec.Path, folder+"/")) && !slices.Contains(paths, rec.Path) {
+			paths = append(paths, rec.Path)
+		}
+	}
+	return paths, nil
+}
+
 // Delivered returns all confirmed source deliveries recorded in this fixture.
 func (f *Fixture) Delivered() []evidence.Record {
 	f.mu.Lock()
@@ -122,9 +152,18 @@ func (p progressFacts) ProgramProgressState(ctx context.Context, id string) (pro
 	}, nil
 }
 
-func (p progressFacts) ProgramProgressStore() progress.Store { return p.store }
+// hostEnvironment holds the process settings a fixture runs under.
+var hostEnvironment = map[string]string{"LYCAON_BYPASS_APPROVALS": "0", "LYCAON_SANDBOX": "on", "LYCAON_SANDBOX_NETWORK": "deny"}
 
-func (p progressFacts) ProgramProgressReconciler() progress.TxReconciler { return nil }
+// SetHostEnvironment gives the whole test process the fixture's settings, so
+// that tests with a fixture can run beside each other. TestMain calls it.
+func SetHostEnvironment() {
+	for name, value := range hostEnvironment {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+}
 
 // New composes the entry. Structured tools exist only as owner identities.
 func New(t testing.TB, options Options) *Fixture {
@@ -132,9 +171,11 @@ func New(t testing.TB, options Options) *Fixture {
 	admissiontest.Enable(t)
 	// The host installs the guidance renderer at startup; output notices need it.
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
-	t.Setenv("LYCAON_SANDBOX", "on")
-	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	for name, value := range hostEnvironment {
+		if os.Getenv(name) != value {
+			t.Setenv(name, value)
+		}
+	}
 	dir := t.TempDir()
 	database := testdbfixture.Open(t, "programs.db")
 	session := options.Session
@@ -158,15 +199,26 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}, WaitConditions: []string{"process_done"}, CommandEffects: classes}})
+	profileTools := map[string]bool{"command": true}
+	for _, name := range options.Tools {
+		profileTools[name] = true
+	}
+	effects := options.Effects
+	if effects == 0 {
+		effects = classes | toolcontract.AllCommandTokens()
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: profileTools, CommandEffects: effects}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
-	owner := progress.NewSQLStore(database)
-	_, err = owner.Apply(context.Background(), session, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Run the fixture program", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{})
+	owner := progresstest.Over(database, progress.NewSQLStore(database))
+	_, err = owner.Apply(context.Background(), session, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Run the fixture program", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "set actual progress", err)
 	var f *Fixture
 	background := options.Background
+	if options.Processes != nil {
+		background = options.Processes(database)
+	}
 	if background == nil {
 		background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 			Complete: func(_ context.Context, completion bgprocess.Completion) {
@@ -188,8 +240,6 @@ func New(t testing.TB, options Options) *Fixture {
 	if options.Publication != nil {
 		publication = options.Publication(dir)
 	}
-	ports, err := hostprocess.New()
-	testutil.FailErr(t, "host process service", err)
 	scratchDir := fspath.CanonicalPath(t.TempDir())
 	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
 		t.Fatalf("prepare program temp: %v", err)
@@ -199,7 +249,7 @@ func New(t testing.TB, options Options) *Fixture {
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil), Boundary: boundary,
 		Progress: progressFacts{owner}, Supervisor: &command.ProgramSupervisor{Interrupter: recorder, Background: background}, Evaluate: commandprogram.Evaluate,
-		Sessions: sessions{}, Ports: ports,
+		Sessions: sessions{}, Ports: hostprocess.New(),
 		Provenance: store.NewSQL(database).Evidence, SourceObserver: sourceDeliveries{fixture: f},
 		Owners: func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 			return command.ProgramOwners{Natives: natives, BindFileIO: func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO {
@@ -209,6 +259,11 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	if options.Owners != nil {
 		runtime.Owners = options.Owners(OwnerPorts{Dir: dir, Recorder: recorder, Boundary: boundary})
+	}
+	runtime.Supervisor.EndedJob = func(_ context.Context, _, handle string) (command.EndedJobReport, error) {
+		completion, ok := f.Completion(handle)
+		line := fmt.Sprintf("handle=%s exit_code=%d", handle, completion.ExitCode)
+		return command.EndedJobReport{Report: line + "\ntail:\n" + completion.Tail[max(0, len(completion.Tail)-bgprocess.ReportedOutputBytes):], Line: line, WithOutput: ok}, nil
 	}
 	f.Runtime, f.Context = runtime, options.Context
 	return f
@@ -239,11 +294,11 @@ func (f *Fixture) ClearProgress() error {
 }
 
 // ReplaceProgress replaces session progress rows observed by reached command writes.
-func (f *Fixture) ReplaceProgress(rows ...progress.RowSpec) error {
+func (f *Fixture) ReplaceProgress(rows ...progresstest.Item) error {
 	if len(rows) == 0 {
 		return f.ClearProgress()
 	}
-	_, err := f.progress.Apply(context.Background(), f.Session, progress.Mutation{Replace: rows}, progress.ApplyOptions{})
+	_, err := f.progress.Apply(context.Background(), f.Session, progresstest.Edit{Replace: rows}, progresstest.Turn{})
 	return err
 }
 
@@ -256,7 +311,7 @@ func (f *Fixture) Progress(t testing.TB, ctx context.Context) string {
 }
 
 // ProgressStore returns the fixture's backing progress store.
-func (f *Fixture) ProgressStore() progress.Store { return f.progress }
+func (f *Fixture) ProgressStore() *progresstest.Store { return f.progress }
 
 // Call opens a real model receipt for one command call and runs the entry.
 func (f *Fixture) Call(t testing.TB, ctx context.Context, source string) (string, error) {
@@ -283,7 +338,7 @@ func (f *Fixture) Invoke(t testing.TB, ctx context.Context, tool string, args ma
 	testutil.FailErr(t, "begin model receipt", err)
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}, ActiveRootID: "r1", SourceWorkspaceKind: api.SourceWorkspaceKindProject}}
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = "fixture", testdbseed.DefaultProjectID, f.Session, callID
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, f.Recorder, testdbseed.DefaultProjectID, f.Session, "", callID, tool, parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = f.ScratchDir, f.OutputDir
 	if f.Context != nil {
 		f.Context(f.Dir, &tc)
@@ -335,6 +390,9 @@ func (f *Fixture) AwaitIdleWindow(t testing.TB, commands *sourceledger.Commands,
 		windows := commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
 		if len(windows) != 1 || windows[0].Active || windows[0].Closing {
 			return false
+		}
+		if windows[0].Incomplete {
+			t.Fatal("the pass that ends the command window failed, so the window claims nothing")
 		}
 		id = windows[0].ID
 		return true

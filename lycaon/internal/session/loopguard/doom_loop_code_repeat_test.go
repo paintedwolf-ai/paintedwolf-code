@@ -13,9 +13,8 @@ import (
 )
 
 // One tool rejected under one Code while the args keep changing: the arc the
-// identical-args counters cannot see, since every rewording lands in a new
-// bucket and any success clears the consecutive run.
-func TestPerCodeTotalSurvivesRewordingAndSuccess(t *testing.T) {
+// identical-args counters cannot see, since every rewording lands in a new bucket.
+func TestPerCodeTotalSurvivesRewording(t *testing.T) {
 	t.Parallel()
 	g := NewMemoryDoomLoopGuard()
 	ctx := context.Background()
@@ -45,6 +44,36 @@ func TestPerCodeTotalSurvivesRewordingAndSuccess(t *testing.T) {
 		if !allowed || repeatedCode != "" {
 			t.Fatalf("identical-args guard blocked a reworded call (count=%d code=%q)", count, repeatedCode)
 		}
+	}
+}
+
+// A loop is repetition with no success in between, whatever arguments the success had:
+// a repaired call is usually a reworded one.
+func TestASuccessInBetweenEndsTheRun(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		tool, response string
+		want           int
+	}{
+		"the tool succeeded":                                   {"command", "between", 1},
+		"the tool under another casing":                        {"Command", "between", 1},
+		"another tool succeeded":                               {"edit", "between", 3},
+		"a success of the same response as the last rejection": {"command", "second", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewMemoryDoomLoopGuard()
+			reject := func(response string) {
+				testutil.FailErr(t, "record rejection", g.RecordAttempt(t.Context(), "s", response, "command", map[string]any{"command": response}, &api.InvocationFailure{Code: "WAIT_HIDDEN_TEXT"}, false))
+			}
+			reject("first")
+			reject("second")
+			testutil.FailErr(t, "record success", g.RecordAttempt(t.Context(), "s", tc.response, tc.tool, map[string]any{"command": "repaired"}, nil, false))
+			reject("third")
+			if got := g.CodeRejectResponses("s", "command", "WAIT_HIDDEN_TEXT"); got != tc.want {
+				t.Fatalf("count = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -83,7 +112,7 @@ func TestPerCodeTotalIsPerSessionAndIgnoresCodelessRejections(t *testing.T) {
 	args := map[string]any{"command": "x"}
 
 	testutil.FailErr(t, "RecordAttempt coded", g.RecordAttempt(ctx, "s1", uuid.NewString(), "command", args, &api.InvocationFailure{Code: "COMMAND_NOT_ARGV"}, false))
-	testutil.FailErr(t, "RecordAttempt codeless", g.RecordAttempt(ctx, "s1", uuid.NewString(), "command", args, nil, false))
+	testutil.FailErr(t, "RecordAttempt codeless", g.RecordAttempt(ctx, "s1", uuid.NewString(), "command", args, &api.InvocationFailure{}, false))
 
 	if got := g.CodeRejectResponses("s1", "command", "COMMAND_NOT_ARGV"); got != 1 {
 		t.Errorf("s1 total=%d want 1 — a codeless rejection must not accrue to a Code", got)

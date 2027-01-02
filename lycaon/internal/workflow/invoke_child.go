@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -59,6 +59,11 @@ type RequestPhaseRecovery interface {
 	ResumeResolvedRequestPhase(context.Context, *api.WorkflowRun) (bool, error)
 }
 
+// ReportDeliveryRecovery finishes a committed closeout report after process loss.
+type ReportDeliveryRecovery interface {
+	RecoverReportDelivery(context.Context, *api.WorkflowRun) (bool, error)
+}
+
 // Children starts child runs and settles their parents.
 type Children struct {
 	Runs               runstate.RunsRepository
@@ -74,6 +79,7 @@ type Children struct {
 	Publication        *publication.Runs
 	Cleanup            *workflowlifecycle.Cleanup
 	Requests           RequestPhaseRecovery
+	Reports            ReportDeliveryRecovery
 	ReviewSpawnFilter  func(context.Context, string, string, []string) []string
 	OnRunCompleted     func(context.Context, *api.WorkflowRun)
 	EnsurePhaseWork    func(ctx context.Context, run *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error)
@@ -166,6 +172,18 @@ func (m *Children) readParentForChildStart(ctx context.Context, parentRunID stri
 		return nil, nil, fmt.Errorf("read parent workflow vars: %w", err)
 	}
 	return parent, parentVars, nil
+}
+
+// storeChildStart reads the parent's variables again under the lock they are written under.
+func (m *Children) storeChildStart(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
+	unlockVars := m.Vars.Lock(parent.ID)
+	defer unlockVars()
+	vars, err := m.Runs.GetScaffoldVars(ctx, parent.ID)
+	if err != nil {
+		return fmt.Errorf("read parent workflow vars: %w", err)
+	}
+	mutation.ParentVars = SetChildRunIDVar(vars, child.ID)
+	return m.Starts.StartChild(ctx, parent, child, mutation)
 }
 
 func phaseEntryPermitted(vars map[string]any, activatingInitial bool) bool {
@@ -265,19 +283,17 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
-	if childManifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
-	}
 	if childManifest.Request != nil {
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
-	terminalSink := false
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok {
-		terminalSink = runstate.CompleteTerminalPhaseEntry(childRun, def, now)
-		if terminalSink {
-			childRun.UpdatedAt = now
-		}
+	def, err := childManifest.CurrentPhase(childRun)
+	if err != nil {
+		return nil, err
+	}
+	terminalSink := runstate.CompleteTerminalPhaseEntry(childRun, def, now)
+	if terminalSink {
+		childRun.UpdatedAt = now
 	}
 	projectDir := sess.WorkspacePath
 	parent.Status = api.WorkflowRunStatusPausedOnChild
@@ -305,10 +321,10 @@ func (m *Children) invokeChild(
 			WakeOwed: wakeOwed,
 		})
 	}
-	parentVars = SetChildRunIDVar(parentVars, childRun.ID)
-	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, ParentVars: parentVars, Messages: messages,
-		Posture: runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase))}
-	if err := m.Starts.StartChild(ctx, parent, childRun, mutation); err != nil {
+	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, Messages: messages,
+		Posture:           runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase)),
+		ClearsWaitingPlan: spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != ""}
+	if err := m.storeChildStart(ctx, parent, childRun, mutation); err != nil {
 		if phaseEnterDef != nil && errors.Is(err, runstate.ErrRevisionConflict) {
 			current, currentVars, readErr := m.readParentForChildStart(ctx, parentRunID)
 			if readErr == nil && !phaseEnterInvokePending(current, *phaseEnterDef, currentVars, activatingInitial) {
@@ -316,11 +332,6 @@ func (m *Children) invokeChild(
 			}
 		}
 		return nil, err
-	}
-	if spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != "" && m.Blueprints != nil {
-		if clearErr := m.Blueprints.ConsumePendingPlanForStart(ctx, parent.SessionID, childRun.BlueprintPath); clearErr != nil {
-			slog.WarnContext(ctx, "clear pending blueprint launch path after child start", "session_id", parent.SessionID, "path", childRun.BlueprintPath, "error", clearErr)
-		}
 	}
 	return m.finishChildStart(ctx, sess, parent, childRun, childManifest, vars, projectDir, terminalSink, phaseEnterDef)
 }
@@ -336,7 +347,11 @@ func (m *Children) finishChildStart(
 	phaseEnterDef *workflowdef.PhaseDef,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
+	if !terminalSink {
+		def, err := childManifest.CurrentPhase(childRun)
+		if err != nil {
+			return nil, err
+		}
 		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
 		if childEntryID <= 0 {
 			childEntryID = 1
@@ -396,7 +411,11 @@ func (m *Children) resolveChildBlueprint(
 		if child.Blueprint != nil {
 			fixedPath = strings.TrimSpace(child.Blueprint.Path)
 		}
-		return m.Blueprints.ResolvePlanForStart(ctx, api.StartWorkflowRunRequest{}, parent.ProjectID, fixedPath, child.ID, parent.SessionID, "")
+		waiting, err := m.Blueprints.WaitingPlan(ctx, parent.ProjectID, parent.SessionID)
+		if err != nil {
+			return "", err
+		}
+		return m.Blueprints.ResolvePlanForStart(ctx, api.StartWorkflowRunRequest{BlueprintPath: waiting}, parent.ProjectID, fixedPath, child.ID, parent.SessionID, "")
 	case workflowdef.ChildBlueprintInherit:
 		path := strings.TrimSpace(parent.BlueprintPath)
 		if path == "" {
@@ -421,6 +440,12 @@ func (m *Children) resolveChildBlueprint(
 // through satisfied gates, and ensuring the active phase has work running.
 func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.WorkflowRun, error) {
 	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true})
+}
+
+// ReconcileRunWithEntry reconciles runID and returns the settled run together
+// with its current committed phase entry identity.
+func (m *Children) ReconcileRunWithEntry(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	return m.reconcileRunWithEntry(ctx, runID, reconcileOptions{wakeUnchanged: true})
 }
 
 // ReconcileRunWithAdvanceHook reconciles runID and invokes onCommittedAdvance
@@ -725,6 +750,15 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
 				return settled, nil, 0, err
 			}
+		}
+	}
+	if !opts.activatingInitial && m.Reports != nil {
+		delivered, err := m.Reports.RecoverReportDelivery(hostCtx, run)
+		if err != nil {
+			return false, nil, 0, err
+		}
+		if delivered {
+			return true, nil, 0, nil
 		}
 	}
 	var manifest workflowdef.Manifest

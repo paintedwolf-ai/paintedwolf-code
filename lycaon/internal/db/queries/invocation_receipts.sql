@@ -5,6 +5,9 @@ INSERT INTO invocation_receipts (
     evidence_policy, recovery_policy, status, invoked, started_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?);
 
+-- name: MarkInvocationReceiptStarted :execrows
+UPDATE invocation_receipts SET invoked = NULL WHERE id = ? AND status = 'running';
+
 -- name: GetInvocationReceipt :one
 SELECT
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
@@ -55,24 +58,20 @@ WHERE session_id = sqlc.arg(session_id)
 ORDER BY started_at, id
 LIMIT sqlc.arg(limit_count);
 
--- name: ListSettledInvocationReceiptsWithoutResult :many
-SELECT
-    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
-    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
-    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
-    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
-    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
-    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
-    receipt.isolation_disposition, receipt.failure_code,
-    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
-    receipt.started_at, receipt.settled_at
+-- name: ListSessionsWithUnansweredReceipts :many
+SELECT DISTINCT receipt.session_id
 FROM invocation_receipts receipt
-WHERE receipt.status IN (
-    -- codegen:InvocationStatus.unsuccessful:start
-    'rejected', 'error', 'interrupted'
-    -- codegen:InvocationStatus.unsuccessful:end
-)
-  AND receipt.failure_code <> ''
+WHERE receipt.session_id > sqlc.arg(after)
+  AND receipt.status IN (
+      -- codegen:InvocationStatus.terminal:start
+      'completed', 'rejected', 'error', 'interrupted'
+      -- codegen:InvocationStatus.terminal:end
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = receipt.session_id
+        AND messages.tool_result_call_id = receipt.tool_call_id
+  )
   AND EXISTS (
       SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
       WHERE assistant.session_id = receipt.session_id
@@ -86,13 +85,8 @@ WHERE receipt.status IN (
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
   )
-  AND NOT EXISTS (
-      SELECT 1 FROM messages
-      WHERE messages.session_id = receipt.session_id
-        AND messages.tool_result_call_id = receipt.tool_call_id
-  )
-ORDER BY receipt.settled_at, receipt.id
-LIMIT 256;
+ORDER BY receipt.session_id
+LIMIT sqlc.arg(page_size);
 
 -- name: ListSessionSettledInvocationReceiptsWithoutResult :many
 SELECT
@@ -108,11 +102,15 @@ SELECT
 FROM invocation_receipts receipt
 WHERE receipt.session_id = ?
   AND receipt.status IN (
-      -- codegen:InvocationStatus.unsuccessful:start
-      'rejected', 'error', 'interrupted'
-      -- codegen:InvocationStatus.unsuccessful:end
+      -- codegen:InvocationStatus.terminal:start
+      'completed', 'rejected', 'error', 'interrupted'
+      -- codegen:InvocationStatus.terminal:end
   )
-  AND receipt.failure_code <> ''
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = receipt.session_id
+        AND messages.tool_result_call_id = receipt.tool_call_id
+  )
   AND EXISTS (
       SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
       WHERE assistant.session_id = receipt.session_id
@@ -125,11 +123,6 @@ WHERE receipt.session_id = ?
         )
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM messages
-      WHERE messages.session_id = receipt.session_id
-        AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
 LIMIT 256;
@@ -145,11 +138,11 @@ WHERE id = ? AND status = 'running';
 -- name: InterruptRunningInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'recovery', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE status = 'running';
 
 -- name: InterruptRunningSessionInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'user_stop', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE session_id = ? AND status = 'running';

@@ -9,15 +9,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/destconfig"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// overlayPathFor returns the file a mutation at this scope writes to.
-func (r *ProviderAdministration) overlayPathFor(scopeProjectDir string) string {
+func (r *ProviderAdministration) overlayLocation(scopeProjectDir string) fseffect.Location {
 	if dir := strings.TrimSpace(scopeProjectDir); dir != "" {
-		return projectMCPPath(dir)
+		return settingsoverlay.ProjectFile(dir, settingsoverlay.BasenameMCP)
 	}
-	return r.Catalog.globalPath
+	return fseffect.PathLocation(r.Catalog.globalPath)
 }
 
 // overlayLockHeldKey marks a context as already holding the catalog
@@ -58,14 +59,14 @@ func (r *ProviderAdministration) openCredentialStore() (*StaticCredentialStore, 
 func (r *ProviderAdministration) updateOverlay(
 	ctx context.Context,
 	scopeProjectDir string,
-	apply func(ctx context.Context, path string) error,
+	apply func(ctx context.Context, path fseffect.Location) error,
 	validate func(ctx context.Context) error,
 	rollback func(ctx context.Context) error,
 	committed func() bool,
 ) error {
-	path := r.overlayPathFor(scopeProjectDir)
+	path := r.overlayLocation(scopeProjectDir)
 	// Callbacks share the transaction lock for this overlay.
-	lockedCtx, lockState := withOverlayLockHeld(ctx, path)
+	lockedCtx, lockState := withOverlayLockHeld(ctx, filepath.Join(path.Root, path.Rel))
 	if err := catalogruntime.UpdateFile(ctx, catalogruntime.FileUpdate{
 		LockRoot: r.Catalog.statePath,
 		Target:   path,
@@ -163,7 +164,7 @@ func (r *ProviderCatalog) GetProvider(ctx context.Context, scope CallScope, id s
 
 // SetProviderEnabled persists overlay enabled and republishes.
 func (r *ProviderAdministration) SetProviderEnabled(ctx context.Context, scope CallScope, providerID string, enabled bool, scopeProjectDir string) error {
-	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path string) error {
+	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path fseffect.Location) error {
 		if !r.Catalog.projectView(txCtx, scope.ProjectDir).known(providerID) {
 			return ErrUnknownMCPProvider(providerID)
 		}
@@ -267,11 +268,11 @@ func (r *ProviderAdministration) persistNewOverlay(ctx context.Context, scope Ca
 	creds := extractOverlayCredentials(ov)
 	tx := newCredentialOverlayTx(r, "create", id, scopeProjectDir)
 
-	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path string) error {
+	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path fseffect.Location) error {
 		if r.Catalog.projectView(txCtx, scope.ProjectDir).known(id) {
 			return AdminErrID(RejectDuplicateID, id)
 		}
-		cfg, err := LoadUserMCPConfig(path)
+		cfg, err := loadOverlay(path)
 		if err != nil {
 			return err
 		}
@@ -388,11 +389,11 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 	var updated api.McpProvider
 	tx := newCredentialOverlayTx(r, "update", providerID, scopeProjectDir)
 
-	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path string) error {
+	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path fseffect.Location) error {
 		if !r.Catalog.projectView(txCtx, scope.ProjectDir).known(providerID) {
 			return ErrUnknownMCPProvider(providerID)
 		}
-		cfg, err := LoadUserMCPConfig(path)
+		cfg, err := loadOverlay(path)
 		if err != nil {
 			return err
 		}
@@ -570,11 +571,11 @@ func recipeCredentialWire(rec Recipe) api.McpCredentialWire {
 func (r *ProviderAdministration) DeleteOverlay(ctx context.Context, providerID, scopeProjectDir string) error {
 	tx := newCredentialOverlayTx(r, "delete", providerID, scopeProjectDir)
 
-	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path string) error {
+	err := r.updateOverlay(ctx, scopeProjectDir, func(txCtx context.Context, path fseffect.Location) error {
 		if !r.Catalog.projectView(txCtx, scopeProjectDir).known(providerID) {
 			return ErrUnknownMCPProvider(providerID)
 		}
-		cfg, err := LoadUserMCPConfig(path)
+		cfg, err := loadOverlay(path)
 		if err != nil {
 			return err
 		}
@@ -692,7 +693,7 @@ func (r *ProviderAdministration) checkProvider(ctx context.Context, scope CallSc
 			return failed(err)
 		}
 		if _, err := sess.ListTools(ctx); err != nil {
-			r.Connections.evictDeadSession(scope, listed.ID, err)
+			r.Connections.evictDeadSession(scope, listed.ID, sess, err)
 			return failed(err)
 		}
 		row.Status = api.McpCheckRowStatusHealthy

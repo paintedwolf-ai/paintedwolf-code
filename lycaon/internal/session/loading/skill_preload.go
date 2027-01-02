@@ -28,6 +28,11 @@ func (m *Service) SkillPointer(sessionID string) *turnload.SkillRank {
 	return m.Ledger.Pointer(sessionID)
 }
 
+// SkillTurn names the message that opened the turn the skill was given to.
+func (m *Service) SkillTurn(sessionID string) string {
+	return m.Ledger.TurnMessageID(sessionID)
+}
+
 func (m *Service) selectSkillPreload(ctx context.Context, sess *api.Session, profileID, text string, decision *Decision) {
 	if decision.decision.Failure.RequiresFullCatalog() || decision.catalog.Turn.Skills.PreloadAt <= 0 || m.skillBody == nil || m.skills == nil {
 		return
@@ -40,7 +45,12 @@ func (m *Service) selectSkillPreload(ctx context.Context, sess *api.Session, pro
 	if err != nil {
 		return
 	}
-	roster, _ := m.skills(ctx, sess, profileID, roots)
+	decision.reader = reader
+	roster, _, err := m.skills(ctx, sess, profileID, roots)
+	if err != nil {
+		turnLoadLog.Warn("skill preload roster load failed", "session_id", sess.ID, "error", err)
+		return
+	}
 	roster = eligibleSkillsForReader(roster, reader)
 	decision.ranking = turnload.RankSkills(ctx, m.Decider(), decision.catalog.Turn.Deadline(), text, roster)
 	decision.skill, decision.skillScore = RankedSkillPreload(decision.ranking, roster, decision.catalog.Turn.Skills)
@@ -52,30 +62,35 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 	if m == nil || m.hostFacts == nil {
 		return prompts.Reader{}, fmt.Errorf("turn load: session host facts not configured")
 	}
-	host, err := m.hostFacts(ctx, sess)
-	if err != nil {
-		return prompts.Reader{}, err
-	}
 	if profileID == "" {
 		return prompts.Reader{}, fmt.Errorf("skill preload: profile id required")
 	}
-	loaded := nameSet(decision.loadable)
+	var host prompts.HostFacts
+	if decision.workerHost != nil {
+		host = *decision.workerHost
+	} else {
+		var err error
+		host, err = m.hostFacts(ctx, sess, profileID)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
+	}
+	promoted := map[string]bool{}
 	if m.Ledger != nil && sess != nil {
 		for name := range m.Ledger.Active(sess.ID) {
-			loaded[name] = true
+			promoted[name] = true
 		}
 	}
 	for name := range decision.decision.Tools {
-		loaded[name] = true
+		promoted[name] = true
 	}
-	loadable := sortedToolSet(loaded)
 	surfaceID := ""
 	if decision.host == promptunit.HostCoordinator || guard.IsCoordinatorProfile(profileID) {
 		if cand := strings.TrimSpace(decision.state.Surface); prompts.IsCoordinatorSurfaceID(cand) {
 			surfaceID = cand
 		}
 	}
-	plan := toolsurface.Compile(decision.floor, loadable).Promote(loadable...)
+	plan := toolsurface.Compile(decision.floor, decision.loadable).Promote(sortedToolSet(promoted)...)
 	return prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: profileID,
 		SurfaceID: surfaceID,
@@ -98,9 +113,16 @@ func (m *Service) renderSkillPreload(ctx context.Context, sessionID string, tctx
 	if decision.skill == nil || m.skillBody == nil {
 		return
 	}
+	if decision.reader.Valid() {
+		tctx.Turn.Reader = decision.reader
+	}
+	if !tctx.Turn.Reader.Valid() {
+		turnLoadLog.Warn("skill preload has no valid reader; skill withheld", "session_id", sessionID, "skill", decision.skill.Name)
+		return
+	}
 	body, err := m.skillBody(ctx, tctx, *decision.skill)
 	if err != nil {
-		turnLoadLog.Warn("skill preload render failed", "skill", decision.skill.Name, "error", err)
+		turnLoadLog.Warn("skill preload render failed", "session_id", sessionID, "skill", decision.skill.Name, "error", err)
 		return
 	}
 	if strings.TrimSpace(body) == "" {

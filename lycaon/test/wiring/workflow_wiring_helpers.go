@@ -2,15 +2,17 @@ package wiring
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -18,11 +20,12 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -190,46 +193,21 @@ func coordinatorToolContext(t *testing.T, h *Harness, ctx context.Context, sess 
 	return call
 }
 
-func invokeCoordinatorTool(t *testing.T, h *Harness, ctx context.Context, call tools.ToolContext, name string, args map[string]any) string {
+func satisfyFanoutPlannedAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID string, legs []runstate.FanoutPlanLeg, threatModel, wantPhase string) {
 	t.Helper()
-	call.Identity.ToolCallID = uuid.NewString()
-	out, err := h.ToolRegistry.Run(ctx, name, args, call)
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		t.Fatalf("invoke %s: %s %+v", name, reject.Code, reject.Data)
-	}
-	testutil.FailErr(t, "invoke "+name, err)
-	return out
-}
-
-func satisfyFanoutPlannedAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string, legs []runstate.FanoutPlanLeg, threatModel, wantPhase string) {
-	t.Helper()
-	rawLegs := make([]any, 0, len(legs))
+	rows := make([]map[string]any, 0, len(legs))
 	for _, leg := range legs {
-		entry := map[string]any{
-			"agent_type": leg.AgentType,
-			"subject":    leg.Subject,
-			"prompt":     leg.Prompt,
-		}
+		row := map[string]any{"agent_type": leg.AgentType, "subject": leg.Subject, "prompt": leg.Prompt}
 		if len(leg.DoneWhen) > 0 {
-			doneWhen := make([]any, len(leg.DoneWhen))
-			for i, item := range leg.DoneWhen {
-				doneWhen[i] = item
-			}
-			entry["done_when"] = doneWhen
+			row["done_when"] = leg.DoneWhen
 		}
-		rawLegs = append(rawLegs, entry)
+		if threatModel != "" {
+			row["threat_model"] = threatModel
+		}
+		rows = append(rows, row)
 	}
-	args := map[string]any{"legs": rawLegs}
-	if threatModel != "" {
-		args["threat_model"] = threatModel
-	}
-	call := coordinatorToolContext(t, h, ctx, sess, dir)
-	out := invokeCoordinatorTool(t, h, ctx, call, "fanout_plan", args)
-	var planned workflow.FanoutPlanToolResult
-	testutil.FailErr(t, "decode fanout_plan result", json.Unmarshal([]byte(out), &planned))
-	if !planned.OK || planned.Legs != len(legs) {
-		t.Fatalf("fanout_plan result = %+v, want ok=true legs=%d", planned, len(legs))
-	}
+	_, err := workflowrowstest.New(t, h.DB, h.Workflows.Manager).Insert(ctx, sess.ID, runrows.PlanLeg, rows...)
+	testutil.FailErr(t, "plan the legs", err)
 	run, err := h.Workflows.Manager.Phases.Advance(ctx, runID)
 	testutil.FailErr(t, "Advance plan", err)
 	if run.CurrentPhase != wantPhase {
@@ -284,11 +262,26 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 		ID: uuid.NewString(), ParentSessionID: sess.ID, AgentType: agent, Prompt: "review " + agent, Brief: "review " + agent,
 		Status: api.WorkerStatusPending, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
 	}
-	testutil.FailErr(t, "bind reviewer "+agent, h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task))
+	review, err := h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task)
+	testutil.FailErr(t, "bind reviewer "+agent, err)
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath}, worker.DefaultWorkersConfig()))
-	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
+	enqueued, err := h.Workers.Queue.EnqueueWithTx(ctx, sess.ProjectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
+		err := db.InTx(ctx, h.DB, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+			if review != nil {
+				if err := h.Workflows.Manager.Fanout.RecordReviewTx(ctx, tx, *review); err != nil {
+					return err
+				}
+			}
+			if err := hooks.Insert(ctx, tx); err != nil {
+				return err
+			}
+			return hooks.Announce(ctx, tx)
+		})
+		return prepared.ID, err
+	})
 	testutil.FailErr(t, "enqueue "+agent, err)
+	jobID := enqueued.ID
 	child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: agent, Prompt: "review " + agent})
 	testutil.FailErr(t, "CreateChild "+agent, err)
 	testutil.FailErr(t, "link "+agent, h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
@@ -337,11 +330,10 @@ func reviewerCitation(childID, agent string) api.CitationGroundingCitedEvidence 
 func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string, legs []runstate.FanoutPlanLeg, holdPhase, nextPhase string) {
 	t.Helper()
 	call := coordinatorToolContext(t, h, ctx, sess, dir)
-	for i, leg := range legs {
-		invokeCoordinatorTool(t, h, ctx, call, "task", map[string]any{
-			"workflow_work_id": fmt.Sprintf("leg-%d", i+1),
-			"prompt":           leg.Prompt,
-		})
+	for i := range legs {
+		call.Identity.ToolCallID = uuid.NewString()
+		_, err := h.StartWorker(t, call, map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i+1)})
+		testutil.FailErr(t, "start planned worker", err)
 	}
 	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, runID)
 	testutil.FailErr(t, "ListByWorkflowRunID", err)
@@ -350,10 +342,7 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 	}
 	bridge := &worker.SessionOutcomeBridge{
 		Workers: h.Sessions.Manager.Coordinator.Workers,
-		Loop:    h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges,
 		Results: h.Sessions.Manager.Workers.Results,
-		State:   h.Sessions.Manager.Workers.State,
-		Closure: h.Sessions.Manager.Coordinator.ProgressClosure,
 	}
 	for i := range legs {
 		claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{

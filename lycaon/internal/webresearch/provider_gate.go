@@ -25,25 +25,19 @@ type providerGate struct {
 	now        clockFunc
 
 	mu sync.Mutex
-	// nextFree serializes reservations at the minimum interval.
-	nextFree  time.Time
+	turnLine
 	coolUntil time.Time
 }
 
-// firstAttemptGateWait bounds how long a provider's first call in a search
-// waits for a pacing slot. It stays inside fanOutZeroHitTimeout.
-const firstAttemptGateWait = 3 * time.Second
+type turnKindCtxKey struct{}
 
-type gateWaitCtxKey struct{}
-
-// withProviderGateWait allows a bounded wait for a reserved pacing slot.
-func withProviderGateWait(ctx context.Context, d time.Duration) context.Context {
-	return context.WithValue(ctx, gateWaitCtxKey{}, d)
+func withTurnKind(ctx context.Context, kind turnKind) context.Context {
+	return context.WithValue(ctx, turnKindCtxKey{}, kind)
 }
 
-func providerGateWaitFrom(ctx context.Context) time.Duration {
-	d, _ := ctx.Value(gateWaitCtxKey{}).(time.Duration)
-	return d
+func turnKindFrom(ctx context.Context) turnKind {
+	kind, _ := ctx.Value(turnKindCtxKey{}).(turnKind)
+	return kind
 }
 
 func newProviderGate(providerID string, pacing *PacingSpec, quota ProviderQuotaStore, now clockFunc) *providerGate {
@@ -53,61 +47,60 @@ func newProviderGate(providerID string, pacing *PacingSpec, quota ProviderQuotaS
 	}
 	if pacing != nil {
 		g.pacing = *pacing
+		g.interval = time.Duration(pacing.MinIntervalMS) * time.Millisecond
 	}
 	return g
 }
 
-// acquire reserves a pacing slot within the caller's wait allowance.
+// acquire waits for the provider's next paced start. A turn that comes after
+// the search's end is refused at once, and so is a shorter query that the
+// search's own query still holds back: it is no reason to lengthen a search.
 func (g *providerGate) acquire(ctx context.Context, authenticated bool) error {
 	if g == nil || authenticated || !g.pacingEnabled() {
 		return nil
 	}
-	maxWait := providerGateWaitFrom(ctx)
-	g.mu.Lock()
-	now := g.now()
-	if !g.coolUntil.IsZero() && now.Before(g.coolUntil) {
-		g.mu.Unlock()
-		return ErrProviderPaced
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	slot := now
-	if g.pacing.MinIntervalMS > 0 {
-		if g.nextFree.After(slot) {
-			slot = g.nextFree
-		}
-		if slot.Sub(now) > maxWait {
-			g.mu.Unlock()
+	kind, waits := turnKindFrom(ctx), turnWaitsFrom(ctx)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	turn := g.joinLocked(statsFrom(ctx), kind)
+	defer g.leaveLocked(turn)
+	for {
+		now := g.now()
+		if ctx.Err() != nil || now.Before(g.coolUntil) {
 			return ErrProviderPaced
 		}
-		g.nextFree = slot.Add(time.Duration(g.pacing.MinIntervalMS) * time.Millisecond)
+		place := g.placeLocked(turn, now)
+		if kind == turnForShorterQuery && place.alone.After(now) {
+			return ErrProviderPaced
+		}
+		if deadline, ok := turnDeadline(ctx); ok && place.due.After(deadline) {
+			return ErrProviderPaced
+		}
+		if place.ahead == 0 && !place.due.After(now) {
+			return g.startLocked(ctx, turn, now)
+		}
+		waits.add(1)
+		g.mu.Unlock()
+		awaitTurn(ctx, turn, place.due.Sub(now))
+		g.mu.Lock()
+		waits.add(-1)
 	}
+}
+
+func (g *providerGate) startLocked(ctx context.Context, turn *lineTurn, now time.Time) error {
 	if g.pacing.DailyCap > 0 && g.quota != nil {
-		day := ProviderQuotaDayUTC(now)
-		ok, err := g.quota.ReserveProviderQuota(ctx, g.providerID, day, g.pacing.DailyCap)
+		ok, err := g.quota.ReserveProviderQuota(ctx, g.providerID, ProviderQuotaDayUTC(now), g.pacing.DailyCap)
 		if err != nil {
-			g.mu.Unlock()
 			return err
 		}
 		if !ok {
-			g.mu.Unlock()
 			return ErrProviderPaced
 		}
 	}
-	g.mu.Unlock()
-	if wait := slot.Sub(g.now()); wait > 0 {
-		t := time.NewTimer(wait)
-		defer t.Stop()
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		g.mu.Lock()
-		inCooldown := !g.coolUntil.IsZero() && g.now().Before(g.coolUntil)
-		g.mu.Unlock()
-		if inCooldown {
-			return ErrProviderPaced
-		}
-	}
+	g.turnLine.startLocked(turn, now)
 	return nil
 }
 
@@ -122,6 +115,7 @@ func (g *providerGate) coolDown() {
 		cool = 900
 	}
 	g.coolUntil = g.now().Add(time.Duration(cool) * time.Second)
+	g.recheckLocked()
 }
 
 func (g *providerGate) resetCooldown() {
@@ -163,7 +157,7 @@ func (p *gatedSearchProvider) Search(ctx context.Context, s Settings, query stri
 				return providerOutcome{
 					providerID: p.inner.ID(),
 					reason:     ReasonPaced,
-					detail:     "provider quota or pacing gate",
+					detail:     "not asked: no turn within its pacing or quota",
 				}
 			}
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

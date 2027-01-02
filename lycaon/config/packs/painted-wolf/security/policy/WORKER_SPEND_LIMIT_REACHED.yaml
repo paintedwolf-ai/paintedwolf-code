@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: outside
 message: 'Worker stopped at the spend limit'
 what: 'The worker stopped at the armed spend limit before it reported.'
 cause: 'The session reached the spend limit a person armed, so the round made no further model call.'
@@ -20,4 +21,4 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: task
+      tool: command

@@ -120,7 +120,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 		if err != nil {
 			return "", err
 		}
-		if err := requireCaptureProcess(bg, tctx.Identity.SessionID, in.URL, in.ProcessHandle); err != nil {
+		if err := requireCaptureProcess(ctx, bg, tctx, in.URL, in.ProcessHandle); err != nil {
 			return "", err
 		}
 		if err := requireLoopbackAuthority(in.URL, tctx); err != nil {
@@ -158,6 +158,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 				Width: width, Height: height, Wait: in.Wait, Routes: in.Routes,
 				CaptureScope: captureScope(tctx),
 				Loopback:     loopbackPolicy(tctx),
+				AdmitFile:    admitFile(tctx),
 			})
 			if err != nil {
 				return "", mapBrowserReject(err)
@@ -187,7 +188,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 			}
 		}
 		payload, _ := literaljson.Marshal(OpenResult{SourceArtifact: artifact,
-			ID: entry.ID, DocumentVersion: loader, FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
+			ID: entry.ID, DocumentVersion: loader, FinalURL: entry.Held.CurrentURL(), RoutesActive: len(in.Routes),
 			LivePages: pages.List(tctx.Identity.SessionID), MaxPages: pages.MaxPages(),
 		})
 		return string(payload), nil
@@ -210,7 +211,7 @@ func reopenHeld(ctx context.Context, pages *pagesession.Registry, tctx tools.Too
 	if err != nil || entry == nil || entry.Held == nil {
 		return nil, nil //nolint:nilerr // A page that stopped running is replaced by a fresh one.
 	}
-	entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+	limitToCall(entry.Held, tctx)
 	if err := entry.Held.Reload(ctx, width, height, in.Wait, in.Routes); err != nil {
 		return nil, mapBrowserReject(err)
 	}
@@ -236,19 +237,19 @@ func capacityReject(err error, sessionID string) error {
 func requirePage(pages *pagesession.Registry, sessionID, id string) (*pagesession.Entry, error) {
 	entry, err := pages.RequireRunning(sessionID, id)
 	if err != nil {
-		return nil, mapPageLifecycleReject(err, id)
+		return nil, mapPageLifecycleReject(err, id, pages.List(sessionID))
 	}
 	return entry, nil
 }
 
-func mapPageLifecycleReject(err error, id string) error {
+func mapPageLifecycleReject(err error, id string, open []string) error {
 	code := policycode.PageNotFound
 	reason := "not_found"
 	if errors.Is(err, pagesession.ErrPageNotRunning) {
 		code = policycode.PageNotRunning
 		reason = "not_running"
 	}
-	return &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}
+	return &toolrejection.ToolReject{Code: code, Data: toolrejection.WithOpenHandles(map[string]any{"id": id, "reason": reason}, open)}
 }
 
 // attachPageVisual makes a page result's raster or recording the tool's visual. A timeline
@@ -278,10 +279,24 @@ func mapBrowserReject(err error) error {
 	return err
 }
 
+// notePendingNavigation says that the page was still loading another document when the
+// result was taken.
+func notePendingNavigation(tctx tools.ToolContext, evidence browser.PageEvidence) {
+	pending := evidence.PendingNavigation
+	if pending == nil || tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.PageNavigationPending, map[string]any{
+			"navigation_pending": true, "navigation_method": pending.Method, "navigation_url": pending.URL,
+		}, nil)
+	})
+}
+
 // recordedFailure carries a drive's rejection with any recording or completed
 // downloads it still produced: the archive becomes the call's visual and the
 // rejection names the timeline and downloads so saved files stay visible.
-func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err error) error {
+func recordedFailure(ctx context.Context, tctx tools.ToolContext, out browser.CaptureResult, err error) error {
 	hasRecording := len(out.Bytes) > 0 && out.Timeline != nil
 	hasDownloads := len(out.Downloads) > 0
 	if !hasRecording && !hasDownloads {
@@ -312,11 +327,10 @@ func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err erro
 		data[k] = v
 	}
 	if hasRecording {
-		data["timeline"] = out.Timeline
-		data["recorded"] = true
+		data["timeline"], data["recorded"] = out.Timeline, true
 	}
 	if hasDownloads {
-		data["downloads"] = append([]browser.DownloadRecord(nil), out.Downloads...)
+		data["downloads"] = capturedDownloads(ctx, out.Downloads)
 	}
 	return &toolrejection.ToolReject{Code: rej.Code, Data: data}
 }

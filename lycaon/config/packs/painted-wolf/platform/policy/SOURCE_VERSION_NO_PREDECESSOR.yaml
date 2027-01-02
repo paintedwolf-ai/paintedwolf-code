@@ -5,29 +5,29 @@ on: tool.rejected
 selector:
   tools:
     - restore_version
-requires_facts: [paintedwolf.detail, paintedwolf.next_steps, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.detail, paintedwolf.file_history_database, paintedwolf.file_history_query, paintedwolf.next_steps, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_NO_PREDECESSOR"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:restore_version
+x-paintedwolf-decided-by: outside
 message: no earlier version recorded for this file
 what: No predecessor version for {{ paintedwolf.path }} — {{ paintedwolf.detail }}.
 cause: The file has no earlier recorded version in this project's source ledger.
 why: Omitted version_id defaults to the immediate predecessor, which requires at least two recorded states.
-fix: '{{ paintedwolf.next_steps }} Otherwise pass an explicit version_id.'
-instead: 'Branch on Code.'
+fix: '{{ paintedwolf.next_steps }} There is nothing to go back to, so edit the file to change it.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       detail: file has only one recorded version
       path: main.go
       profile: implement
-      source_history_offered: true
+      file_history_database: '"$db/app.db"'
+      file_history_query: "SELECT seq, actor, effect_kind, version_id FROM source_changes\nWHERE path = 'main.go'\nORDER BY seq DESC"
       tool: restore_version
-  - id: without_source_history
+  - id: without_the_record
     vars:
       detail: file has only one recorded version
       path: main.go
       profile: plan_write_only
-      source_history_offered: false
       tool: restore_version

@@ -61,9 +61,9 @@ func (r *recordingWorkflowView) ResolvedRequest(ctx context.Context, sessionID s
 	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
-func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool {
+func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error) {
 	r.record("ActivePhaseHasReviewLoop")
-	return false
+	return false, nil
 }
 
 func (r *recordingWorkflowView) ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error) {
@@ -76,34 +76,19 @@ func (r *recordingWorkflowView) PendingObligations(ctx context.Context, sessionI
 	return workflowfacts.PendingObligations{Phase: "phase-a"}, nil
 }
 
-func (r *recordingWorkflowView) AllowedAgents(ctx context.Context, sessionID string) []string {
-	r.record("AllowedAgents")
-	return []string{"coordinator"}
-}
-
-func (r *recordingWorkflowView) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool) {
+func (r *recordingWorkflowView) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error) {
 	r.record("ActiveManifest")
-	return workflowfacts.ActiveWorkflowManifest{Rules: []string{"manifest-rules.yaml"}, Archive: r.archive}, true
+	return workflowfacts.ActiveWorkflowManifest{Rules: []string{"manifest-rules.yaml"}, Archive: r.archive}, nil
 }
 
-func (r *recordingWorkflowView) ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxWorkers")
-	return 0
+func (r *recordingWorkflowView) ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
+	r.record("ParallelTaskLimits")
+	return workflowfacts.ParallelTaskLimits{}, nil
 }
 
-func (r *recordingWorkflowView) ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxReadWorkers")
-	return 0
-}
-
-func (r *recordingWorkflowView) ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxWriteWorkers")
-	return 0
-}
-
-func (r *recordingWorkflowView) PhaseTouchPaths(ctx context.Context, sessionID string) []string {
+func (r *recordingWorkflowView) PhaseTouchPaths(ctx context.Context, sessionID string) ([]string, error) {
 	r.record("PhaseTouchPaths")
-	return nil
+	return nil, nil
 }
 
 func (r *recordingWorkflowView) ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error) {
@@ -158,6 +143,11 @@ func (r *recordingWorkflowView) AnnouncePendingAsk(ctx context.Context, sessionI
 	r.record("AnnouncePendingAsk")
 }
 
+func (r *recordingWorkflowView) UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error) {
+	r.record("UndeliveredAnswers")
+	return nil, nil
+}
+
 func (r *recordingWorkflowView) RecordWorkerTerminalProof(ctx context.Context, sessionID, completingJobID, summaryStatus string) error {
 	r.record("RecordWorkerTerminalProof")
 	return nil
@@ -184,11 +174,6 @@ func (r *recordingWorkflowView) RecordReviewLoopVerdict(ctx context.Context, ses
 	return nil
 }
 
-func (r *recordingWorkflowView) ReconcileOrphanedRuns(ctx context.Context, sessionID string) error {
-	r.record("ReconcileOrphanedRuns")
-	return nil
-}
-
 func (r *recordingWorkflowView) ApplyCoordinatorBatchEvent(context.Context, string, batch.Event, int) error {
 	r.record("ApplyCoordinatorBatchEvent")
 	return nil
@@ -204,7 +189,7 @@ func TestApplyPromptUserTurnPropagatesFeedbackFailure(t *testing.T) {
 	st := storetest.New(t, "project-1")
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	workflowFixture1 := &recordingWorkflowView{feedbackErr: wantErr}
-	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Blueprints: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Recovery: workflowFixture1, Cleanup: workflowFixture1})
+	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Cleanup: workflowFixture1})
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, "project-1")
 	testutil.FailErr(t, "create session", err)
 
@@ -218,7 +203,7 @@ func TestToolpolicyEngineDepsWiresWorkflowView(t *testing.T) {
 	view := &recordingWorkflowView{}
 	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	workflowFixture2 := view
-	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture2, Policy: workflowFixture2, Ambient: workflowFixture2, Blueprints: workflowFixture2, Batch: workflowFixture2, Slash: workflowFixture2, Requests: workflowFixture2, Feedback: workflowFixture2, Transcript: workflowFixture2, Asks: workflowFixture2, Fanout: workflowFixture2, Phases: workflowFixture2, Reports: workflowFixture2, Recovery: workflowFixture2, Cleanup: workflowFixture2})
+	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture2, Policy: workflowFixture2, Ambient: workflowFixture2, Batch: workflowFixture2, Slash: workflowFixture2, Requests: workflowFixture2, Feedback: workflowFixture2, Transcript: workflowFixture2, Asks: workflowFixture2, Fanout: workflowFixture2, Phases: workflowFixture2, Reports: workflowFixture2, Cleanup: workflowFixture2})
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
 
 	eval, err := toolpolicy.BuildEvalContext(context.Background(), mgr.Coordinator.Guards.PolicyDependencies(), sess, "read_file", map[string]any{"path": "x"})
@@ -263,9 +248,10 @@ func TestKickGateObligationsFollowTheRunArchive(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

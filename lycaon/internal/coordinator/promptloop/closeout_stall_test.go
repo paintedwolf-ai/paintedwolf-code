@@ -169,8 +169,8 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 	}
 }
 
-// Citation and report-document repairs pass exact callable-tool flags and
-// select the matching repair kick for the transition.
+// Citation and report-document repairs offer resuming work exactly when the repair
+// turn can call the closed turn's tools, and select the matching repair kick for the transition.
 func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	reg, err := anchor.LoadRegistryFromConfigRoot()
@@ -190,15 +190,13 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 			offered       []string
 			prose         bool
 			wantResume    bool
-			wantCanRecall bool
 			priorDocument bool
 		}{
-			{name: "callable_with_recall", offered: []string{"read", "recall"}, wantResume: true, wantCanRecall: true},
-			{name: "callable_without_recall", offered: []string{"read", "request_tools"}, wantResume: true, wantCanRecall: false},
+			{name: "callable", offered: []string{"read", "request_tools"}, wantResume: true},
 			{name: "unstamped"},
 			{name: "empty", offered: []string{}},
-			{name: "prose_only", offered: []string{"read", "recall"}, prose: true, wantResume: false, wantCanRecall: true},
-			{name: "after_document_repair", offered: []string{"read", "recall"}, priorDocument: true, wantResume: true, wantCanRecall: true},
+			{name: "prose_only", offered: []string{"read", "skills_read"}, prose: true, wantResume: false},
+			{name: "after_document_repair", offered: []string{"read", "skills_read"}, priorDocument: true, wantResume: true},
 		} {
 			t.Run(repair.code.String()+"/"+tc.name, func(t *testing.T) {
 				engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -234,9 +232,6 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 				}
 				if got, _ := gotData["resume_work_allowed"].(bool); got != tc.wantResume {
 					t.Fatalf("resume_work_allowed = %v, want %v (data=%+v)", got, tc.wantResume, gotData)
-				}
-				if got, _ := gotData["can_recall"].(bool); got != tc.wantCanRecall {
-					t.Fatalf("can_recall = %v, want %v (data=%+v)", got, tc.wantCanRecall, gotData)
 				}
 				if !out.retry {
 					t.Fatalf("expected closeout rejection to transition into retry, got %+v", out)
@@ -278,24 +273,25 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 		name    string
 		calls   []string
 		results map[string]string
+		refused bool
 		keeps   bool
 	}{
-		{"read-only tool", []string{"read"}, nil, true},
-		{"recall", []string{"recall"}, nil, true},
-		{"bookkeeping", []string{"update_progress"}, nil, true},
-		{"read-only command", []string{"command"}, map[string]string{"command": read}, true},
-		{"command with effects", []string{"command"}, map[string]string{"command": wrote}, false},
-		{"command with uncertain effects", []string{"command"}, map[string]string{"command": maybe}, false},
-		{"command still running", []string{"command"}, map[string]string{"command": running}, false},
-		{"command with unreadable outcome", []string{"command"}, map[string]string{"command": "refused"}, false},
-		{"command with no outcome", []string{"command"}, nil, false},
-		{"write", []string{"write"}, nil, false},
-		{"observer beside a write", []string{"recall", "write"}, nil, false},
-		{"unknown tool", []string{"no_such_tool"}, nil, false},
+		{"read-only tool", []string{"read"}, nil, false, true},
+		{"skills_read", []string{"skills_read"}, nil, false, true},
+		{"read-only command", []string{"command"}, map[string]string{"command": read}, false, true},
+		{"command with effects", []string{"command"}, map[string]string{"command": wrote}, false, false},
+		{"command with uncertain effects", []string{"command"}, map[string]string{"command": maybe}, false, false},
+		{"command still running", []string{"command"}, map[string]string{"command": running}, false, false},
+		{"command with unreadable outcome", []string{"command"}, map[string]string{"command": "refused"}, false, false},
+		{"command with no outcome", []string{"command"}, nil, false, false},
+		{"command the host refused", []string{"command"}, map[string]string{"command": "refused"}, true, true},
+		{"write", []string{"write"}, nil, false, false},
+		{"observer beside a write", []string{"skills_read", "write"}, nil, false, false},
+		{"unknown tool", []string{"no_such_tool"}, nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
-			for _, name := range []string{"recall", "update_progress", "command"} {
+			for _, name := range []string{"skills_read", "command"} {
 				_ = reg.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
 			}
 			retained := guidance.RetainedCloseout{Active: true}
@@ -308,11 +304,16 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 			for _, name := range tc.calls {
 				calls = append(calls, api.ToolCall{ID: name + "-1", Name: name})
 				if output, ok := tc.results[name]; ok {
-					history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: name, ToolCallID: name + "-1", AssistantMessageID: assistant, Content: output}})
+					result := &api.ToolResult{Tool: name, ToolCallID: name + "-1", AssistantMessageID: assistant, Content: output}
+					if tc.refused {
+						result.Invocation = &api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(bool)}
+					}
+					history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: result})
 				}
 			}
-			settle := loop.Closeout.keepRetainedForObservers(t.Context(), "s", &promptLoopTurnState{}, calls)
-			settle(history, assistant)
+			st := &promptLoopTurnState{}
+			loop.Closeout.retireBeforeEffects(t.Context(), "s", st, calls)
+			loop.Closeout.retireAfterCommands(t.Context(), "s", st, calls, history, assistant)
 			if retained.Active != tc.keeps {
 				t.Fatalf("retained after batch = %t, want %t", retained.Active, tc.keeps)
 			}

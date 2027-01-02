@@ -232,8 +232,8 @@ func TestServiceCloseDrainsThroughFinalizationAndReleasesScratchLast(t *testing.
 	if _, err := os.Stat(scratchDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("ownedScratch still exists after Close: stat err=%v", err)
 	}
-	if execResp == nil || execResp.ReceiptID == "" || execResp.EvidenceSummary == nil {
-		t.Fatalf("expected finalized ToolResponse with ReceiptID and EvidenceSummary, got %+v", execResp)
+	if execResp == nil || execResp.ReceiptID == "" {
+		t.Fatalf("expected finalized ToolResponse with ReceiptID, got %+v", execResp)
 	}
 }
 

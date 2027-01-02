@@ -4,7 +4,6 @@ package fuselinux_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -19,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 )
 
-func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
+func TestCheckpointHoldsWhatARunningProgramWroteToItsMapping(t *testing.T) {
 
 	adp := fuselinux.New(fuselinux.Config{})
 	tmp := t.TempDir()
@@ -46,23 +45,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = adp.Release(t.Context(), viewID) })
 
-	// 1. Missing QuiesceHook must fail with WritersQuiesced=false.
-	rec1, _, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err == nil || rec1.WritersQuiesced || rec1.WritableMappingsFlushed {
-		t.Fatalf("expected CheckpointBarrier without QuiesceHook to fail, got rec=%+v err=%v", rec1, err)
-	}
-
-	// 2. QuiesceHook present but missing FlushClientHook must fail with WritersQuiesced=true,
-	// WritableMappingsFlushed=false.
-	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, nil); err != nil {
-		t.Fatalf("SetBarrierHooks: %v", err)
-	}
-	rec2, _, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err == nil || !rec2.WritersQuiesced || rec2.WritableMappingsFlushed {
-		t.Fatalf("expected CheckpointBarrier without FlushClientHook to fail, got rec=%+v err=%v", rec2, err)
-	}
-
-	// 3. Open mapped.txt on the FUSE mount, mmap MAP_SHARED, mutate in memory, and flush with msync.
+	// A program keeps its mapping and writes to it without a sync of its own.
 	mappedPath := filepath.Join(prep.PrimaryWorkPath, "mapped.txt")
 	mapping := mappedfile.Map(t, mappedPath, len(initialBytes))
 	wantMapped := []byte("mutated-by-mmap!\n")
@@ -70,15 +53,9 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 		t.Fatalf("write mapping: %v", err)
 	}
 
-	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
-		return mapping.Sync()
-	}); err != nil {
-		t.Fatalf("SetBarrierHooks with mmap sync: %v", err)
-	}
-
-	rec3, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !rec3.WritersQuiesced || !rec3.WritableMappingsFlushed || !rec3.DirtyDataFlushed {
-		t.Fatalf("CheckpointBarrier with real mmap flush failed: rec=%+v err=%v", rec3, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier with a dirty mapping failed: %v", err)
 	}
 	if err := releaseBarrier(); err != nil {
 		t.Fatalf("releaseBarrier: %v", err)
@@ -110,15 +87,14 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 		t.Fatalf("Publish cp-mmap-1: %v", err)
 	}
 
-	// 4. Injected client file Sync error must cause CheckpointBarrier to fail closed.
+	// Injected client file Sync error must cause CheckpointBarrier to fail closed.
 	adp.SetConfigCallbacksForTest(func(p string) error {
 		return errors.New("injected client sync failure on " + p)
 	}, nil)
 	defer adp.SetConfigCallbacksForTest(nil, nil)
 
-	rec4, _, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err == nil || rec4.DirtyDataFlushed {
-		t.Fatalf("expected CheckpointBarrier to fail with DirtyDataFlushed=false on client sync error, got rec=%+v err=%v", rec4, err)
+	if _, _, err := adp.CheckpointBarrier(t.Context(), viewID); err == nil {
+		t.Fatal("CheckpointBarrier passed after a client sync error")
 	}
 }
 
@@ -139,7 +115,6 @@ func TestReleaseRetainsStateOnUnmountAndRuntimeCleanupFailureAndSucceedsOnRetry(
 	const viewID = "view-release-retry"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {

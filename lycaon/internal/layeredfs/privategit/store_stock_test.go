@@ -232,11 +232,10 @@ func TestCheckpointCreatedObjectsUpdateRetainedStockAndReopen(t *testing.T) {
 	}
 
 	// Create a new worker file and commit inside the view, then capture checkpoint Git state.
-	testutil.FailErr(t, "write checkpoint-stock.txt", os.WriteFile(filepath.Join(copiedWorktree(mgr, viewID), "checkpoint-stock.txt"), []byte("new-checkpoint-payload\n"), 0o644))
-	_, err = exec.Run(ctx, ".", "add", "checkpoint-stock.txt")
-	testutil.FailErr(t, "exec.Run add", err)
-	_, err = exec.Run(ctx, ".", "commit", "-m", "worker checkpoint commit")
-	testutil.FailErr(t, "exec.Commit", err)
+	err = os.WriteFile(workerFile(t, mgr, viewID, "checkpoint-stock.txt"), []byte("new-checkpoint-payload\n"), 0o644)
+	testutil.FailErr(t, "write checkpoint-stock.txt", err)
+	runWorkerGit(t, mgr, viewID, ".", "add", "checkpoint-stock.txt")
+	runWorkerGit(t, mgr, viewID, ".", "commit", "-m", "worker checkpoint commit")
 
 	_, err = mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stock-1")
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)

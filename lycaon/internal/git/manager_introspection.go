@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -114,14 +115,16 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 	return parseBlamePorcelain(out)
 }
 
-// Restore applies Git's native restore modes to explicit paths.
-func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
+// Restore applies Git's native restore modes to explicit paths. Beside an error
+// the result says whether Git had started, and which files it may have filled.
+func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (OperationResult, error) {
+	var result OperationResult
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if len(opts.Paths) == 0 {
-		return fmt.Errorf("paths are required")
+		return result, fmt.Errorf("paths are required")
 	}
 	source := strings.TrimSpace(opts.Source)
 	staged, worktree := opts.Staged, opts.Worktree
@@ -133,60 +136,111 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	if source != "" {
 		if err := validateGitRef(source, "restore source"); err != nil {
-			return err
+			return result, err
 		}
 	}
+	var prepared *restoreReview
+	refuseIgnored := func() error {
+		if !worktree {
+			return nil
+		}
+		writes, err := overwrites(ctx, dir, source, opts.Paths...)
+		if err != nil {
+			return err
+		}
+		if opts.Review != nil {
+			writes.shows = writes.names
+			if prepared != nil {
+				writes.shows = prepared.shows
+			}
+		}
+		return refuseReplacingIgnored(ctx, dir, writes)
+	}
+	if err := refuseIgnored(); err != nil {
+		return result, err
+	}
+	mode := restoreMode{staged: staged, worktree: worktree, fromIndex: source == "", checkout: opts.Checkout}
+	prepared, err = prepareRestoreReview(ctx, dir, source, mode, opts.Paths)
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
+	if len(prepared.named) == 0 && (opts.Review == nil || opts.BeforeWorktree == nil) {
+		return result, nil
+	}
+	changing := ctx
 	if opts.Review != nil {
-		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
-		if err != nil {
-			return err
-		}
-		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
-			return err
+			return result, err
 		}
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
+		if opts.BeforeWorktree != nil {
+			if err := prepared.validate(ctx, dir); err != nil {
+				return result, err
+			}
+			if err := opts.BeforeWorktree(ctx); err != nil {
+				return result, err
+			}
+			source = prepared.source
+			prepared.close()
+			if prepared, err = prepareRestoreReview(ctx, dir, source, mode, opts.Paths); err != nil {
+				return result, err
+			}
+			if opts.ReviewSaved != nil {
+				if err := opts.ReviewSaved(ctx, prepared.files); err != nil {
+					return result, err
+				}
+			}
 		}
-		defer release()
-		if err := prepared.validate(ctx, dir); err != nil {
-			return err
+		if len(prepared.named) == 0 {
+			return result, nil
 		}
-		source = prepared.source
-	} else {
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
+		if changing, err = openReviewed(ctx, opts.Approved, dir, prepared.files, false); err != nil {
+			return result, err
 		}
-		defer release()
-		frozenSource, err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths)
-		if err != nil {
-			return err
-		}
-		source = frozenSource
 	}
-	args := []string{"--literal-pathspecs", "restore"}
-	if source != "" {
-		args = append(args, "--source="+source)
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return result, err
 	}
+	defer release()
+	if err := prepared.validate(ctx, dir); err != nil {
+		return result, err
+	}
+	source = prepared.source
+	if err := refuseIgnored(); err != nil {
+		return result, err
+	}
+	effect, finish, err := gitstate.BeginMutation(changing, dir, gitstate.MutationPaths{Exact: prepared.worktreePaths()})
+	if err != nil {
+		return result, err
+	}
+	defer finish()
+	args := []string{"--literal-pathspecs", "restore", "--source=" + source, "--pathspec-from-file=-", "--pathspec-file-nul"}
 	if staged {
 		args = append(args, "--staged")
 	}
 	if worktree {
 		args = append(args, "--worktree")
 	}
-	args = append(args, "--")
-	args = append(args, opts.Paths...)
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	// Git gets the compared files, not the folders: it cannot reach a file the
+	// review did not show.
+	run := hermeticOpts(0)
+	run.Input = []byte(strings.Join(prepared.named, "\x00"))
+	result.Attempted, result.Paths = true, prepared.changed
+	out, code, err := gitexec.Change(effect, dir, args, run)
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
+	result.Changed, _ = observeFiles(dir, prepared.files) // A file without the reviewed content says so itself.
 	if err != nil {
-		return err
+		return result, err
 	}
 	if code != 0 {
-		return fmt.Errorf("git restore failed: %s", strings.TrimSpace(string(out)))
+		return result, fmt.Errorf("git restore failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
-	return nil
+	return result, nil
 }
 
 // RevParse resolves refs to SHAs (peeled for annotated tags).
@@ -246,29 +300,29 @@ func (m *gitBranchManager) Branches(ctx context.Context, projectDir string, maxB
 	if curErr != nil {
 		current = ""
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"for-each-ref",
+	var branches []GitBranchEntry
+	diag, code, err := gitexec.RunLines(ctx, dir, []string{"for-each-ref",
 		"--format=%(refname:short)",
 		"refs/heads/",
-	}, hermeticOpts(0))
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(out)))
-	}
-	var branches []GitBranchEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		name := strings.TrimSpace(line)
+	}, hermeticOpts(0), func(line []byte) error {
+		if len(branches) >= maxBranches {
+			return nil
+		}
+		name := string(line)
 		if name == "" {
-			continue
+			return nil
 		}
 		branches = append(branches, GitBranchEntry{
 			Name:    name,
 			Current: name == current,
 		})
-		if len(branches) >= maxBranches {
-			break
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(diag)))
 	}
 	return branches, nil
 }

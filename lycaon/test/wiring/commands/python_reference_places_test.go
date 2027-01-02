@@ -93,8 +93,21 @@ for path in ['stdout', 'a" (3), "b', 'line\nbreak']:
 	recordPlaces(t, results[2], pythonruntime.ReferencePlace{Kind: "stderr", Count: 1}, file("first.ini", 2), file("second.ini", 1))
 	recordPlaces(t, results[3])
 	recordPlaces(t, results[4], stdout(10000))
-	if size := len(results[4].Content); size > portablepython.DefaultInlineBudgetBytes {
-		t.Fatalf("content size %d exceeds configured inline limit %d", size, portablepython.DefaultInlineBudgetBytes)
+	sess, err := run.h.Store.Sessions.Get(t.Context(), run.session)
+	testutil.FailErr(t, "read session", err)
+	limits, err := run.h.Sessions.Manager.Limits.Effective(t.Context(), sess)
+	testutil.FailErr(t, "resolve session limits", err)
+	_, body, _, ok := hostmarker.SplitToolJSONBody(results[4].Content)
+	var printed portablepython.ToolResponse
+	if !ok {
+		t.Fatalf("no result body in %.200q", results[4].Content)
+	}
+	testutil.FailErr(t, "decode long output", json.Unmarshal([]byte(body), &printed))
+	if size := len(printed.Stdout); !printed.StdoutTruncated || size != portablepython.DefaultInlineBudgetBytes {
+		t.Fatalf("stdout of %d bytes, truncated %v, inline limit %d", size, printed.StdoutTruncated, portablepython.DefaultInlineBudgetBytes)
+	}
+	if size := len(results[4].Content); size > limits.MaxToolResultBytes {
+		t.Fatalf("result of %d bytes exceeds the chat's limit %d", size, limits.MaxToolResultBytes)
 	}
 	recordPlaces(t, results[5], stdout(1))
 	recordPlaces(t, results[6])
@@ -113,8 +126,8 @@ func TestPythonReferencePlacesSurviveCommandAndDirectStops(t *testing.T) {
 				code := fmt.Sprintf(`import os,sys,requests
 def test_places():
     try:
-        os.stat(%q)
-    except FileNotFoundError:
+        open(%q)
+    except PermissionError:
         pass
     else:
         raise AssertionError('unexpected mount')

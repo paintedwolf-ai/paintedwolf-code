@@ -1,4 +1,5 @@
-// Package textfile preserves on-disk encoding while exposing UTF-8 text.
+// Package textfile preserves on-disk encoding while exposing UTF-8 text, and
+// says what a line of text is for every count, window and record of lines.
 package textfile
 
 import (

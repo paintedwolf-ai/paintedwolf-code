@@ -20,6 +20,31 @@ const (
 type Error struct {
 	Code    string
 	Message string
+	// Limit is the bound that refused the attachment, when one did.
+	Limit Limit
+}
+
+// Limit is one bound of document reading: what it counts, how much it allows
+// and, where that is known, how much the document has.
+type Limit struct {
+	Kind    LimitKind
+	Allowed int64
+	Found   int64
+}
+
+// LimitKind names what a bound counts.
+type LimitKind string
+
+const (
+	LimitUnits     LimitKind = "units"
+	LimitSeconds   LimitKind = "seconds"
+	LimitPartBytes LimitKind = "part_bytes"
+	LimitExpansion LimitKind = "expansion"
+)
+
+// OverLimit reports a document beyond one bound.
+func OverLimit(limit Limit, msg string) error {
+	return &Error{Code: CodeTooLarge, Message: msg, Limit: limit}
 }
 
 func (e *Error) Error() string {
@@ -45,4 +70,13 @@ func CodeOf(err error) string {
 		return e.Code
 	}
 	return ""
+}
+
+// LimitOf returns the bound that an error reports, or the zero Limit.
+func LimitOf(err error) Limit {
+	e := &Error{}
+	if errors.As(err, &e) {
+		return e.Limit
+	}
+	return Limit{}
 }

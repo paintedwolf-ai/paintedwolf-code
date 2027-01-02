@@ -3,8 +3,9 @@ package store
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 // outputStagingError retains the cause without embedding private storage paths in turn errors.
@@ -24,10 +25,11 @@ func (e *outputStagingError) Error() string {
 	}
 }
 
-func acquireTurnStorage(ctx context.Context) (*descriptors.Lease, error) {
-	admission, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return descriptors.Process().Acquire(admission, descriptors.Critical, descriptors.CriticalSlots)
+// acquireTurnWriter makes the caller the one turn that saves. It reserves every
+// critical slot, so it works as a lock rather than a count. A turn waits for the
+// ones before it until its own context ends.
+func acquireTurnWriter(ctx context.Context) (*descriptors.Lease, error) {
+	return descriptors.Process().Acquire(ctx, descriptors.Critical, descriptors.CriticalSlots)
 }
 
 // Retry only the failed publication while the original gated output is still owned by the caller.
@@ -43,7 +45,7 @@ func publishModelOutput(ctx context.Context, out ModelOutput, publish func(conte
 			case <-timer.C:
 			}
 		}
-		lease, err := acquireTurnStorage(ctx)
+		lease, err := acquireTurnWriter(ctx)
 		if err != nil {
 			if lastErr != nil {
 				return ModelOutput{}, lastErr

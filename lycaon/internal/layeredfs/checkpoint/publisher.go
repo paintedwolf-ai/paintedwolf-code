@@ -2,12 +2,14 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // FaultStage identifies a deterministic fault-injection boundary in the publication transaction.
@@ -20,7 +22,7 @@ const (
 	FaultOnRetentionCommit  FaultStage = "on_retention_commit"
 )
 
-// BarrierCallbacks hooks adapter/process quiescing, dirty-page flushing, retention, and fault injection.
+// BarrierCallbacks hooks the adapter's barrier, retention, and fault injection.
 type BarrierCallbacks struct {
 	AcquireAdapterBarrier func(ctx context.Context) (layeredfs.BarrierToken, func() error, error)
 	CommitRetention       func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
@@ -42,6 +44,19 @@ type PublisherConfig struct {
 	Callbacks          BarrierCallbacks
 }
 
+// GitReader reads a view's repositories for one checkpoint. The publisher calls it only in the turn of that
+// checkpoint, so no reading meets the hold of another one, and always ends with Finish.
+type GitReader interface {
+	// BeforeHold runs before the files are read.
+	BeforeHold(ctx context.Context) error
+	// Hold runs while the view is held, so that what it reads matches the files. left are the view's
+	// changes that are no files of the result, such as those below .git.
+	Hold(ctx context.Context, left []layeredfs.ChangeEntry) error
+	// Finish runs after the hold. With keep it retains what was read and returns it, otherwise it only
+	// gives the reading up.
+	Finish(ctx context.Context, keep bool) (PrivateGitSnapshot, error)
+}
+
 // PublishRequest describes a request to capture and publish a durable checkpoint.
 type PublishRequest struct {
 	CheckpointID string
@@ -52,8 +67,15 @@ type PublishRequest struct {
 	BatchID            string
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
-	CandidateBases     map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
-	FaultInjector      func(stage FaultStage) error
+	// Git, when set, gives PrivateGit.
+	Git            GitReader
+	CandidateBases map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
+	// ParentCheckpoints, when non-empty, overrides the publisher's prepared
+	// parent chain (for example, chaining a later round on the same lane onto
+	// its prior settled checkpoint).
+	ParentCheckpoints []string
+	CommitRetention   func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
+	FaultInjector     func(stage FaultStage) error
 }
 
 // PublishResult reports the published manifest and the number of coalesced requests it satisfied.
@@ -170,12 +192,24 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		return nil
 	}
 
+	// A checkpoint that is not published leaves nothing behind.
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, p.cfg.Store.discardUnpublished(merged.CheckpointID))
+		}
+	}()
+
 	// Step 1: Read the view while its writes are held.
 	view, err := p.captureHeldView(ctx, merged, inject)
 	if err != nil {
 		return PublishResult{}, err
 	}
 	defer view.blobs.discard()
+	if merged.Git != nil {
+		if merged.PrivateGit, err = merged.Git.Finish(ctx, true); err != nil {
+			return PublishResult{}, err
+		}
+	}
 
 	// Step 2: Flush the contents, enforce limits and stage the manifest. Writes go on meanwhile.
 	manifest, retainedBlobs, err := p.stageCheckpoint(merged, batch, view, inject)
@@ -184,23 +218,40 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 	}
 
 	// Step 3: Atomically publish retention references and the checkpoint manifest.
-	if err := p.commitRetentionAndPublish(ctx, manifest, retainedBlobs, inject); err != nil {
+	if err := p.commitRetentionAndPublish(ctx, manifest, retainedBlobs, merged.CommitRetention, inject); err != nil {
 		return PublishResult{}, err
 	}
 
 	return PublishResult{Manifest: manifest, CoalescedCount: len(batch)}, nil
 }
 
-// captureHeldView flushes the view, then stops new mutations, flushes client data through the adapter
-// barrier and reads the view. It releases the barrier on every path. What was read counts only if the
+// captureHeldView flushes the view, holds its changes through the adapter barrier and reads the view and
+// its repositories. It releases the barrier on every path. What was read counts only if the
 // barrier held throughout.
-func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inject func(FaultStage) error) (capturedView, error) {
+func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inject func(FaultStage) error) (view capturedView, err error) {
 	var (
 		token   layeredfs.BarrierToken
 		release func() error
-		err     error
 	)
-	// An adapter stops the view's writers before it holds the view.
+	if req.Git != nil {
+		defer func() {
+			if err != nil {
+				_, _ = req.Git.Finish(ctx, false)
+			}
+		}()
+		if err := req.Git.BeforeHold(ctx); err != nil {
+			return capturedView{}, err
+		}
+	}
+	blobs := p.cfg.Store.stageBlobs()
+	defer func() {
+		if err != nil {
+			blobs.discard()
+		}
+	}()
+	if err := p.copyBeforeHold(ctx, req, blobs); err != nil {
+		return capturedView{}, err
+	}
 	if err := p.cfg.Core.FlushChangedFiles(ctx); err != nil {
 		return capturedView{}, err
 	}
@@ -218,12 +269,19 @@ func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inj
 	if err := inject(FaultAfterBarrier); err != nil {
 		return capturedView{}, err
 	}
-	view, err := p.captureView(req)
+	changes, left, err := p.changes(func(rel string) bool { return !sandbox.OmitWorkerPath(rel) })
 	if err != nil {
 		return capturedView{}, err
 	}
-	if err := p.cfg.Core.CheckpointBarrierValid(token); err != nil {
-		view.blobs.discard()
+	if req.Git != nil {
+		if err := req.Git.Hold(ctx, left); err != nil {
+			return capturedView{}, err
+		}
+	}
+	if view, err = p.captureView(req, changes, blobs); err != nil {
+		return capturedView{}, err
+	}
+	if err = p.cfg.Core.CheckpointBarrierValid(token); err != nil {
 		return capturedView{}, err
 	}
 	return view, nil
@@ -233,6 +291,7 @@ func (p *Publisher) commitRetentionAndPublish(
 	ctx context.Context,
 	m Manifest,
 	blobs []string,
+	reqCommitRetention func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error,
 	inject func(FaultStage) error,
 ) error {
 	if err := inject(FaultOnRetentionCommit); err != nil {
@@ -247,8 +306,12 @@ func (p *Publisher) commitRetentionAndPublish(
 	if err := p.cfg.Store.writeRetentionRecord(rec); err != nil {
 		return fmt.Errorf("%w: %w", ErrRetentionFailed, err)
 	}
-	if p.cfg.Callbacks.CommitRetention != nil {
-		if err := p.cfg.Callbacks.CommitRetention(ctx, m.CheckpointID, blobs, rec.GitObjects); err != nil {
+	commitFn := reqCommitRetention
+	if commitFn == nil {
+		commitFn = p.cfg.Callbacks.CommitRetention
+	}
+	if commitFn != nil {
+		if err := commitFn(ctx, m.CheckpointID, blobs, rec.GitObjects); err != nil {
 			return fmt.Errorf("%w: %w", ErrRetentionFailed, err)
 		}
 	}

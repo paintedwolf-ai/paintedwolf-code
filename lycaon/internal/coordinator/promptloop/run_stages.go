@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -58,6 +59,7 @@ type promptLoopTurnState struct {
 	machine                     inject.Machine
 	turnImplState               surface.ImplementSessionState
 	turnImplStateLoaded         bool
+	limits                      settings.SessionLimits
 
 	turnStreamState
 	turnBatchState
@@ -70,9 +72,9 @@ type turnStreamState struct {
 	observePrompt        func(inject.CoordinatorTurnFrame) error
 	lastAssistantID      string
 	lastAssistantContent string
-	// deferredUserNudges flush when the draft slot closes.
-	deferredUserNudges []api.Message
-	turnsRanThisRun    int
+	// carriedThrough is the last history row a request has carried.
+	carriedThrough  string
+	turnsRanThisRun int
 	// offeredToolNames distinguishes unstamped requests from an empty tool set.
 	offeredToolNames      []string
 	offeredToolSchemas    map[string]map[string]any
@@ -91,7 +93,11 @@ type turnStreamState struct {
 }
 
 type turnBatchState struct {
-	turnTools            []string
+	// carrierRepairs holds when the batch's own text corrects the kept report.
+	carrierRepairs bool
+	turnTools      []string
+	// parked means a wait holds the turn, which goes on later.
+	parked               bool
 	tasksDispatchedCount int
 	// Read-only streaks count consecutive batches that observed without acting.
 	readOnlyBatches        int
@@ -105,7 +111,9 @@ type turnBatchState struct {
 	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
-	midTurnRepairPending   bool
+	// deliveredRequest holds the messages of the last answered request until
+	// their deliveries commit.
+	deliveredRequest []api.Message
 }
 
 type turnCloseoutState struct {
@@ -132,6 +140,9 @@ type turnProvenanceState struct {
 	// workerProgress tracks durable rounds and the active batch.
 	workerProgress *workerprogress.Tracker
 	workerJobID    string
+	// consumptionTold is the last consumption threshold this run knows the
+	// coordinator was told of.
+	consumptionTold int64
 	// secretStorageOverlays retain raw fields until their approval decision.
 	secretStorageOverlays map[string]secretStorageOverlay
 	// secretWithheldRetries bounds repeated credential approval requests.
@@ -252,12 +263,6 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	st.lastAssistantContent = assistantMsg.Content
 	st.history = append(st.history, assistantMsg)
 
-	if handled, repairOut, err := l.handleMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion); err != nil {
-		return out, err
-	} else if handled {
-		return repairOut, nil
-	}
-
 	if completion != nil && len(completion.ToolCalls) > 0 && st.proseTurn(sess, step, maxIter) {
 		offered := workerProseOfferedTools(sess)
 		kept := retainOfferedToolCalls(st.history, assistantMsg.ID, completion.ToolCalls, offered)
@@ -272,7 +277,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	}
 
 	if completion != nil && len(completion.ToolCalls) > 0 {
-		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion)
+		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion, !sess.IsWorkerChild() && step+1 >= maxIter)
 	}
 
 	l.Projection.touchProgress(ctx, st)
@@ -336,13 +341,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		return out, err
 	}
 	st.history[len(st.history)-1] = committed
-	st.history, err = l.Nudges.retireToolFreeDraftRecovery(ctx, sessionID, st.history, committed.ID)
-	if err != nil {
-		return out, err
-	}
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	if st.proseTurn(sess, step, maxIter) {
 		st.proseFinishDelivered = true
 	}
@@ -360,12 +359,17 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	st *promptLoopTurnState,
 	assistantMsg api.Message,
 	completion *modelcall.Completion,
+	lastTurn bool,
 ) (promptLoopAssistantTurnResult, error) {
 	var out promptLoopAssistantTurnResult
 	if st != nil {
 		st.toollessResponses = 0
 	}
-	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
+	repairs := l.Closeout.repairsRetained(ctx, sess, surfaceID, assistantMsg.Content)
+	if st != nil {
+		st.carrierRepairs = repairs
+	}
+	l.Closeout.retireBeforeEffects(ctx, sessionID, st, completion.ToolCalls)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
 		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
@@ -380,7 +384,25 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		return out, err
 	}
 	l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
-	settleRetained(st.history, assistantMsg.ID)
+	l.Closeout.retireAfterCommands(ctx, sessionID, st, completion.ToolCalls, st.history, assistantMsg.ID)
+	out, err = l.endOrContinueAfterBatch(ctx, sess, sessionID, st, assistantMsg, completion, batchResult)
+	if repairs {
+		return l.settleRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn, out, err)
+	}
+	return out, err
+}
+
+// endOrContinueAfterBatch is what a settled batch alone decides about the run.
+func (l *PromptLoop) endOrContinueAfterBatch(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	st *promptLoopTurnState,
+	assistantMsg api.Message,
+	completion *modelcall.Completion,
+	batchResult toolBatchOutcome,
+) (promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
 	batchTurnTools := batchResult.turnTools
 	taskEnqueuedThisTurn := batchResult.taskEnqueuedThisTurn
 	breakToolLoop := batchResult.breakToolLoop
@@ -391,7 +413,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		st.noteBatchLifecycle(judgeBatch(l.Context.Deps.Tools, st.history, assistantMsg.ID))
 	} else if batchProgress.Blocked {
 		if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, completion.ToolArgsDiagnostics); repeatErr != nil {
-			_ = l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID)
+			st.closeCoordinatorDraftSlot(assistantMsg.ID)
 			return out, repeatErr
 		}
 		code, tool := batchRejectCode(st.history, assistantMsg.ID)
@@ -402,20 +424,20 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		}
 	}
 	// Close the slot; the next model turn opens a fresh one.
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(assistantMsg.ID)
 	if sess != nil && sess.IsWorkerChild() && messageview.BatchHasUnsettledOwner(st.history, assistantMsg.ID) {
 		return out, ErrOwnerUnsettled
 	}
 	st.turnTools = append(st.turnTools, batchTurnTools...)
+	st.parked = batchResult.parked
 	st.tasksDispatchedCount += taskEnqueuedThisTurn
 	if breakToolLoop {
 		out.breakLoop = true
 		out.exit = loopExitToolBoundary
 		return out, nil
 	}
-	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
+	var err error
+	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, st.history, st)
 	if err != nil {
 		return out, err
 	}
@@ -471,9 +493,7 @@ func (l *turnCloseout) applyAcceptedCloseoutReport(
 	}
 	if !commitOut.committed {
 		st.turnEndedGuidanceReject = true
-		if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, st.draftSlotID); err != nil {
-			return out, err
-		}
+		st.closeCoordinatorDraftSlot(st.draftSlotID)
 		out.breakLoop = true
 		out.exit = loopExitCompleted
 		return out, nil
@@ -496,7 +516,7 @@ func workersIdleForSynthesis(l *promptContext, ctx context.Context, sess *api.Se
 		return true
 	}
 	state := l.Deps.ImplementSessionState(ctx, sess)
-	return !state.WorkerReadUnknown && state.WorkersInFlight == 0
+	return state.WorkersUnread == nil && state.WorkersInFlight == 0
 }
 
 func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(
@@ -567,16 +587,8 @@ func (l *PromptLoop) finalizePromptLoopRun(
 	if err := l.Nudges.maybeWithdrawCoordinatorDraft(ctx, sess, sessionID, st); err != nil {
 		return nil, err
 	}
-	if err := l.Nudges.flushDeferredUserNudges(ctx, sessionID, st); err != nil {
-		return nil, err
-	}
 	if err := l.Inbox.takePolicyFeedback(ctx, sessionID, st); err != nil {
 		return nil, err
-	}
-	if loopExit != loopExitToolBoundary {
-		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-			return nil, err
-		}
 	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
 		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, st.turnSurfaceID, st); err != nil {
@@ -593,6 +605,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		}
 		return &PromptRunResult{
 			TurnTools:            st.turnTools,
+			Parked:               st.parked,
 			Reach:                st.requestReach(),
 			TasksDispatchedCount: st.tasksDispatchedCount,
 			Outcome:              outcome,
@@ -605,6 +618,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		LastOutputID:         st.output.id,
 		LastAssistantContent: st.lastAssistantContent,
 		TurnTools:            st.turnTools,
+		Parked:               st.parked,
 		Reach:                st.requestReach(),
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              outcome,

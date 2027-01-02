@@ -1,12 +1,16 @@
 package checkpoint
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // mergeCase is a base with two edited versions, and what holds every edit once.
@@ -63,7 +67,7 @@ func generateMerge(random *rand.Rand, parts, longest int, sharedEdits bool) merg
 
 func mergeLines(base, target, worker []string) (string, bool) {
 	join := func(lines []string) []byte { return []byte(strings.Join(lines, "")) }
-	merged, clean := ThreeWayMergeLines(join(base), join(target), join(worker))
+	merged, _, clean := MergeLines(join(base), join(target), join(worker))
 	return string(merged), clean
 }
 
@@ -391,4 +395,35 @@ func TestResolveLineRangesOpenSectionAfterWorkerDeletionAndInsertion(t *testing.
 			t.Fatalf("section = %+v, want %+v", got, want)
 		}
 	})
+}
+
+// A file that is not text has no lines to join, so two different changes of it
+// conflict even where they are far apart.
+func TestTwoChangesOfABinaryFileConflict(t *testing.T) {
+	base := []byte("\x00head\nmiddle\nlast\n")
+	target, worker := []byte("\x00HEAD\nmiddle\nlast\n"), []byte("\x00head\nmiddle\nLAST\n")
+	if merged, _, clean := MergeLines(base, target, worker); clean {
+		t.Fatalf("joined two binary versions to %q", merged)
+	}
+	for _, sides := range [][3][]byte{{base, base, worker}, {base, worker, base}, {base, worker, worker}} {
+		if merged, _, clean := MergeLines(sides[0], sides[1], sides[2]); !clean || string(merged) != string(worker) {
+			t.Fatalf("one change gives %q (clean %v), want the changed version", merged, clean)
+		}
+	}
+}
+
+// Two changes are joined in the text, not in the bytes that hold it.
+func TestMergeLinesJoinsTextOfEveryEncoding(t *testing.T) {
+	const base, target, worker, joined = "a\nb\nc\nd\n", "A\nb\nc\nd\n", "a\nb\nc\n\u010a\n", "A\nb\nc\n\u010a\n"
+	for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM, textfile.UTF16LEBOM, textfile.UTF16BEBOM} {
+		in := func(text string) []byte { return testutil.EncodeTextFixture(t, text, encoding) }
+		merged, _, clean := MergeLines(in(base), in(target), in(worker))
+		if !clean || !bytes.Equal(merged, in(joined)) {
+			t.Errorf("%s: %x (clean %v), want %x", encoding, merged, clean, in(joined))
+		}
+	}
+	unknown := func(text string) []byte { return append([]byte("caf\xe9\n"), text...) }
+	if merged, _, clean := MergeLines(unknown(base), unknown(target), unknown(worker)); clean {
+		t.Errorf("joined text of an unknown encoding to %q", merged)
+	}
 }

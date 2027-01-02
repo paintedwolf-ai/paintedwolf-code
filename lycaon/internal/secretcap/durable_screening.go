@@ -93,7 +93,7 @@ func managedScreeningValue(name, id, value string, standing valueStanding) secre
 		reference = secretmatch.ReferenceToken(id)
 	}
 	return secretmatch.Remembered{
-		Secret: value, Name: name, Origin: "managed secret " + id,
+		Secret: value, Spellings: secretmatch.SpellingsOf(value), Name: name, Origin: "managed secret " + id,
 		RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
 		Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
 		Reference: reference, Retired: standing == standingRetired,

@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func writeScanSource(t *testing.T, root, rel, content string) {
@@ -47,6 +49,29 @@ func TestDiffSourceGenerationsDerivesExactUpsertsAndDeletions(t *testing.T) {
 	}
 }
 
+// Only a file that was looked for, or that the scope leaves out on purpose,
+// counts as deleted, whatever stopped the walk.
+func TestDiffSourceGenerationsDeletesOnlyWhatWasLookedFor(t *testing.T) {
+	store := NewSQLStore(testdbfixture.Open(t, "scan.db"))
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
+	root := t.TempDir()
+	writeScanSource(t, root, "dir/missing.go", "old")
+	previous, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "publish previous", err)
+	testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "dir", "missing.go")))
+	current, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "publish current", err)
+	for _, reason := range api.AllSourceWindowBoundaryReasonValues() {
+		current.Boundaries = []sourcesnapshot.Boundary{{RootPath: current.Roots[0].Path, Path: "dir", Reason: sandbox.BoundaryReason(reason)}}
+		generation, err := DiffSourceGenerations(t.Context(), snapshots, previous, current)
+		testutil.FailErr(t, "diff generations", err)
+		deleted := reason == api.SourceWindowBoundaryScope
+		if (len(generation.DeletedPaths) == 1) != deleted {
+			t.Errorf("deletions behind a %s boundary = %v, want deleted %t", reason, generation.DeletedPaths, deleted)
+		}
+	}
+}
+
 func TestValidateSnapshotTargetsUsesManifestNotFilesystem(t *testing.T) {
 	store := NewSQLStore(testdbfixture.Open(t, "store.DB()"))
 	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
@@ -63,7 +88,9 @@ func TestValidateSnapshotTargetsUsesManifestNotFilesystem(t *testing.T) {
 	if len(paths) != 2 || paths[0] != "pkg" || paths[1] != "pkg/present.go" {
 		t.Fatalf("validated paths = %#v", paths)
 	}
-	if _, err := ValidateSnapshotTargets(t.Context(), snapshots, snapshot, []string{"later.go"}); err == nil {
-		t.Fatal("a file the manifest never held was accepted")
+	for _, missing := range []string{"later.go", "pkg/present.go ", " pkg", " "} {
+		if _, err := ValidateSnapshotTargets(t.Context(), snapshots, snapshot, []string{"pkg", missing}); err == nil {
+			t.Errorf("manifest accepted missing target %q", missing)
+		}
 	}
 }

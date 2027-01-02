@@ -10,20 +10,22 @@ import (
 
 	"github.com/paintedwolf-ai/snib"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	toolSchemasDir    = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
 	scannerSlotsPath  = "docs/openapi/vocab/ScanCategory.yaml"
 	waitCatalog       = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
-	waitToolSchema    = toolSchemasDir + "/wait.yaml"
+	deliverySchemas   = "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas"
+	verdictMembers    = "lycaon/config/packs/painted-wolf/platform/host/verdict-members.yaml"
 	redactionSourceIn = "internal/secretmatch"
 	retryReasonsIn    = "internal/llm/providerretry"
 )
@@ -38,8 +40,8 @@ var enumRules = []invariants.Invariant{
 	{Name: "retry-reasons-match-the-wire", Claim: "Provider retry reasons reach the wire through a cast, so both sides declare the same set.", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
 	{Name: "worker-state-reasons-match-the-wire", Claim: "Internal worker state reasons match wire WorkerStateReason values.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Reason"), invariants.Decl("pkg/api", "WorkerStateReason")}, Check: workerStateReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Claim: "Scanner slots keep the declared membership and display order in Go.", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
-	{Name: "wait-triggers-agree", Claim: "Wait kinds agree across the tool schema, host triggers and presentation catalog.", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
-	{Name: "verdict-coverage-matches-the-wire", Claim: "Verdict coverage properties and required sets agree with the wire.", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
+	{Name: "wait-triggers-agree", Claim: "Each condition that ends a wait has a label in the presentation catalog.", Anchors: []invariants.Anchor{invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
+	{Name: "verdict-coverage-matches-the-wire", Claim: "Verdict coverage properties and required sets agree with the wire.", Anchors: []invariants.Anchor{openAPI, invariants.File(verdictMembers), invariants.File(deliverySchemas + "/" + deliverySchema + ".yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
 func wireSchemas(r *invariants.Run) invariants.Document {
@@ -308,29 +310,26 @@ func sameSet(a, b []string) bool {
 // catalog are one set; the timer is not a condition.
 func waitTriggersAgree(r *invariants.Run) {
 	const dir = "internal/coordinator/loopwake"
-	kinds := invariants.YAML(r, waitToolSchema).Child(r, "schema", "properties", "conditions", "items", "properties", "kind", "enum")
-	schema := snib.Side{Name: "wait condition kinds", Items: kinds.Items(r)}
 	var host []snib.Item
 	for name, trigger := range stringConsts(r, dir, "WaitTrigger") {
 		if trigger != string(loopwake.WaitTriggerTimer) && trigger != string(loopwake.WaitTriggerProgramDone) {
 			host = append(host, snib.GoItem(trigger, r.Declaration(dir, name).Pos))
 		}
 	}
-	r.ExactCoverage("agree_5", schema, snib.Side{Name: "loopwake triggers", Items: host})
 	var labels []snib.Item
 	catalog := invariants.YAML(r, waitCatalog).Child(r, "wait_conditions")
 	for _, row := range catalog.Node.Content {
 		kind := invariants.Document{File: waitCatalog, Node: row}.Child(r, "kind").Node
 		labels = append(labels, snib.InputItem(snib.InputSite{File: waitCatalog, Line: kind.Line, Key: kind.Value}))
 	}
-	r.ExactCoverage("agree_6", schema, snib.Side{Name: "presentation catalog", Items: labels})
+	r.ExactCoverage("agree_6", snib.Side{Name: "loopwake triggers", Items: host}, snib.Side{Name: "presentation catalog", Items: labels})
 }
 
 // The coverage member a review phase offers decodes as the wire
 // CoverageReview: the same members, required set, field shapes and dispositions.
 func verdictCoverageMatchesTheWire(r *invariants.Run) {
-	cfg, err := toolschema.LoadSchemaDir(r.Path(toolSchemasDir))
-	must(r, "load tool schemas", err)
+	cfg, err := toolschema.LoadSchemaDir(r.Path(deliverySchemas))
+	must(r, "load operation schemas", err)
 	wire := wireSchemas(r)
 	wireAssessment := wire.Child(r, "CoverageAssessment")
 	if ref := wireAssessment.Child(r, "properties", "disposition", "$ref").Node; ref.Value != "#/components/schemas/CoverageDisposition" {
@@ -339,19 +338,30 @@ func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	dispositions := snib.Side{Name: "wire dispositions", Items: wire.Child(r, "CoverageDisposition", "enum").Items(r)}
 	var wireMap map[string]any
 	must(r, "decode wire schemas", wire.Node.Decode(&wireMap))
-	for _, tool := range []struct{ name, group string }{{"submit_verdict", "$defs"}, {"complete_leg", "properties"}} {
-		meta, ok := cfg.ToolMeta(tool.name)
-		if !ok {
-			r.Fatalf("%s has no schema", tool.name)
-		}
-		toolFile := toolSchemasDir + "/" + tool.name + ".yaml"
-		review := invariants.YAML(r, toolFile).Child(r, "schema", tool.group, "coverage_review")
-		assessment := review.Child(r, "properties", "assessments", "items")
-		sameMembers(r, tool.name+".coverage_review", review, wire.Child(r, "CoverageReview"))
-		sameMembers(r, tool.name+".coverage_review.assessments[]", assessment, wireAssessment)
-		r.ExactCoverage(callIdent("tool_coverage_dispositions", tool.name), dispositions, snib.Side{Name: tool.name + " coverage dispositions", Items: assessment.Child(r, "properties", "disposition", "enum").Items(r)})
-		for _, violation := range compareCoverageToolSchemas(tool.name, meta.ArgsSchema, wireMap) {
-			r.ReportInput(snib.InputSite{File: toolFile, Line: review.Node.Line, Key: tool.name + ".coverage_review"}, invariants.ID{Call: "check", Finding: "violation", Key: tool.name + ".coverage_review"}, "%s", violation)
+	meta, ok := cfg.ToolMeta(deliverySchema)
+	if !ok {
+		r.Fatalf("%s has no schema", deliverySchema)
+	}
+	var members verdictcall.Catalog
+	must(r, "decode verdict members", invariants.YAML(r, verdictMembers).Node.Decode(&members))
+	verdictReview, err := composedCoverageReview(members)
+	must(r, "compose a verdict with coverage", err)
+	deliveryFile := deliverySchemas + "/" + deliverySchema + ".yaml"
+	for _, source := range []struct {
+		name, file string
+		declared   invariants.Document
+		schema     map[string]any
+	}{
+		{verdictColumn, verdictMembers, invariants.YAML(r, verdictMembers).Child(r, "members", "coverage_review"), verdictReview},
+		{deliverySchema, deliveryFile, invariants.YAML(r, deliveryFile).Child(r, "schema", "properties", "coverage_review"), schemaChild(meta.ArgsSchema, "coverage_review")},
+	} {
+		key := source.name + ".coverage_review"
+		assessment := source.declared.Child(r, "properties", "assessments", "items")
+		sameMembers(r, key, source.declared, wire.Child(r, "CoverageReview"))
+		sameMembers(r, key+".assessments[]", assessment, wireAssessment)
+		r.ExactCoverage(callIdent("tool_coverage_dispositions", source.name), dispositions, snib.Side{Name: source.name + " coverage dispositions", Items: assessment.Child(r, "properties", "disposition", "enum").Items(r)})
+		for _, violation := range compareCoverageSchemas(source.name, source.schema, wireMap) {
+			r.ReportInput(snib.InputSite{File: source.file, Line: source.declared.Node.Line, Key: key}, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s", violation)
 		}
 	}
 }

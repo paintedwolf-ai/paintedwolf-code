@@ -14,10 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func testOutputTarget(path string, appendMode bool) *OutputTarget {
-	return &OutputTarget{Location: *testEffectLocation(path), Append: appendMode}
-}
-
 // runRedirected parses line, binds every redirection path under dir, and runs it there.
 func runRedirected(t *testing.T, dir, line string) (*PipelineResult, error) {
 	t.Helper()
@@ -83,6 +79,16 @@ func TestStageRedirectionsKeepSeparateAppendModes(t *testing.T) {
 	}
 }
 
+// Both streams written to one file land in it instead of overwriting each other.
+func TestStageStreamsShareOneFile(t *testing.T) {
+	dir := t.TempDir()
+	_, err := runRedirected(t, dir, `echo in | sh -c "echo out; echo err >&2" > both.log 2> both.log`)
+	testutil.FailErr(t, "run both streams into one file", err)
+	if got := readFile(t, filepath.Join(dir, "both.log")); !strings.Contains(got, "out\n") || !strings.Contains(got, "err\n") {
+		t.Fatalf("both.log = %q, want both streams", got)
+	}
+}
+
 func TestStageRedirectionsApplyInShellOrder(t *testing.T) {
 	dir := t.TempDir()
 	res, err := runRedirected(t, dir, `sh -c "echo out; echo err >&2" 2>&1 > /dev/null`)
@@ -129,18 +135,6 @@ func TestStageRedirectionsThePipeCannotHonourAreRefused(t *testing.T) {
 		stages, err := StagesFromCommandLine(line)
 		testutil.FailErr(t, "parse "+line, err)
 		testutil.FailErr(t, "validate "+line, ValidateStreams(stages))
-	}
-}
-
-func TestPipelineArrayKeepsStageRedirections(t *testing.T) {
-	stages, err := StagesFromCommandLines([]string{"sort < in.txt", "uniq > out.txt 2>> err.txt"})
-	testutil.FailErr(t, "parse pipeline array", err)
-	if stages[0].Streams.Stdin.Path != "in.txt" {
-		t.Fatalf("stdin path dropped: %+v", stages[0].Streams)
-	}
-	out, errSink := stages[1].Streams.StdoutSink(), stages[1].Streams.StderrSink()
-	if out.Path != "out.txt" || out.Append || errSink.Path != "err.txt" || !errSink.Append {
-		t.Fatalf("output redirections dropped: %+v", stages[1].Streams)
 	}
 }
 

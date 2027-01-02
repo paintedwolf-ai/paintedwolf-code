@@ -11,7 +11,6 @@ import (
 // toolEnvelopeHintCodes are hint_code values carried inside successful tool JSON payloads.
 var toolEnvelopeHintCodes = []string{
 	"SCAN_LIST_EMPTY",
-	"REPO_MAP_EMPTY",
 	"TOOL_SURVEY_BYTE_CLAMPED",
 }
 

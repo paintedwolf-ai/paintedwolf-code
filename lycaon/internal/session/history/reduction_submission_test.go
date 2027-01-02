@@ -50,7 +50,7 @@ func TestPreparedPublicationDoesNotSubmitWorkUnderItsAdmissionGate(t *testing.T)
 	var published bool
 	testutil.FailErr(t, "publish under admission", svc.Gate.WithSessionTreeAdmission(t.Context(), sess.ID, func() error {
 		var publishErr error
-		published, publishErr = svc.publishReductionSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, rows, snapshot,
+		published, publishErr = svc.reductionSynthesis().publish(t.Context(), compaction.SessionInfo{ID: sess.ID}, rows, snapshot,
 			[]compaction.ContextMessage{{ID: "summary", Role: "assistant", Content: "short"}},
 			compaction.CompactionReport{SessionCompacted: true, TokensBefore: 100, TokensAfter: 2})
 		return publishErr

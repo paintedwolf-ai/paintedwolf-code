@@ -5,13 +5,13 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.ssh_destination, paintedwolf.ssh_failure_cause, paintedwolf.ssh_probed_paths, paintedwolf.ssh_stage]
 when: >-
   paintedwolf.confine_applied && paintedwolf.ssh_failure_cause == "publickey_rejected"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [sandbox_post_invoke, isolation]
 message: remote SSH server rejected public-key authentication with the signing agent available
 what: The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}.

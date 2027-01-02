@@ -8,9 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
+
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 )
 
 const (
@@ -33,6 +34,9 @@ type Control interface {
 	RestoreStatementEffects(int64, int64)
 	Inspect(string) (tail int, readonly bool, explain int, params []string, err error)
 	Lex(string) (tokens []string, complete bool, err error)
+	ErrorOffset() int
+	NewSession(schema string, record func(table string) bool) (*sqlite.Session, error)
+	ApplyChangesetFiltered(changeset []byte, filter func(table string) bool) error
 	sqlite.AuthorizerRegisterer
 }
 
@@ -72,18 +76,9 @@ func LimitRows(c *sql.Conn, limit int) error {
 	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
 }
 
-// Meter bounds one statement by time and by work. It covers preparation,
-// reprepare, every fetch and finalization. The callback must close every result
-// set before returning the connection.
-//
-// A transfer of a table the person asked for is not metered. The size of what it
-// copies bounds it, and it ends when its caller leaves.
-func Meter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, fn)
-}
-
-func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Context) error) (err error) {
-	return meterWithClock(ctx, c, ticks, StatementDeadline, realClock{}, fn)
+// MeterLimit bounds one statement by ticks and by the given time limit.
+func MeterLimit(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
+	return meterWithClock(ctx, c, MaxTicks, limit, realClock{}, fn)
 }
 
 func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, clk meterClock, fn func(context.Context) error) (err error) {

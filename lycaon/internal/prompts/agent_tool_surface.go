@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -27,6 +28,10 @@ type AgentToolArgView struct {
 type AgentSkillView struct {
 	Name        string
 	Description string
+	// UserProvided and Metadata decide, with the turn's reader, whether a skill
+	// from outside the bundled catalog is listed.
+	UserProvided bool
+	Metadata     map[string]string
 }
 
 // AgentHostResourceView is one prompt row. Paths and destinations stay host-side.
@@ -62,13 +67,9 @@ type AgentPromptSurface struct {
 	SessionScratchDir     string
 	Posture               gate.Posture
 	CommandExternalHidden bool
-}
-
-// AgentRejectCodeView describes a recoverable tool rejection.
-type AgentRejectCodeView struct {
-	Code              string
-	Emit              string
-	BranchInstruction string
+	// ClosedPersonalPlaces are the person's own folders that programs of the
+	// session cannot read without an approval.
+	ClosedPersonalPlaces []string
 }
 
 type AgentToolSurfaceData struct {
@@ -76,11 +77,12 @@ type AgentToolSurfaceData struct {
 	Tools       []AgentToolArgView
 	Requestable []RequestableToolView
 	Skills      []AgentSkillView
-	RejectCodes []AgentRejectCodeView
 	WriteGlobs  []string
 	// CommandEffects bounds what command may do on this profile.
 	CommandEffects  toolcontract.CommandEffects
 	CommandDeferred bool
+	// CommandReachesProject is false where command reads the records only.
+	CommandReachesProject bool
 }
 
 // AgentPromptSurfaceTemplateVars maps the prompt surface to template vars.
@@ -88,8 +90,10 @@ func AgentPromptSurfaceTemplateVars(surface AgentPromptSurface) map[string]any {
 	skills := make([]map[string]any, len(surface.Skills))
 	for i, skill := range surface.Skills {
 		skills[i] = map[string]any{
-			"name":        skill.Name,
-			"description": skill.Description,
+			"name":          skill.Name,
+			"description":   skill.Description,
+			"user_provided": skill.UserProvided,
+			"metadata":      skill.Metadata,
 		}
 	}
 	return map[string]any{
@@ -157,7 +161,7 @@ func hostResourceUseVars(resources []AgentHostResourceView) []map[string]any {
 // profile's deferred tools the session ledger has loaded; they are offered on
 // this call like sticky ones, and the rest list as requestable with the
 // description schemas holds for them.
-func LoadAgentToolSurface(toolProfileID string, visibleTools []string, hintCodes map[string]hintCodeRow, loaded map[string]bool, schemas *toolschema.Config, profiles []sandbox.ToolProfile) (AgentToolSurfaceData, error) {
+func LoadAgentToolSurface(toolProfileID string, visibleTools []string, loaded map[string]bool, schemas *toolschema.Config, profiles []sandbox.ToolProfile) (AgentToolSurfaceData, error) {
 	profileID := strings.TrimSpace(toolProfileID)
 	if profileID == "" {
 		return AgentToolSurfaceData{}, fmt.Errorf("tool profile id required")
@@ -201,12 +205,18 @@ func LoadAgentToolSurface(toolProfileID string, visibleTools []string, hintCodes
 		ToolProfile: profileID,
 		Tools:       toolViews,
 		Requestable: roster,
-		RejectCodes: recoverableRejectCodes(hintCodes, toolNames),
 		WriteGlobs:  append([]string(nil), profile.WriteGlobs...),
 		// Read-only profiles offer command for inspection only.
-		CommandEffects:  profile.CommandEffects,
-		CommandDeferred: profile.ToolDeferred("command"),
+		CommandEffects:        profile.CommandEffects,
+		CommandDeferred:       profile.ToolDeferred("command"),
+		CommandReachesProject: commandReachesProject(profile),
 	}, nil
+}
+
+// commandReachesProject reports whether the profile's commands can read files. A
+// profile may hold command for the records alone.
+func commandReachesProject(profile sandbox.ToolProfile) bool {
+	return profile.CommandScope != recordrelations.CommandScopeRecords
 }
 
 func visibleToolNames(profile sandbox.ToolProfile, visible []string) []string {
@@ -224,63 +234,6 @@ func visibleToolNames(profile sandbox.ToolProfile, visible []string) []string {
 	}
 	sort.Strings(enabled)
 	return enabled
-}
-
-func recoverableRejectCodes(hints map[string]hintCodeRow, toolNames []string) []AgentRejectCodeView {
-	if len(hints) == 0 {
-		return nil
-	}
-	allowed := map[string]bool{"*": true}
-	for _, name := range toolNames {
-		allowed[name] = true
-	}
-	type row struct {
-		code string
-		view AgentRejectCodeView
-	}
-	var rows []row
-	for code, entry := range hints {
-		if entry.Category != "recoverable" {
-			continue
-		}
-		if !entry.Preventive {
-			continue
-		}
-		emit := strings.TrimSpace(entry.Emit)
-		if !hintAppliesToTools(entry.Tools, allowed) {
-			continue
-		}
-		branch := strings.TrimSpace(entry.Instead)
-		if branch == "" {
-			continue
-		}
-		// Runtime templates need invocation facts unavailable during preflight.
-		if strings.Contains(branch, "{{") || strings.Contains(branch, "{%") || strings.Contains(branch, "{#") {
-			continue
-		}
-		rows = append(rows, row{
-			code: code,
-			view: AgentRejectCodeView{Code: code, Emit: emit, BranchInstruction: branch},
-		})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].code < rows[j].code })
-	out := make([]AgentRejectCodeView, len(rows))
-	for i, r := range rows {
-		out[i] = r.view
-	}
-	return out
-}
-
-func hintAppliesToTools(toolsList []string, allowed map[string]bool) bool {
-	if len(toolsList) == 0 {
-		return true
-	}
-	for _, t := range toolsList {
-		if t == "*" || allowed[t] {
-			return true
-		}
-	}
-	return false
 }
 
 func agentSkillViewsFromVars(into map[string]any) []AgentSkillView {

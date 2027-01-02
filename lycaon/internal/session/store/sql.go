@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/resultdecisions"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/completioncues"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,19 +76,21 @@ type sqlRewind struct{ core *sqlCore }
 
 // Repositories shares database transactions and session mutation serialization.
 type Repositories struct {
-	core               *sqlCore
-	People             *peoplestore.Store
-	Sessions           SessionRepository
-	Transcript         TranscriptRepository
-	Compaction         CompactionRepository
-	Turns              TurnRepository
-	CompletionCues     completioncue.Store
-	MidTurnNoteRepairs MidTurnNoteRepairRepository
-	Submissions        SubmissionRepository
-	Attachments        AttachmentRepository
-	Evidence           EvidenceRepository
-	Rewind             RewindRepository
-	Checkpoints        *checkpointrefs.Store
+	core           *sqlCore
+	People         *peoplestore.Store
+	Sessions       SessionRepository
+	Transcript     TranscriptRepository
+	Compaction     CompactionRepository
+	Turns          TurnRepository
+	CompletionCues completioncue.Store
+	Submissions    SubmissionRepository
+	Attachments    AttachmentRepository
+	Evidence       EvidenceRepository
+	Rewind         RewindRepository
+	Checkpoints    *checkpointrefs.Store
+	Deliveries     *workerdeliveries.Store
+	// ResultDecisions are the attempts to land, reject or shelve worker changes.
+	ResultDecisions *resultdecisions.Store
 }
 
 func mutationShard(id string) uint {
@@ -110,11 +114,6 @@ func (s *Repositories) SetEventOutbox(outbox *eventoutbox.Outbox, revisions Sess
 	s.core.sessionRevisions = revisions
 }
 
-// MutationEventsOutboxed reports whether session mutations commit events through the outbox.
-func (s *Repositories) MutationEventsOutboxed() bool {
-	return s != nil && s.core != nil && s.core.outbox != nil
-}
-
 // SetArtifactRecords lets evidence commits stamp handles onto artifact rows.
 func (s *Repositories) SetArtifactRecords(records *visual.Records) {
 	s.core.artifacts = records
@@ -132,11 +131,6 @@ func (s *Repositories) SetDataDir(dir string) {
 	}
 }
 
-// SessionEventsOutboxed reports atomic lifecycle observer publication.
-func (s *sqlSessions) SessionEventsOutboxed() bool {
-	return s != nil && s.core != nil && s.core.outbox != nil
-}
-
 // MessageEventsOutboxed reports atomic transcript observer publication.
 func (s *sqlTranscript) MessageEventsOutboxed() bool {
 	return s != nil && s.core != nil && s.core.outbox != nil
@@ -152,17 +146,18 @@ func NewSQL(database db.ReadHandle) *Repositories {
 	transcript := &sqlTranscript{core: core}
 	return &Repositories{
 		core: core, People: core.peopleStore,
-		Sessions:           &sqlSessions{core: core},
-		Transcript:         transcript,
-		Compaction:         &sqlCompaction{core: core},
-		Turns:              &sqlTurns{core: core},
-		CompletionCues:     completioncues.New(database),
-		MidTurnNoteRepairs: &sqlMidTurnNoteRepairs{core: core, transcript: transcript},
-		Submissions:        &sqlSubmissions{core: core},
-		Attachments:        &sqlAttachmentBlobs{core: core},
-		Evidence:           &sqlEvidence{core: core},
-		Rewind:             &sqlRewind{core: core},
-		Checkpoints:        checkpointrefs.New(database),
+		Sessions:        &sqlSessions{core: core},
+		Transcript:      transcript,
+		Compaction:      &sqlCompaction{core: core},
+		Turns:           &sqlTurns{core: core},
+		CompletionCues:  completioncues.New(database),
+		Submissions:     &sqlSubmissions{core: core},
+		Attachments:     &sqlAttachmentBlobs{core: core},
+		Evidence:        &sqlEvidence{core: core},
+		Rewind:          &sqlRewind{core: core},
+		Checkpoints:     checkpointrefs.New(database),
+		Deliveries:      workerdeliveries.New(database),
+		ResultDecisions: resultdecisions.New(database),
 	}
 }
 
@@ -189,6 +184,11 @@ func (s *Repositories) AppendMessages(ctx context.Context, id string, msgs ...ap
 // AppendMessagesWith commits derived messages inside the same transaction as mutate.
 func (s *Repositories) AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error {
 	return s.Transcript.AppendMessagesWith(ctx, id, mutate)
+}
+
+// AppendMessagesTx appends messages in the caller's transaction.
+func (s *Repositories) AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error {
+	return s.Transcript.AppendMessagesTx(ctx, tx, id, msgs...)
 }
 
 // GetMessages reads the canonical messages for a session.

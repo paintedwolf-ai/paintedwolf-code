@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -100,10 +101,11 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 		got["lycaon-sca"] != want["lycaon-sca"] || got["lycaon-secrets"] != want["lycaon-secrets"] {
 		t.Fatalf("waiting phases = %v, want %v", got, want)
 	}
-	due, err := store.Series.NextSeriesDue(t.Context())
-	testutil.FailErr(t, "next due", err)
-	if !due.IsZero() {
-		t.Fatalf("a waiting pass reads as due at %q; the cadence would spin", due)
+	if roots := (rootDispatcher{c: cadence}).dueRoots(t.Context()); len(roots) != 0 {
+		t.Fatalf("a waiting pass reads as startable for %v; the cadence would spin", roots)
+	}
+	if delay := testNextWake(t.Context(), cadence, time.Minute); delay != time.Minute {
+		t.Fatalf("a waiting pass reads as due in %s; the cadence would spin", delay)
 	}
 	waiting, err := cadence.SecurityOverview(t.Context(), dir, nil, []string{dir})
 	testutil.FailErr(t, "overview while waiting", err)
@@ -245,7 +247,7 @@ func TestFullPassGoesOnWithoutAMemberDeselectedWhileWaiting(t *testing.T) {
 // A pass freezes the roots it must cover, so it is not recorded while the
 // projects cannot be read.
 func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
-	cadence, store, dir, _ := attachedCadence(t)
+	cadence, store, dir, canonical := attachedCadence(t)
 	unread := errors.New("projects unread")
 	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
 	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
@@ -255,10 +257,12 @@ func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
 	if !errors.Is(err, unread) {
 		t.Errorf("request error = %v, want the failed read", err)
 	}
-	passes, err := store.FullPasses.ListAllPasses(t.Context())
+	passes, err := store.FullPasses.ListPassesWithScansForProject(t.Context(), "p", scanbase.PassStatusOptions{})
 	testutil.FailErr(t, "list passes", err)
-	if len(passes) != 0 {
-		t.Errorf("passes = %+v, want none", passes)
+	rootless, err := store.FullPasses.PassGaps(t.Context(), "", "", "", canonical)
+	testutil.FailErr(t, "list passes without roots", err)
+	if len(passes) != 0 || len(rootless) != 0 {
+		t.Errorf("passes = %+v, without roots = %v, want none", passes, rootless)
 	}
 }
 

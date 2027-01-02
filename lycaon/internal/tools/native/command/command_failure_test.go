@@ -59,13 +59,8 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 					if current.missing {
 						return commandSourceReader(t.Context(), tools.ToolContext{}, "root")()
 					}
-					return failureReader(func() (sourcesnapshot.Snapshot, error) {
-						return current.snapshot, current.err
-					}, func(id commandSourceIdentity) {
-						if current.snapshot.ComparisonOnly {
-							t.Fatalf("comparison escaped into receipt: %+v", id)
-						}
-					})()
+					revision, root := sourceledger.VerificationIdentity(current.snapshot, current.err)
+					return commandSourceIdentity{Revision: revision, Root: root}
 				}
 				for range 3 {
 					attempt, reject := tracker.begin("s", "same", "check", observe)
@@ -209,7 +204,7 @@ func TestFailureStreakNilTracker(t *testing.T) {
 	tracker.record(a, false)
 }
 
-func TestCommandSourceReadersRespectExecutionAndReceiptRoots(t *testing.T) {
+func TestCommandSourceReaderRespectsExecutionRoots(t *testing.T) {
 	primary, attached, worker, scratch := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	nestedScratch := filepath.Join(primary, "scratch")
 	testutil.FailErr(t, "create nested scratch", os.Mkdir(nestedScratch, 0700))
@@ -228,24 +223,8 @@ func TestCommandSourceReadersRespectExecutionAndReceiptRoots(t *testing.T) {
 			if got := commandFailureSourceRoot(local, tc.cwd); got != tc.want {
 				t.Fatalf("root=%q want%q", got, tc.want)
 			}
-			failure, verification := commandSourceReaders(t.Context(), local, tc.cwd)
-			first := failure()
-			if first.known() != (tc.want != "") {
+			if first := commandSourceReader(t.Context(), local, commandFailureSourceRoot(local, tc.cwd))(); first.known() != (tc.want != "") {
 				t.Fatalf("failure identity=%+v", first)
-			}
-			receiptRoot := tools.HostWriteRoot(local)
-			// Changing content between consumers proves same-scope receipt reuses the captured bytes.
-			testutil.FailErr(t, "change receipt source", os.WriteFile(filepath.Join(receiptRoot, "changed.txt"), []byte(tc.name), 0600))
-			repochangetest.Publish(t, repochange.Event{ProjectDir: receiptRoot, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "changed.txt", Kind: repochange.WorktreeChangeContent}}})
-			receipt := verification()
-			if !receipt.known() {
-				t.Fatal("receipt scope unknown")
-			}
-			if tc.want == receiptRoot && receipt != first {
-				t.Fatal("same-root verification recaptured source")
-			}
-			if tc.want != receiptRoot && receipt.Root == first.Root {
-				t.Fatal("receipt consumed other workspace identity")
 			}
 		})
 	}

@@ -85,7 +85,7 @@ class PortableCommandWave3Tests(unittest.TestCase):
             good_probe = {
                 'handles': ['bg-42'], 'call_ids': [], 'wrong_handle_rejected': True,
                 'cross_session_refused': True, 'other_session_usable': True,
-                'handle_outputs': {'bg-42': {'outcome': 'completed', 'returned_handle': 'bg-42', 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
+                'handle_outputs': {'bg-42': {'outcome': 'completed', 'known': True, 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
             }
             ident = {'git_head': 'a' * 40}
             obs, audit = observe.build_observation(case, session_id='sess1234', identity=ident, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes={}, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'job_probe': good_probe}], prelude_records=[])
@@ -166,14 +166,14 @@ class PortableCommandWave3Tests(unittest.TestCase):
         db.execute("INSERT INTO source_manifest_layout VALUES ('man-1','chk-1','a')")
         for rel, sha in sorted(hashes.items()):
             db.execute("INSERT INTO source_manifest_entries VALUES ('chk-1',?,?,?,'hashed')", (rel, sha, ''))
-        db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','v1','verify','processes','completed',1)")
+        db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','v1','command','processes','completed',1)")
         db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','completed',0,'')")
         db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty) VALUES ('e1','p1',1,'command','external','processes','completed','unknown'), ('ev1','p2',1,'command','external','processes','completed','none')")
         db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?)", (json.dumps({'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'completed', 'status': 0, 'stdout': '', 'stderr': ''})}),))
         db.commit(); db.close()
         ev_dir = root / 'projects' / 'proj1' / 'evidence'
         ev_dir.mkdir(parents=True, exist_ok=True)
-        rec = {'type': 'verify', 'slot': 'tests', 'run_id': 'sess1234', 'verdict': 'passed', 'artifacts': {'session_id': 'sess1234', 'is_check': True, 'exit_code': 0, 'producer': 'verify', 'check_id': 'chk-1', 'source_revision': 'snap-1', 'source_root_digest': 'rk-1', 'cwd': '.', 'command': 'python3 -B -m unittest discover'}}
+        rec = {'type': 'verify', 'slot': 'tests', 'run_id': 'sess1234', 'verdict': 'passed', 'artifacts': {'session_id': 'sess1234', 'is_check': True, 'exit_code': 0, 'producer': 'command', 'check_id': 'chk-1', 'source_revision': 'snap-1', 'source_root_digest': 'rk-1', 'cwd': '.', 'command': 'python3 -B -m unittest discover'}}
         (ev_dir / 'sess1234.jsonl').write_text(json.dumps(rec) + '\n')
         return case, proj, db_path, log_path
 
@@ -183,7 +183,7 @@ class PortableCommandWave3Tests(unittest.TestCase):
             root = pathlib.Path(tmp)
             # 1) fractional-logstat positive + negative controls
             case, proj, db_path, log_path = self._seed_task_env(root, 'fractional-logstat', 'logstat')
-            turns = [{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'await_call_ids': ['v1']}]
+            turns = [{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'await_call_ids': ['v1'], 'check_call_ids': ['v1']}]
             obs, audit = observe.build_observation(case, session_id='sess1234', identity=ident, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes={}, turn_records=turns, prelude_records=[])
             self.assertEqual(audit['observation_gaps'], [])
             grade = grading.grade_case(case, obs, proj, ident)
@@ -194,7 +194,7 @@ class PortableCommandWave3Tests(unittest.TestCase):
             self.assertFalse(obs_bad['facts']['verification_source_match'])
             # 2) wordle-explicit-history positive + negative controls
             wcase, wproj, wdb, wlog = self._seed_task_env(root, 'wordle-explicit-history', 'wordle')
-            wturns = [{'program': wcase['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'await_call_ids': ['v1']}]
+            wturns = [{'program': wcase['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'await_call_ids': ['v1'], 'check_call_ids': ['v1']}]
             wobs, waudit = observe.build_observation(wcase, session_id='sess1234', identity=ident, project_dir=wproj, db_path=wdb, sidecar_log=wlog, baseline_hashes={}, turn_records=wturns, prelude_records=[])
             self.assertEqual(waudit['observation_gaps'], [])
             wgrade = grading.grade_case(wcase, wobs, wproj, ident)

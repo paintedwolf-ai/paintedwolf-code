@@ -126,9 +126,6 @@ func (s *indexStore) walkPolicy() walkPolicy {
 
 func (s *indexStore) schema() string { return indexSchema }
 
-// Frontier batches are readable before discovery completes.
-func (s *indexStore) partial() bool { return true }
-
 func (s *indexStore) workKey() string { return s.projectID + ":" + s.root.ID + ":index" }
 
 func (s *indexStore) contentBuilds() []*contentBuild {
@@ -210,14 +207,19 @@ func (c *TreeStores) lookupIndexStore(ctx context.Context, projectID string, roo
 	if err := policy.scope.Err(); err != nil {
 		return nil, nil, err
 	}
+	c.learnPlaces(root)
 	key := indexStoreKey(projectID, root)
 	if c.watch != nil && !root.OnDemand {
 		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
 			return nil, nil, err
 		}
 	}
+	dir, err := c.treeDirPath()
+	if err != nil {
+		return nil, nil, err
+	}
 	s, err := admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
-		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir, pin)
+		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, dir, createdDir, pin)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -232,7 +234,7 @@ func (c *TreeStores) lookupIndexStore(ctx context.Context, projectID string, roo
 }
 
 // admitIndexStoreLocked runs with treeLifecycle read-locked.
-func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string, pin bool) (*indexStore, storeAdmission, error) {
+func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, dir, createdDir string, pin bool) (*indexStore, storeAdmission, error) {
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, storeAdmission{}, pagedview.ErrExpired
 	}
@@ -258,10 +260,6 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		found.lastUsed = time.Now()
 		return found, storeAdmission{}, nil
 	}
-	dir, err := c.treeDirPath()
-	if err != nil {
-		return nil, storeAdmission{}, err
-	}
 	if dir != createdDir {
 		return nil, storeAdmission{dir: dir}, nil
 	}
@@ -282,6 +280,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		instance: pageCacheSerial.Add(1), projectID: projectID, stores: c, treeKey: key, root: root, file: file,
 		full: true, holders: holders, lastUsed: time.Now(), policy: policy,
 	}}
+	s.checkpoint.ended = func() { c.reapStore(key, s) }
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
 	c.trees[key] = s
@@ -327,13 +326,17 @@ func admitStore[S any](ctx context.Context, c *TreeStores, admit func(createdDir
 
 // IndexReader pins one read transaction over a published file index generation.
 type IndexReader struct {
-	db     *sql.DB
-	tx     *sql.Tx
-	Status TreeStatus
-	// RowsRead counts rows this reader returned across its queries.
-	RowsRead int
+	db       *sql.DB
+	tx       *sql.Tx
+	Status   TreeStatus
+	rowsRead atomic.Int64
 	cleanup  func() error
 	store    *indexStore
+}
+
+// RowsRead counts rows read across all queries sharing this pinned generation.
+func (r *IndexReader) RowsRead() int {
+	return int(r.rowsRead.Load())
 }
 
 // Close releases the pinned generation.
@@ -532,7 +535,7 @@ func (r *IndexReader) FilePage(ctx context.Context, scope FileScope, after strin
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -668,7 +671,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -690,7 +693,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 func (r *IndexReader) FileCount(ctx context.Context, scope FileScope) (int, error) {
 	var count int
 	err := r.tx.QueryRowContext(ctx, "SELECT "+scope.countColumn()+" FROM totals WHERE id=1").Scan(&count)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	if r.store != nil {
 		r.store.work.rowsRead.Add(1)
 	}

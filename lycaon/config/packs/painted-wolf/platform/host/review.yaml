@@ -8,6 +8,6 @@
 #   review_paths:
 #     - path: "infra/**"
 #       reason: "infra changes are high-blast-radius"
-#     - tool: edit
+#     - tool: write
 #       path: "src/auth/tokens.go"
 review_paths: []

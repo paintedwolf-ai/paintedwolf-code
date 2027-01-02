@@ -12,7 +12,14 @@
     "args": {
       "handle": "id"
     },
-    "title": "Command process"
+    "title": ""
+  },
+  {
+    "tool": "command",
+    "args": {
+      "command": "kill job-1"
+    },
+    "title": "kill job-1"
   },
   {
     "tool": "terminal_send",
@@ -44,14 +51,6 @@
       "reason": "Superseded"
     },
     "title": "Superseded"
-  },
-  {
-    "tool": "answer_decision",
-    "args": {
-      "worker": "parser-fix",
-      "answer": "Use local data"
-    },
-    "title": "Use local data"
   },
   {
     "tool": "scan_summary",

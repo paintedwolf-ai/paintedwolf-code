@@ -125,7 +125,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable
 	} else {
 		testutil.FailErr(t, "evict", q.Branches.EvictBranch(ctx, root))
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, readErr := workspace.BranchTreePresent(root); readErr != nil || present {
 		t.Fatal("tree should be gone")
 	}
 	if roots := TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
@@ -180,7 +180,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable
 		if retained.Mode()&0o111 == 0 {
 			t.Fatalf("worker executable lost its mode: %v", retained.Mode())
 		}
-	} else if workspace.BranchTreePresent(root) {
+	} else if present, readErr := workspace.BranchTreePresent(root); readErr != nil || present {
 		t.Fatal("merged overlay must release its tree")
 	}
 }
@@ -288,7 +288,15 @@ func (e earlierFormatBranches) CreateWorkerBranch(_ context.Context, roots []pro
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(root, rel), raw, 0o644)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(root, rel)
+		if err := os.WriteFile(dst, raw, info.Mode().Perm()); err != nil {
+			return err
+		}
+		return os.Chmod(dst, info.Mode().Perm())
 	}); err != nil {
 		return nil, workspace.SandboxLayout{}, err
 	}
@@ -364,7 +372,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if evictBeforeBackup {
 		testbaseline.StageCopyEviction(t, initialManager, task.WorkspaceRoot)
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot, nil))
-		if workspace.BranchTreePresent(task.WorkspaceRoot) {
+		if present, readErr := workspace.BranchTreePresent(task.WorkspaceRoot); readErr != nil || present {
 			t.Fatal("evicted branch tree still present before backup")
 		}
 	}
@@ -598,7 +606,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 	testutil.FailErr(t, "open checkpoint store", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
-		ProcessCtrl: recovery.RecordedProcessController{},
+		ProcessCtrl: recovery.RecordedProcessController{}, MountReconciler: recovery.ConnectionReconciler{},
 	})
 	testutil.FailErr(t, "open coordinator", err)
 	return coordinator
@@ -606,7 +614,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 
 func TestPromotionRequiresBranchProviderBeforeRecovery(t *testing.T) {
 	service := &MergeService{}
-	lease, err := service.holdBranch(t.Context(), &api.WorkerTask{ID: "job"})
+	lease, err := service.holdBranch(t.Context(), ChatResults{}, &api.WorkerTask{ID: "job"})
 	if err == nil || lease != nil {
 		t.Fatalf("branch provider absence: lease=%v error=%v", lease, err)
 	}

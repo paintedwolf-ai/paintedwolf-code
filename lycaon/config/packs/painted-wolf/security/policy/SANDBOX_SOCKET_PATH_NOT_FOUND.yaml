@@ -8,13 +8,14 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: structured socket path not found
 what: The host could not find the requested socket at {{ paintedwolf.path }}.
 cause: No socket exists at that path right now (or a symlink target is missing).
-why: Socket grants require a live local socket identity before use.
-fix: Check the intended service and its documented absolute socket path. Request it again only once the socket should exist; do not create a placeholder or guess a different service socket.
-instead: Branch on Code; fix structured path — never parse stderr
+why: An approval holds for one running socket, so nothing can be approved before it exists.
+fix: Check the intended service and its documented absolute socket path. Request the path again once the service has created it; do not create a placeholder or guess another socket.
+instead: Start the service or correct the path, then request the socket
 x-paintedwolf-scenarios:
   - id: default
-    vars: {}
+    vars: {path: /var/run/service.sock}

@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +21,7 @@ import (
 
 func settleReasoning(t *testing.T, history *store.Repositories, session *api.Session) string {
 	t.Helper()
-	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, history.DB(), session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin reasoning turn", err)
 	reasoning := &api.ModelReasoning{ProviderID: "provider", Model: "model", Text: "Check the source before editing.", Details: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"Check the source before editing.","signature":"signed-block"}`)}}
 	raw, err := json.Marshal(reasoning)
@@ -85,7 +87,7 @@ func TestReasoningRetentionAndChatTreeDeletionUseProjectBlobLifecycle(t *testing
 	}
 }
 
-func TestProjectDeletionReconciliationReclaimsRetainedReasoning(t *testing.T) {
+func TestProjectRemovalReclaimsRetainedReasoning(t *testing.T) {
 	database, dataDir := openGCTestDB(t)
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	history := store.NewSQL(database)
@@ -95,12 +97,16 @@ func TestProjectDeletionReconciliationReclaimsRetainedReasoning(t *testing.T) {
 	output := settleReasoning(t, history, session)
 	var sha string
 	testutil.FailErr(t, "read project envelope", database.QueryRowContext(t.Context(), `SELECT content_blob_sha256 FROM model_outputs WHERE id=?`, output).Scan(&sha))
-	testutil.FailErr(t, "delete owning project", project.NewSQLRegistry(database).Delete(t.Context(), session.ProjectID))
-	// Startup reconciliation finishes deletion interrupted after the database commit.
-	removed, err := project.ReconcileHostStorage(dataDir, map[string]struct{}{})
-	testutil.FailErr(t, "reconcile deleted project storage", err)
-	if removed != 1 {
-		t.Fatalf("removed %d project trees, want 1", removed)
+	registry := project.NewSQLRegistry(database)
+	row, err := registry.Get(t.Context(), session.ProjectID)
+	testutil.FailErr(t, "read project", err)
+	managed, operation := projectremoval.ManagedFiles{DataDir: dataDir, Projects: registry}, uuid.NewString()
+	testutil.FailErr(t, "prepare project removal", managed.Prepare(t.Context(), row, operation))
+	testutil.FailErr(t, "delete owning project", registry.Delete(t.Context(), session.ProjectID))
+	state, err := managed.Remove(t.Context(), session.ProjectID, operation, true)
+	testutil.FailErr(t, "remove project files", err)
+	if state != api.ManagedFilesStateRemoved {
+		t.Fatalf("project files = %s", state)
 	}
 	_, err = contentblob.Read(contentblob.StoreFor(dataDir, session.ProjectID), sha)
 	if !errors.Is(err, contentblob.ErrMissing) {

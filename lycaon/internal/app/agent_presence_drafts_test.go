@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -63,7 +65,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 		writeFixtureFile(t, f.branch, path, string(content))
 	}
 	task := &wire.WorkerTask{ID: draftJobID, ProjectID: f.projectID, WorkspaceRootID: f.rootID, WorkspacePath: f.primary,
-		WorkerFolders: testbaseline.Folders(t, f.branch), WorkspaceBaselinePath: baseline, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
+		WorkerFolders: testbaseline.BranchWithBaseline(t, f.branch, baseline), Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
 	f.drafts = presenceDrafts{
 		readTask: func(_ context.Context, jobID string) (*wire.WorkerTask, bool, error) {
 			if jobID != draftJobID {
@@ -126,6 +128,20 @@ func TestPresenceDraftsReportChangedLinesOfTextFiles(t *testing.T) {
 		"new.txt": {Target: target("new.txt"), Insertions: count(1), Deletions: count(0), Spans: []agentpresence.Span{
 			{StartLine: 1, EndLine: 1, StartCharacter: &zero, EndCharacter: &zero},
 		}},
+	}
+	if got := f.ready(t, draftJobID); !reflect.DeepEqual(got, want) {
+		t.Fatalf("draft files = %s\nwant %s", describeDrafts(got), describeDrafts(want))
+	}
+}
+
+func TestPresenceDraftsShowWholeFilesWhenEitherSideExceedsTheLimit(t *testing.T) {
+	large := []byte(strings.Repeat("x", workspacebaseline.MaxContentBytes+1))
+	f := newDraftFixture(t,
+		map[string][]byte{"grow.txt": []byte("before"), "shrink.txt": large},
+		map[string][]byte{"grow.txt": large, "shrink.txt": []byte("after")})
+	want := map[string]agentpresence.DraftFile{
+		"grow.txt":   {Target: agentpresence.Target{RootID: f.rootID, Path: "grow.txt"}},
+		"shrink.txt": {Target: agentpresence.Target{RootID: f.rootID, Path: "shrink.txt"}},
 	}
 	if got := f.ready(t, draftJobID); !reflect.DeepEqual(got, want) {
 		t.Fatalf("draft files = %s\nwant %s", describeDrafts(got), describeDrafts(want))

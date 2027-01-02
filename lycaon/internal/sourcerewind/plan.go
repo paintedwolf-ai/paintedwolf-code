@@ -5,12 +5,15 @@ package sourcerewind
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -60,6 +63,8 @@ type Operation struct {
 	Pending     bool   `json:"pending"`
 	StepAttempt int    `json:"step_attempt,omitempty"`
 	Phase       Phase  `json:"phase"`
+	// Settled files already hold their target, so no step touches them.
+	Settled []File `json:"-"`
 }
 
 type File struct {
@@ -67,6 +72,7 @@ type File struct {
 	RootPath     string
 	AllowedRoots []string
 	Mode         uint32
+	Folders      []Folder `json:",omitempty"`
 }
 
 func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID string, anchors []string) (*Operation, error) {
@@ -124,8 +130,17 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		if invalidLink {
 			continue
 		}
-		if err := endpoint(root, file.Expected).Check(); err != nil {
-			issue("working_file_changed")
+		// Someone may already have put the file back, or moved it out of the way.
+		if file.Expected.Path == file.Target.Path && f.check(file.Target) == nil {
+			op.Settled = append(op.Settled, f)
+			continue
+		}
+		if err := f.check(file.Expected); err != nil && !f.replacesFolder() {
+			code := "working_file_changed"
+			if file.Expected.State == api.SourceVersionStateAbsent {
+				code = "destination_occupied"
+			}
+			issue(pathIssue(err, code))
 			continue
 		}
 		if file.Expected.State == api.SourceVersionStateContent {
@@ -138,16 +153,30 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		if sameState(file.Expected, file.Target) {
 			continue
 		}
-		if err := f.step(false).require(fseffect.StepUntouched); err != nil {
-			issue("destination_occupied")
+		if err := f.step(false).require(fseffect.StepUntouched); err != nil && !f.replacesFolder() {
+			issue(pathIssue(err, "destination_occupied"))
 			continue
 		}
 		op.Files = append(op.Files, f)
 	}
+	occupied, err := op.arrangeFolders()
+	if err != nil {
+		return nil, err
+	}
+	plan.Issues = append(plan.Issues, occupied...)
 	if len(plan.Issues) > 0 {
 		return nil, &sourceledger.RewindBlockedError{Issues: plan.Issues}
 	}
 	return op, nil
+}
+
+// pathIssue names why a path is not in the state a rewind needs.
+func pathIssue(err error, otherwise string) string {
+	var unread *fspath.UnreadError
+	if errors.As(err, &unread) {
+		return "file_unreadable"
+	}
+	return otherwise
 }
 
 func (o *Operation) Paths() []string {
@@ -245,6 +274,14 @@ func (f File) validate() error {
 			}
 		default:
 			return fmt.Errorf("unsupported rewind state %q", v.State)
+		}
+	}
+	for _, folder := range f.Folders {
+		if _, err := location(f.RootPath, folder.Path); err != nil {
+			return err
+		}
+		if folder.Path != f.Target.Path && !below(f.Target.Path, folder.Path) || folder.Mode > 0o777 {
+			return fmt.Errorf("invalid rewind folder")
 		}
 	}
 	return nil

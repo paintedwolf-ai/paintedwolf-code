@@ -78,14 +78,7 @@ func TestEvaluationMeasuresWorkersAndCancelsOwnedGroup(t *testing.T) {
 	process, err := newEvaluationProcess(cmd)
 	testutil.FailErr(t, "create evaluation process", err)
 	defer process.close()
-	testutil.FailErr(t, "start evaluation process", cmd.Start())
-	defer func() {
-		if cmd.ProcessState == nil {
-			process.kill()
-			_ = cmd.Wait()
-		}
-	}()
-	testutil.FailErr(t, "track evaluation process", process.started(cmd.Process.Pid))
+	testutil.FailErr(t, "start evaluation process", process.start())
 	line, err := bufio.NewReader(stdout).ReadString('\n')
 	testutil.FailErr(t, "await allocated worker memory", err)
 	var workers [2]int
@@ -98,7 +91,7 @@ func TestEvaluationMeasuresWorkersAndCancelsOwnedGroup(t *testing.T) {
 		t.Fatalf("parent and both workers not measured: %+v", memory)
 	}
 	cancel()
-	if err := cmd.Wait(); err == nil {
+	if err := process.wait(); err == nil {
 		t.Fatal("cancellation did not terminate the scanner process")
 	}
 	for _, pid := range workers {

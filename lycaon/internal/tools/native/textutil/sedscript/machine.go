@@ -56,6 +56,7 @@ type Machine struct {
 	last    Regex
 	status  int
 	quit    bool
+	matched bool // an expression matched in the current stream
 }
 
 // inputState is the current input: an optional lazy record read ahead (loaded
@@ -68,7 +69,8 @@ type inputState struct {
 	aheadLoaded bool
 	aheadOK     bool
 	eof         bool
-	line        int
+	first, line int  // the lines in the pattern space; line is the last one read
+	reworked    bool // the pattern space is not the text of those lines
 	source      string
 	origin      recordOrigin
 	terminated  bool
@@ -163,6 +165,10 @@ func (m *Machine) Stream(in Input, out io.Writer) (_ bool, finalErr error) {
 		}
 	}()
 	m.stream = inputState{in: in, out: m.outputs[Stdout]}
+	m.matched = false
+	for _, seen := range m.program.searches() {
+		*seen = coverage{}
+	}
 	if out != nil {
 		m.stream.out = &output{w: out, delimiter: m.config.Delimiter}
 	}
@@ -243,6 +249,7 @@ func (m *Machine) next(appending bool) (bool, error) {
 	} else {
 		err = m.space.assign(&m.space.pattern, record.Text)
 		m.stream.origin = recordOrigin{exact: true, pin: record.Pin, offset: record.Offset}
+		m.stream.first, m.stream.reworked = m.stream.line+1, false
 	}
 	if err != nil {
 		return false, err

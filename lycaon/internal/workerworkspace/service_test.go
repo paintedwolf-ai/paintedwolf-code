@@ -36,7 +36,7 @@ import (
 )
 
 type countingBranches struct {
-	inner     worker.WorkerBranches
+	workerworkspace.Branches
 	calls     atomic.Int32
 	gate      chan struct{}
 	entered   chan struct{}
@@ -57,7 +57,7 @@ func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string)
 			return nil, nil, worker.BranchEnsureReport{}, ctx.Err()
 		}
 	}
-	return c.inner.EnsureWorkerBranch(ctx, jobID)
+	return c.Branches.EnsureWorkerBranch(ctx, jobID)
 }
 
 func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *worker.TaskReads, *project.Project, string, *wire.Session) {
@@ -167,7 +167,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 
 	// Resolving otherSess's key under sess must return FaultNotFound.
 	otherKey := workeridentity.WorkspaceKey(p.ID, "", jobOther)
-	_, err = svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, otherKey, "", workerworkspace.IntentLive)
+	_, err = svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, otherKey, "")
 	var fault *workerworkspace.Fault
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("cross-chat resolve = %v, want FaultNotFound", err)
@@ -200,7 +200,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	for i := range 50 {
-		resolved, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+		resolved, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "")
 		testutil.FailErr(t, "resolve live", err)
 		if resolved.Incarnation == "" {
 			t.Fatalf("read %d missing incarnation", i)
@@ -251,7 +251,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
-	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter1 := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc1 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter1, Projects: projects, Incarnations: reg,
 	})
@@ -264,12 +264,12 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		results[0], errs[0] = svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		results[0], errs[0] = svc1.Restore(t.Context(), owner, p.ID, sess.ID, key)
 	}()
 	<-counter1.entered
 	go func() {
 		defer wg.Done()
-		results[1], errs[1] = svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		results[1], errs[1] = svc1.Restore(t.Context(), owner, p.ID, sess.ID, key)
 	}()
 	<-joined1
 	close(counter1.gate)
@@ -295,7 +295,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	results[1].Release()
 
 	// 2. Restore on the now-present tree is a no-op with unchanged incarnation.
-	noop, err := svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	noop, err := svc1.Restore(t.Context(), owner, p.ID, sess.ID, key)
 	testutil.FailErr(t, "no-op restore", err)
 	if noop.Restore == nil || noop.Restore.Restored || noop.Incarnation != tokAfterRestore {
 		t.Fatalf("present-tree restore = %+v, want restored=false inc=%q", noop.Restore, tokAfterRestore)
@@ -325,7 +325,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testbaseline.StageCopyEviction(t, mgr, bCancel.Root)
 	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root, nil))
 
-	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter2 := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc2 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter2, Projects: projects, Incarnations: reg,
 	})
@@ -337,7 +337,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 
 	caller1Done := make(chan error, 1)
 	go func() {
-		res, rErr := svc2.Resolve(ctx1, owner, p.ID, sess.ID, cancelKey, "", workerworkspace.IntentRestore)
+		res, rErr := svc2.Restore(ctx1, owner, p.ID, sess.ID, cancelKey)
 		if res != nil {
 			res.Release()
 		}
@@ -351,7 +351,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	}
 	waiterDone := make(chan waiterOutcome, 1)
 	go func() {
-		res, rErr := svc2.Resolve(t.Context(), owner, p.ID, sess.ID, cancelKey, "", workerworkspace.IntentRestore)
+		res, rErr := svc2.Restore(t.Context(), owner, p.ID, sess.ID, cancelKey)
 		waiterDone <- waiterOutcome{res: res, err: rErr}
 	}()
 	<-joined2
@@ -489,7 +489,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
-	restored, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	restored, err := svc.Restore(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key)
 	testutil.FailErr(t, "restore evicted tree", err)
 	if restored.Restore == nil || !restored.Restore.Restored {
 		t.Fatalf("expected restored=true, got %+v", restored.Restore)
@@ -500,7 +500,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	tokRestored := restored.Incarnation
 	restored.Release()
 
-	noopRestore, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	noopRestore, err := svc.Restore(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key)
 	testutil.FailErr(t, "no-op restore", err)
 	if noopRestore.Restore == nil || noopRestore.Restore.Restored {
 		t.Fatalf("expected restored=false on present tree, got %+v", noopRestore.Restore)
@@ -527,7 +527,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	b2, err := lanes.Admit(t.Context(), workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "admit-2"}, WorkerID: wRec.WorkerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerrecords.ChangeLanded, LastResultID: ""},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: b1.Generation},
 		Roots: roots, ActiveRootID: p.Roots[0].ID,
 	})
 	testutil.FailErr(t, "admit gen 2", err)
@@ -622,7 +622,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	if len(descs) != 0 {
 		t.Fatalf("second person descriptors = %+v, want empty", descs)
 	}
-	_, err = svc.Resolve(t.Context(), otherPerson, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	_, err = svc.Resolve(t.Context(), otherPerson, p.ID, sess.ID, key, "")
 	var fault *workerworkspace.Fault
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("second person resolve = %v, want FaultNotFound", err)
@@ -634,7 +634,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	if len(descs) != 0 {
 		t.Fatalf("empty caller descriptors = %+v, want empty", descs)
 	}
-	_, err = svc.Resolve(t.Context(), people.Person{}, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	_, err = svc.Resolve(t.Context(), people.Person{}, p.ID, sess.ID, key, "")
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("empty caller resolve = %v, want FaultNotFound", err)
 	}
@@ -660,7 +660,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 		if len(descs) != 0 {
 			t.Fatalf("unowned chat descriptors(%q) = %+v, want empty", caller.ID, descs)
 		}
-		_, err = unownedSvc.Resolve(t.Context(), caller, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+		_, err = unownedSvc.Resolve(t.Context(), caller, p.ID, sess.ID, key, "")
 		if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 			t.Fatalf("unowned chat resolve(%q) = %v, want FaultNotFound", caller.ID, err)
 		}
@@ -700,7 +700,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		if _, err := svc.Descriptors(t.Context(), owner, p.ID, sess.ID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
 			t.Fatalf("Descriptors err = %v, want FaultUnavailable", err)
 		}
-		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, ""); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
 			t.Fatalf("Resolve err = %v, want FaultUnavailable", err)
 		}
 	}
@@ -727,7 +727,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Incarnations: branchgen.New(),
 		})
 		var fault *workerworkspace.Fault
-		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, ""); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 			t.Fatalf("Resolve missing session = %v, want FaultNotFound", err)
 		}
 	})
@@ -808,7 +808,7 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	owner := people.Person{ID: sess.OwnerPersonID}
 	key := workeridentity.WorkspaceKey(p.ID, "", targetJobID)
 
-	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "")
 	testutil.FailErr(t, "resolve family worker", err)
 	resolved.Release()
 
@@ -875,7 +875,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	bgCtx, bgCancel := context.WithCancel(t.Context())
 	defer bgCancel()
 	bg := &testBackgroundRunner{ctx: bgCtx}
-	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter,
 		Projects: projects, Incarnations: reg, Background: bg,
@@ -888,7 +888,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		res, rErr := svc.Restore(t.Context(), owner, p.ID, sess.ID, key)
 		if res != nil {
 			res.Release()
 		}
@@ -897,7 +897,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	<-counter.entered
 	go func() {
 		defer wg.Done()
-		res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		res, rErr := svc.Restore(t.Context(), owner, p.ID, sess.ID, key)
 		if res != nil {
 			res.Release()
 		}
@@ -918,7 +918,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 		}
 	}
 	// Restore after Close fails immediately without starting a new flight.
-	if res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore); !errors.Is(rErr, context.Canceled) {
+	if res, rErr := svc.Restore(t.Context(), owner, p.ID, sess.ID, key); !errors.Is(rErr, context.Canceled) {
 		if res != nil {
 			res.Release()
 		}
@@ -970,7 +970,7 @@ func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
 	testutil.FailErr(t, "admit r1", err)
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: writeJobID})
 	testutil.FailErr(t, "settle r1", err)
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundStart{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundSpec{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
 	testutil.FailErr(t, "start r2", err)
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{

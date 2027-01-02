@@ -1,8 +1,6 @@
 package session
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
@@ -12,14 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerCycleTasks reads worker jobs for coordinator cycle guards, outcome
 // bridging, project control, workspace admission and database assignment.
 type WorkerCycleTasks interface {
-	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
-	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
+	workeroutcomes.CycleLedger
 	workerworkspace.Tasks
 	projectcontrol.Workers
 	scope.DatabaseWorkers
@@ -59,13 +55,11 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Cards.SetTasks(tasks)
 		m.Workers.Summaries.SetTasks(tasks)
 		m.Workers.Results.SetWorkers(tasks)
+		m.Coordinator.Owed.Task = tasks.ReadTask
 		m.Workers.Workspaces.SetTasks(tasks)
+		m.Workers.Workspaces.SetSiblings(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
-		if m.ToolContext != nil {
-			m.ToolContext.SetWorkers(tasks)
-		}
 		m.Coordinator.Guidance.SetWorkers(tasks)
-		m.Coordinator.ProgressClosure.SetTasks(tasks)
 		m.Coordinator.Loading.SetWorkers(tasks)
 		m.Runner.Transcript.SetWorkers(tasks)
 	}
@@ -128,8 +122,7 @@ func (m *Host) SetJobNames(names turnguards.JobNames) {
 	}
 }
 
-// SetWorkerResults sets how a worker name resolves to its latest result for
-// the checklist latch.
+// SetWorkerResults sets how a worker name resolves to its latest result.
 func (m *Host) SetWorkerResults(results turnguards.LatestResultJobs) {
 	if m != nil && m.Coordinator.Guards != nil {
 		m.Coordinator.Guards.SetWorkerResults(results)
@@ -148,14 +141,6 @@ func (m *Host) SetResultJobs(results turnguards.ResultJobs) {
 func (m *Host) SetWorkerFacts(facts workeroutcomes.WorkerFactsPort) {
 	if m != nil && m.Workers.State != nil {
 		m.Workers.State.SetWorkerFacts(facts)
-	}
-}
-
-// SetBoundedWorkerLedger sets the parent-scoped unresolved read store for the
-// shared parent worker reading.
-func (m *Host) SetBoundedWorkerLedger(bounded workeroutcomes.BoundedParentLedger) {
-	if m != nil && m.Workers.State != nil {
-		m.Workers.State.SetBoundedLedger(bounded)
 	}
 }
 

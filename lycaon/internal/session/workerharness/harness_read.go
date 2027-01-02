@@ -7,9 +7,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,26 +57,29 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 		if beginErr != nil {
 			return "", "", beginErr
 		}
-		tctx.Invocation = tools.Invocation{
-			ID:             receipt.ID,
-			ProjectID:      child.ProjectID,
-			SessionID:      child.ID,
-			MessageID:      tctx.Identity.MessageID,
-			ToolCallID:     tctx.Identity.ToolCallID,
-			ToolName:       "command",
-			ArgsDigest:     argsDigest,
-			ContractDigest: contract.Digest(),
-			Contract:       contract,
-		}
+		tctx.Invocation = tools.RecordedInvocation(
+			receipt, m.invocations,
+			child.ProjectID, child.ID, tctx.Identity.MessageID, tctx.Identity.ToolCallID,
+			"command", argsDigest, contract,
+		)
 		defer func() {
+			ownerInvoked := tctx.Effects.Out != nil && tctx.Effects.Out.OwnerInvoked
 			status := api.InvocationStatusCompleted
 			evidenceKind := "observation"
+			invoked := ownerInvoked
+			invokedUnknown := false
 			var failure *api.InvocationFailure
 			if retErr != nil {
-				if ctx.Err() != nil {
+				if toolrejection.CallInterrupted(ctx, retErr) {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted"}
+					ran := invocation.InterruptedRun(ctx, m.invocations, receipt, ownerInvoked)
+					invoked, invokedUnknown = ran != nil && *ran, ran == nil
+					failure = &api.InvocationFailure{
+						Code:      policycode.ToolOwnerInterrupted.String(),
+						Class:     "interrupted",
+						Retryable: ran != nil && !*ran,
+					}
 				} else {
 					status = api.InvocationStatusError
 					evidenceKind = "error"
@@ -82,10 +87,11 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 				}
 			}
 			if _, settleErr := m.invocations.Settle(context.WithoutCancel(ctx), receipt.ID, invocation.Settlement{
-				Status:       status,
-				Invoked:      true,
-				EvidenceKind: evidenceKind,
-				Failure:      failure,
+				Status:         status,
+				Invoked:        invoked,
+				InvokedUnknown: invokedUnknown,
+				EvidenceKind:   evidenceKind,
+				Failure:        failure,
 			}); settleErr != nil && retErr == nil {
 				retErr = fmt.Errorf("settle child read receipt: %w", settleErr)
 			}
@@ -99,8 +105,9 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 	if err != nil {
 		return "", "", err
 	}
-	args := map[string]any{"path": path}
-	handle, patched, err := m.evidenceStore.CommitEvidenceToolResult(ctx, child.ID, projectDir, "read", args, content)
+	args := map[string]any{"path": m.transcript.ScreenSessionText(ctx, child.ID, path)}
+	output := evidence.ToolOutput{Body: m.transcript.ScreenSessionText(ctx, child.ID, content)}
+	handle, patched, err := m.evidenceStore.CommitEvidenceToolOutput(ctx, child.ID, projectDir, "read", args, output, "", nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -115,7 +122,7 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 		EvidenceHandles: []string{handle},
 		ToolResult:      &api.ToolResult{Content: patched, Tool: "read", ToolCallID: tctx.Identity.ToolCallID, AssistantMessageID: assistant.ID, ToolArgs: args, Outcome: api.ToolResultOutcomeCompleted},
 	}
-	if err := m.transcriptStore.AppendMessages(ctx, child.ID, assistant, result); err != nil {
+	if err := m.transcript.Append(ctx, child.ID, assistant, result); err != nil {
 		return "", "", err
 	}
 	return handle, patched, nil

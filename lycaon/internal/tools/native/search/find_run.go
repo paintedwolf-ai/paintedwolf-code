@@ -2,16 +2,21 @@ package search
 
 import (
 	"errors"
+	"io"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // findRun is one bound find invocation.
@@ -29,10 +34,19 @@ type findRun struct {
 	device                            uint64
 	ancestors                         map[[2]uint64]string
 	// parser lets a primary read a following operand (BSD -depth N).
-	parser   *findParser
-	pruned   bool
-	batches  []*execBatch
-	children int64
+	parser       *findParser
+	pruned       bool
+	multiOperand bool
+	batches      []*execBatch
+	children     int64
+	deletes      *foundDeletes
+}
+
+// foundDeletes is what -delete would take. entries holds every path; changes
+// those that it may take one by one.
+type foundDeletes struct {
+	entries []string
+	changes []native.RuledChange
 }
 
 // execBatch accumulates one -exec ... {} + primary's paths.
@@ -51,8 +65,65 @@ func unavailable(form, reason string) error {
 
 // runFind preserves byte order and the requested depth and link traversal.
 func runFind(inv *invocation) error {
+	if err := reviewDeletes(inv); err != nil {
+		return err
+	}
+	return inv.find(nil)
+}
+
+// reviewDeletes settles the path rules for what -delete takes before it takes
+// the first, and finds the repositories that go as a whole. Each of those is one
+// removal; an entry of any other repository's .git stays refused. With -exec in the expression what is found depends on the programs
+// it runs, and a folder that -empty finds only once its files are gone is not
+// known either; such entries are settled in their own step.
+func reviewDeletes(inv *invocation) error {
+	if !inv.flag("-delete") || inv.flag("-exec") {
+		return nil
+	}
+	quiet := *inv
+	quiet.stderr, quiet.out = io.Discard, newOutput(inv.ctx, io.Discard, inv.owners.streamBytes())
+	found := foundDeletes{}
+	err := quiet.find(&found)
+	inv.releases, inv.pins, inv.pinReleases = quiet.releases, quiet.pins, quiet.pinReleases
+	if err != nil {
+		return inv.ctx.Err() // The run itself meets the same failure and reports it.
+	}
+	if inv.repositories, err = native.WholeRepositories(inv.ctx, found.entries); err != nil {
+		return err
+	}
+	if err = native.CheckRepositoriesUnused(inv.ctx, inv.tc, inv.repositories); err != nil {
+		return err
+	}
+	if inv.ctx, err = native.ReviewBatch(inv.ctx, inv.tc, inv.repositories, func(tc tools.ToolContext, folder string) error {
+		return inv.owners.Remover.RemoveTree(inv.ctx, tc, folder)
+	}); err != nil {
+		return err
+	}
+	if len(inv.tc.Files.PathRules) == 0 {
+		return nil
+	}
+	found.changes = slices.DeleteFunc(found.changes, func(change native.RuledChange) bool {
+		return inv.repositoryOver(change.From.Abs) != ""
+	})
+	inv.tc, err = native.ReviewRuledChanges(inv.ctx, inv.tc, inv.owners.Revisions.Memory, found.changes)
+	return err
+}
+
+// repositoryOver is the repository folder removed as a whole that holds path.
+func (inv *invocation) repositoryOver(path string) string {
+	for _, folder := range inv.repositories {
+		if confine.PathAtOrUnder(path, folder) {
+			return folder
+		}
+	}
+	return ""
+}
+
+// find runs the expression. With deletes set, -delete adds to it and removes
+// nothing.
+func (inv *invocation) find(deletes *foundDeletes) error {
 	inv.failure = 1
-	r := &findRun{inv: inv, walker: newWalker(inv), maxDepth: -1, now: time.Now()}
+	r := &findRun{inv: inv, walker: newWalker(inv), maxDepth: -1, now: time.Now(), deletes: deletes}
 	defer r.walker.close()
 	r.walker.lazy = true
 	if inv.owners.Now != nil {
@@ -83,23 +154,34 @@ func runFind(inv *invocation) error {
 		r.expr = expr
 	}
 	if !r.actions {
-		emitPath := &findNode{op: "primary", test: func(r *findRun, e entry) (bool, error) { return true, r.inv.out.text(e.display, "\n") }}
+		emitPath := &findNode{op: "primary", key: "-print", test: func(r *findRun, e entry) (bool, error) { return true, r.inv.out.text(e.display, "\n") }}
 		if r.expr == nil {
 			r.expr = emitPath
 		} else {
 			r.expr = &findNode{op: "and", left: r.expr, right: emitPath}
 		}
 	}
+	findPlan, canIndex := classifyFindPlan(r)
+	r.multiOperand = len(starts) > 1
 	for _, start := range starts {
 		e, err := r.walker.operand(start, r.followAll || r.followArgs)
 		if err != nil {
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, start, err); ok {
 				inv.fail(false, "'%s': %s", start, reason)
 				continue
 			}
 			return err
 		}
 		r.device, r.ancestors = e.stat.Device, map[[2]uint64]string{}
+		if canIndex && e.dir() && !e.link && !e.followed {
+			handled, err := r.visitIndexed(e, findPlan)
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
+		}
 		if err := r.visit(e); err != nil {
 			return err
 		}
@@ -162,7 +244,7 @@ func (r *findRun) visit(e entry) error {
 		var err error
 		e, err = r.walker.inspect(e)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				return nil
 			}
 			return err
@@ -196,7 +278,7 @@ func (r *findRun) visit(e entry) error {
 		children, release, err := r.walker.children(e, r.followAll)
 		defer release()
 		if err != nil {
-			reason, ok := ordinary(err)
+			reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err)
 			if !ok {
 				return err
 			}
@@ -236,10 +318,16 @@ func (r *findRun) execPrimary(option commandprogram.BoundOption) (*findNode, err
 		batch := &execBatch{words: head, span: words[len(words)-1].Span, budget: budget}
 		r.batches = append(r.batches, batch)
 		return &findNode{op: "primary", test: func(r *findRun, e entry) (bool, error) {
+			if e.leavesOut() {
+				return true, nil
+			}
 			return true, r.batch(batch, e.display)
 		}}, nil
 	}
 	return &findNode{op: "primary", test: func(r *findRun, e entry) (bool, error) {
+		if e.leavesOut() {
+			return false, nil
+		}
 		argv := make(commandprogram.Fields, len(words))
 		for i, word := range words {
 			argv[i] = commandprogram.Field{Value: strings.ReplaceAll(word.Value, "{}", e.display), Span: word.Span}
@@ -311,7 +399,8 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	statement := inv.request.Statement
 	request := commandprogram.OperationRequest{
 		Invocation:  commandprogram.NextExecution(inv.request.Invocation, string(statement.ID), statement.Span),
-		OperationID: operation, Statement: statement, Argv: argv, Environment: inv.request.Environment,
+		OperationID: operation, Statement: statement, Argv: argv, Environment: inv.request.Environment, Pipeline: inv.request.Pipeline, Check: inv.request.Check,
+		Marks: inv.request.Marks, StatedSecrets: inv.request.StatedSecrets,
 	}
 	if native && len(spec.Effects) == 1 {
 		request.EffectMode = spec.Effects[0].Mode
@@ -353,18 +442,34 @@ func (r *findRun) remove(e entry) (bool, error) {
 	if e.display == "." || e.display == "./" {
 		return true, nil
 	}
-	target, err := inv.paths.Bind(inv.ctx, e.display, true)
-	if err == nil {
-		err = inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target.Resolved.Abs, true)
+	path := e.bound.Resolved.Abs
+	folder := inv.repositoryOver(path)
+	if folder != "" && folder != path {
+		// It goes with the folder, which find reaches last.
+		return true, nil
 	}
-	if err == nil {
-		err = inv.owners.Remover.RemoveRecoverable(inv.ctx, inv.tc, target)
+	target, err := inv.paths.Bind(inv.ctx, e.display, true)
+	if r.deletes != nil {
+		r.deletes.entries = append(r.deletes.entries, path)
+		if err == nil {
+			r.deletes.changes = append(r.deletes.changes, native.RuledChange{Op: api.SourceChangeOpDelete, From: target.Resolved})
+		}
+		return true, nil
+	}
+	switch {
+	case err != nil:
+	case folder != "":
+		err = inv.owners.Remover.RemoveTree(inv.ctx, inv.tc, folder)
+	default:
+		if err = inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target.Resolved.Abs, true); err == nil {
+			err = inv.owners.Remover.RemoveRecoverable(inv.ctx, inv.tc, target)
+		}
 	}
 	if err == nil {
 		inv.effects = toolcontract.EffectCompleted
 		return true, nil
 	}
-	reason, ok := ordinary(err)
+	reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, e.display, err)
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
 		case policycode.DeleteNotEmpty:

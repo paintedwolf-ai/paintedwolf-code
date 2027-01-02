@@ -29,7 +29,6 @@ func runCommandTerminalCapture(
 	boundary *sandbox.Boundary,
 	args map[string]any,
 	tctx tools.ToolContext,
-	extraWriteRoots []string,
 	toolName string,
 ) (RunOutcome, error) {
 	if contract, ok := toolcontract.Lookup(toolName); !ok || !contract.Supports(toolcontract.CapabilityTerminalCapture) {
@@ -51,7 +50,7 @@ func runCommandTerminalCapture(
 		// The terminal owns stdin, stdout, and stderr; a file redirection has nowhere to attach.
 		return RunOutcome{}, &argv.RedirectionError{Issue: argv.IssueSurfaceUnsupported, Operator: argv.RenderRedirects(stages[0].Redirects)}
 	}
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -63,9 +62,6 @@ func runCommandTerminalCapture(
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		return RunOutcome{}, err
 	}
-	if reject := rejectPwdEnvMismatch(tctx, args, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); reject != nil {
-		return RunOutcome{}, reject
-	}
 	commandLine := CanonicalCommandKey(tctx, args)
 	approach := commandFailureApproachKey(CanonicalToolArgs(tctx, args))
 	observeSource := commandSourceReader(ctx, tctx, commandFailureSourceRoot(tctx, cwd))
@@ -76,7 +72,7 @@ func runCommandTerminalCapture(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
-	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, commandLine, toolName, true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, commandLine, toolName, true)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -89,8 +85,8 @@ func runCommandTerminalCapture(
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
 	request := hostcmd.Request{
-		Launch:     agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine),
-		ProjectDir: cwd, ProfileID: tctx.ProfileID(), Stages: stages, IOParams: ioParams,
+		Launch:     projectpaths.WithFolderVariables(tctx, agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine)),
+		ProjectDir: cwd, RootID: tctx.FolderID(cwd), ProfileID: tctx.ProfileID(), Stages: stages, IOParams: ioParams,
 		PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
 		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
 	}
@@ -148,13 +144,16 @@ func runCommandTerminalCapture(
 		return RunOutcome{}, reject
 	}
 	if runErr != nil {
+		if denied := rejectStartCommandExecDenied(runErr); denied != nil {
+			return RunOutcome{}, denied
+		}
 		if !errors.Is(runErr, exec.ErrNotFound) && !confine.IsCommandNotFound(runErr) {
 			return RunOutcome{}, runErr
 		}
 		line := fmt.Sprintf("bash: %s: command not found", stages[0].Name)
 		captured = bgprocess.PTYCaptureResult{
 			Screen:   bgprocess.ScreenSnapshot{Cols: max(80, len(line)), Rows: 1, Lines: []string{line}},
-			ExitCode: 127, Boundary: confine.BoundaryOf(bound.confinement),
+			ExitCode: 127,
 		}
 	}
 	tools.CaptureExternalAccess(tctx, network, directIPApplied)

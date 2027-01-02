@@ -45,7 +45,7 @@ func HostSecretRedactionNotice(redactions, references bool) string {
 	b.WriteString("Reading the same source again returns the same copy, so re-read it only if you need its other content.")
 	if references {
 		b.WriteString(" A reference is not a placeholder or a broken value. Pass it unchanged to a tool that resolves secret references " +
-			"(or expand the secret's variable as `\"$NAME\"` in `command`/`verify`, shown by `secret_list`), " +
+			"(or expand the secret's variable as `\"$NAME\"` in `command`, shown by `secret_list`), " +
 			"including file-writing tools when configuring credentials (the host writes the value when the file is saved; your approval posture decides whether you're asked first).")
 	}
 	return b.String()

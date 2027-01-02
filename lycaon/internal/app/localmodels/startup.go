@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide/bialy"
-	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
@@ -81,12 +81,16 @@ func start(ctx context.Context, fixture bool, generation configlayout.Generation
 		result.Issue = errors.New("local generation adapter is unavailable")
 		return result
 	}
+	memory, err := hostos.Host{}.PhysicalMemory(ctx)
+	if err != nil {
+		memory = 0 // no model fits
+	}
 	result.Runtime, result.Issue = Build(ctx, Options{Store: result.Store,
 		Binary: binary, MetalLibrary: metal,
 		Authority:   authorityPath,
 		Seed:        filepath.Join(root, "generation", "models", generation.Backend),
 		StoreRoot:   filepath.Join(config, "local-models"),
-		PhysicalRAM: hostprocess.PhysicalMemoryBytes(), Decision: result.Decision,
+		PhysicalRAM: memory, Decision: result.Decision,
 	})
 	if result.Runtime != nil {
 		result.Decision = result.Runtime.Decision

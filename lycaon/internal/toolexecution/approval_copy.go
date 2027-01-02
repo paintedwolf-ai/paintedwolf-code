@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -16,9 +17,9 @@ type ApprovalExplainer interface {
 	ExplainApproval(action hitl.ProposedAction) toolapproval.ApprovalExplanation
 }
 
-// BackgroundCommandResolver returns host-recorded command detail for an opaque
-// background handle. It is presentation-only and never changes approval args.
-type BackgroundCommandResolver func(sessionID, handle string) string
+// StoppedJobsResolver returns the running jobs a stop command's words name by
+// handle, or nil when any word could name another program once it runs.
+type StoppedJobsResolver func(sessionID string, words []string) []commandprogram.StopTarget
 
 // ApprovalOutcomeRenderer renders catalog copy for tool approvals that end without approval.
 type ApprovalOutcomeRenderer interface {

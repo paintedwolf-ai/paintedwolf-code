@@ -10,9 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -74,75 +75,53 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("verification_call_follows_loading_and_posture", func(t *testing.T) {
+	t.Run("verification_call_follows_posture", func(t *testing.T) {
 		t.Parallel()
-		type offer struct{ commandVerify, verify, load bool }
 		for _, tc := range []struct {
 			st   hoststate.CoordinatorState
-			want func(offer) bool
+			want bool
 		}{
-			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return o.commandVerify || o.verify }},
-			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.verify }},
-			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return !o.commandVerify && o.verify }},
-			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.commandVerify && !o.verify }},
+			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), true},
+			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), true},
+			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), false},
+			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), false},
 		} {
 			text := renderStandingForWitness(t, s, tc.st, "./task test:digest")
-			calls := toolvocabtest.ParseCallExamples(s.Names, text)
-			got := offer{
-				commandVerify: slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "command" && c.Args["verification"] == true }),
-				verify:        slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "verify" }),
-				load:          slices.Contains(toolvocab.ToolsIn(s.Names, text), "request_tools"),
-			}
-			if !tc.want(got) {
-				t.Errorf("%s: parsed verification calls %+v", tc.st.ID, got)
+			if got := strings.Contains(text, "`verify`"); got != tc.want {
+				t.Errorf("%s: verification offered = %v, want %v", tc.st.ID, got, tc.want)
 			}
 		}
 	})
 
-	t.Run("pack_board_follows_attached_folders", func(t *testing.T) {
-		t.Parallel()
-		park := func(roots hoststate.RootTopology) hoststate.CoordinatorState {
-			return pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
-				return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
-					c.WorkflowState == hoststate.WorkflowWorkersInFlight && c.RootTopology == roots
-			})
-		}
-		oneRoot, zeroRoot := park(hoststate.RootsSingleGit), park(hoststate.RootsNone)
-		if zeroRoot.TurnProfile.SurfaceID != "implement_park" {
-			t.Fatalf("folderless workers-in-flight surface = %q, want implement_park", zeroRoot.TurnProfile.SurfaceID)
-		}
-		if !slices.Contains(toolvocab.ToolsIn(s.Names, renderStandingForWitness(t, s, oneRoot, "")), "pack_board") {
-			t.Errorf("%s: pack_board not named with one folder attached", oneRoot.ID)
-		}
-		if slices.Contains(toolvocab.ToolsIn(s.Names, renderStandingForWitness(t, s, zeroRoot, "")), "pack_board") {
-			t.Errorf("%s: pack_board named with no folder attached", zeroRoot.ID)
-		}
-	})
-
-	t.Run("continuation_record_names_recall_only_when_offered", func(t *testing.T) {
+	t.Run("compaction_texts_name_the_route_their_reader_has", func(t *testing.T) {
 		t.Parallel()
 		gr := prompts.NewGuidanceRenderer(s.Engine())
-		recallMeta, ok := s.Schemas.ToolMeta("recall")
-		if !ok {
-			t.Fatal("no recall schema")
-		}
-		occ := map[string]any{
-			"level": "references", "omitted_through_ord": 8, "through_ord": 10,
-			"compacted_sources": []map[string]any{{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}},
-		}
-		for _, tc := range []struct {
-			reach toolreach.Request
-			want  bool
-		}{
-			{toolreach.Offered([]string{"recall"}).WithSchemas(map[string]map[string]any{"recall": recallMeta.ArgsSchema}), true},
-			{toolreach.Offered(nil), false},
+		withheld := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
+		for ref, occ := range map[string]map[string]any{
+			"compaction/continuation-record": {
+				"level": "references", "omitted_through_ord": 8, "through_ord": 10,
+				"compacted_sources": []map[string]any{{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}},
+			},
+			"compaction/tool-result-reference":      {"tool": "command", "outcome": "completed", "message_id": "m-1"},
+			"compaction/command-exchange-reference": {"message_id": "m-1", "records_json": "[]"},
+			"compaction/context-trimmed":            nil,
 		} {
-			out, err := gr.RenderWithReach(t.Context(), tc.reach, "compaction/continuation-record", occ)
-			if err != nil {
-				t.Fatalf("RenderWithReach: %v", err)
-			}
-			if got := slices.Contains(toolvocab.ToolsIn(s.Names, out), "recall"); got != tc.want {
-				t.Errorf("recall named=%t, offered=%t", got, tc.want)
+			for _, tc := range []struct {
+				name    string
+				reach   toolreach.Request
+				records bool
+			}{
+				{"records", promptstest.RecordsReach(t, recordrelations.Reach{}, "command"), true},
+				{"records withheld", promptstest.RecordsReach(t, withheld, "command"), false},
+				{"no command", toolreach.Offered(nil), false},
+			} {
+				out, err := gr.RenderWithReach(t.Context(), tc.reach, ref, occ)
+				if err != nil {
+					t.Fatalf("%s, %s: %v", ref, tc.name, err)
+				}
+				if records := strings.Contains(out, "sqlite3 -readonly"); records != tc.records {
+					t.Errorf("%s, %s: records named=%t", ref, tc.name, records)
+				}
 			}
 		}
 	})
@@ -165,7 +144,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("ask_user_secret_follows_session_mode", func(t *testing.T) {
+	t.Run("secret_question_follows_session_mode", func(t *testing.T) {
 		t.Parallel()
 		agentWf := pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
 			return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
@@ -183,8 +162,8 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			if err != nil {
 				t.Fatalf("SkillVars(%s): %v", tc.st.ID, err)
 			}
-			if vars["can_ask_user_secret"] != tc.want {
-				t.Errorf("%s: can_ask_user_secret=%v, want %t", tc.st.ID, vars["can_ask_user_secret"], tc.want)
+			if vars["can_write"].(map[string]bool)["user_questions_insert_secret"] != tc.want {
+				t.Errorf("%s: can_write=%v, want %t", tc.st.ID, vars["can_write"], tc.want)
 			}
 		}
 	})
@@ -204,7 +183,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), false},
 			{dispatchFloor, false},
 		} {
-			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "edit"))
+			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "delete"))
 			command := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "command" })
 			load := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "request_tools" })
 			if command != tc.command || (tc.command && load) {

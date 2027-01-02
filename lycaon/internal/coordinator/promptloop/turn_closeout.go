@@ -12,10 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -311,10 +311,8 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 		}
 		assistantMsg.ToolCalls = answeredToolCalls(history, assistantMsg.ID, calls)
 		history = patchAssistantToolCalls(history, assistantMsg.ID, assistantMsg.ToolCalls)
-		if workerCompletionAccepted(history, assistantMsg.ID) {
-			if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID); err != nil {
-				return history, "", "", err
-			}
+		if workerTurnDecided(history, assistantMsg.ID) {
+			st.closeCoordinatorDraftSlot(assistantMsg.ID)
 			return history, assistantMsg.ID, assistantMsg.Content, nil
 		}
 	} else if completion != nil && len(completion.ToolCalls) > 0 {
@@ -374,24 +372,20 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 		return history, "", "", err
 	}
 	history[len(history)-1] = committed
-	history, err = l.Nudges.retireToolFreeDraftRecovery(ctx, sessionID, history, committed.ID)
-	if err != nil {
-		return history, "", "", err
-	}
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return history, "", "", err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	return history, committed.ID, committed.Content, nil
 }
 
-func workerCompletionAccepted(history []api.Message, assistantMessageID string) bool {
+// workerTurnDecided reports whether a call of the message delivered the worker's
+// result or asked for a decision.
+func workerTurnDecided(history []api.Message, assistantMessageID string) bool {
 	for _, msg := range history {
 		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 			continue
 		}
 		result := msg.ToolResult
 		if strings.TrimSpace(result.AssistantMessageID) == strings.TrimSpace(assistantMessageID) &&
-			result.Tool == workertools.CompleteLegTool && result.Outcome == api.ToolResultOutcomeCompleted {
+			result.TurnEffect != nil {
 			return true
 		}
 	}
@@ -488,63 +482,13 @@ func (l *turnNudges) appendHostNudge(
 		return history, nil
 	}
 	nudge := newHostNudge(hostNudge, kind)
-	history, err := l.supersedeHostNudges(ctx, sessionID, history, nudge, st)
+	history, err := l.replaceUnsentNudges(ctx, sessionID, history, nudge, st)
 	if err != nil {
 		return nil, err
-	}
-	if deferUserNudgeStore(st) && hostNudge.DraftID == "" {
-		st.deferredUserNudges = append(st.deferredUserNudges, nudge)
-		return append(history, nudge), nil
 	}
 	nudge, err = l.Projection.appendMessage(ctx, sessionID, nudge)
 	if err != nil {
 		return nil, err
 	}
 	return append(history, nudge), nil
-}
-
-func deferUserNudgeStore(st *promptLoopTurnState) bool {
-	return st != nil && st.draftSlotID != "" && st.draftSlotAppended
-}
-
-func (l *turnNudges) flushDeferredUserNudges(ctx context.Context, sessionID string, st *promptLoopTurnState) error {
-	if l == nil || st == nil || len(st.deferredUserNudges) == 0 {
-		return nil
-	}
-	if l.Projection.Deps.AppendMessages == nil {
-		return fmt.Errorf("append messages not configured")
-	}
-	pending := make([]api.Message, 0, len(st.deferredUserNudges))
-	for _, nudge := range st.deferredUserNudges {
-		nudge.Content = strings.TrimSpace(nudge.Content)
-		if nudge.Content == "" {
-			continue
-		}
-		pending = append(pending, nudge)
-	}
-	if len(pending) == 0 {
-		st.deferredUserNudges = nil
-		return nil
-	}
-	if err := l.Projection.Deps.AppendMessages(ctx, sessionID, pending...); err != nil {
-		return err
-	}
-	for _, stamped := range pending {
-		for i := range st.history {
-			if st.history[i].ID == stamped.ID {
-				st.history[i].Ord = stamped.Ord
-				st.history[i].Seq = stamped.Seq
-				break
-			}
-		}
-	}
-	st.deferredUserNudges = nil
-	return nil
-}
-
-func (l *turnNudges) closeCoordinatorDraftSlot(ctx context.Context, sessionID string, st *promptLoopTurnState, messageID string) error {
-	if st != nil {
-		st.closeCoordinatorDraftSlot(messageID)
-	}
-	return l.flushDeferredUserNudges(ctx, sessionID, st)
 }

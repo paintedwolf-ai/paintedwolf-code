@@ -158,8 +158,10 @@ pages:
     - Project environments: `{{ external_route }}`.
   no_match: |
     No matching Portable Python package or example. Run `{{ inventory_command }}` for the full inventory.
+  closest: |
+    Nothing matches the whole query. Closest by the words it shares; the full inventory is `{{ inventory_command }}`.
   packages: |
-    Matching packages:
+    Packages:
     {%- for p in packages %}
     - {{ p.name }} {{ p.version }} (import {{ p.imports }}){% if p.task %} — {{ p.task }}{% endif %}
     {%- endfor %}

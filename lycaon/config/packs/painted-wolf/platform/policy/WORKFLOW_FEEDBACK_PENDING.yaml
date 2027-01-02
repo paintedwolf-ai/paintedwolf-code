@@ -2,14 +2,13 @@ spec_version: "1.0"
 id: WORKFLOW_FEEDBACK_PENDING
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - workflow_transition
+selector: {}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKFLOW_FEEDBACK_PENDING"
 effect: block
 x-paintedwolf-category: expected_behavior
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: outside
 message: The workflow is waiting for an existing feedback or decision card.
 what: The workflow is waiting for an existing feedback or decision card.
 cause: Pending user input has not been resolved.
@@ -18,4 +17,4 @@ fix: Read the pending input in the current workflow state and wait for the user 
 instead: Continue after the host records the response and updates workflow readiness.
 x-paintedwolf-scenarios:
   - id: default
-    vars: {tool: workflow_transition, phase: clarify}
+    vars: {phase: clarify}

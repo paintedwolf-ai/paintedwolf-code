@@ -60,8 +60,8 @@ components:
       required: [id, session_id, turn, tool_name, command_line, state, ordinal, started_at]
       additionalProperties: false
       description: |
-        One host-run command's observation window: the span of a command or
-        verify tool call during which reconcile passes attribute the file
+        One host-run command's observation window: the span of a command
+        tool call during which reconcile passes attribute the file
         changes they observe to that command, and admit files the window's
         start inventory did not hold. Effects reference it by command_id. It
         states when a change was observed, never that the process wrote the

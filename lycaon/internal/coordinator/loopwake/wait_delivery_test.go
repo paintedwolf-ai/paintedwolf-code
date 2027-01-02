@@ -39,7 +39,9 @@ func TestCoordinatorWaitDeliverySurvivesOptionalWakeGates(t *testing.T) {
 				return &api.Session{ID: id, Status: api.SessionStatusBusy}, nil
 			}
 			deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
-			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+				return api.WakeReasonNonActionable, nil
+			}
 			deps.ParentWorkerReading = busyParentReading
 			var deliveries atomic.Int32
 			deps.RunWaitResume = func(_ context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
@@ -113,10 +115,16 @@ func TestWaitDeliveryRetriesMissingAcknowledgement(t *testing.T) {
 		t.Fatal("undelivered result did not keep the turn open")
 	}
 	loop.Nudges.Nudge(t.Context(), id, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
-	testutil.WaitFor(t, "the delivery is retried and acknowledged", func() bool { return attempts.Load() == 2 && !loop.Nudges.HasPendingLoopWakes(id) })
 	loop.Turns.WaitForAsyncTurns(t.Context())
-	if attempts.Load() != 2 {
-		t.Fatalf("admission attempts = %d", attempts.Load())
+	if attempts.Load() != 1 || !loop.Nudges.HasPendingLoopWakes(id) {
+		t.Fatalf("after %d attempts the unacknowledged result is pending=%t", attempts.Load(), loop.Nudges.HasPendingLoopWakes(id))
+	}
+	for range 2 {
+		loop.Subscriptions.AskAgain(t.Context())
+		loop.Turns.WaitForAsyncTurns(t.Context())
+	}
+	if attempts.Load() != 2 || loop.Nudges.HasPendingLoopWakes(id) {
+		t.Fatalf("admission attempts = %d, pending=%t", attempts.Load(), loop.Nudges.HasPendingLoopWakes(id))
 	}
 }
 

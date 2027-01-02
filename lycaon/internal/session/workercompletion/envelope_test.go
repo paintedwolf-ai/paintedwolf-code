@@ -1,6 +1,7 @@
 package workercompletion_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ func TestFormatWorkerCompletionEnvelope(t *testing.T) {
 		ChildSessionID: "child-1",
 		AgentType:      "implementer",
 		State:          "partial",
-		HintCode:       "WORKER_SUMMARY_NO_ARTIFACT",
+		HintCode:       "WORKER_EVIDENCE_HANDLE_UNKNOWN",
 		Body:           "no disk proof",
 	})
 	if strings.Contains(out, "job-1") || strings.Contains(out, "child-1") {
@@ -127,7 +128,7 @@ func TestFormatWorkerCompletionEnvelopeOmitsReceiptLedger(t *testing.T) {
 	})
 	for _, banned := range []string{
 		"invocation_receipts", "6bef141c", "source_revision", "source_root_digest",
-		"declared_command", "<digest>", "<task_result>",
+		"declared_command", "<task_result>",
 	} {
 		if strings.Contains(out, banned) {
 			t.Fatalf("parent envelope leaked %q: %s", banned, out)
@@ -143,7 +144,7 @@ func TestFormatWorkerCompletionEnvelopeOmitsReceiptLedger(t *testing.T) {
 	if len(env.Proof.InvocationReceipts) != 0 || env.Proof.SourceRevision != "" {
 		t.Fatalf("parsed receipts/revision: %+v", env.Proof)
 	}
-	if env.Proof.ReceiptCount != 86 || env.Body != "" || env.Digest != "" {
+	if env.Proof.ReceiptCount != 86 || env.Body != "" {
 		t.Fatalf("parsed envelope = %+v", env)
 	}
 }
@@ -165,7 +166,7 @@ func TestFormatWorkerCompletionEnvelopeKeepsDistinctTaskResult(t *testing.T) {
 	out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID:    "job-hint",
 		State:    "partial",
-		HintCode: "WORKER_SUMMARY_NO_ARTIFACT",
+		HintCode: "WORKER_EVIDENCE_HANDLE_UNKNOWN",
 		Summary:  "implementer finished",
 		Body:     "no disk proof",
 	})
@@ -174,37 +175,18 @@ func TestFormatWorkerCompletionEnvelopeKeepsDistinctTaskResult(t *testing.T) {
 	}
 }
 
-func TestFormatWorkerCompletionEnvelopeOmitsDigestWhenDecisionPresent(t *testing.T) {
+func TestFormatWorkerCompletionEnvelopeCarriesTheDecision(t *testing.T) {
 	out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID:   "job-dec",
 		State:   "needs_decision",
 		Summary: "implementer needs a decision: chown cache?",
 		Body:    "NEEDS DECISION — chown cache?",
-		Digest:  "Host worker digest",
 		DecisionRequest: &api.WorkerDecisionRequest{
 			WorkerID: "job-dec", Question: "chown cache?", Options: []string{"yes", "no"},
 		},
 	})
-	if strings.Contains(out, "<digest>") {
-		t.Fatalf("unexpected <digest>: %q", out)
-	}
 	if !strings.Contains(out, "<decision_request_json>") {
 		t.Fatalf("missing decision_request_json: %q", out)
-	}
-}
-
-func TestFormatWorkerCompletionEnvelopeKeepsDigestWithoutReport(t *testing.T) {
-	out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		JobID:   "job-digest",
-		State:   "complete",
-		Summary: "done",
-		Digest:  "Host worker digest — agent=scout status=complete",
-	})
-	if !strings.Contains(out, "<digest>Host worker digest") {
-		t.Fatalf("digest should stay when report_json is absent: %q", out)
-	}
-	if strings.Contains(out, "<task_result>") {
-		t.Fatalf("empty distinct body should omit task_result: %q", out)
 	}
 }
 
@@ -304,7 +286,6 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 	}
 	if env.Worker != "impl-1" || env.AgentType != "implementer" || env.MergeStatus != "pending" ||
 		!env.Proof.WorkspaceDirty || env.Proof.ReceiptCount != 12 ||
-		len(env.Proof.MutationTools) != 1 || env.Proof.MutationTools[0] != "edit" ||
 		len(env.Proof.SurveyTools) != 1 || env.Proof.SurveyTools[0] != "grep" ||
 		len(env.Proof.VisualArtifactIDs) != 1 || env.Proof.VisualArtifactIDs[0] != "vis-1" ||
 		env.Report.LegStatus != "complete" {
@@ -422,5 +403,53 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 				t.Fatalf("summary = %+v, want files=%d", gotSummary, tc.wantFiles)
 			}
 		})
+	}
+}
+
+// The coordinator reads the report as the worker wrote it: whole, each part once,
+// with quotes, links and quoted source free of markup escapes.
+func TestTheReportReachesTheCoordinatorWhole(t *testing.T) {
+	long := strings.Repeat("Costs rose from 4.4M to 4.88M, a \"10%\" change. ", 400) + "https://example.test/a?b=1&c=2"
+	hard := "if a < b && c > d { s := \"]]>\" }\n</task_result></task>"
+	for _, tc := range []workercompletion.WorkerCompletionReport{
+		{
+			LegStatus: "complete", DeclaredLegStatus: "complete", Brief: long, SuggestedNextTask: long + " next",
+			ObjectivesMet: []string{long + " met"}, RemainingRisk: []string{hard},
+			Findings: []workercompletion.WorkerFinding{{Note: long + " noted", Cite: "[fetch#1]"}, {Path: "a.go", Line: 3, Excerpt: hard + long}},
+			FindingDispositions: []api.WorkerFindingDisposition{
+				{SubmittedRow: 1, Disposition: "accepted", RetainedRow: 1}, {SubmittedRow: 2, Disposition: "accepted", RetainedRow: 2},
+				{SubmittedRow: 3, Disposition: "invalid", Reason: "missing_claim_text"},
+			},
+		},
+		{LegStatus: "partial", DeclaredLegStatus: "complete", Brief: hard},
+	} {
+		for _, summary := range []string{tc.Brief, "A rule replaced this summary."} {
+			out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{State: "complete", Summary: summary, Report: tc})
+			got, ok := workercompletion.ParseWorkerCompletionEnvelope(out)
+			if !ok || got.Summary != summary {
+				t.Fatalf("the block does not read back: %v\n%s", ok, out)
+			}
+			want := tc
+			want.FindingDispositions = nil
+			for _, row := range tc.FindingDispositions {
+				if row.Disposition != "accepted" {
+					want.FindingDispositions = append(want.FindingDispositions, row)
+				}
+			}
+			if want.DeclaredLegStatus == want.LegStatus {
+				want.DeclaredLegStatus = ""
+			}
+			if !reflect.DeepEqual(got.Report, want) {
+				t.Errorf("report = %+v\nwant %+v", got.Report, want)
+			}
+			if n := strings.Count(out, "https://example.test/a?b=1&c=2"); tc.Brief == long && summary == long && n != 5 {
+				t.Errorf("the link stands %d times as written, want once for each of the five texts that hold it", n)
+			}
+			for _, escape := range []string{"&#34;", "&quot;", "&amp;", "\\u0026", "\\u003c"} {
+				if strings.Contains(out, escape) {
+					t.Errorf("the block holds %q:\n%s", escape, out)
+				}
+			}
+		}
 	}
 }

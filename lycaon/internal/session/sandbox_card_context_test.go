@@ -130,21 +130,16 @@ func assertBrokerRuleDenialAttribution(t *testing.T) {
 		},
 	}
 	sources := settingstest.EmptySources()
-	sources.ApprovalRules = attributionRuleSource{rules: []settings.ApprovalRule{readRule}}
+	sources.ApprovalRules = attributionRuleSource{rules: []settings.ApprovalRule{denyWriteRule, readRule}}
 	authority := settings.NewRuleApprovalGate(store, sources)
 
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 		Authority:   authority,
 		Posture:     func(string) gate.Posture { return gate.PostureBalanced },
-		Rule: func(_ context.Context, _, _, proposed string) (settings.ApprovalRule, bool) {
-			if proposed == pathgrant.Canonical(denyRoot) {
-				return denyWriteRule, true
-			}
-			return settings.ApprovalRule{}, false
-		},
 	}
 
 	wRes, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -177,6 +172,8 @@ func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
@@ -208,6 +205,8 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 	protectedRead := filepath.Join(protectedReadDir, "secret.json")
 
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 		Posture:     func(string) gate.Posture { return gate.PostureBalanced },
@@ -310,6 +309,8 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 	testutil.FailErr(t, "seed state", os.WriteFile(target, []byte("fixture"), 0o600))
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	broker := &WriteRootCheckpointBroker{
+		Authority:         settings.BypassApprovalGate{},
+		Store:             testutil.StandaloneChats{},
 		Checkpoints:       unusedWriteRootCheckpoints{t: t},
 		ReadRuntime:       runtime,
 		ApprovalsDisabled: func(string) bool { return true },

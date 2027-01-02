@@ -37,7 +37,7 @@ func TestPublicVocabularyUsesCatalogIdentities(t *testing.T) {
 			after[name] = signature
 		}
 		delete(after, names[0])
-		if err := checkVocabulary(kind, vocabulary[kind], after, map[string]retirementSuccessors{}, nil); err == nil {
+		if err := checkVocabulary(kind, vocabulary[kind], after, map[string]retirementSuccessors{}, sameSignature, nil); err == nil {
 			t.Errorf("%s removal passed", kind)
 		}
 	}
@@ -46,7 +46,7 @@ func TestPublicVocabularyUsesCatalogIdentities(t *testing.T) {
 		retyped[key] = signature
 	}
 	retyped["tokens/accent"] = `"number"`
-	if err := checkVocabulary("theme_keys", vocabulary["theme_keys"], retyped, map[string]retirementSuccessors{}, nil); err == nil {
+	if err := checkVocabulary("theme_keys", vocabulary["theme_keys"], retyped, map[string]retirementSuccessors{}, sameSignature, nil); err == nil {
 		t.Error("retyped theme key passed")
 	}
 	for _, file := range []string{"schemas/workflow_vocabulary.json", packsRoot + "/painted-wolf/platform/host/anchors/catalog.yaml", packsRoot + "/painted-wolf/platform/tools/native-tools.yaml", dispositionsPath, packsRoot + "/painted-wolf/themes/contributions/themes/example.yaml", themeUnitSchemaPath, projectRootsPath} {
@@ -99,10 +99,10 @@ const Unrelated = "other"
 	testutil.FailErr(t, "released vocabulary", err)
 	before := released["virtual_roots"]
 	after := current["virtual_roots"]
-	testutil.FailErr(t, "retained label", checkVocabulary("virtual_roots", before, after, nil, nil))
+	testutil.FailErr(t, "retained label", checkVocabulary("virtual_roots", before, after, nil, sameSignature, nil))
 	delete(after, "scratch")
 	after["replacement"] = ""
-	if err := checkVocabulary("virtual_roots", before, after, nil, nil); err == nil {
+	if err := checkVocabulary("virtual_roots", before, after, nil, sameSignature, nil); err == nil {
 		t.Fatal("renamed namespace passed")
 	}
 	for _, decl := range []string{"", "func IsVirtualRootLabel(label string) bool { return false }", predicate + "\nvar virtualRootLabels = []string{}"} {

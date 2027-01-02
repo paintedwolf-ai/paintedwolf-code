@@ -45,15 +45,16 @@ func TestMarkdownTurnRulesFireOnTheirTriggers(t *testing.T) {
 		})
 	}
 
-	t.Run(policycode.WaitHiddenText.String()+"/an uncited update before wait", func(t *testing.T) {
-		carrier := api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: "Waiting on the worker.", ToolCalls: []api.ToolCall{{ID: "w1", Name: "wait"}}}
+	t.Run(policycode.WaitHiddenText.String()+"/an unpublished update before wait", func(t *testing.T) {
+		carrier := api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: "Waiting on the worker.", ToolCalls: []api.ToolCall{{ID: "w1", Name: "command"}}}
+		args := map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`}
 		gc := oar.NewGuardContext()
-		guard.ObserveWaitVisibility(sess, []api.Message{carrier}, "wait", true, gc)
+		guard.ObserveWaitVisibility(t.Context(), sess, []api.Message{carrier}, "command", args, true, gc)
 		if !gc.Session.UnpublishedToolTextPending {
 			t.Fatal("the unpublished update owes nothing")
 		}
 		quiet := oar.NewGuardContext()
-		guard.ObserveWaitVisibility(sess, []api.Message{carrier, {ID: api.MidTurnNoteID("c1"), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Waiting on the worker [task#1]."}}, "wait", true, quiet)
+		guard.ObserveWaitVisibility(t.Context(), sess, []api.Message{carrier, {ID: api.MidTurnNoteID("c1"), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Waiting on the worker [task#1]."}}, "command", args, true, quiet)
 		if quiet.Session.UnpublishedToolTextPending {
 			t.Fatal("a published update still owes")
 		}
