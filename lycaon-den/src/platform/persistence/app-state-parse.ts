@@ -663,6 +663,7 @@ function parseCachedProject(value: unknown): CachedProject | null {
     is_draft: row.is_draft,
     promotion:
       row.promotion &&
+      (row.promotion.promotion_id === undefined || typeof row.promotion.promotion_id === "string") &&
       typeof row.promotion.destination_path === "string" &&
       typeof row.promotion.init_git === "boolean" &&
       typeof row.promotion.phase === "string" &&
