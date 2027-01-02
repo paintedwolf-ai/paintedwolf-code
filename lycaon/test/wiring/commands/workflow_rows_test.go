@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -225,8 +226,16 @@ func TestWorkflowRunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing
 	s.coordinates(t)
 	runs := s.h.Workflows.Manager
 	run := s.startsWorkflow(t, "recon-pack", "")
-	_, err := s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET workflow_version = '1.0.0' WHERE id = ?`, run.ID)
+	// Nobody can start a sealed version any more, so the run becomes what an
+	// older release stored: its version, and its own copy of the definition.
+	sealed, err := runs.Resolver.Overlay.Get("recon-pack", "1.0.0")
+	testutil.FailErr(t, "read the sealed definition", err)
+	stored, err := workflowdef.EncodeRunManifest(sealed)
+	testutil.FailErr(t, "encode the sealed definition", err)
+	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET workflow_version = ? WHERE id = ?`, sealed.Version, run.ID)
 	testutil.FailErr(t, "put the run on the sealed definition", err)
+	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE workflow_run_manifests SET manifest_yaml = ? WHERE run_id = ?`, stored, run.ID)
+	testutil.FailErr(t, "store the sealed definition with the run", err)
 
 	for i, step := range []struct {
 		tool, from, phase string
