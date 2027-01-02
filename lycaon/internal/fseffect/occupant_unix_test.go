@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -220,5 +222,61 @@ func TestOnlyAnotherProgramsVersionIsKeptAside(t *testing.T) {
 				}))
 			})
 		}
+	}
+}
+
+// On volumes without atomic exchange, a save made just before the replacement or
+// while the old entry is set aside must stay and never be overwritten.
+func TestReplacementWithoutAtomicExchangeKeepsLastMomentSave(t *testing.T) {
+	origExchange := renameExchange
+	renameExchange = func(int, string, int, string) error { return unix.ENOTSUP }
+	t.Cleanup(func() {
+		renameExchange = origExchange
+		onExchangeFallbackAside = nil
+	})
+
+	for _, tc := range []struct {
+		name       string
+		saveBefore bool
+		saveAside  bool
+		want       string
+	}{
+		{name: "no concurrent save replaces cleanly", want: "ours"},
+		{name: "saved just before fallback", saveBefore: true, want: "theirs"},
+		{name: "saved while old entry is set aside", saveAside: true, want: "theirs"},
+		{name: "saved before and again while set aside", saveBefore: true, saveAside: true, want: "newest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			folder := t.TempDir()
+			path := filepath.Join(folder, "document.txt")
+			savedInPlace(t, path, "before")
+			root, err := os.OpenRoot(folder)
+			testutil.FailErr(t, "open folder", err)
+			defer func() { _ = root.Close() }()
+			testutil.FailErr(t, "stage", root.WriteFile("staged", []byte("ours"), 0o600))
+			defer func() { _ = root.Remove("staged") }()
+
+			if tc.saveBefore {
+				savedByRename(t, path, "theirs")
+			}
+			onExchangeFallbackAside = nil
+			if tc.saveAside {
+				content := "theirs"
+				if tc.saveBefore {
+					content = "newest"
+				}
+				onExchangeFallbackAside = func() {
+					savedByRename(t, path, content)
+				}
+			}
+			err = ReplaceChild(root, "staged", "document.txt", Occupant{Exists: true, SHA256: digestOf("before")})
+			if tc.want == "ours" {
+				testutil.FailErr(t, "replace without swap", err)
+			} else if !errors.Is(err, ErrPredicateChanged) {
+				t.Fatalf("ReplaceChild = %v, want ErrPredicateChanged", err)
+			}
+			_ = root.Remove("staged")
+			holdsAlone(t, path, tc.want)
+		})
 	}
 }
