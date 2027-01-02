@@ -1141,4 +1141,87 @@ func TestPersonStopClosesUnstartedWorkerAndKeepsStartedWorkerOpen(t *testing.T) 
 			t.Fatalf("started worker was closed on person stop: %+v", w)
 		}
 	})
+
+	t.Run("requeued after answered question stays open", func(t *testing.T) {
+		ctx := t.Context()
+		f := newSettlementFixture(t, 1)
+		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-asked"}, nil)
+		won, err := f.q.Complete(ctx, claimed, api.WorkerResult{
+			Status:  string(api.WorkerSummaryStatusNeedsDecision),
+			Summary: "Waiting for a decision",
+		})
+		testutil.FailErr(t, "suspend for decision", err)
+		if !won {
+			t.Fatal("suspend claim lost")
+		}
+		resumed, err := db.New(f.db).ResumeWorkerJobDecision(ctx, db.ResumeWorkerJobDecisionParams{
+			ID:             claimed.ID,
+			ChildSessionID: db.NullString(claimed.ChildSessionID),
+		})
+		testutil.FailErr(t, "resume after answered question", err)
+		if resumed != 1 {
+			t.Fatalf("resumed rows = %d, want 1", resumed)
+		}
+		requeued, ok := f.q.reads.Get(claimed.ID)
+		if !ok || requeued.Status != api.WorkerStatusPending || requeued.StartedAt != nil || requeued.Attempt != 1 {
+			t.Fatalf("requeued job = %+v, want pending with nil started_at and attempt=1", requeued)
+		}
+		svc := &CancelService{Queue: f.q, Tasks: f.q.reads}
+		_, err = svc.CancelJob(ctx, claimed.ID, "stop before reclaim")
+		testutil.FailErr(t, "person stop after answered question", err)
+		w, err := f.records.Worker(ctx, f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "read worker", err)
+		if w.ClosedAt != "" {
+			t.Fatalf("worker that worked before answered question was closed on person stop: %+v", w)
+		}
+	})
+}
+
+func TestSecondStopWithFirstJobIDStopsFollowingRound(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		byPerson  bool
+		wantState api.WorkerStatus
+	}{
+		{name: "person stop", byPerson: true, wantState: api.WorkerStatusCanceled},
+		{name: "coordinator stop", byPerson: false, wantState: api.WorkerStatusRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newSettlementFixture(t, 4)
+			f.startReadRound(t)
+			f.requestStop(t)
+			f.fence(t)
+			f.instruct(t, "after-stop", "continue with round 2")
+			f.settleStopped(t)
+
+			nextJobID := NextRoundJobID("job-1")
+			claimedNext, err := f.q.ClaimNext(ctx, ClaimRequest{
+				ProjectID:       testdbseed.DefaultProjectID,
+				ClaimedBy:       "test",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "claim round 2", err)
+			if claimedNext == nil || claimedNext.ID != nextJobID {
+				t.Fatalf("claimed round 2 = %+v, want %s", claimedNext, nextJobID)
+			}
+
+			svc := &CancelService{Queue: f.q, Tasks: f.q.reads}
+			var res api.WorkerCancelResult
+			if tc.byPerson {
+				res, err = svc.CancelJob(ctx, "job-1", "second stop")
+			} else {
+				res, err = svc.CancelForSession(ctx, f.coord.SessionID, "job-1", "second stop")
+			}
+			testutil.FailErr(t, "second stop with first job id", err)
+			if res.JobID != nextJobID || res.Status != tc.wantState {
+				t.Fatalf("second stop = (%s, %s), want (%s, %s)", res.JobID, res.Status, nextJobID, tc.wantState)
+			}
+			stop, err := workerrecords.ReadJobStop(ctx, db.New(f.db), nextJobID)
+			testutil.FailErr(t, "read stop of round 2", err)
+			if stop == nil {
+				t.Fatalf("round 2 (%s) has no recorded stop after second stop on job-1", nextJobID)
+			}
+		})
+	}
 }
