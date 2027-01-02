@@ -120,8 +120,8 @@ func TestSelectSkillPreloadGatesStockSkillsByTurnOfferedTools(t *testing.T) {
 		hostFacts: testHostFacts,
 		Ledger:    turnload.NewLedger(),
 		decider:   &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster[:1], nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster[:1], nil, nil
 		},
 	}
 	m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
@@ -151,8 +151,8 @@ func TestSelectSkillPreloadGatesStockSkillsByTurnOfferedTools(t *testing.T) {
 
 	// User-provided skills remain eligible regardless of offered tools.
 	m.Ledger = turnload.NewLedger()
-	m.skills = func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-		return roster[1:], nil
+	m.skills = func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+		return roster[1:], nil, nil
 	}
 	decision = &Decision{
 		catalog: spec,
@@ -264,8 +264,8 @@ func TestTurnDecisionHoldsEnginePriorityAcrossBothCalls(t *testing.T) {
 		hostFacts: testHostFacts,
 		Ledger:    turnload.NewLedger(),
 		decider:   fake,
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return []skills.Skill{{Name: "user-skill", Description: "Custom project skill.", Body: "Do the work.", UserProvided: true}}, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return []skills.Skill{{Name: "user-skill", Description: "Custom project skill.", Body: "Do the work.", UserProvided: true}}, nil, nil
 		},
 	}
 	m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {

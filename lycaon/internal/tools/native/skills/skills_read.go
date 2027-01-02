@@ -20,7 +20,7 @@ import (
 
 // SkillsReadTool renders instructions and reads approved resources.
 type SkillsReadTool struct {
-	Skills       func(ctx context.Context, tctx tools.ToolContext) []skills.Skill
+	Skills       func(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error)
 	TemplateVars func(ctx context.Context, tctx tools.ToolContext) (map[string]any, error)
 	// PackConfiguration resolves settings for the skill's provider pack.
 	PackConfiguration func(ctx context.Context, tctx tools.ToolContext, packID string) map[string]any
@@ -33,7 +33,10 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	catalog := t.catalog(ctx, tctx)
+	catalog, err := t.catalog(ctx, tctx)
+	if err != nil {
+		return "", err
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -223,9 +226,9 @@ func (t *SkillsReadTool) lookup(ctx context.Context, tctx tools.ToolContext, nee
 	return turnload.LookupSkills(ctx, nil, turnload.LookupSpec{}, need, catalog)
 }
 
-func (t *SkillsReadTool) catalog(ctx context.Context, tctx tools.ToolContext) []skills.Skill {
+func (t *SkillsReadTool) catalog(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error) {
 	if t == nil || t.Skills == nil {
-		return nil
+		return nil, fmt.Errorf("skills catalog not configured")
 	}
 	return t.Skills(ctx, tctx)
 }

@@ -46,7 +46,11 @@ func (m *Service) selectSkillPreload(ctx context.Context, sess *api.Session, pro
 		return
 	}
 	decision.reader = reader
-	roster, _ := m.skills(ctx, sess, profileID, roots)
+	roster, _, err := m.skills(ctx, sess, profileID, roots)
+	if err != nil {
+		turnLoadLog.Warn("skill preload roster load failed", "session_id", sess.ID, "error", err)
+		return
+	}
 	roster = eligibleSkillsForReader(roster, reader)
 	decision.ranking = turnload.RankSkills(ctx, m.Decider(), decision.catalog.Turn.Deadline(), text, roster)
 	decision.skill, decision.skillScore = RankedSkillPreload(decision.ranking, roster, decision.catalog.Turn.Skills)

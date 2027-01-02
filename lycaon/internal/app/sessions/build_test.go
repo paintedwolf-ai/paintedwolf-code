@@ -87,9 +87,9 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 
 	// This skill requires web_search or fetch_url.
 	restricted := coordinator
-	restricted.Identity.Agent = "mystery-agent"
+	restricted.Identity.Agent = "implementer"
 	restricted.Turn.TurnSurfaceID = ""
-	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "recall"}
+	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "command"}
 	restricted = withRequestReader(t, restricted)
 	out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, restricted)
 	if err != nil {

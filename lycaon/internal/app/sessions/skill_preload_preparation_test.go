@@ -180,3 +180,30 @@ func TestResearchSkillNamesRequestToolsWhenWebToolsAreLoadable(t *testing.T) {
 		t.Fatalf("loadable web tools did not instruct request_tools:\n%s", body)
 	}
 }
+
+func TestWiredSkillsCatalogReturnsErrorOnMissingSessionOrInvalidReader(t *testing.T) {
+	rt, sessionID := newWiredSkillHost(t)
+
+	// Missing session fails as a real error instead of looking like an empty catalog.
+	_, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: "missing-session-id"},
+	})
+	if err == nil {
+		t.Fatal("expected error for missing session")
+	}
+	var reject *toolrejection.ToolReject
+	if errors.As(err, &reject) && reject.Code == policycode.SkillUnknown {
+		t.Fatalf("missing session returned SKILL_UNKNOWN instead of catalog load error: %v", err)
+	}
+
+	// Invalid reader fails as a real error instead of looking like an empty catalog.
+	_, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sessionID},
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid reader")
+	}
+	if errors.As(err, &reject) && reject.Code == policycode.SkillUnknown {
+		t.Fatalf("invalid reader returned SKILL_UNKNOWN instead of catalog load error: %v", err)
+	}
+}

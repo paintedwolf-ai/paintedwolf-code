@@ -31,8 +31,8 @@ func TestReadSkillForToolGatesStockSkillsByOfferedToolsAndCopiesResources(t *tes
 	m := &Service{
 		Ledger:  ledger,
 		decider: &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster, nil, nil
 		},
 	}
 	m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
@@ -109,8 +109,8 @@ func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 			m := &Service{
 				Ledger:  ledger,
 				decider: &decidetest.Fake{Scores: []float64{3.8}},
-				skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-					return roster, nil
+				skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+					return roster, nil, nil
 				},
 			}
 			m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
@@ -156,8 +156,8 @@ func TestReadSkillForToolReadsTheCarryingRequest(t *testing.T) {
 	m := &Service{
 		Ledger:  turnload.NewLedger(),
 		decider: &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster, nil, nil
 		},
 	}
 	readTool := &skilltools.SkillsReadTool{

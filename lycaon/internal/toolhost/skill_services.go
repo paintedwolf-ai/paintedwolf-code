@@ -21,7 +21,7 @@ func (r *SkillServices) RenderSkillBody(ctx context.Context, tctx tools.ToolCont
 	return r.skillsReadTool.RenderBody(ctx, tctx, sk)
 }
 
-func (r *SkillServices) SetSkillsCatalog(fn func(ctx context.Context, tctx tools.ToolContext) []skills.Skill) {
+func (r *SkillServices) SetSkillsCatalog(fn func(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error)) {
 	if r == nil || r.skillsReadTool == nil {
 		return
 	}

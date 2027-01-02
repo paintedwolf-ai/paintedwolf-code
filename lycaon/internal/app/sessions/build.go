@@ -277,7 +277,7 @@ func WireSkillServices(mgr *session.Host, skillsSvc *toolhost.SkillServices) {
 	if mgr == nil || skillsSvc == nil {
 		return
 	}
-	skillsSvc.SetSkillsCatalog(func(ctx context.Context, tctx tools.ToolContext) []skills.Skill {
+	skillsSvc.SetSkillsCatalog(func(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error) {
 		roots := make([]string, 0, len(tctx.Source.Roots))
 		for _, r := range tctx.Source.Roots {
 			if path := strings.TrimSpace(r.Path); path != "" {
@@ -286,13 +286,15 @@ func WireSkillServices(mgr *session.Host, skillsSvc *toolhost.SkillServices) {
 		}
 		sess, err := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
 		if err != nil {
-			slog.WarnContext(ctx, "read session for skills catalog failed; returning no skills", "session_id", tctx.Identity.SessionID, "error", err)
-			return nil
+			return nil, fmt.Errorf("read session %q for skills catalog: %w", tctx.Identity.SessionID, err)
 		}
-		loaded, _ := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
+		loaded, _, err := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
+		if err != nil {
+			return nil, fmt.Errorf("load skills catalog: %w", err)
+		}
 		reader := tctx.Turn.Reader
 		if !reader.Valid() {
-			return nil
+			return nil, fmt.Errorf("skills catalog requires a valid turn reader")
 		}
 		reachable := make([]skills.Skill, 0, len(loaded))
 		for _, skill := range loaded {
@@ -300,7 +302,7 @@ func WireSkillServices(mgr *session.Host, skillsSvc *toolhost.SkillServices) {
 				reachable = append(reachable, skill)
 			}
 		}
-		return reachable
+		return reachable, nil
 	})
 	skillsSvc.SetSkillTemplateVars(func(ctx context.Context, tctx tools.ToolContext) (map[string]any, error) {
 		reader := tctx.Turn.Reader

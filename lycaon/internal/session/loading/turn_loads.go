@@ -3,7 +3,6 @@ package loading
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
