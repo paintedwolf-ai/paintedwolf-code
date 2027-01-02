@@ -734,7 +734,7 @@
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} targets a parallel progress board."
     },
     "COORDINATOR_READ_OUTSIDE_SCOPE": {
-      "branch_instruction": "Use paths within read_globs and survey inline first.",
+      "branch_instruction": "Stay with the paths of this step",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope"
@@ -792,10 +792,10 @@
       "summary": "The copy path {{ paintedwolf.path }} is protected."
     },
     "COPY_SIZE_EXCEEDED": {
-      "branch_instruction": "Resolve the full-file byte budget before retrying the unfinished pair",
+      "branch_instruction": "Go on with the files that fit and name the one that does not",
       "category": "recoverable",
       "emit": "guard:copy",
-      "summary": "A copy source exceeded max_file_bytes {{ paintedwolf.max_file_bytes }}; this attempt observed {{ paintedwolf.size }} bytes."
+      "summary": "The file has {{ paintedwolf.size }} bytes; one copy may have {{ paintedwolf.max_file_bytes }}."
     },
     "COPY_SYMLINK_ESCAPE": {
       "branch_instruction": "Respect resolved-source authority",
@@ -820,10 +820,10 @@
       "summary": "The requested working directory {{ paintedwolf.cwd }} is outside this invocation's permitted directory scope."
     },
     "CWD_SCRATCH_NOT_VERIFICATION": {
-      "branch_instruction": "Run verification targets against session-folder or @label paths",
+      "branch_instruction": "Run the check in a folder of the project",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "Verification commands cannot run with scratch working directory {{ paintedwolf.cwd }}."
+      "summary": "A check cannot run in the scratch folder {{ paintedwolf.cwd }}."
     },
     "DECISION_CHANGED": {
       "branch_instruction": "Inspect the current worker state before retrying.",
@@ -853,7 +853,7 @@
       "branch_instruction": "Do not broaden the target set or remove a non-empty directory",
       "category": "recoverable",
       "emit": "guard:delete",
-      "summary": "This delete call is restricted to files, but the selected path is a directory."
+      "summary": "This removal covers files only, and the path is a directory."
     },
     "DELETE_NOT_EMPTY": {
       "branch_instruction": "Confirm child-deletion intent before making the directory empty",
@@ -862,7 +862,7 @@
       "summary": "delete rejected non-empty directory {{ paintedwolf.path }} ({{ paintedwolf.entries }} entries)."
     },
     "DELETE_NOT_FOUND": {
-      "branch_instruction": "Confirm path or remove from paths[]",
+      "branch_instruction": "Confirm the path or leave it out",
       "category": "recoverable",
       "emit": "guard:delete",
       "summary": "delete path {{ paintedwolf.path }} does not exist in the workspace."
@@ -3079,7 +3079,7 @@
       "branch_instruction": "Reconcile the resulting evidence before resubmitting the verdict.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "Required review evidence is unavailable for these inputs."
+      "summary": "The verdict needs a review that has not been delivered yet."
     },
     "SUBMIT_VERDICT_SCANS_PENDING": {
       "branch_instruction": "Do not submit a partial inventory or start another scan to replace one that is still running.",
@@ -3691,7 +3691,7 @@
       "branch_instruction": "Select an available worker type",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The requested worker type is not available on this host."
+      "summary": "The agent {{ paintedwolf.agent_type }} is not available on this host."
     },
     "WORKER_URL_NOT_OBSERVED": {
       "branch_instruction": "Cite only observed URLs, or drop the citation and name the gap in remaining_risk — do not re-emit the same unobserved URL.",
@@ -3700,10 +3700,10 @@
       "summary": "Worker cited {{ paintedwolf.offender_count }} URL(s) not observed in web tool results."
     },
     "WORKER_WORKSPACE_REQUIRED": {
-      "branch_instruction": "Ask the user to attach a folder, then dispatch again",
+      "branch_instruction": "Ask the user to add the folder, or do without it",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The requested worker type requires an attached project folder."
+      "summary": "The agent {{ paintedwolf.agent_type }} works in a project folder, and this chat has none."
     },
     "WORKER_WRITE_WITHOUT_BRANCH": {
       "branch_instruction": "Report the missing worker write workspace",
