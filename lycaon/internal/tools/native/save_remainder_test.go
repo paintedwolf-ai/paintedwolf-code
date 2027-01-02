@@ -27,11 +27,10 @@ func TestApplyAgentFileReportsRemainderWhenLastUnlinkFails(t *testing.T) {
 
 	out := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
-		Effects: tools.ToolEffectsContext{Out: out},
+		Effects: tools.InvocationEffects{Out: out},
 	}
 	target := mutationTarget{
 		Abs:      abs,
-		Display:  "sample.txt",
 		Location: fseffect.Location{Root: dir, Rel: "sample.txt"},
 	}
 	err := applyAgentFileAdmitted(t.Context(), tc, sourceview.Edited(abs), target, []byte("after\n"), []byte("before\n"), textfile.SHA256([]byte("before\n")), nil)
@@ -44,7 +43,7 @@ func TestApplyAgentFileReportsRemainderWhenLastUnlinkFails(t *testing.T) {
 	}
 
 	fb := out.Facts.FeedbackFor(policycode.SaveRemainderLeft)
-	if fb == nil {
+	if fb.Code == "" {
 		t.Fatal("expected SaveRemainderLeft feedback on ToolInvocationOut")
 	}
 	remainders, _ := fb.Details["remainder_paths"].([]string)
@@ -68,17 +67,18 @@ func TestAgentStreamCommitReportsRemainderWhenLastUnlinkFails(t *testing.T) {
 
 	out := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
-		Effects: tools.ToolEffectsContext{Out: out},
+		Effects: tools.InvocationEffects{Out: out},
 	}
+	mode := os.FileMode(0o644)
 	_, err := applyAgentStream(t.Context(), tc, sourceview.Edited(abs), agentStreamRequest{
-		Target: mutationTarget{Abs: abs, Display: "stream.txt", Location: fseffect.Location{Root: dir, Rel: "stream.txt"}},
+		Target: mutationTarget{Abs: abs, Location: fseffect.Location{Root: dir, Rel: "stream.txt"}},
 		Source: bytes.NewReader([]byte("new\n")),
-		Mode:   0o644,
+		Mode:   &mode,
 	})
 	testutil.FailErr(t, "applyAgentStream should succeed when only final unlink fails", err)
 
 	fb := out.Facts.FeedbackFor(policycode.SaveRemainderLeft)
-	if fb == nil {
+	if fb.Code == "" {
 		t.Fatal("expected SaveRemainderLeft feedback on ToolInvocationOut")
 	}
 	remainders, _ := fb.Details["remainder_paths"].([]string)
@@ -108,7 +108,7 @@ func (r remainderEditorDocs) ApplyAgentEdit(_ context.Context, _ string, edit to
 	}, nil
 }
 
-func (r remainderEditorDocs) AdvanceAgentRead(string, string, tools.EditorReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
+func (r remainderEditorDocs) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
 }
 
 func TestEditorDocumentPublicationDoorsReportRemainder(t *testing.T) {
@@ -118,7 +118,7 @@ func TestEditorDocumentPublicationDoorsReportRemainder(t *testing.T) {
 	t.Run("ApplyReviewedDocumentEdit", func(t *testing.T) {
 		out := &tools.ToolInvocationOut{}
 		tc := tools.ToolContext{
-			Effects: tools.ToolEffectsContext{Out: out},
+			Effects: tools.InvocationEffects{Out: out},
 		}
 		target := DocumentEditTarget{RootID: "r1", Path: "file.txt", Abs: "/workspace/file.txt"}
 		edit := tools.EditorDocumentEdit{DocumentID: "doc-1", ExpectedRevision: 1, Content: "after\n"}
@@ -128,7 +128,7 @@ func TestEditorDocumentPublicationDoorsReportRemainder(t *testing.T) {
 			t.Fatalf("applied.Remainder = %q, want %q", applied.Remainder, aside)
 		}
 		fb := out.Facts.FeedbackFor(policycode.SaveRemainderLeft)
-		if fb == nil {
+		if fb.Code == "" {
 			t.Fatal("expected SaveRemainderLeft feedback")
 		}
 		remainders, _ := fb.Details["remainder_paths"].([]string)

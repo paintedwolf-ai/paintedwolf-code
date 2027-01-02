@@ -93,7 +93,7 @@ func TestMergeWorkerRoundEvidenceClassifiesUncheckableAndGoneEvents(t *testing.T
 	t.Run("removed scratch subfolder is gone", func(t *testing.T) {
 		scratchDir := t.TempDir()
 		session := evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "@scratch/sub/note.txt", Body: []string{"1: hi"}}})
-		session.SetOwnFolders(projectroot.SessionAreas{Scratch: scratchDir})
+		session.SetOwnWrites(nil, projectroot.SessionAreas{Scratch: scratchDir})
 
 		merged, unavailable := MergeWorkerRoundEvidence(evidence.CitationRoots{ProjectDir: t.TempDir()}, evidence.Ledger{}, session)
 		if _, ok := merged.Handles["read#1"]; ok {
@@ -122,7 +122,7 @@ func TestMergeWorkerRoundEvidenceClassifiesUncheckableAndGoneEvents(t *testing.T
 		activeDir := t.TempDir()
 		session := evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "@detached/file.go", Body: []string{"1: package p"}}})
 		roots := evidence.CitationRoots{
-			Roots:        []projectroot.RootRef{{ID: "r1", Alias: "app", Path: activeDir}},
+			Roots:        []projectroot.RootRef{{ID: "r1", Label: "app", Path: activeDir}},
 			ActiveRootID: "r1",
 		}
 

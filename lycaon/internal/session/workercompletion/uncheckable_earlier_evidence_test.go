@@ -80,7 +80,7 @@ func TestUncheckableAndGoneEarlierObservationsBothWays(t *testing.T) {
 				dir := t.TempDir()
 				scratchDir := t.TempDir()
 				session := evidence.AssembleLedger([]evidence.Record{fileReadRecord("read#1", "@scratch/sub/note.txt", "scratch note\n")})
-				session.SetOwnFolders(projectroot.SessionAreas{Scratch: scratchDir})
+				session.SetOwnWrites(nil, projectroot.SessionAreas{Scratch: scratchDir})
 				return dir, nil, "", session, roundOK(dir), workercompletion.WorkerFinding{Path: "@scratch/sub/note.txt", Evidence: "read#1", Line: 1, Excerpt: "scratch note"}
 			},
 			wantFactKey:    guidance.CitationsFileGone,
@@ -105,7 +105,7 @@ func TestUncheckableAndGoneEarlierObservationsBothWays(t *testing.T) {
 			name: "detached project folder",
 			setup: func(t *testing.T) (string, []projectroot.RootRef, string, evidence.Ledger, evidence.Ledger, workercompletion.WorkerFinding) {
 				activeDir := t.TempDir()
-				roots := []projectroot.RootRef{{ID: "r1", Alias: "main", Path: activeDir}}
+				roots := []projectroot.RootRef{{ID: "r1", Label: "main", Path: activeDir}}
 				session := evidence.AssembleLedger([]evidence.Record{fileReadRecord("read#1", "@detached/mod.go", "package mod\n")})
 				return activeDir, roots, "r1", session, roundOK(activeDir), workercompletion.WorkerFinding{Path: "@detached/mod.go", Evidence: "read#1", Line: 1, Excerpt: "package mod"}
 			},
