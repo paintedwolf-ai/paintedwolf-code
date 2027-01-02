@@ -123,7 +123,11 @@ func TestProgramVerdictReflectsNonzeroExecutions(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newCheckFixture(t, c.source)
-			result := f.check(t, c.source)
+			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": c.source},
+				(&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner(), DeclaredCommand: f.Runtime.DeclaredCommand}).Run)
+			testutil.FailErr(t, "run "+c.name, err)
+			var result command.ProgramOutcome
+			testutil.FailErr(t, "decode "+c.name, json.Unmarshal([]byte(raw), &result))
 			if result.Status != 0 {
 				t.Fatalf("status = %d, want 0 (result=%+v)", result.Status, result)
 			}
