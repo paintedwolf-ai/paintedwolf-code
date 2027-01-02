@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -85,8 +87,15 @@ func TestARecordChangeKeepsItsOwnStatusUnderVerify(t *testing.T) {
 			if c.failed {
 				verdict = evidence.GateVerdictFailed
 			}
-			if len(runs) != 1 || runs[0].IsCheck || runs[0].Command != program || runs[0].ExitCode != got.Status || runs[0].Verdict != string(verdict) {
+			if len(runs) != 1 || runs[0].IsCheck || runs[0].Command != program || runs[0].Verdict != string(verdict) {
 				t.Errorf("program status %d, recorded %+v", got.Status, runs)
+			}
+			session, err := s.h.Store.Sessions.Get(t.Context(), s.session)
+			testutil.FailErr(t, "read the session", err)
+			records, err := s.h.Sessions.Manager.Verification.ReadSourceRecords(t.Context(), session)
+			testutil.FailErr(t, "read the stored run", err)
+			if len(records) != 1 || fmt.Sprint(records[0].Artifacts["exit_code"]) != strconv.Itoa(got.Status) {
+				t.Errorf("program status %d, stored %+v", got.Status, records)
 			}
 			if got.Verification == nil || !got.Verification.OnlyChangedRecords {
 				t.Errorf("verification %+v", got.Verification)
