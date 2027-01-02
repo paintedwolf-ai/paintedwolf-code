@@ -75,7 +75,7 @@ func TestSQLThatDoesNotCompileIsPlaced(t *testing.T) {
 // statement names, or the database that holds the table. A saved table is neither.
 func TestAMissingNameIsAnsweredFromTheDeclaredRelations(t *testing.T) {
 	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
-	_, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE mine(id, title)")
+	_, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE mine(id, title); CREATE TABLE notes(id, title)")
 	testutil.FailErr(t, "seed", err)
 	visible := func(names ...string) (columns []string) {
 		for _, name := range names {
@@ -98,6 +98,7 @@ func TestAMissingNameIsAnsweredFromTheDeclaredRelations(t *testing.T) {
 		"a column of several":           {"records.db", "SELECT m.nosuch FROM messages m JOIN observations o", visible("messages", "observations"), ""},
 		"a table named twice":           {"records.db", "SELECT a.nosuch FROM messages a JOIN messages b", visible("messages"), ""},
 		"a saved table keeps its names": {"root.db", "SELECT titel FROM mine", nil, ""},
+		"also under a relation's name":  {"root.db", "SELECT titel FROM notes", nil, ""},
 		"a table of a folder":           {"records.db", "SELECT path FROM source_files LIMIT 1", nil, recordrelations.RootDatabase},
 		"a table of the records":        {"root.db", "SELECT body FROM messages LIMIT 1", nil, recordrelations.RecordsDatabase},
 		"a table of no database":        {"root.db", "SELECT body FROM nosuch LIMIT 1", nil, ""},

@@ -244,7 +244,8 @@ func (s *session) missingName(ctx context.Context, tokens []string) *SQLFaultErr
 const maxFaultColumns = 80
 
 // stateColumns lists the columns of the declared relations among tables. A table
-// that someone saved is not one: its names are not the host's to repeat.
+// that someone saved is not one, also under the name of a relation: its names are
+// not the host's to repeat.
 func (s *session) stateColumns(fault *SQLFaultError, tables []string) {
 	listed := map[string]bool{}
 	for _, table := range tables {
@@ -253,16 +254,19 @@ func (s *session) stateColumns(fault *SQLFaultError, tables []string) {
 		if readable, _ := s.store.policy.MayRead(db, name); !readable || listed[obj.Qualified()] {
 			continue
 		}
-		listed[obj.Qualified()] = true
+		var names, quoted []string
 		for _, column := range obj.Columns {
-			switch {
-			case column.Hidden:
-			case len(fault.Columns) == maxFaultColumns:
-				fault.ColumnsMore++
-			default:
-				fault.Columns = append(fault.Columns, obj.Name+"."+column.Name)
+			if !column.Hidden {
+				names, quoted = append(names, obj.Name+"."+column.Name), append(quoted, quote(column.Name))
 			}
 		}
+		if lacks, err := sqlconn.LacksColumn(s.store.c, table, quoted...); err != nil || lacks {
+			continue
+		}
+		listed[obj.Qualified()] = true
+		shown := min(len(names), maxFaultColumns-len(fault.Columns))
+		fault.Columns = append(fault.Columns, names[:shown]...)
+		fault.ColumnsMore += len(names) - shown
 	}
 }
 

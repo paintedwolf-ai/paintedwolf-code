@@ -1,10 +1,13 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -56,7 +59,9 @@ func TestAChatCitesLinesOfItsOwnScratch(t *testing.T) {
 	a := newWatchApp(t)
 	cite := func(path string, line int) string {
 		t.Helper()
-		ev, err := sessionstore.NewSQL(a.DB).Evidence.LoadLedger(t.Context(), a.session.ID)
+		store := sessionstore.NewSQL(a.DB)
+		store.SetDataDir(db.DataDir(a.DB))
+		ev, err := store.Evidence.LoadLedger(t.Context(), a.session.ID)
 		testutil.FailErr(t, "load ledger", err)
 		roots := evidence.CitationRoots{Roots: a.context.Source.Roots, ActiveRootID: a.context.Source.ActiveRootID, ProjectDir: a.dir}
 		return guidance.FindingCitation(roots, ev, path, line, "")
@@ -69,7 +74,7 @@ func TestAChatCitesLinesOfItsOwnScratch(t *testing.T) {
 	for _, spelling := range []string{"$scratch/", "@scratch/"} {
 		for place, want := range map[string]bool{"log.txt:2": true, "log.txt:3": false, "plan.md:2": true, "plan.md:9": false} {
 			name, line, _ := evidence.SplitPathLineToken(place)
-			if got := cite(spelling+name, line); (got != "") != want {
+			if got := cite(spelling+name, line); strings.HasSuffix(got, fmt.Sprintf(":%d]", line)) != want {
 				t.Errorf("%s%s cited as %q, want it to count: %t", spelling, place, got, want)
 			}
 		}
