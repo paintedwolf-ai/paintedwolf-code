@@ -43,15 +43,15 @@ func TestDelayedVerificationHookReadErrorIsUnverifiable(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			runs := &captureSourceRuns{}
-			tc := tools.ToolContext{
+			toolCtx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "sess-1", ToolCallID: "call-1"},
 				Source: tools.InvocationSource{
 					Roots:        []projectroot.RootRef{{ID: "r1", Label: "ws", Path: t.TempDir(), IsPrimary: true}},
 					ActiveRootID: "r1",
 				},
 			}
-			tc.Execution.VerificationCheck = true
-			paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+			toolCtx.Execution.VerificationCheck = true
+			paths, err := projectpaths.NewProgramPaths(t.Context(), nil, toolCtx, "")
 			if err != nil {
 				t.Fatalf("new program paths: %v", err)
 			}
@@ -60,7 +60,7 @@ func TestDelayedVerificationHookReadErrorIsUnverifiable(t *testing.T) {
 				run: &programRun{
 					source: "go test ./...",
 					tool:   "command",
-					tc:     tc,
+					tc:     toolCtx,
 				},
 				paths:      paths,
 				sources:    &checkSources{},
