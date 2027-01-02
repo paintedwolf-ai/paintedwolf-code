@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -41,11 +42,18 @@ func TestAPlanChangeIsNoCheck(t *testing.T) {
 			}
 			runs, err := s.h.Sessions.Manager.Verification.WorkerSourceRuns(t.Context(), s.session)
 			testutil.FailErr(t, "read recorded runs", err)
-			if len(runs) != 1 || runs[0].IsCheck != (c.checked != "") || (runs[0].Verdict == string(evidence.GateVerdictPassed)) != runs[0].IsCheck {
-				t.Fatalf("recorded runs %+v", runs)
+			var checked []string
+			for _, run := range runs {
+				if run.IsCheck {
+					checked = append(checked, run.Command)
+				}
+				// A background job has a run of its own, which is no check.
+				if (run.IsCheck || c.checked == "") && (run.Verdict == string(evidence.GateVerdictPassed)) != run.IsCheck {
+					t.Errorf("recorded run %+v", run)
+				}
 			}
-			if runs[0].IsCheck && runs[0].Command != c.checked {
-				t.Errorf("recorded the check %q, want %q", runs[0].Command, c.checked)
+			if strings.Join(checked, ";;") != c.checked {
+				t.Errorf("recorded the checks %q, want %q", checked, c.checked)
 			}
 		})
 	}
