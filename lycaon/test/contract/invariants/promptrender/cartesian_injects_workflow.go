@@ -368,7 +368,7 @@ func renderStructuralInjectVariants(
 		}
 		sum.InjectAndGuidanceCount++
 		if strings.TrimSpace(out) != "" {
-			viols := checkClaimsOnce(s, fmt.Sprintf("reader-inject/%s[%d]", tc.ref, i), out, cr.auth, cr.state.Mode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+			viols := checkClaimsOnce(s, fmt.Sprintf("reader-inject/%s[%d]", tc.ref, i), out, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 			sum.Violations = append(sum.Violations, viols...)
 		}
 	}
