@@ -155,11 +155,8 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 		}
 	}
 	ts, hasText := root.source.(relation.TextSource)
-	wantLines := slices.Contains(names, "lines")
+	wantLines := hasText && slices.Contains(names, "lines")
 	if wantLines {
-		if !hasText {
-			return relation.Snapshot{}, errors.New("lines requires a text source")
-		}
 		names = slices.DeleteFunc(names, func(n string) bool { return n == "lines" })
 	}
 	if len(names) == 0 && wantLines {

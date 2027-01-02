@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/textfile"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 type textFixture struct {
@@ -52,11 +51,11 @@ func (f *textFixture) OpenText(_ context.Context, path string, _ bool) (relation
 	return relation.TextFile{
 		Path:        path,
 		FileVersion: sha,
-		Pin: toolcontract.SourcePin{
+		Pin: relation.SourcePin{
 			SourceID:       "disk:/" + path,
 			Revision:       "sha256:" + sha,
 			SHA256:         sha,
-			Representation: toolcontract.OriginalEncodedBytes,
+			Representation: "original_encoded_bytes",
 			StartByte:      0,
 			EndByte:        int64(len(data)),
 		},

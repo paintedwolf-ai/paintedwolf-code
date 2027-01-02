@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"modernc.org/sqlite/vtab"
 )
 
@@ -24,7 +23,9 @@ type table struct {
 
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	if t.key.name == "lines" {
-		return linesBestIndex(info)
+		if s := t.m.scans[t.key]; s == nil || s.streaming {
+			return linesBestIndex(info)
+		}
 	}
 	info.EstimatedRows = 50000
 	info.EstimatedCost = 50000
@@ -70,7 +71,7 @@ type cursor struct {
 	offset   int
 	lazyPath string
 	lazyText string
-	lazyPin  toolcontract.SourcePin
+	lazyPin  relation.SourcePin
 	lazyOK   bool
 }
 
@@ -193,13 +194,13 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	return row[col], nil
 }
 
-func (c *cursor) loadLazyFile(path string) (string, toolcontract.SourcePin, bool, error) {
+func (c *cursor) loadLazyFile(path string) (string, relation.SourcePin, bool, error) {
 	if c.lazyPath == path {
 		return c.lazyText, c.lazyPin, c.lazyOK, nil
 	}
 	c.lazyPath = path
 	c.lazyText = ""
-	c.lazyPin = toolcontract.SourcePin{}
+	c.lazyPin = relation.SourcePin{}
 	c.lazyOK = false
 	explicit := c.indexed || (c.s.explicitPath != "" && c.s.explicitPath == path)
 	tf, ok, omitted, err := c.s.textSource.OpenText(c.ctx, path, explicit)
@@ -208,23 +209,23 @@ func (c *cursor) loadLazyFile(path string) (string, toolcontract.SourcePin, bool
 	}
 	if err != nil {
 		c.t.m.recordFailure(err)
-		return "", toolcontract.SourcePin{}, false, err
+		return "", relation.SourcePin{}, false, err
 	}
 	if !ok || tf.Reader == nil {
-		return "", toolcontract.SourcePin{}, false, nil
+		return "", relation.SourcePin{}, false, nil
 	}
 	data, readErr := io.ReadAll(tf.Reader)
 	closeErr := tf.Reader.Close()
 	if readErr != nil {
 		c.t.m.recordFailure(readErr)
-		return "", toolcontract.SourcePin{}, false, readErr
+		return "", relation.SourcePin{}, false, readErr
 	}
 	if closeErr != nil {
 		c.t.m.recordFailure(closeErr)
-		return "", toolcontract.SourcePin{}, false, closeErr
+		return "", relation.SourcePin{}, false, closeErr
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", toolcontract.SourcePin{}, false, nil
+		return "", relation.SourcePin{}, false, nil
 	}
 	c.lazyText = string(data)
 	c.lazyPin = tf.Pin
@@ -285,7 +286,7 @@ func (c *cursor) Close() error {
 	c.subset = nil
 	c.lazyPath = ""
 	c.lazyText = ""
-	c.lazyPin = toolcontract.SourcePin{}
+	c.lazyPin = relation.SourcePin{}
 	c.lazyOK = false
 	return nil
 }

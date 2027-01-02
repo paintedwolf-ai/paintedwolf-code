@@ -3,23 +3,32 @@ package relation
 import (
 	"context"
 	"io"
-
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+// SourcePin identifies a pinned source file revision and byte extent.
+// Kept free of toolcontract imports so sourcegraph/relation remains stdlib-only.
+type SourcePin struct {
+	SourceID       string
+	Revision       string
+	SHA256         string
+	Representation string
+	StartByte      int64
+	EndByte        int64
+}
 
 // TextFile is one opened readable text file pinned to a revision.
 // Reader streams the file's UTF-8 bytes without loading the whole folder into memory.
 type TextFile struct {
 	Path        string
 	FileVersion string
-	Pin         toolcontract.SourcePin
+	Pin         SourcePin
 	Reader      io.ReadCloser
 }
 
 // TextSpan identifies the exact source range of one delivered text cell
 // (a line in lines, a body in definitions, or whole content in files).
 type TextSpan struct {
-	Source    toolcontract.SourcePin
+	Source    SourcePin
 	StartByte int64
 	EndByte   int64
 	Line      int64

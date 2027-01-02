@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 
@@ -25,17 +24,12 @@ func TestSavedTableCollidingWithCodeTablePreservesData(t *testing.T) {
 			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE other(x INTEGER); INSERT INTO other VALUES(1)")
 			s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h}, mainPath, false)
 			testutil.FailErr(t, "open", err)
-			dbPath := s.store.leases["main"].Path
-			testutil.FailErr(t, "close", s.close(context.WithoutCancel(t.Context())))
-
-			raw, err := sql.Open("sqlite", dbPath)
-			testutil.FailErr(t, "open raw sqlite", err)
-			_, err = raw.ExecContext(t.Context(),
+			_, err = s.store.c.ExecContext(t.Context(),
 				"DROP TABLE main."+tableName+";"+
 					"CREATE TABLE main."+tableName+"(note TEXT);"+
 					"INSERT INTO main."+tableName+" VALUES('kept-before-upgrade');"+
 					"INSERT INTO main.howl_objects(name,kind,generation,evidence) VALUES('"+tableName+"','table',1,'[{\"Root\":\"r1\",\"Relation\":\"workspace\"}]');")
-			testutil.FailErr(t, "simulate legacy saved table", errors.Join(err, raw.Close()))
+			testutil.FailErr(t, "simulate legacy saved table", errors.Join(err, s.close(context.WithoutCancel(t.Context()))))
 
 			// 1. Read-only open succeeds and reads the saved table intact.
 			invoke(t, h, "ro-read", 0, "kept-before-upgrade\n", "-readonly", mainPath, "SELECT note FROM "+tableName)

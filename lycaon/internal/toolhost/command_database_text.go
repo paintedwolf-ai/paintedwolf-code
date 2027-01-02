@@ -71,8 +71,15 @@ func databaseOpenText(revisions native.ExecutionRevisions, tc tools.ToolContext)
 		return relation.TextFile{
 			Path:        relPath,
 			FileVersion: version,
-			Pin:         pin,
-			Reader:      stream.Reader,
+			Pin: relation.SourcePin{
+				SourceID:       pin.SourceID,
+				Revision:       pin.Revision,
+				SHA256:         pin.SHA256,
+				Representation: string(pin.Representation),
+				StartByte:      pin.StartByte,
+				EndByte:        pin.EndByte,
+			},
+			Reader: stream.Reader,
 		}, true, false, nil
 	}
 }

@@ -3,13 +3,13 @@ package graph
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // TextView is an optional capability on View for streaming file text through
@@ -77,7 +77,8 @@ func (s *Source) OpenText(ctx context.Context, path string, explicit bool) (rela
 		}
 		version := f.Digest
 		if version == "" {
-			version = textfile.SHA256(data)
+			sum := sha256.Sum256(data)
+			version = hex.EncodeToString(sum[:])
 		}
 		return relation.TextFile{
 			Path:        f.Path,
@@ -85,6 +86,5 @@ func (s *Source) OpenText(ctx context.Context, path string, explicit bool) (rela
 			Reader:      io.NopCloser(bytes.NewReader(data)),
 		}, true, false, nil
 	}
-	_ = strings.TrimSpace(path)
 	return relation.TextFile{}, false, false, nil
 }

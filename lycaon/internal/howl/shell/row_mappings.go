@@ -89,6 +89,14 @@ func (r *rowPlans) codeTextMappings(mode string, values []any, output []byte, bo
 	if string(data) != original {
 		return nil
 	}
+	pin := toolcontract.SourcePin{
+		SourceID:       span.Source.SourceID,
+		Revision:       span.Source.Revision,
+		SHA256:         span.Source.SHA256,
+		Representation: toolcontract.SourceRepresentation(span.Source.Representation),
+		StartByte:      span.Source.StartByte,
+		EndByte:        span.Source.EndByte,
+	}
 	if len(body.parts) == 1 {
 		outStart, outEnd := int64(body.parts[0][0]), int64(body.parts[0][1])
 		srcStart, srcEnd := span.StartByte, span.EndByte
@@ -100,7 +108,7 @@ func (r *rowPlans) codeTextMappings(mode string, values []any, output []byte, bo
 			return nil
 		}
 		return []toolcontract.StreamSourceMapping{{
-			Source:          span.Source,
+			Source:          pin,
 			SourceStartByte: srcStart,
 			SourceEndByte:   srcEnd,
 			OutputStartByte: outStart,
@@ -116,7 +124,7 @@ func (r *rowPlans) codeTextMappings(mode string, values []any, output []byte, bo
 			return nil
 		}
 		out = append(out, toolcontract.StreamSourceMapping{
-			Source:          span.Source,
+			Source:          pin,
 			SourceStartByte: src,
 			SourceEndByte:   end,
 			OutputStartByte: int64(part[0]),
