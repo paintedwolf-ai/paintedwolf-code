@@ -304,8 +304,8 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && spec.Name != "sqlite3" {
 		rootAbs := d.run.tc.ActiveRootPath()
-		if rootAbs == "" {
-			rootAbs = d.run.tc.Source.WorkspacePath
+		if rootAbs == "" && len(d.run.tc.Source.Roots) > 0 {
+			rootAbs = d.run.tc.Source.Roots[0].Path
 		}
 		if rootAbs == "" {
 			rootAbs = d.paths.Cwd().Abs

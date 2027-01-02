@@ -416,8 +416,8 @@ func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolConte
 	}
 	if readPaths := tc.Effects.Out.ReadsAfterPendingLanding(); len(readPaths) > 0 && len(out.LandedPaths) > 0 {
 		rootAbs := tc.ActiveRootPath()
-		if rootAbs == "" {
-			rootAbs = tc.Source.WorkspacePath
+		if rootAbs == "" && len(tc.Source.Roots) > 0 {
+			rootAbs = tc.Source.Roots[0].Path
 		}
 		var overlapped []string
 		for _, landed := range out.LandedPaths {
