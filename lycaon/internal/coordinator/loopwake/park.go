@@ -232,7 +232,10 @@ func (l *WaitSubscriptions) parkedOnWorkers(sessionID string) bool {
 
 // parkedAtHostWait reports whether the session's parked program stands at a
 // host wait (on records or on a job), whose own condition ends it.
-func (l *WaitSubscriptions) parkedAtHostWait(sessionID string) bool {
+func parkedAtHostWait(l *WaitSubscriptions, sessionID string) bool {
+	if l == nil {
+		return false
+	}
 	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
 	if !ok {
 		return false
@@ -243,7 +246,7 @@ func (l *WaitSubscriptions) parkedAtHostWait(sessionID string) bool {
 
 // parkedOwnProgram reports whether the session is a coordinator parked on its
 // own program (not standing at a host wait on records or on a job).
-func (l *WaitSubscriptions) parkedOwnProgram(sessionID string) bool {
+func parkedOwnProgram(l *WaitSubscriptions, sessionID string) bool {
 	if l == nil {
 		return false
 	}
@@ -473,7 +476,7 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 	ending.settled = func(ctx context.Context, answer waitAnswer) {
 		p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 		if answer.won && ending.status == "resolved" {
-			p.loop.resumeResolvedProgramLease(ctx, answer.lease, ending.winner, event.ticket, programRefusal)
+			resumeResolvedProgramLease(p.loop, ctx, answer.lease, ending.winner, event.ticket, programRefusal)
 		}
 		if !answer.won && ending.status == "resolved" {
 			p.loop.Deliveries.WaitTold(lease.ID)
@@ -624,7 +627,8 @@ func (l *WaitSubscriptions) detachParkedProgram(ctx context.Context, sessionID s
 // as a running job when workers_idle is met or blocked, opening a resume turn
 // with a notice naming what ended the wait, the job handle, and output so far.
 // Programs standing at a host wait (on records or a job) are left alone.
-func (l *WaitSubscriptions) detachParkedProgramForWorkers(
+func detachParkedProgramForWorkers(
+	l *WaitSubscriptions,
 	ctx context.Context,
 	sessionID string,
 	proj workeroutcomes.WholeSetProjection,
@@ -724,10 +728,10 @@ func (l *WaitSubscriptions) resumeParkedProgram(ctx context.Context, sessionID s
 
 // resumeResolvedLease starts delivery once the store has recorded the winner.
 func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition, ticket *actionoutcome.Ticket) {
-	l.resumeResolvedProgramLease(ctx, lease, winner, ticket, false)
+	resumeResolvedProgramLease(l, ctx, lease, winner, ticket, false)
 }
 
-func (l *WaitSubscriptions) resumeResolvedProgramLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition, ticket *actionoutcome.Ticket, programRefusal bool) {
+func resumeResolvedProgramLease(l *WaitSubscriptions, ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition, ticket *actionoutcome.Ticket, programRefusal bool) {
 	l.settleRefreshLease(lease)
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {

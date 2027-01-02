@@ -162,7 +162,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				return true, false
 			}
 			if _, parksProgram := lease.Program(); parksProgram {
-				if isOwedParentWorkerWake(wake, completingJobID) && l.parkedOwnProgram(sessionID) {
+				if isOwedParentWorkerWake(wake, completingJobID) && parkedOwnProgram(l, sessionID) {
 					if in.unread != nil || !in.WholeSet.Known {
 						l.Nudges.holdUnread(ctx, sessionID, pending, unknownReadError(in.unread, in.WholeSet.Unknown, sessionID, "worker state unknown for parked program wake"))
 						return true, true
@@ -181,14 +181,14 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						l.Nudges.holdWakeUntilRelease(ctx, sessionID, pending, holdReasonForKind(holdKind))
 						return true, true
 					}
-					switch l.detachParkedProgramForWorkers(ctx, sessionID, proj, pending.ticket) {
+					switch detachParkedProgramForWorkers(l, ctx, sessionID, proj, pending.ticket) {
 					case parkEnded, parkDeferred:
 						return true, false
 					case parkIgnored:
 					}
 				}
 				if anchor.AboutRunningWorker(wake) || in.NeedsDecision {
-					if l.parkedAtHostWait(sessionID) && !l.parkedOnWorkers(sessionID) {
+					if parkedAtHostWait(l, sessionID) && !l.parkedOnWorkers(sessionID) {
 						pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 						return true, true
 					}
@@ -346,7 +346,7 @@ func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID
 			return
 		}
 		if _, parksProgram := lease.Program(); parksProgram {
-			l.maybeDetachParkedProgramForWorkers(ctx, sessionID, delivered)
+			maybeDetachParkedProgramForWorkers(l, ctx, sessionID, delivered)
 			return
 		}
 		triggers, _ := triggersFromConditions(lease.Conditions)
@@ -522,7 +522,7 @@ func (l *WaitSubscriptions) concernsActiveWait(ctx context.Context, sessionID st
 		concerns = in.aboutRunningRound()
 		return in, concerns, !concerns && in.unread != nil && (in.nameUnread || !NeedsRepair(in.unread))
 	}
-	if isOwedParentWorkerWake(pending.wake, pending.completingJobID) && l.parkedOwnProgram(sessionID) {
+	if isOwedParentWorkerWake(pending.wake, pending.completingJobID) && parkedOwnProgram(l, sessionID) {
 		if in.unread != nil || !in.WholeSet.Known {
 			in.unread = unknownReadError(in.unread, in.WholeSet.Unknown, sessionID, "worker state unknown for parked program wake")
 			return in, false, true
@@ -540,7 +540,7 @@ func (l *WaitSubscriptions) concernsActiveWait(ctx context.Context, sessionID st
 		}
 		return in, true, false
 	}
-	if concerns && isOwedParentWorkerWake(pending.wake, pending.completingJobID) && l.parkedAtHostWait(sessionID) && !l.parkedOnWorkers(sessionID) {
+	if concerns && isOwedParentWorkerWake(pending.wake, pending.completingJobID) && parkedAtHostWait(l, sessionID) && !l.parkedOnWorkers(sessionID) {
 		return in, false, false
 	}
 	return in, concerns, in.undecided(triggers, concerns)
@@ -557,8 +557,8 @@ func parkedWorkerProjection(in waitMatchInput) workeroutcomes.WholeSetProjection
 	return proj
 }
 
-func (l *WaitSubscriptions) maybeDetachParkedProgramForWorkers(ctx context.Context, sessionID string, delivered pendingLoopWake) {
-	if !l.parkedOwnProgram(sessionID) || !isOwedParentWorkerWake(delivered.wake, delivered.completingJobID) {
+func maybeDetachParkedProgramForWorkers(l *WaitSubscriptions, ctx context.Context, sessionID string, delivered pendingLoopWake) {
+	if !parkedOwnProgram(l, sessionID) || !isOwedParentWorkerWake(delivered.wake, delivered.completingJobID) {
 		return
 	}
 	in := l.matchInput(ctx, sessionID, delivered)
@@ -578,7 +578,7 @@ func (l *WaitSubscriptions) maybeDetachParkedProgramForWorkers(ctx context.Conte
 	if holdKind != SleepHoldNone {
 		return
 	}
-	l.detachParkedProgramForWorkers(ctx, sessionID, proj, nil)
+	detachParkedProgramForWorkers(l, ctx, sessionID, proj, nil)
 }
 
 func isOwedParentWorkerWake(wake anchor.ID, completingJobID string) bool {
