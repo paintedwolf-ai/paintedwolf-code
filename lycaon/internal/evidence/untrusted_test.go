@@ -40,7 +40,7 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 
 	// 1. External inline body marks UntrustedContent and records ObservedURLs.
 	inlineRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/items"},
 		`{"status":200,"url":"https://cdn.external.example/v1/items","body":"hello"}`,
@@ -54,7 +54,7 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 
 	// 2. External response_path records ExternalCustody on the file without marking model ingestion.
 	fileRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/archive.txt", "response_path": "saved.txt"},
 		`{"status":200,"url":"https://api.external.example/v1/archive.txt","response_path":"saved.txt"}`,
@@ -68,7 +68,7 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 
 	// 3. Discard body does not mark model ingestion.
 	discardRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/ping", "response_body": "discard"},
 		`{"status":200,"url":"https://api.external.example/v1/ping"}`,
@@ -88,13 +88,13 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 		if name == "headers" {
 			args = map[string]any{"url": "https://api.external.example/v1/archive.txt", "response_path": "saved.txt"}
 		}
-		if rec := BuildEvidenceRecord(projectDir, "http_request", args, result); !RecordMarksUntrustedContent(rec) {
+		if rec := BuildEvidenceRecord(CitationRoots{ProjectDir: projectDir}, "http_request", args, result); !RecordMarksUntrustedContent(rec) {
 			t.Fatalf("server %s without a body must mark untrusted content: %+v", name, rec)
 		}
 	}
 	// 4. Local loopback and unix_socket requests do not mark external untrusted content.
 	loopbackRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "http://127.0.0.1:8080/health"},
 		`{"status":200,"url":"http://127.0.0.1:8080/health","body":"ok"}`,
@@ -104,7 +104,7 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 	}
 
 	unixRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "http://docker/info", "unix_socket": "/tmp/daemon.sock"},
 		`{"status":200,"url":"http://docker/info","body":"ok"}`,

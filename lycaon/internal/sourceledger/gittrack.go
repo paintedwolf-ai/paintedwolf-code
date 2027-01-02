@@ -270,4 +270,6 @@ type gitCommandsPort interface {
 
 type gitInventoryPort interface {
 	observePaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef, transitionByRoot map[string]string, actor *Contributor) (int, error)
+	readExactPaths(ctx context.Context, projectID string, root RootSpec, paths []string) ([]exactPath, error)
+	recordExactPaths(ctx context.Context, projectID string, root RootSpec, exact []exactPath, cause observationCause) error
 }

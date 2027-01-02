@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -132,7 +133,7 @@ func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c comm
 	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
 	defer r.model.use(t, sess.ID, c)()
-	testutil.FailErr(t, "set implementer agent", r.h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	storetest.SetAgentType(t, r.h.Store, sess.ID, "implementer")
 	r.h.SeedProgress(t, t.Context(), sess.ID)
 	if len(readBefore) > 0 {
 		r.h.SeedDeliveredEditorReads(t, sess.ID, readBefore...)

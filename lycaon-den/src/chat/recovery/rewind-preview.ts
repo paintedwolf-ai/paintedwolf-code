@@ -11,7 +11,7 @@ const ISSUE_COPY: Record<string, string> = {
   later_change: "This file has newer recorded changes. Review its file history first.",
   working_file_changed: "The file has changed since this turn. Preserve or resolve those edits first.",
   workspace_unavailable: "The original workspace is unavailable. Reattach it before rewinding.",
-  destination_occupied: "The original name is occupied by another file. Resolve that file before rewinding.",
+  destination_occupied: "Something else is at this path now. Move or remove it, then rewind again.",
   document_has_unsaved_changes: "The open document has unsaved or conflicting edits. Save or resolve them first.",
 };
 

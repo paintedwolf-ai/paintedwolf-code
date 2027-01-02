@@ -62,6 +62,13 @@ func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
 		if len(entries) == 0 || !entries[0].IsDir() {
 			return nil
 		}
+		var listed bool
+		if err := deps.Database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)`, entries[0].Name()).Scan(&listed); err != nil {
+			return err
+		}
+		if !listed {
+			return nil
+		}
 		c.project = entries[0].Name()
 		c.shard = 0
 	}

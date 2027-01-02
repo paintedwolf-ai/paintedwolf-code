@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Materialize creates an isolated tree of verified snapshot bytes. It never
 // substitutes a newer live body when the recorded content is unavailable.
+// The returned path is physical, as fspath.TemporaryDirectory describes.
 // The caller owns the returned tree and removes it after the consumer stops.
 func (s *Store) Materialize(ctx context.Context, id, root string, paths []string) (string, error) {
 	view, err := s.open(ctx, id)
@@ -43,7 +46,7 @@ type materializer struct {
 }
 
 func (m *materializer) create(ctx context.Context, paths []string) (string, error) {
-	dir, err := os.MkdirTemp("", "paintedwolf-scan-")
+	dir, err := fspath.TemporaryDirectory("", "paintedwolf-scan-")
 	if err != nil {
 		return "", err
 	}

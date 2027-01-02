@@ -57,7 +57,7 @@ func (r *processTable) refusalLocked(proc *Process, workDir string, capacity fun
 	if r.closed || r.drains[proc.SessionID] != nil {
 		return ErrRegistryClosed
 	}
-	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
+	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, Folder{RootID: proc.rootID, Dir: workDir}); !ok {
 		return r.teardownErrorLocked(proc.ProjectID, reason)
 	}
 	r.pruneCompletedLocked(proc.SessionID)

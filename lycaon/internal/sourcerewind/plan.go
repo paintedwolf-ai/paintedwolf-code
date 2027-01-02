@@ -60,6 +60,8 @@ type Operation struct {
 	Pending     bool   `json:"pending"`
 	StepAttempt int    `json:"step_attempt,omitempty"`
 	Phase       Phase  `json:"phase"`
+	// Settled files already hold their target, so no step touches them.
+	Settled []File `json:"-"`
 }
 
 type File struct {
@@ -124,8 +126,17 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		if invalidLink {
 			continue
 		}
+		// Someone may already have put the file back, or moved it out of the way.
+		if file.Expected.Path == file.Target.Path && endpoint(root, file.Target).Check() == nil {
+			op.Settled = append(op.Settled, f)
+			continue
+		}
 		if err := endpoint(root, file.Expected).Check(); err != nil {
-			issue("working_file_changed")
+			if file.Expected.State == api.SourceVersionStateAbsent {
+				issue("destination_occupied")
+			} else {
+				issue("working_file_changed")
+			}
 			continue
 		}
 		if file.Expected.State == api.SourceVersionStateContent {

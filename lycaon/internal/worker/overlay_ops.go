@@ -125,7 +125,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		}
 		return promotePlans{}, nil, out, err
 	}
-	left, err := s.conflictsAfterResolutions(ctx, work, plans)
+	left, err := conflictsAfterResolutions(work, plans)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
@@ -420,7 +420,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, err
 	}
 	defer claim.stop()
-	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
+	revertPending := func() error { return claim.release(ctx) }
 	if work.checkpointID != "" {
 		var preview *checkpoint.PromotionPreview
 		if plans.bound != nil {
@@ -579,24 +579,24 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	defer claim.stop()
 	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
-		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
+		return out, errors.Join(err, claim.release(ctx))
 	}
 	out.Rebased = rebased
 	if work.checkpointID != "" {
 		if bound == nil || bound.preview == nil {
-			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, s.releaseMergeClaim(ctx, claim))
+			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, claim.release(ctx))
 		}
 		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, bound.preview); err != nil {
-			return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
+			return out, errors.Join(err, claim.release(ctx))
 		}
 	}
 	zeroTx, err := beginPromoteTransactionWith(s.hostDataDirFor(work.task), work.overlayID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
 	})
 	if err != nil {
-		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
+		return out, errors.Join(err, claim.release(ctx))
 	}
-	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
+	revertPending := func() error { return claim.release(ctx) }
 	if work.checkpointID != "" {
 		if err := applyTaskCheckpoint(claimCtx, zeroTx, work.task, work.roots, bound); err != nil {
 			return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)

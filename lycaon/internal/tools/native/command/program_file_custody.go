@@ -32,21 +32,11 @@ func (r *programRun) lookupCustody(ctx context.Context, normPaths []string) (evi
 	if store == nil || len(storeQueryPaths) == 0 {
 		return content, nil
 	}
-	projDir := r.projectDir()
-	sessionIDs := []string{r.tc.Identity.SessionID}
-	if chatID := r.tc.ChatSessionID(); chatID != "" && chatID != r.tc.Identity.SessionID {
-		sessionIDs = append(sessionIDs, chatID)
+	found, err := store.ExternalCustodyForPaths(ctx, r.provenanceTarget(), storeQueryPaths)
+	if err != nil {
+		return evidence.ExternalContent{}, err
 	}
-	for _, sid := range sessionIDs {
-		if sid == "" {
-			continue
-		}
-		found, err := store.ExternalCustodyForPaths(ctx, sid, projDir, storeQueryPaths)
-		if err != nil {
-			return evidence.ExternalContent{}, err
-		}
-		content.Add(found)
-	}
+	content.Add(found)
 	return content, nil
 }
 

@@ -24,12 +24,14 @@ type ProgramJobSpec struct {
 	SessionID     string
 	RootSessionID string
 	ProjectID     string
-	Cwd           string
-	CommandLine   string
-	OriginTool    string
-	ToolCallID    string
-	StartedAt     time.Time
-	Continued     bool // The foreground evaluator is continuing its original invocation.
+	// Cwd shows the directory, and Folder is where it is.
+	Cwd         string
+	Folder      Folder
+	CommandLine string
+	OriginTool  string
+	ToolCallID  string
+	StartedAt   time.Time
+	Continued   bool // The foreground evaluator is continuing its original invocation.
 	// History is the confinement a continued program gathered in the foreground.
 	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
@@ -88,7 +90,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	handle := uuid.NewString()
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	proc := &Process{
-		Handle: handle, SessionID: sessionID, ProjectID: strings.TrimSpace(spec.ProjectID), RootSessionID: strings.TrimSpace(spec.RootSessionID),
+		Handle: handle, SessionID: sessionID, ProjectID: strings.TrimSpace(spec.ProjectID), RootSessionID: strings.TrimSpace(spec.RootSessionID), rootID: spec.Folder.RootID,
 		running: true, continued: spec.Continued, mode: JobModeBackground, kind: processKindProgram,
 		processRuntimeState:     processRuntimeState{done: make(chan struct{}), cancelCause: cancel, onStop: spec.OnStop, startedAt: startedAt},
 		processIOState:          processIOState{buffer: r.Output.newBuffer(sessionID), originTool: strings.TrimSpace(spec.OriginTool), toolCallID: strings.TrimSpace(spec.ToolCallID)},
@@ -104,7 +106,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		return "", context.Cause(ctx)
 	}
 	// The host runs a program's body itself, so its start is already under way.
-	err := r.admit(ctx, proc, spec.Cwd, func() error {
+	err := r.admit(ctx, proc, spec.Folder.Dir, func() error {
 		if spec.Continued && ctx.Err() != nil {
 			return context.Cause(ctx)
 		}

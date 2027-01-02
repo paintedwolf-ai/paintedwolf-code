@@ -31,6 +31,7 @@ func (s *stubOverlayPromoter) PromoteOverlay(_ context.Context, _, _ string, _ a
 func (s *stubOverlayPromoter) RejectOverlay(_ context.Context, _, _, _ string) (api.OverlayRejectOutcome, error) {
 	return s.rejectOut, s.rejectErr
 }
+func (s *stubOverlayPromoter) GiveUpChanges(context.Context, string, string) error { return nil }
 func (s *stubOverlayPromoter) RebaseChildren(_ context.Context, _, _ string) ([]api.OverlayRebaseOutcome, error) {
 	return nil, nil
 }

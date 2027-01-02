@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,12 +18,43 @@ import (
 // ResolveEffectReach classifies declared action destinations.
 func ResolveEffectReach(tool string, args map[string]any, projectDir string, roots []string) string {
 	cmd := CommandTextForTool(tool, args)
-	return resolveCommandEffectReach(tool, cmd, args, projectDir, roots)
+	processes := commandProcesses(cmd, nil)
+	if len(processes) < 2 {
+		return resolveCommandEffectReach(tool, cmd, args, projectDir, roots)
+	}
+	var reaches []string
+	for _, process := range processes {
+		if !changesDirectoryOnly(process.commandLine) {
+			reaches = append(reaches, resolveCommandEffectReach(tool, process.commandLine, args, projectDir, roots))
+		}
+	}
+	return combinedReach(reaches)
+}
+
+// combinedReach is local only when every destination is, and remote as soon as
+// one is.
+func combinedReach(reaches []string) string {
+	if slices.Contains(reaches, EffectReachRemote) {
+		return EffectReachRemote
+	}
+	if len(reaches) == 0 || slices.ContainsFunc(reaches, func(reach string) bool { return reach != EffectReachLocal }) {
+		return EffectReachUnproven
+	}
+	return EffectReachLocal
+}
+
+// destinationsReach combines every value that may be the destination.
+func destinationsReach(destinations, roots []string) string {
+	reaches := make([]string, 0, len(destinations))
+	for _, destination := range destinations {
+		reaches = append(reaches, classifyDestination(destination, roots))
+	}
+	return combinedReach(reaches)
 }
 
 // resolveCommandEffectReach classifies one process command.
 func resolveCommandEffectReach(tool, cmd string, args map[string]any, projectDir string, roots []string) string {
-	if reach, ok := resolveExplicitEndpointReach(cmd, args, roots); ok {
+	if reach, ok := resolveExplicitEndpointReach(tool, cmd, args, roots); ok {
 		return reach
 	}
 	if strings.TrimSpace(cmd) == "" {
@@ -37,7 +69,7 @@ func resolveCommandEffectReach(tool, cmd string, args map[string]any, projectDir
 				return reach
 			}
 		case "npm", "pnpm", "yarn", "bun":
-			if reach, ok := resolveNpmPublishReach(cmd, args, projectDir, roots); ok {
+			if reach, ok := resolveNpmPublishReach(tool, cmd, args, projectDir, roots); ok {
 				return reach
 			}
 			if reach, ok := resolveNpmRegistryRedirectReach(cmd, roots); ok {
@@ -83,12 +115,13 @@ var loadExplicitEndpoints = sync.OnceValue(func() explicitEndpoints {
 	return endpoints
 })
 
-// resolveExplicitEndpointReach reads declared endpoint options and environment.
-func resolveExplicitEndpointReach(cmd string, args map[string]any, roots []string) (string, bool) {
+// resolveExplicitEndpointReach reads declared endpoint options, arguments and
+// the environment of the programs that use it.
+func resolveExplicitEndpointReach(tool, cmd string, args map[string]any, roots []string) (string, bool) {
 	declared := loadExplicitEndpoints()
 	for _, flag := range declared.Options {
-		if v := flagValue(cmd, flag); v != "" {
-			return classifyDestination(v, roots), true
+		if values := flagValues(strings.Fields(cmd), flag); len(values) > 0 {
+			return destinationsReach(values, roots), true
 		}
 	}
 	for _, path := range declared.ArgumentPaths {
@@ -98,15 +131,7 @@ func resolveExplicitEndpointReach(cmd string, args map[string]any, roots []strin
 			}
 		}
 	}
-	for _, key := range declared.Environment {
-		if v := argEnv(args, key); v != "" {
-			if !strings.Contains(v, "://") {
-				v = "http://" + v
-			}
-			return classifyDestination(v, roots), true
-		}
-	}
-	return "", false
+	return resolveEnvironmentEndpointReach(declared.Environment, tool, cmd, args, roots)
 }
 
 func resolveNpmRegistryRedirectReach(cmd string, roots []string) (string, bool) {
@@ -180,20 +205,6 @@ func resolveCargoPublishReach(cmd string, args map[string]any, projectDir string
 		return EffectReachUnproven, true
 	}
 	return classifyDestination(index, roots), true
-}
-
-func resolveNpmPublishReach(cmd string, args map[string]any, projectDir string, roots []string) (string, bool) {
-	// publish and unpublish share the same registry destination model.
-	if !commandHasToken(cmd, "publish") && !commandHasToken(cmd, "unpublish") {
-		return "", false
-	}
-	if reg := flagValue(cmd, "--registry"); reg != "" {
-		return classifyDestination(reg, roots), true
-	}
-	if reg := readNpmrcRegistry(args, projectDir, roots); reg != "" {
-		return classifyDestination(reg, roots), true
-	}
-	return EffectReachRemote, true
 }
 
 func resolvePypiPublishReach(cmd string, args map[string]any, projectDir string, roots []string) (string, bool) {
@@ -316,20 +327,26 @@ func commandHasToken(cmd, token string) bool {
 }
 
 func flagValue(cmd, flag string) string {
-	fields := strings.Fields(cmd)
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if f == flag {
-			if i+1 < len(fields) {
-				return strings.Trim(fields[i+1], `"'`)
-			}
-			return ""
-		}
-		if strings.HasPrefix(f, flag+"=") {
-			return strings.Trim(strings.TrimPrefix(f, flag+"="), `"'`)
-		}
+	if values := flagValues(strings.Fields(cmd), flag); len(values) > 0 {
+		return values[0]
 	}
 	return ""
+}
+
+// flagValues returns every value given for an option, since programs differ in
+// which one they use.
+func flagValues(tokens []string, flag string) []string {
+	var out []string
+	for i, token := range tokens {
+		if token == flag {
+			if i+1 < len(tokens) {
+				out = append(out, strings.Trim(tokens[i+1], `"'`))
+			}
+		} else if value, ok := strings.CutPrefix(token, flag+"="); ok {
+			out = append(out, strings.Trim(value, `"'`))
+		}
+	}
+	return out
 }
 
 // maxRegistryConfigBytes bounds a single package-manager config file read.
@@ -494,42 +511,6 @@ func readCargoRegistryIndex(path, name string, authRoots []string) string {
 	}
 	if reg, ok := doc.Registries[name]; ok {
 		return strings.TrimSpace(reg.Index)
-	}
-	return ""
-}
-
-func readNpmrcRegistry(args map[string]any, projectDir string, roots []string) string {
-	authRoots := authorizedConfigRoots(projectDir, roots)
-	if len(authRoots) == 0 {
-		return ""
-	}
-	var dirs []string
-	if cwd, _ := args["cwd"].(string); strings.TrimSpace(cwd) != "" {
-		cwd = strings.TrimSpace(cwd)
-		if !filepath.IsAbs(cwd) && projectDir != "" {
-			cwd = filepath.Join(projectDir, cwd)
-		}
-		if filepath.IsAbs(cwd) && pathUnderRoots(cwd, authRoots) {
-			dirs = append(dirs, filepath.Clean(cwd))
-		}
-	}
-	if projectDir != "" && !containsPath(dirs, projectDir) {
-		dirs = append(dirs, filepath.Clean(projectDir))
-	}
-	for _, dir := range dirs {
-		data, ok := readBoundedRegularUnderRoots(filepath.Join(dir, ".npmrc"), authRoots, maxRegistryConfigBytes)
-		if !ok {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-				continue
-			}
-			if strings.HasPrefix(line, "registry=") {
-				return strings.TrimSpace(strings.TrimPrefix(line, "registry="))
-			}
-		}
 	}
 	return ""
 }

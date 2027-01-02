@@ -31,14 +31,6 @@ func (s *detachSessions) ReassignSessionsWorkspaceRoot(_ context.Context, p, r, 
 	s.reassign = []string{p, r, replacement}
 	return nil
 }
-func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*api.Session)) error {
-	for _, sess := range s.sessions {
-		if sess != nil && sess.ID == id {
-			fn(sess)
-		}
-	}
-	return nil
-}
 
 type detachActions struct {
 	stopped, idle, kicks []string
@@ -74,7 +66,7 @@ type detachProjects struct{ p *project.Project }
 func (p detachProjects) Get(context.Context, string) (*project.Project, error) { return p.p, nil }
 
 func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T) {
-	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", WorkspacePath: "cached", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", WorkspacePath: "untouched", Status: api.SessionStatusBusy}, nil}}
+	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", Status: api.SessionStatusBusy}, nil}}
 	actions := &detachActions{
 		onAbort: func(id string) {
 			for _, sess := range sessions.sessions {
@@ -105,10 +97,6 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
 		t.Fatalf("retarget=%v", sessions.reassign)
 	}
-	s.InvalidateSessionWorkspacePaths(t.Context(), "project")
-	if sessions.sessions[0].WorkspacePath != "" || sessions.sessions[2].WorkspacePath != "untouched" {
-		t.Fatal("workspace invalidation crossed project")
-	}
 }
 
 func twoFolderService(t *testing.T, sessions Sessions, workers detachWorkers) (*Service, string) {
@@ -131,6 +119,48 @@ func pendingOverlay(job, overlay, root string) api.WorkerTask {
 	}
 }
 
+// A command that began before its folder moved still keeps the folder, and every
+// way to remove the folder stops it.
+func TestACommandOfAMovedFolderIsListedAndStopped(t *testing.T) {
+	roots := []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}
+	rest := (&project.Project{Roots: roots[:1]}).SourceRoots()
+	for name, remove := range map[string]func(*Service, RootDependents) error{
+		"confirmed": func(s *Service, deps RootDependents) error {
+			return s.ForceCancelForRootDetach(t.Context(), "project", "two", deps, roots[1].Path)
+		},
+		"folders changed": func(s *Service, _ RootDependents) error {
+			s.EnqueueRootsChangedKick(t.Context(), "project", (&project.Project{Roots: roots}).SourceRoots(), rest)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			processes := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+			t.Cleanup(func() { _ = processes.Lifecycle.Close(context.Background()) })
+			actions := &detachActions{}
+			s := New(&detachSessions{Sessions: promotionSessions{}}, nil, actions, actions, nil, nil, nil, nil)
+			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: roots}})
+			s.SetProcesses(processes)
+			handle, err := processes.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: "chat", ProjectID: "project", Folder: bgprocess.Folder{RootID: "two", Dir: t.TempDir()},
+				Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+					<-ctx.Done()
+					return bgprocess.ProgramJobResult{}, ctx.Err()
+				},
+			})
+			testutil.FailErr(t, "start command", err)
+			deps, err := s.RootDependents(t.Context(), "project", "two")
+			testutil.FailErr(t, "read dependents", err)
+			if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].Handle != handle || deps.BackgroundProcesses[0].RootID != "two" {
+				t.Fatalf("commands of the folder = %+v", deps.BackgroundProcesses)
+			}
+			testutil.FailErr(t, "remove folder", remove(s, deps))
+			if live := processes.AllRunningBackgroundProcesses(t.Context()); len(live) != 0 {
+				t.Fatalf("still running: %+v", live)
+			}
+		})
+	}
+}
+
 // Every kind of dependent in the second folder must reach the project-wide
 // recheck and, by itself, prevent removal and appear in the refusal.
 func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
@@ -149,7 +179,7 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 	})
 	s.SetProcesses(processes)
 	handle, err := processes.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-		ProjectID: "project", SessionID: "parent", Cwd: second, CommandLine: "background job",
+		ProjectID: "project", SessionID: "parent", Folder: bgprocess.Folder{Dir: second}, CommandLine: "background job",
 		Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 			<-ctx.Done()
 			return bgprocess.ProgramJobResult{}, ctx.Err()
@@ -314,12 +344,18 @@ func TestForceCancelForProjectDeleteReturnsStopErrors(t *testing.T) {
 
 type fakeOverlayPromoter struct {
 	rejected []string
+	givenUp  []string
 	failID   string
 	onReject func(overlayID string)
 }
 
 func (f *fakeOverlayPromoter) PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	return api.WorkerMergeResult{}, nil
+}
+
+func (f *fakeOverlayPromoter) GiveUpChanges(_ context.Context, _, jobID string) error {
+	f.givenUp = append(f.givenUp, jobID)
+	return nil
 }
 
 func (f *fakeOverlayPromoter) RejectOverlay(_ context.Context, _, overlayID, _ string) (api.OverlayRejectOutcome, error) {
@@ -436,6 +472,29 @@ func TestForceCancelSecondOfThreeOverlaysFails(t *testing.T) {
 	}
 	if !reflect.DeepEqual(overlays.rejected, []string{"ov-1", "ov-2"}) {
 		t.Fatalf("overlays rejected = %v, want [ov-1 ov-2] (ov-3 preserved)", overlays.rejected)
+	}
+}
+
+func TestConfirmedRemovalGivesUpOnlyInterruptedLandings(t *testing.T) {
+	for status, want := range map[api.WorkerMergeStatus][]string{
+		api.WorkerMergeStatusApplying: {"job"}, api.WorkerMergeStatusPending: nil,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			task := pendingOverlay("job", "overlay", "one")
+			task.MergeStatus = status
+			overlays := &fakeOverlayPromoter{failID: "overlay"}
+			s := newDetachTestService(&detachSessions{}, &detachActions{}, overlays)
+			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+			s.SetWorkers(detachWorkers{tasks: []api.WorkerTask{task}})
+			listed, err := s.ProjectDependents(t.Context(), "project")
+			if err != nil || len(listed.Overlays) != 1 {
+				t.Fatalf("listed = %+v, err = %v", listed.Overlays, err)
+			}
+			err = s.ForceCancelForProjectDelete(t.Context(), "project", listed)
+			if (err == nil) != (want != nil) || !reflect.DeepEqual(overlays.givenUp, want) {
+				t.Fatalf("given up = %v, err = %v, want %v", overlays.givenUp, err, want)
+			}
+		})
 	}
 }
 

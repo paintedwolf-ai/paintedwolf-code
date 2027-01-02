@@ -129,7 +129,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 	}
 	if reviewedPath != "" {
 		if final, ok := tctx.ContentDecision(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter); ok {
-			return tctx.Effects.Secrets.Substitute(final)
+			return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
 		}
 	}
 
@@ -178,7 +178,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 		if reviewedPath != "" {
 			tctx.RecordContentApproval(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter, final.ContentResult.FinalAfter)
 		}
-		return tctx.Effects.Secrets.Substitute(final.ContentResult.FinalAfter)
+		return tctx.Effects.Secrets.RestoreReviewed(final.ContentResult.FinalAfter, stringOrEmpty(before), after)
 	default:
 		return "", fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)
 	}

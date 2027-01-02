@@ -47,8 +47,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
-		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting)
+	tasks, err := s.Tasks.ListToStop(context.WithoutCancel(ctx), StopScope{WorkflowRunID: runID})
 	if err != nil {
 		return err
 	}
@@ -75,7 +74,7 @@ func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, r
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListCancellationRequestsByRunID(context.WithoutCancel(ctx), runID)
+	tasks, err := s.Tasks.ListToStop(context.WithoutCancel(ctx), StopScope{WorkflowRunID: runID, Requested: true})
 	if err != nil {
 		return err
 	}
@@ -97,14 +96,14 @@ func (s *RunStopService) ReportWorkersHeldByPause(ctx context.Context, runID, oc
 	if s == nil || s.Tasks == nil || s.Holds == nil || runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, runID, api.WorkerStatusHeld)
+	tasks, err := s.Tasks.ListToStop(ctx, StopScope{WorkflowRunID: runID})
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, task := range tasks {
 		sessionID := strings.TrimSpace(task.ParentSessionID)
-		if task.HoldReason != string(workerstate.HeldByPause) || sessionID == "" {
+		if task.Status != api.WorkerStatusHeld || task.HoldReason != string(workerstate.HeldByPause) || sessionID == "" {
 			continue
 		}
 		if err := s.Holds.Hold(ctx, sessionID, workerresults.HoldInput{
@@ -145,7 +144,7 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return err
 	}

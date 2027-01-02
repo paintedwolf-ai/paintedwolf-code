@@ -82,7 +82,7 @@ func testSessionURLStanding(t *testing.T, st *Repositories, projectID string) {
 	}))
 	testutil.FailErr(t, "RecordContact", st.Evidence.RecordContact(ctx, sess.ID, "dialed.example.net", evidence.ContactOwn))
 	const displayed = "https://docs.example.org/next?page=3#top"
-	page := evidence.BuildEvidenceRecord("", "fetch_url", map[string]any{"url": "https://docs.example.org/read"},
+	page := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "fetch_url", map[string]any{"url": "https://docs.example.org/read"},
 		"# Read\n\ncontinue at "+displayed+" for more\n")
 	page.Handle = "web#2"
 	testutil.FailErr(t, "UpsertEvidenceRecord page", st.Evidence.UpsertEvidenceRecord(ctx, sess.ID, page))

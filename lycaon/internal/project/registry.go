@@ -221,6 +221,7 @@ type Registry interface {
 	DeletePromotion(ctx context.Context, projectID string) error
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)
 	TouchLastOpened(ctx context.Context, id string) (movedToFront bool, err error)
+	RootHolder
 	AttachRoot(ctx context.Context, id string, params AttachRootParams) (*RootChange, error)
 	DetachRoot(ctx context.Context, id, rootID string) (*RootChange, error)
 	PatchRoot(ctx context.Context, id, rootID string, params PatchRootParams) (*RootChange, error)

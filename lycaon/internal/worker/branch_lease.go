@@ -281,6 +281,7 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 		return fmt.Errorf("merge apply sweep requires queue and store")
 	}
 	settleCommittedPromotes(ctx, s.Queue, s.DataDir)
+	deferred := map[string]struct{}{}
 	for {
 		ids, err := s.Store.ListMergeApplying(ctx)
 		if err != nil {
@@ -291,8 +292,8 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 		}
 		repaired := false
 		for _, id := range ids {
-			task, ok := s.Queue.Get(id)
-			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
+			task, err := s.Store.ReadableJob(ctx, id)
+			if err != nil || task.MergeStatus != api.WorkerMergeStatusApplying {
 				continue
 			}
 			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
@@ -300,7 +301,8 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 				return lockErr
 			}
 			reclaimed, err := s.reclaimOrphanedApply(ctx, task, id)
-			if err != nil {
+			if _, told := deferred[id]; err != nil && !told {
+				deferred[id] = struct{}{}
 				slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
 			}
 			repaired = repaired || (reclaimed && err == nil)
@@ -319,6 +321,7 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 
 // mergeApplyClaim holds one promotion lease.
 type mergeApplyClaim struct {
+	store         MergeStore
 	jobID         string
 	token         string
 	cancel        context.CancelCauseFunc
@@ -343,13 +346,13 @@ func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (*merg
 		return nil, nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
 	}
 	claimCtx, cancel := context.WithCancelCause(ctx)
-	claim := &mergeApplyClaim{jobID: jobID, token: token, cancel: cancel}
-	s.startMergeHeartbeat(ctx, claim)
+	claim := &mergeApplyClaim{store: s.Store, jobID: jobID, token: token, cancel: cancel}
+	claim.startHeartbeat(ctx)
 	return claim, claimCtx, nil
 }
 
-// startMergeHeartbeat renews the apply lease for the duration of the apply.
-func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeApplyClaim) {
+// startHeartbeat renews the apply lease for the duration of the apply.
+func (claim *mergeApplyClaim) startHeartbeat(ctx context.Context) {
 	hbCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	claim.heartbeatStop = cancel
@@ -358,7 +361,7 @@ func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeAppl
 		defer close(done)
 		ticker := time.NewTicker(mergeApplyHeartbeatInterval)
 		defer ticker.Stop()
-		tick := workcount.StartPeriodic("worker.MergeService.startMergeHeartbeat", mergeApplyHeartbeatInterval)
+		tick := workcount.StartPeriodic("worker.mergeApplyClaim.startHeartbeat", mergeApplyHeartbeatInterval)
 		defer tick.Stop()
 		for {
 			select {
@@ -366,7 +369,7 @@ func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeAppl
 				return
 			case <-ticker.C:
 				tick.Wake()
-				renewed, err := s.Store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
+				renewed, err := claim.store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
 				if err != nil || !renewed {
 					slog.WarnContext(hbCtx, "merge apply lease renewal lost", "job_id", claim.jobID, "err", err)
 					claim.cancel(errMergeApplyClaimLost)
@@ -388,12 +391,12 @@ func (claim *mergeApplyClaim) stop() {
 	})
 }
 
-// releaseMergeClaim returns the branch to pending under the claim.
-func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyClaim) error {
+// release returns the branch to pending under the claim.
+func (claim *mergeApplyClaim) release(ctx context.Context) error {
 	claim.stop()
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
-	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
+	return claim.store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
 }
 
 func (s *MergeService) teardownBranch(ctx context.Context, jobID string) error {

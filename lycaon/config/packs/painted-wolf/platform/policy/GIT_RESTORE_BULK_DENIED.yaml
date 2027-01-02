@@ -8,9 +8,9 @@ when: paintedwolf.operation == "git_restore" && paintedwolf.rejection_code == "G
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: git_restore bulk path list denied
-what: git_restore received {{ paintedwolf.requested }} paths; the current bound is {{ paintedwolf.max_paths }}.
-cause: The explicit restore set exceeds the per-call path bound.
+message: git restore changes too many files
+what: This restore would change {{ paintedwolf.requested }} files; one restore may change at most {{ paintedwolf.max_paths }}. Nothing was changed.
+cause: The named paths hold more files that differ from the restore source than one restore may change.
 why: Restoring paths replaces work and must retain the reviewed target/source intent.
 fix: Split only the authorized restore targets into batches of at most {{ paintedwolf.max_paths }}, retaining the intended restore source. Do not add paths or discard unrelated work.
 instead: Branch on Code; fix args and retry once

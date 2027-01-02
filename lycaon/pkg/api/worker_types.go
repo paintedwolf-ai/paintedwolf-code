@@ -321,11 +321,15 @@ type WorkerSourceCall struct {
 }
 
 // WorkerFolders pairs the physical branch with the installation that holds
-// its records and whether an isolated folder was requested at admission.
+// its records, the sealed record of its changes, and whether an isolated
+// folder was requested at admission.
 type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
+	// WorkspaceOverlayPath is the sealed record of a completed write worker's
+	// changes; with the baseline it rebuilds the branch tree on demand.
+	WorkspaceOverlayPath string `json:"-"`
 }
 
 type WorkerTask struct {
@@ -375,14 +379,13 @@ type WorkerTask struct {
 
 	WorkerFolders `json:"-"`
 
-	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
-	Result                *WorkerResult     `json:"result,omitempty"`
-	Failure               *WorkerFailure    `json:"failure,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	WorkspaceBaselinePath string            `json:"-"`
-	// WorkspaceOverlayPath is the sealed record of a completed write worker's
-	// changes; with the baseline it rebuilds the branch tree on demand.
-	WorkspaceOverlayPath string `json:"-"`
+	MergeStatus WorkerMergeStatus `json:"merge_status,omitempty"`
+	// MergeStatusUnreadable is set when a stored merge status is not a known one. MergeStatus is then empty.
+	MergeStatusUnreadable bool           `json:"-"`
+	Result                *WorkerResult  `json:"result,omitempty"`
+	Failure               *WorkerFailure `json:"failure,omitempty"`
+	Error                 string         `json:"error,omitempty"`
+	WorkspaceBaselinePath string         `json:"-"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`
@@ -444,6 +447,14 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 		return nil
 	}
 	return fmt.Errorf("unknown worker merge status %q", status)
+}
+
+// HasUnreadableChange reports an ended job that cannot be read in full and whose
+// changes are not known to be decided.
+func (t WorkerTask) HasUnreadableChange() bool {
+	return t.Status.IsTerminal() &&
+		t.WorkspaceKind == WorkerWorkspaceKindUnreadable &&
+		(t.MergeStatusUnreadable || t.MergeStatus.IsInFlight())
 }
 
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.

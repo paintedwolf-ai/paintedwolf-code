@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -55,9 +56,7 @@ func TestCommandApprovalWildcardDenyE2E(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "SetAgentType", err)
-	}
+	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
 
 	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "remove stale container"); err != nil {
 		testutil.FailErr(t, "Prompt", err)
@@ -98,9 +97,7 @@ func TestCommandApprovalWildcardAskSSEMetadataE2E(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "SetAgentType", err)
-	}
+	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
 
 	// Checkpoint events use the project ID as their routing key.
 	ch, unsub, err := h.MemoryHub().Subscribe(ctx, events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})

@@ -23,12 +23,16 @@ func (s *MergeService) recoverInterruptedPromote(ctx context.Context, task *api.
 		return err
 	}
 	if !reclaimed {
-		return s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
-			"job_id": jobID,
-			"reason": "another promote is applying this overlay",
-		})
+		return s.applyingElsewhere(ctx, jobID)
 	}
 	return nil
+}
+
+func (s *MergeService) applyingElsewhere(ctx context.Context, jobID string) error {
+	return s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
+		"job_id": jobID,
+		"reason": "another promote is applying this overlay",
+	})
 }
 
 // reclaimOrphanedApply restores one expired promotion.
@@ -46,7 +50,10 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	roots := s.taskRootRefs(ctx, task)
 	promote := PromoteRootsForTask(task, roots)
 	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
-		return true, fmt.Errorf("recover interrupted promote: %w", err)
+		// The next attempt must learn the reason, not that a landing is under way.
+		cleanupCtx, cancel := promoteCleanupContext(ctx)
+		defer cancel()
+		return true, errors.Join(fmt.Errorf("recover interrupted promote: %w", err), s.Store.ExpireMergeApply(cleanupCtx, jobID, token))
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	err = s.Store.ReleaseMergeApply(cleanupCtx, jobID, token)

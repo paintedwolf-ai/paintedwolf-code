@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -213,7 +214,7 @@ func TestProgramReachMatchesTheExecutor(t *testing.T) {
 	for _, agent := range agents {
 		t.Run(agent.id, func(t *testing.T) {
 			s := p.replay(t)
-			testutil.FailErr(t, "set agent", p.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, agent.id))
+			storetest.SetAgentType(t, p.h.Store, s.session, agent.id)
 			reach := p.h.Sessions.Manager.Coordinator.Guards.ProgramReach(t.Context(), agent.profile, "")
 			if reach == nil {
 				t.Fatal("no reach answer")

@@ -5,7 +5,7 @@ import "testing"
 // The record carries each page title the retrieval tool observed, so a citation
 // of that URL can name the page.
 func TestBuildEvidenceRecord_CarriesObservedPageTitles(t *testing.T) {
-	search := BuildEvidenceRecord("", "web_search", map[string]any{"query": "pytorch pickle"},
+	search := BuildEvidenceRecord(CitationRoots{}, "web_search", map[string]any{"query": "pytorch pickle"},
 		`{"ok":true,"query":"pytorch pickle","results":[`+
 			`{"title":"Serialization semantics","url":"https://docs.pytorch.org/notes/serialization.html"},`+
 			`{"title":"","url":"https://example.test/untitled"}]}`)
@@ -22,7 +22,7 @@ func TestBuildEvidenceRecord_CarriesObservedPageTitles(t *testing.T) {
 // A fetch records its title against both the URL asked for and the one the
 // tool reports, which differ after a redirect.
 func TestBuildEvidenceRecord_FetchTitleCoversRedirects(t *testing.T) {
-	rec := BuildEvidenceRecord("", "fetch_url", map[string]any{"url": "https://ffmpeg.org/security"},
+	rec := BuildEvidenceRecord(CitationRoots{}, "fetch_url", map[string]any{"url": "https://ffmpeg.org/security"},
 		`{"url":"https://ffmpeg.org/security.html","status":200,"title":"FFmpeg security","text":"…"}`)
 
 	titles := rec.URLTitles()
@@ -36,7 +36,7 @@ func TestBuildEvidenceRecord_FetchTitleCoversRedirects(t *testing.T) {
 // A search record reports how many lines matched and in how many files; the
 // appendix states these in place of a path and line.
 func TestGrepMatchStats_CountsLinesAndFiles(t *testing.T) {
-	rec := BuildEvidenceRecord(t.TempDir(), "grep", map[string]any{"pattern": "torch.load"},
+	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: t.TempDir()}, "grep", map[string]any{"pattern": "torch.load"},
 		`{"matches":[`+
 			`{"path":"a.py","line":3,"content":"torch.load(p)"},`+
 			`{"path":"a.py","line":9,"content":"torch.load(q)"},`+

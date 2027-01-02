@@ -191,3 +191,32 @@ func TestDrainAdmitsTheWorkerThatARuntimeMayWaitFor(t *testing.T) {
 		t.Fatal("the drain did not end")
 	}
 }
+
+func TestMutationAwaitsRequestsButNotTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := NewMutationGate()
+		releaseTurn, err := gate.AwaitTurn(t.Context(), "p1", false)
+		testutil.FailErr(t, "begin the turn", err)
+		releaseRequest, err := gate.BeginRuntime("p1")
+		testutil.FailErr(t, "begin the request", err)
+		_, err = gate.BeginDrainingMutation("p1")
+		testutil.FailErr(t, "begin the mutation", err)
+		answered := make(chan error, 1)
+		go func() { answered <- gate.AwaitRequests(t.Context(), "p1") }()
+		synctest.Wait()
+		select {
+		case err := <-answered:
+			t.Fatalf("did not wait for the request: %v", err)
+		default:
+		}
+		releaseRequest()
+		testutil.FailErr(t, "await the requests", <-answered)
+		if gate.MutationDrained("p1") {
+			t.Fatal("the turn is not counted any more")
+		}
+		releaseTurn()
+		if !gate.MutationDrained("p1") {
+			t.Fatal("the drain did not end")
+		}
+	})
+}

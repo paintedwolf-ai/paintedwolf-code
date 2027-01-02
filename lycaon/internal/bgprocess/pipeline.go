@@ -61,6 +61,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 		SessionID:     sessionID,
 		ProjectID:     strings.TrimSpace(spec.ProjectID),
 		RootSessionID: strings.TrimSpace(spec.RootSessionID),
+		rootID:        req.RootID,
 		mode:          spec.Mode,
 		running:       true,
 		silent:        spec.Mode == JobModeAwaited,

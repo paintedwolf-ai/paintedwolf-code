@@ -455,7 +455,11 @@ func (b *Broker) forwardHTTP(w http.ResponseWriter, r *http.Request, lineage str
 		if ep.Host != approved.Host || ep.Port != approved.Port {
 			return nil, fmt.Errorf("blocked: transport requested unexpected destination")
 		}
-		return b.dialAuthorizedEndpoint(ctx, lineage, approved)
+		conn, err := b.dialAuthorizedEndpoint(ctx, lineage, approved)
+		if err != nil {
+			return nil, err
+		}
+		return b.joinOnClose(conn)
 	}
 	defer transport.CloseIdleConnections()
 	resp, err := transport.RoundTrip(outReq)
@@ -485,6 +489,30 @@ func (b *Broker) forwardHTTP(w http.ResponseWriter, r *http.Request, lineage str
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// forwardedConn is an upstream connection of a plain HTTP request. The transport
+// can close it after the request's handler has returned.
+type forwardedConn struct {
+	net.Conn
+	closed func()
+}
+
+func (c *forwardedConn) Close() error {
+	defer c.closed()
+	return c.Conn.Close()
+}
+
+// joinOnClose makes Close wait for conn, or closes conn when the broker is closing.
+func (b *Broker) joinOnClose(conn net.Conn) (net.Conn, error) {
+	b.httpAdmissionMu.Lock()
+	defer b.httpAdmissionMu.Unlock()
+	if b.serveCtx != nil && b.serveCtx.Err() != nil {
+		_ = conn.Close()
+		return nil, net.ErrClosed
+	}
+	b.connWG.Add(1)
+	return &forwardedConn{Conn: conn, closed: sync.OnceFunc(b.connWG.Done)}, nil
 }
 
 func (b *Broker) loopbackAuthorized(lineage string, port uint16) bool {

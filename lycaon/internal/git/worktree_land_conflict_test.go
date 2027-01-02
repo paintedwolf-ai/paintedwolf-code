@@ -55,14 +55,8 @@ func TestLandWorktreeConflictPreservesQuotedPathNames(t *testing.T) {
 	}
 }
 
-func TestSplitNullTerminatedPathsAndUnavailableConflictMessage(t *testing.T) {
+func TestUnavailableConflictPathsAreNotReportedAsNone(t *testing.T) {
 	t.Parallel()
-	got := splitNullTerminatedPaths([]byte(" leading space.txt\x00dir/\"quoted\" name.go\x00trailing.txt \x00"))
-	want := []string{" leading space.txt", `dir/"quoted" name.go`, "trailing.txt "}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("splitNullTerminatedPaths = %#v, want %#v", got, want)
-	}
-
 	err := &MergeConflictError{PathsUnavailable: true}
 	if err.Error() == (&MergeConflictError{}).Error() {
 		t.Fatalf("PathsUnavailable error %q must be distinct from ordinary empty conflict message", err.Error())

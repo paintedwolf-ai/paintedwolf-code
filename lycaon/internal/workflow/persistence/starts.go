@@ -150,6 +150,9 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 	if err := s.transactions.appendPlannedRowsTx(ctx, tx, replacement.SessionID, mutation.Messages); err != nil {
 		return nil, err
 	}
+	if err := clearStartState(ctx, queries, replacement.SessionID, mutation.ClearsProposal, mutation.ClearsWaitingPlan); err != nil {
+		return nil, err
+	}
 	if mutation.Posture != "" {
 		if s.transactions.sessions == nil {
 			return nil, fmt.Errorf("workflow posture transaction participant unavailable")
@@ -251,6 +254,9 @@ func (s *Starts) StartChild(ctx context.Context, parent, child *api.WorkflowRun,
 		return err
 	}
 	if err := s.transactions.appendPlannedRowsTx(ctx, tx, parent.SessionID, mutation.Messages); err != nil {
+		return err
+	}
+	if err := clearStartState(ctx, queries, parent.SessionID, false, mutation.ClearsWaitingPlan); err != nil {
 		return err
 	}
 	if mutation.Posture != "" {

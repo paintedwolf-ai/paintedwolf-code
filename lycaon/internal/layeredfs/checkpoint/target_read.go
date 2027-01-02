@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -95,18 +96,46 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 		if isAbsent(err) {
 			return TargetObservation{Path: qpath, target: qpath, Kind: layeredfs.EntryAbsent}, nil
 		}
+		if errors.Is(err, fs.ErrPermission) {
+			return hiddenTarget(qpath), nil
+		}
 		return TargetObservation{}, err
 	}
+	return observeEntry(root, qpath.Rel, info, qpath)
+}
+
+// hiddenTarget is the answer for a path in a folder that this user cannot enter.
+func hiddenTarget(qpath layeredfs.QualifiedPath) TargetObservation {
+	return TargetObservation{Path: qpath, target: qpath, Unreadable: true}
+}
+
+type entryReader interface {
+	Open(name string) (*os.File, error)
+	Readlink(name string) (string, error)
+}
+
+// observeEntry reads the entry that info describes. One whose permissions shut this user out is
+// observed without its content.
+func observeEntry(root entryReader, name string, info fs.FileInfo, qpath layeredfs.QualifiedPath) (TargetObservation, error) {
 	obs := TargetObservation{Path: qpath, target: qpath, Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime()}
+	var err error
 	if info.Mode()&fs.ModeSymlink != 0 {
 		obs.Kind = layeredfs.EntrySymlink
-		obs.LinkTarget, err = root.Readlink(qpath.Rel)
+		obs.LinkTarget, err = root.Readlink(name)
 		return obs, err
 	}
 	if !info.Mode().IsRegular() && !info.IsDir() {
 		return TargetObservation{}, fmt.Errorf("checkpoint: unsupported target entry type %s", info.Mode())
 	}
-	file, err := root.Open(qpath.Rel)
+	obs.Kind = layeredfs.EntryRegular
+	if info.IsDir() {
+		obs.Kind = layeredfs.EntryDirectory
+	}
+	file, err := root.Open(name)
+	if errors.Is(err, fs.ErrPermission) {
+		obs.Unreadable = true
+		return obs, nil
+	}
 	if err != nil {
 		return TargetObservation{}, err
 	}
@@ -124,7 +153,6 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 		return TargetObservation{}, err
 	}
 	if held.IsDir() {
-		obs.Kind = layeredfs.EntryDirectory
 		entries, readErr := file.ReadDir(-1)
 		if readErr != nil {
 			return TargetObservation{}, readErr
@@ -142,7 +170,6 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 		obs.DirEmpty = len(entries) == 0
 		return obs, nil
 	}
-	obs.Kind = layeredfs.EntryRegular
 	body, err := io.ReadAll(file)
 	if err != nil {
 		return TargetObservation{}, err

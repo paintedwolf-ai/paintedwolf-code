@@ -17,7 +17,6 @@ type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
 	List(ctx context.Context) ([]*api.Session, error)
 	ReassignSessionsWorkspaceRoot(ctx context.Context, projectID, fromRootID, toRootID string) error
-	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 }
 
 type TranscriptStore interface {
@@ -61,6 +60,8 @@ type Anchors interface {
 type OverlayPromoter interface {
 	PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error)
 	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
+	// GiveUpChanges gives up changes that cannot be read or whose landing was interrupted.
+	GiveUpChanges(ctx context.Context, sessionID, jobID string) error
 }
 type Service struct {
 	sessionStore              Sessions

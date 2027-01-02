@@ -222,7 +222,7 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 			return err
 		}
 		s.registerReconcilePaths(in.sessionID, pending)
-		if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
+		if err := in.claim.release(ctx); err != nil {
 			return fmt.Errorf("persist pending overlay: %w", err)
 		}
 		in.out.Status = api.WorkerMergeStatusPending

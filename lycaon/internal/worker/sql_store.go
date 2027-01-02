@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -42,6 +44,17 @@ func (s *SQLStore) emitJobTx(ctx context.Context, tx *sql.Tx, jobID string) erro
 	return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
 }
 
+// enqueueReadableJobEventTx lets a transition stand that a damaged job or
+// dependent cannot announce: nothing could repair that, and the change is saved.
+func (s *SQLStore) enqueueReadableJobEventTx(ctx context.Context, tx *sql.Tx, jobID string) error {
+	err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
+	if errors.Is(err, db.ErrDamaged) {
+		slog.WarnContext(ctx, "worker event dropped", "job_id", jobID, "err", err)
+		return nil
+	}
+	return err
+}
+
 func (s *SQLStore) notify() {
 	if s != nil && s.outbox != nil {
 		s.outbox.Notify()
@@ -65,7 +78,7 @@ func (s *SQLStore) casInTx(ctx context.Context, jobID string, mutate func(q *db.
 		if !won {
 			return nil
 		}
-		return s.emitJobTx(ctx, tx, jobID)
+		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
 	})
 	return won && err == nil, err
 }
@@ -76,6 +89,6 @@ func (s *SQLStore) mutateInTx(ctx context.Context, jobID string, mutate func(q *
 		if err := mutate(q); err != nil {
 			return err
 		}
-		return s.emitJobTx(ctx, tx, jobID)
+		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
 	})
 }

@@ -158,14 +158,6 @@ func TestReconcileSpillsKeepsRunningScanInPathKeyedDirAndPrunesWhenEnded(t *test
 	testutil.FailErr(t, "mkdir orphan part", os.MkdirAll(filepath.Dir(orphanPart), 0o755))
 	testutil.FailErr(t, "write orphan part", os.WriteFile(orphanPart, []byte(`{"chunk":0}`), 0o600))
 
-	// Host storage reconciliation runs first with only registered project IDs
-	// and must not delete path-keyed scan directories.
-	removedHost, err := project.ReconcileHostStorage(dataDir, nil)
-	testutil.FailErr(t, "ReconcileHostStorage", err)
-	if removedHost != 0 {
-		t.Fatalf("ReconcileHostStorage removed = %d, want 0", removedHost)
-	}
-
 	removedSpills, err := ReconcileSpills(ctx, dataDir, store)
 	testutil.FailErr(t, "ReconcileSpills", err)
 	if removedSpills != 1 {

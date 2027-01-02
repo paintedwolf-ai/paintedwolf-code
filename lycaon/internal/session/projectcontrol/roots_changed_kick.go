@@ -45,8 +45,8 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		}
 		sessionIDs := m.projectSessionIDs(ctx, projectID)
 		for _, r := range before {
-			if _, ok := remaining[r.ID]; !ok && strings.TrimSpace(r.Path) != "" {
-				if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, r.Path, nil, bgprocess.TerminationRootDetached); err != nil {
+			if _, ok := remaining[r.ID]; !ok {
+				if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, bgprocess.Folder{RootID: r.ID, Dir: r.Path}, nil, bgprocess.TerminationRootDetached); err != nil {
 					slog.WarnContext(ctx, "stop background commands under removed root", "project_id", projectID, "root_id", r.ID, "path", r.Path, "err", err)
 				}
 			}

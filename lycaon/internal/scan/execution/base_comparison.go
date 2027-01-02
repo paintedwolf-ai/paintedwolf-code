@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -92,7 +93,7 @@ func (r *Runner) stageBaseVersions(ctx context.Context, job *api.CodeScan, entri
 			return "", err
 		}
 	}
-	dir, err = os.MkdirTemp(parent, "base-*")
+	dir, err = fspath.TemporaryDirectory(parent, "base-*")
 	if err != nil {
 		return "", err
 	}

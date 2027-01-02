@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/debugretention"
 	"github.com/lycaon/lycaon/internal/enginework"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -156,9 +155,10 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 	}
 }
 
-// reconcileStoreCoupledStorage removes host storage the registry no longer
-// names. It refuses once the store path is replaced: the registry then describes
-// another store and every tree would look orphaned.
+// reconcileStoreCoupledStorage removes host storage of detached roots, ended
+// workers and retired scans. Project data and drafts go only with the recorded
+// removal of their project. It refuses once the store path is replaced: the
+// registry then describes another store and every tree would look orphaned.
 func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if err := b.storage.Verify(); err != nil {
 		return err
@@ -167,16 +167,13 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ids := make(map[string]struct{}, len(projects))
 	var roots []string
 	for i := range projects {
-		ids[projects[i].ID] = struct{}{}
 		for _, root := range projects[i].Roots {
 			roots = append(roots, root.Path)
 		}
 	}
-	removedHost, hostErr := project.ReconcileHostStorage(b.storage.Directory, ids)
-	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
+	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(ctx, b.storage.Directory, b.storage.Projects)
 	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
 	var removedSandboxes int
 	var sandboxErr error
@@ -185,13 +182,13 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	}
 	removedSpills, spillErr := scan.ReconcileSpills(ctx, b.storage.Directory, b.scanning.Store)
 	removedWork, workErr := exec.RemoveEndedWork()
-	if removedHost+removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills+removedWork > 0 {
+	if removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills+removedWork > 0 {
 		slog.InfoContext(ctx, "reconciled orphan store-coupled storage",
-			"host_trees", removedHost, "checkpoint_roots", removedCheckpoints,
+			"checkpoint_roots", removedCheckpoints,
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
 			"scan_spills", removedSpills, "ended_process_work", removedWork)
 	}
-	return errors.Join(hostErr, checkpointErr, catalogErr, sandboxErr, spillErr, workErr)
+	return errors.Join(checkpointErr, catalogErr, sandboxErr, spillErr, workErr)
 }
 
 func (b *serveBuilder) registerRecovery(e bootrecovery.Entry) error {

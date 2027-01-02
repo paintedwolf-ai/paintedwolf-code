@@ -310,7 +310,7 @@ func TestBuildRecord_fingerprintTruthTable(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := evidence.BuildEvidenceRecord(root, tc.tool, nil, tc.body)
+			rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: root}, tc.tool, nil, tc.body)
 			if rec.Kind != tc.kind || rec.Shape != tc.shape {
 				t.Fatalf("rec = %+v want kind=%s shape=%s", rec, tc.kind, tc.shape)
 			}
@@ -322,12 +322,12 @@ func TestBuildRecord_fingerprintTruthTable(t *testing.T) {
 }
 
 func TestReadRecordsCoverTheLinesTheReadReturned(t *testing.T) {
-	symbol := evidence.BuildEvidenceRecord("", "read", map[string]any{"path": "pkg/a.go", "symbol": "load"},
+	symbol := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "read", map[string]any{"path": "pkg/a.go", "symbol": "load"},
 		`{"path":"pkg/a.go","mode":"symbol","symbol":"load","count":1,"start_line":40,"end_line":52,"content":"40\tfunc load() {\n"}`)
 	if len(symbol.LineRanges) != 1 || symbol.LineRanges[0].Start != 40 || symbol.LineRanges[0].End != 52 {
 		t.Fatalf("symbol read ranges = %+v, want 40-52", symbol.LineRanges)
 	}
-	outline := evidence.BuildEvidenceRecord("", "read", map[string]any{"path": "pkg/a.go"},
+	outline := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "read", map[string]any{"path": "pkg/a.go"},
 		`{"path":"pkg/a.go","mode":"outline","symbols":[{"kind":"func","name":"main","line":1}],"total_lines":500}`)
 	if len(outline.LineRanges) != 0 {
 		t.Fatalf("outline read ranges = %+v, want none", outline.LineRanges)
@@ -335,7 +335,7 @@ func TestReadRecordsCoverTheLinesTheReadReturned(t *testing.T) {
 }
 
 func TestRecordFromToolResult_HTTPAndBrowserURLs(t *testing.T) {
-	httpRec := evidence.BuildEvidenceRecord("", "http_request", map[string]any{
+	httpRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "http_request", map[string]any{
 		"url": "http://127.0.0.1:8765/api/status",
 	}, `[http_response#1]
 {"status":200,"final_url":"http://127.0.0.1:8765/api/status"}`)
@@ -351,7 +351,7 @@ func TestRecordFromToolResult_HTTPAndBrowserURLs(t *testing.T) {
 		t.Fatalf("http_request URL not observed: got %v", urls)
 	}
 
-	pageRec := evidence.BuildEvidenceRecord("", "capture_page", map[string]any{
+	pageRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "capture_page", map[string]any{
 		"url": "http://127.0.0.1:8765/",
 	}, `[page#1]
 {"artifact_id":"abc","caption":"dashboard","final_url":"http://127.0.0.1:8765/"}`)
@@ -389,7 +389,7 @@ func TestCommandOutputURLsRemainOutcomeEvidenceNotPathsOrWebObservations(t *test
 
 func TestMutationRecordsCaptureResultBody(t *testing.T) {
 	for _, tool := range []string{"write", "edit", "replace_lines", "restore_version", "jq_edit", "code_rewrite", "delete"} {
-		rec := evidence.BuildEvidenceRecord("", tool, map[string]any{"path": "pkg/a.go"}, `{"path":"pkg/a.go","ok":true}`)
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, map[string]any{"path": "pkg/a.go"}, `{"path":"pkg/a.go","ok":true}`)
 		if len(rec.Body) == 0 || !strings.Contains(rec.Body[0], `"ok":true`) {
 			t.Fatalf("%s record body = %v, want captured result body", tool, rec.Body)
 		}

@@ -302,17 +302,19 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	t.Parallel()
 	mgr, dir := initWorktreeRepo(t)
 	ctx := context.Background()
+	// A name that Git quotes in line output and that trimming would change.
+	const name = " \"ü\".txt "
 	base, err := mgr.Branch(ctx, dir)
 	testutil.FailErr(t, "base", err)
 	wt := filepath.Join(worktreeParent(t), "sess-conflict")
 	branch := "session/conflict"
 	testutil.FailErr(t, "add", mgr.AddWorktree(ctx, dir, wt, branch, base))
 
-	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base-side\n"), 0o644))
-	_, commitErr4 := mgr.Commit(ctx, dir, GitCommitOpts{Message: "base edit", Paths: []string{"a.txt"}})
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, name), []byte("base-side\n"), 0o644))
+	_, commitErr4 := mgr.Commit(ctx, dir, GitCommitOpts{Message: "base edit", Paths: []string{name}})
 	testutil.FailErr(t, "commit base", commitErr4)
-	testutil.FailErr(t, "write wt", os.WriteFile(filepath.Join(wt, "a.txt"), []byte("wt-side\n"), 0o644))
-	_, commitErr5 := mgr.Commit(ctx, wt, GitCommitOpts{Message: "wt edit", Paths: []string{"a.txt"}})
+	testutil.FailErr(t, "write wt", os.WriteFile(filepath.Join(wt, name), []byte("wt-side\n"), 0o644))
+	_, commitErr5 := mgr.Commit(ctx, wt, GitCommitOpts{Message: "wt edit", Paths: []string{name}})
 	testutil.FailErr(t, "commit wt", commitErr5)
 
 	_, err = mgr.LandWorktree(ctx, WorktreeLandRequest{BaseDir: dir, BaseBranch: base, WorktreePath: wt, Branch: branch})
@@ -320,17 +322,8 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	if !errors.As(err, &conflict) {
 		t.Fatalf("want MergeConflictError, got %v", err)
 	}
-	if len(conflict.Paths) == 0 {
-		t.Fatal("expected conflicting paths")
-	}
-	found := false
-	for _, p := range conflict.Paths {
-		if p == "a.txt" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("paths = %v want a.txt", conflict.Paths)
+	if len(conflict.Paths) != 1 || conflict.Paths[0] != name {
+		t.Fatalf("paths = %q, want %q", conflict.Paths, name)
 	}
 	if conflict.Code() != policycode.GitMergeConflict {
 		t.Fatalf("code = %q", conflict.Code())

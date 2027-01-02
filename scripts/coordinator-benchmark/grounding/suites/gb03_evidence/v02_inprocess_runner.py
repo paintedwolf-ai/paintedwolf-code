@@ -1,6 +1,6 @@
 """GB03 V02 generated in-process lookalike runner (3,000 instances per seed set).
 
-Executes D1's real `internal/evidence.BuildEvidenceRecordRooted` and `Resolve`
+Executes D1's real `internal/evidence.BuildEvidenceRecord` and `Resolve`
 via a test-only Go `-overlay` (`gb03_v02_inprocess_test.go`) against verified
 D1 `--product-root` (`3bb1464d22` / `a05c37487b`), recording any promoted
 paths, line ranges, delivery tags, or grounded spoofed coordinates as

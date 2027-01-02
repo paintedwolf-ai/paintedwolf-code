@@ -20,7 +20,7 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error)
+	ExternalCustodyForPaths(ctx context.Context, target evidence.ProgramProvenanceTarget, paths []string) (evidence.ExternalContent, error)
 }
 
 type ProgramProvenance interface {
@@ -130,6 +130,10 @@ func (r *programRun) projectDir() string {
 		return r.tc.Source.Roots[0].Path
 	}
 	return ""
+}
+
+func (r *programRun) provenanceTarget() evidence.ProgramProvenanceTarget {
+	return evidence.ProgramProvenanceTarget{SessionID: r.tc.Identity.SessionID, ChatSessionID: r.tc.ChatSessionID(), ProjectDir: r.projectDir()}
 }
 
 func (r *programRun) normalizeProvenancePath(root, path string) string {
@@ -500,22 +504,15 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 	run.provenance.mu.Unlock()
 
 	commitCtx := context.WithoutCancel(ctx)
-	projDir := run.projectDir()
+	target := run.provenanceTarget()
 	var clearedPaths []string
 	for _, path := range clearedCandidates {
-		sessions := []string{run.tc.Identity.SessionID}
-		if chatID := run.tc.ChatSessionID(); chatID != "" && chatID != run.tc.Identity.SessionID {
-			sessions = append(sessions, chatID)
+		existing, err := store.ExternalCustodyForPaths(commitCtx, target, []string{path})
+		if err != nil {
+			return evidence.ProgramHTTPProvenance{}, err
 		}
-		for _, sessionID := range sessions {
-			existing, err := store.ExternalCustodyForPaths(commitCtx, sessionID, projDir, []string{path})
-			if err != nil {
-				return evidence.ProgramHTTPProvenance{}, err
-			}
-			if existing.Held {
-				clearedPaths = append(clearedPaths, path)
-				break
-			}
+		if existing.Held {
+			clearedPaths = append(clearedPaths, path)
 		}
 	}
 
