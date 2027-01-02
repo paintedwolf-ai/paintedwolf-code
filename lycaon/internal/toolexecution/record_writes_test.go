@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func recordCall(writes RecordWrites) (tools.ToolContext, *Records) {
@@ -73,10 +74,10 @@ func TestACommitTellsItsCallWhatItDidToThePlan(t *testing.T) {
 
 // A row decides how the turn of its call goes on only once it is applied.
 func TestOnlyAnAppliedRowDecidesTheTurn(t *testing.T) {
-	requests := []recordrelations.WriteRequest{{Operation: "host_resources.insert", Turn: recordrelations.TurnEnds}}
+	requests := []recordrelations.WriteRequest{{Operation: "host_resources.insert", Turn: api.TurnEffectKindEnds}}
 	rows := []recordcommits.RowResult{{Relation: recordrelations.HostResources, RowID: "row", JobID: "job", Changed: true}}
 	for status, want := range map[recordcommits.Status]*tools.TurnEffect{
-		recordcommits.StatusApplied:   {Kind: recordrelations.TurnEnds, Operation: "host_resources.insert", RowID: "row", JobID: "job"},
+		recordcommits.StatusApplied:   {Kind: api.TurnEffectKindEnds, Operation: "host_resources.insert", RowID: "row", JobID: "job"},
 		recordcommits.StatusUnchanged: nil,
 		recordcommits.StatusRefused:   nil,
 	} {

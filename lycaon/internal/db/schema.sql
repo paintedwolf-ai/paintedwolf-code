@@ -7254,8 +7254,9 @@ CREATE TABLE IF NOT EXISTS scan_requests (
     -- The folders, files and scanners that were approved.
     start_json TEXT NOT NULL CHECK (json_valid(start_json)),
     state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN (
-        -- values:internal/scan/requests.State
+        -- codegen:ScanRequestState.stored:start
         'requested', 'started', 'failed'
+        -- codegen:ScanRequestState.stored:end
     )),
     pass_id TEXT NOT NULL DEFAULT '',
     scan_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(scan_ids_json)),
@@ -7333,11 +7334,17 @@ CREATE TABLE IF NOT EXISTS worker_deliveries (
 CREATE TABLE IF NOT EXISTS result_decisions (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    relation TEXT NOT NULL CHECK (relation IN ('landings', 'rejections', 'shelvings')),
+    relation TEXT NOT NULL CHECK (relation IN (
+        -- values:internal/session/resultdecisions.Relation
+        'landings', 'rejections', 'shelvings'
+    )),
     result_id TEXT NOT NULL,
     request_json TEXT NOT NULL CHECK (json_valid(request_json)),
     tool_call_id TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK (outcome IN ('requested', 'landed', 'rejected', 'shelved', 'conflicts', 'refused', 'interrupted')),
+    outcome TEXT NOT NULL CHECK (outcome IN (
+        -- values:internal/session/resultdecisions.Outcome
+        'requested', 'landed', 'rejected', 'shelved', 'conflicts', 'refused', 'interrupted'
+    )),
     code TEXT NOT NULL DEFAULT '',
     conflicting_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conflicting_paths_json)),
     report_json TEXT NOT NULL DEFAULT '' CHECK (report_json = '' OR json_valid(report_json)),

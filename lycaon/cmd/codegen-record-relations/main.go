@@ -204,13 +204,18 @@ type columnType struct {
 	allowed    []string
 }
 
-// cyclePackages lists vocabulary packages that transitively import
-// internal/recordrelations and therefore cannot be imported by it.
+// cyclePackages lists vocabulary packages that are internal/recordrelations or
+// transitively import it and therefore cannot be imported by it.
 // capabilitygrants -> hitl -> eventoutbox -> events -> actioncard -> toolreach -> recordrelations.
 // progress -> coordinator/surfacecatalog -> sandbox -> extpacks -> capabilitygrants.
+// workflow and workflow/runstate -> conditions -> recordrelations.
 var cyclePackages = map[string]bool{
-	"lycaon/internal/capabilitygrants": true,
-	"lycaon/internal/progress":         true,
+	"lycaon/internal/capabilitygrants":  true,
+	"lycaon/internal/progress":          true,
+	"lycaon/internal/recordrelations":   true,
+	"lycaon/internal/scan/requests":     true,
+	"lycaon/internal/workflow":          true,
+	"lycaon/internal/workflow/runstate": true,
 }
 
 // columnTypes gives every column whose CHECK lists a vocabulary its allowed

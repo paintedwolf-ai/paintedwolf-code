@@ -68,6 +68,6 @@ func (s appResultSource) DecideWith(ctx context.Context, sessionID string, w wor
 	return out, nil
 }
 
-func (s appResultSource) Decisions(ctx context.Context, sessionID string, relation recordrelations.Name) ([]resultdecisions.Decision, error) {
+func (s appResultSource) Decisions(ctx context.Context, sessionID string, relation resultdecisions.Relation) ([]resultdecisions.Decision, error) {
 	return s.stored.List(ctx, sessionID, relation)
 }

@@ -121,7 +121,7 @@ func applyToolResultSidecars(
 ) string {
 	tr.WorkerReport = captures.workerReport
 	if effect := captures.turnEffect; effect != nil {
-		tr.TurnEffect = &api.TurnEffect{Kind: api.TurnEffectKind(effect.Kind), Operation: effect.Operation, RowID: effect.RowID, JobID: effect.JobID}
+		tr.TurnEffect = &api.TurnEffect{Kind: effect.Kind, Operation: effect.Operation, RowID: effect.RowID, WorkerID: effect.JobID}
 	}
 	tr.DisplaySubject = captures.displaySubject
 	tr.OverlayPromotion = captures.overlayPromotion

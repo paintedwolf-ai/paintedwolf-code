@@ -3,7 +3,7 @@ id: SHELVE_OVERLAY_NO_CHANGES
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SHELVE_OVERLAY_NO_CHANGES"
 effect: block
 x-paintedwolf-category: recoverable
@@ -19,4 +19,3 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       tool: command
-      overlay_id: result-1

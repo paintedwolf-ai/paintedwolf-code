@@ -81,6 +81,10 @@ func effectSinkTable(module string) map[effectOpKey]recordrelations.EffectClass 
 		{pkg: module + "/internal/fseffect", name: "Remove"}:    recordrelations.EffectWorkspace,
 		{pkg: module + "/internal/fseffect", name: "RemoveAll"}: recordrelations.EffectWorkspace,
 		{pkg: module + "/internal/fseffect", name: "MkdirAll"}:  recordrelations.EffectWorkspace,
+		// A read of a workspace file through the held root. An operation that
+		// writes the workspace compares the file that it replaces.
+		{pkg: module + "/internal/fseffect", name: "OpenRead"}: recordrelations.EffectWorkspace,
+		{pkg: "os", recv: "File", name: "Close"}:               recordrelations.EffectWorkspace,
 
 		// Egress operations.
 		{pkg: "net/http", name: "Get"}:                              recordrelations.EffectEgress,

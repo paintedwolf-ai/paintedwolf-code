@@ -12,13 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-)
-
-// The states of a question to the coordinator or to a person.
-const (
-	questionWaiting   = "waiting"
-	questionAnswered  = "answered"
-	questionWithdrawn = "withdrawn"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ReadDecisionRequests computes decision_requests rows inside rc.Tx: what the
@@ -42,8 +36,12 @@ func ReadDecisionRequests(ctx context.Context, rc ReaderContext, req recordrelat
 		}
 		row := recordrelations.DecisionRequestsRow{
 			RequestId: d.DecisionID, WorkerId: optString(d.WorkerID), Worker: optString(d.Worker), Question: d.Question,
-			BlockerClass: optString(d.BlockerClass), RetryOf: optString(d.RetryOf),
-			State: &state, CreatedAt: optString(d.AskedAt), AnsweredAt: optString(d.AnsweredAt),
+			RetryOf: optString(d.RetryOf),
+			State:   &state, CreatedAt: optString(d.AskedAt), AnsweredAt: optString(d.AnsweredAt),
+		}
+		if d.BlockerClass != "" {
+			class := api.WorkerBlockerClass(d.BlockerClass)
+			row.BlockerClass = &class
 		}
 		if d.Round > 0 {
 			row.Round = &d.Round
@@ -135,8 +133,7 @@ func userQuestionRow(ask runstate.CoordinatorAsk) (recordrelations.UserQuestions
 		State: optString(askState(ask.State)), Answer: optString(ask.Response), SecretVariable: optString(ask.SecretVariable),
 		CreatedAt: optString(storedTime(&ask.CreatedAt)), AnsweredAt: optString(storedTime(ask.AnsweredAt)),
 	}
-	switch ask.Purpose {
-	case "clarify", "review", "compare":
+	if slices.Contains(runstate.AllAskPurposeValues(), runstate.AskPurpose(ask.Purpose)) {
 		row.Purpose = &ask.Purpose
 	}
 	var err error
@@ -151,9 +148,7 @@ func userQuestionRow(ask runstate.CoordinatorAsk) (recordrelations.UserQuestions
 		return row, err
 	}
 	if secret := ask.Secret; secret != nil {
-		raw, err := json.Marshal(map[string]any{
-			"name": secret.Name, "variable": secret.Variable, "purpose": secret.Purpose, "scope": secret.Scope, "agent_use_ttl_seconds": secret.AgentUseTTLSeconds,
-		})
+		raw, err := json.Marshal(runstate.SecretInputRecord(*secret))
 		if err != nil {
 			return row, err
 		}

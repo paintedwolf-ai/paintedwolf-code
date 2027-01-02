@@ -45,7 +45,11 @@ var queryRules = []invariants.Invariant{
 	{Name: "production-go-does-not-return-err-no-rows", Claim: "Stores translate sql.ErrNoRows before returning to callers.", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
 	{Name: "err-no-rows-is-matched-with-errors-is", Claim: "Code matches sql.ErrNoRows through a wrapper-aware check.", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
 	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
-	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
+	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_call.go:statementForCall", Reason: "text that shows an agent the row for an earlier call; the host does not run it, and values are written by SQLText"},
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_call.go:WriteOperation.callStatement", Reason: "text that shows an agent the row for an earlier call; the host does not run it, and values are written by SQLText"},
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_read.go:ReleasedRead.statement", Reason: "text that shows an agent the query for an earlier call; the host does not run it, and values are written by SQLText"},
+	}, Check: noSQLStringInterpolation},
 	{Name: "store-layer-has-no-hand-written-sql", Claim: "Store packages access SQL through generated query methods.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
 }
 

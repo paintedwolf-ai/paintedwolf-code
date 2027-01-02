@@ -16,7 +16,7 @@ type ResultSource interface {
 	Changes(ctx context.Context, sessionID, overlayID string) (api.WorkerMergeResult, error)
 	// DecideWith names for each result the relations that still take it.
 	DecideWith(ctx context.Context, sessionID string, w workerrecords.Worker, rounds []workerrecords.Round) (map[string][]recordrelations.Name, error)
-	Decisions(ctx context.Context, sessionID string, relation recordrelations.Name) ([]resultdecisions.Decision, error)
+	Decisions(ctx context.Context, sessionID string, relation resultdecisions.Relation) ([]resultdecisions.Decision, error)
 }
 
 func (d Deps) readResultChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.ResultChangesRow, []recordrelations.Incomplete, error) {
@@ -81,7 +81,7 @@ func resolutionOf(r api.WorkerReadyResolution) api.WorkerPromoteResolution {
 }
 
 func (d Deps) readLandings(ctx context.Context, _ recordrelations.Request) ([]recordrelations.LandingsRow, []recordrelations.Incomplete, error) {
-	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), recordrelations.Landings)
+	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), resultdecisions.Landings)
 	out := make([]recordrelations.LandingsRow, 0, len(decisions))
 	for _, e := range decisions {
 		row := recordrelations.LandingsRow{
@@ -99,7 +99,7 @@ func (d Deps) readLandings(ctx context.Context, _ recordrelations.Request) ([]re
 }
 
 func (d Deps) readRejections(ctx context.Context, _ recordrelations.Request) ([]recordrelations.RejectionsRow, []recordrelations.Incomplete, error) {
-	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), recordrelations.Rejections)
+	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), resultdecisions.Rejections)
 	out := make([]recordrelations.RejectionsRow, 0, len(decisions))
 	for _, e := range decisions {
 		out = append(out, recordrelations.RejectionsRow{
@@ -112,7 +112,7 @@ func (d Deps) readRejections(ctx context.Context, _ recordrelations.Request) ([]
 }
 
 func (d Deps) readShelvings(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ShelvingsRow, []recordrelations.Incomplete, error) {
-	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), recordrelations.Shelvings)
+	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), resultdecisions.Shelvings)
 	out := make([]recordrelations.ShelvingsRow, 0, len(decisions))
 	for _, e := range decisions {
 		out = append(out, recordrelations.ShelvingsRow{

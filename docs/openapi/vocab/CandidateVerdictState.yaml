@@ -1,0 +1,15 @@
+# CandidateVerdictState: the candidate_state column of the scan_accounting relation.
+name: CandidateVerdictState
+go_package: lycaon/internal/workflow
+go_type: CandidateState
+go_const_prefix: Candidate
+description: What the run holds of a verdict that was submitted and not accepted.
+values:
+  - id: absent
+    comment: means that no verdict waits for a repair.
+  - id: draft
+    comment: means that the verdict is readable, and the rows mark its groups.
+  - id: invalid
+    comment: means that the verdict has a defect, so no row is marked for it.
+  - id: unavailable
+    comment: means that the chat no longer holds the verdict.
