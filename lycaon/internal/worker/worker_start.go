@@ -254,6 +254,9 @@ func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, ident
 	if err := s.selectHandover(ctx, tctx, &identity.Charter, p); err != nil {
 		return err
 	}
+	if err := checkStartFilesExist(tctx, home, task, identity.ReviewOf); err != nil {
+		return err
+	}
 	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
 	if err != nil {
 		return err

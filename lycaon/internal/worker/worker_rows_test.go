@@ -60,6 +60,9 @@ func (f *rowsFixture) HeadSHA(context.Context, string) (string, error) {
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
 	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), head: "first", guard: func([]api.WorkerTask) error { return nil }}
+	for _, name := range []string{"a.go", "with space.go", "plan.go", "other.go"} {
+		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(f.root, name), []byte("package fixture\n"), 0o644))
+	}
 	plan := plantest.Deps(f.records)
 	plan.Approvals = f
 	deps := StartDeps{Coordination: admissiontest.Allow(),
