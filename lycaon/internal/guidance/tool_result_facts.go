@@ -383,6 +383,20 @@ func (f ToolResultFacts) WithOutcome(outcome api.ToolResultOutcome) ToolResultFa
 	return next
 }
 
+// WithWorkflowAdvanced records workflow advancement without letting a neutral
+// observation overwrite an already-recorded advancement.
+func (f ToolResultFacts) WithWorkflowAdvanced(advanced *bool) ToolResultFacts {
+	if advanced == nil {
+		return f
+	}
+	if f.WorkflowAdvanced != nil && *f.WorkflowAdvanced && !*advanced {
+		return f
+	}
+	v := *advanced
+	f.WorkflowAdvanced = &v
+	return f
+}
+
 // Merge combines outcome and feedback.
 func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next := f.WithOutcome(other.Outcome)
@@ -394,10 +408,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next.QueryYear = other.QueryYear
 	}
 	next.ContentReplaced = f.ContentReplaced || other.ContentReplaced
-	if other.WorkflowAdvanced != nil {
-		advanced := *other.WorkflowAdvanced
-		next.WorkflowAdvanced = &advanced
-	}
+	next = next.WithWorkflowAdvanced(other.WorkflowAdvanced)
 	if other.ProviderErrorCode != "" {
 		next.ProviderErrorCode = other.ProviderErrorCode
 	}
