@@ -1,0 +1,18 @@
+# ScanRequestState: the state column of the scan_requests relation. The main
+# database stores the group stored.
+name: ScanRequestState
+go_package: lycaon/internal/scan/requests
+go_type: State
+go_const_prefix: State
+description: How far a request for a scan has come.
+groups:
+  stored: The state is written to the main database; the other one is read from the scans.
+values:
+  - id: requested
+    groups: [stored]
+  - id: started
+    groups: [stored]
+  - id: settled
+    comment: is what a started request reads as once its scans have ended.
+  - id: failed
+    groups: [stored]

@@ -764,6 +764,32 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 	return i, err
 }
 
+const getWorkerRun = `-- name: GetWorkerRun :one
+SELECT CAST(COALESCE(MAX(CASE WHEN status != 'suspended' AND attempt < ?1 THEN attempt END), 0) + 1 AS INTEGER) AS run,
+       CAST(COALESCE(MAX(status = 'suspended' AND attempt = ?1), 0) AS INTEGER) AS waits
+FROM worker_attempts
+WHERE worker_job_id = ?2
+`
+
+type GetWorkerRunParams struct {
+	Attempt     int64  `json:"attempt"`
+	WorkerJobID string `json:"worker_job_id"`
+}
+
+type GetWorkerRunRow struct {
+	Run   int64 `json:"run"`
+	Waits int64 `json:"waits"`
+}
+
+// A wait divides the work on a job into attempts without ending it. The run is
+// numbered by its first attempt, the one after the last attempt that was lost.
+func (q *Queries) GetWorkerRun(ctx context.Context, arg GetWorkerRunParams) (GetWorkerRunRow, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerRun, arg.Attempt, arg.WorkerJobID)
+	var i GetWorkerRunRow
+	err := row.Scan(&i.Run, &i.Waits)
+	return i, err
+}
+
 const insertCanceledWorkerResult = `-- name: InsertCanceledWorkerResult :exec
 INSERT INTO worker_results (
     id, worker_job_id, worker_attempt_id, status, result_json, error, failure_json, created_at

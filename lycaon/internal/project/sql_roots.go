@@ -20,7 +20,27 @@ import (
 
 // RootPaths returns the path of every root of every registered project.
 func (r *SQLRegistry) RootPaths(ctx context.Context) ([]string, error) {
-	rows, err := r.queries.ListAllProjectRoots(ctx)
+	return storedRootPaths(ctx, r.queries)
+}
+
+// HoldRoots calls fn with the path of every stored root, and no root is added,
+// moved or detached until fn returns. A project that had found its folder before
+// then is among them; a later one looks for its folder after fn.
+func (r *SQLRegistry) HoldRoots(ctx context.Context, fn func(paths []string) error) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	paths, err := storedRootPaths(ctx, r.queries.WithTx(tx))
+	if err != nil {
+		return err
+	}
+	return fn(paths)
+}
+
+func storedRootPaths(ctx context.Context, q *db.Queries) ([]string, error) {
+	rows, err := q.ListAllProjectRoots(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +137,8 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 	return change, nil
 }
 
+// detachRootLocked also takes a folder from a project that cannot be opened: the
+// folder can be the reason, and the project then opens again with its chats.
 func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (*RootChange, error) {
 	lock := r.folders.acquire(id)
 	defer lock.Unlock()
@@ -130,9 +152,12 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := r.loadProject(ctx, q, id)
+	before, err := r.loadProjectForRemoval(ctx, q, id)
 	if err != nil {
 		return nil, err
+	}
+	if before.Outside.ID == "" {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, id) // Its deletion has begun.
 	}
 	r.nameChats(before)
 	if before.IsDraft {
@@ -233,7 +258,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := r.loadProject(ctx, q, id)
+	after, err := r.loadProjectForRemoval(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -283,7 +284,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		summarized, retained := canonical[5], canonical[30]
 		for _, row := range []*api.Message{&summarized, &retained} {
 			row.Content = "edited observation"
-			_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, row.ID, *row)
+			_, err := storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, row.ID, *row)
 			testutil.FailErr(t, "edit covered row", err)
 		}
 		projected := loadProjected(t, svc, sess)

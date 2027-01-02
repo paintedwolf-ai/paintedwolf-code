@@ -241,7 +241,7 @@ func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive proje
 	}
 	sink.survey = &extractSurvey{seen: map[string]bool{}}
 	if sink.folder.missing {
-		sink.survey.add(sink.dest)
+		sink.survey.add(sink.dest, false)
 	}
 	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil && sink.ctx.Err() != nil {
 		return sink.tctx, err

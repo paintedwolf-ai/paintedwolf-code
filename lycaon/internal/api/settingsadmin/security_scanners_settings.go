@@ -27,14 +27,14 @@ func (s *Handler) HandleUpdateSecurityScannersSettings(w http.ResponseWriter, r 
 	_, scopeSent := raw["landed_change_scope"]
 	_, verifySent := raw["source_verify"]
 	if raw["landed_change_scope"] != nil {
-		if msg := settings.ValidateLandedChangeScope(string(req.LandedChangeScope)); msg != "" {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "landed_change_scope"}, msg)
+		if reason := settings.ValidateLandedChangeScope(string(req.LandedChangeScope)); reason != "" {
+			s.responses.InvalidField(w, "landed_change_scope", reason)
 			return
 		}
 	}
 	if raw["source_verify"] != nil {
-		if msg := settings.ValidateSourceVerify(string(req.SourceVerify)); msg != "" {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "source_verify"}, msg)
+		if reason := settings.ValidateSourceVerify(string(req.SourceVerify)); reason != "" {
+			s.responses.InvalidField(w, "source_verify", reason)
 			return
 		}
 	}
@@ -61,7 +61,7 @@ func (s *Handler) HandleUpdateSecurityScannersSettings(w http.ResponseWriter, r 
 			}
 		}
 	}); err != nil {
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaSecurityScanners, "global", "", "updated")

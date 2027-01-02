@@ -281,6 +281,45 @@ func TestADamagedJobsPathsAreNamedAsIncomplete(t *testing.T) {
 	}
 }
 
+// Results that share a path with one whose own changes cannot be read look like
+// they share none, so the reader is told which result that is.
+func TestAnUnreadPendingResultIsNamedAsIncomplete(t *testing.T) {
+	gap := func(subject string, count int64) recordrelations.Incomplete {
+		return recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: subject, Count: count}
+	}
+	for name, tc := range map[string]struct {
+		unknown *api.WorkerUnknownOverlap
+		want    []recordrelations.Incomplete
+	}{
+		"all read":    {nil, nil},
+		"no list":     {&api.WorkerUnknownOverlap{ListUnread: true}, []recordrelations.Incomplete{gap("sess-coord", 1)}},
+		"two unnamed": {&api.WorkerUnknownOverlap{UnnamedCount: 2}, []recordrelations.Incomplete{gap("sess-coord", 2)}},
+		"named and unnamed": {&api.WorkerUnknownOverlap{UnnamedCount: 1, Workers: []string{"parser", "tests"}},
+			[]recordrelations.Incomplete{gap("sess-coord", 1), gap("parser", 1), gap("tests", 1)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			readers := &recordrelations.Readers{}
+			Bind(readers, Deps{SessionID: "sess-coord", Results: stubResults{changes: api.WorkerMergeResult{
+				PathStatus: []api.WorkerPromotePathStatus{{Path: "a.go"}}, UnknownOverlap: tc.unknown,
+			}}})
+			rows, gaps, err := readers.ResultChanges(t.Context(), recordrelations.Request{Equal: map[string]any{"overlay_id": "result-1"}})
+			testutil.FailErr(t, "read the changes of a result", err)
+			if len(rows) != 1 || !slices.Equal(gaps, tc.want) {
+				t.Errorf("rows %+v, gaps %+v, want one path and %+v", rows, gaps, tc.want)
+			}
+		})
+	}
+}
+
+type stubResults struct {
+	ResultSource
+	changes api.WorkerMergeResult
+}
+
+func (s stubResults) Changes(context.Context, string, string) (api.WorkerMergeResult, error) {
+	return s.changes, nil
+}
+
 // A path in no folder is withheld from a reader limited to some folders, and
 // shown without a folder to every other.
 func TestAWorkersPathInNoFolderIsWithheldNotLost(t *testing.T) {

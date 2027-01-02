@@ -23,12 +23,16 @@ func (s *MergeService) recoverInterruptedPromote(ctx context.Context, task *api.
 		return err
 	}
 	if !reclaimed {
-		return s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
-			"job_id": jobID,
-			"reason": "another promote is applying this overlay",
-		})
+		return s.applyingElsewhere(ctx, jobID)
 	}
 	return nil
+}
+
+func (s *MergeService) applyingElsewhere(ctx context.Context, jobID string) error {
+	return s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
+		"job_id": jobID,
+		"reason": "another promote is applying this overlay",
+	})
 }
 
 // reclaimOrphanedApply restores one expired promotion.
@@ -44,7 +48,10 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 		return false, nil
 	}
 	if err := s.recoverLanding(ctx, task, jobID); err != nil {
-		return true, fmt.Errorf("%w: %w", checkpoint.ErrTransactionUnfinished, err)
+		// The next attempt must learn the reason, not that a landing is under way.
+		cleanupCtx, cancel := promoteCleanupContext(ctx)
+		defer cancel()
+		return true, errors.Join(fmt.Errorf("%w: %w", checkpoint.ErrTransactionUnfinished, err), s.Store.ExpireMergeApply(cleanupCtx, jobID, token))
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	err = s.Store.ReleaseMergeApply(cleanupCtx, jobID, token)
@@ -60,7 +67,7 @@ func (s *MergeService) failedTransactionStart(ctx context.Context, claim *mergeA
 	if errors.Is(err, checkpoint.ErrTransactionUnfinished) {
 		return err
 	}
-	return errors.Join(err, s.releaseMergeClaim(ctx, claim))
+	return errors.Join(err, claim.release(ctx))
 }
 
 // errPromotionUnconfirmed reports a landing whose job row could not be read after its commit failed.

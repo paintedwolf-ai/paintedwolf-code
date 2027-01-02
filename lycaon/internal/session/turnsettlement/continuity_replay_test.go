@@ -385,7 +385,7 @@ func (f *replayFixture) promoteCompletionDraft(draftID, content string, disp *pr
 	patch.Visibility = api.MessageVisibilityTranscript
 	patch.Kind = api.MessageKindCompletionReport
 	patch.DraftStatus = api.DraftStatusCommitted
-	_, err := f.sessionStore.Transcript.StoreAnswer(ctx, f.sess.ID, draftID, patch, &store.PromotionVersionGuard{
+	_, _, err := f.sessionStore.Transcript.StoreAnswer(ctx, f.sess.ID, draftID, storetest.With(patch), &store.PromotionVersionGuard{
 		WorkerGeneration: disp.WorkerGeneration,
 		ProgressVersion:  disp.ProgressVersion,
 		ProgressRootID:   f.sess.ID,

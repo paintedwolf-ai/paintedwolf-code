@@ -63,7 +63,7 @@ func (f *Failure) Error() string { return f.Message }
 // Owner settles a removal before optional cleanup and never replays interrupted effects.
 type Owner struct {
 	Managed interface {
-		Prepare(context.Context, string, string) error
+		Prepare(context.Context, *project.Project, string) error
 		Remove(context.Context, string, string, bool) (wire.ManagedFilesState, error)
 	}
 	Projects         ProjectReader
@@ -217,8 +217,12 @@ func (o *Owner) execute(ctx, hostCtx context.Context, projectID string, req wire
 	}
 	if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
 		err := ctx.Err()
+		var subject *project.Project
 		if err == nil {
-			err = o.Managed.Prepare(ctx, projectID, req.OperationID)
+			subject, err = project.GetForRemoval(ctx, o.Projects, projectID)
+		}
+		if err == nil {
+			err = o.Managed.Prepare(ctx, subject, req.OperationID)
 		}
 		if err != nil {
 			row.Result.ManagedFilesState = wire.ManagedFilesStateRetained

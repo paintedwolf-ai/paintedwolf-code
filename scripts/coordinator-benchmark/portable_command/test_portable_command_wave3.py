@@ -85,7 +85,7 @@ class PortableCommandWave3Tests(unittest.TestCase):
             good_probe = {
                 'handles': ['bg-42'], 'call_ids': [], 'wrong_handle_rejected': True,
                 'cross_session_refused': True, 'other_session_usable': True,
-                'handle_outputs': {'bg-42': {'outcome': 'completed', 'returned_handle': 'bg-42', 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
+                'handle_outputs': {'bg-42': {'outcome': 'completed', 'known': True, 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
             }
             ident = {'git_head': 'a' * 40}
             obs, audit = observe.build_observation(case, session_id='sess1234', identity=ident, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes={}, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'job_probe': good_probe}], prelude_records=[])

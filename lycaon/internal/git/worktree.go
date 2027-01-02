@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -71,7 +72,7 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("worktree path: %w", err)
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -131,7 +132,7 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -153,18 +154,29 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 	if err != nil {
 		return nil, err
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0))
+	var buf bytes.Buffer
+	diag, code, err := gitexec.RunTo(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0), &buf)
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(diag)))
 	}
-	return parseWorktreePorcelainZ(out), nil
+	return parseWorktreePorcelainZ(buf.Bytes()), nil
 }
 
 // ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
 var ErrWorktreeMismatch = errors.New("worktree registration mismatch")
+
+// WorktreeBranchError is a mismatch by branch alone: the checkout is intact and
+// has another branch checked out. Current is empty when HEAD is detached.
+type WorktreeBranchError struct{ Current, Want string }
+
+func (e *WorktreeBranchError) Error() string {
+	return fmt.Sprintf("worktree branch is %q, want %q", e.Current, e.Want)
+}
+
+func (e *WorktreeBranchError) Unwrap() error { return ErrWorktreeMismatch }
 
 // ValidateWorktree confirms a registered branch checkout.
 func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch string) error {
@@ -221,14 +233,14 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 			continue
 		}
 		if strings.TrimSpace(branch) != "" && entry.Branch != branch {
-			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, entry.Branch, branch)
+			return &WorktreeBranchError{Current: entry.Branch, Want: branch}
 		}
 		current, branchErr := m.Branch(ctx, path)
 		if branchErr != nil {
 			return branchErr
 		}
 		if strings.TrimSpace(branch) != "" && current != branch {
-			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, current, branch)
+			return &WorktreeBranchError{Current: current, Want: branch}
 		}
 		return nil
 	}
@@ -306,7 +318,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 	if len(stale) == 0 {
 		return nil
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -340,7 +352,7 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}

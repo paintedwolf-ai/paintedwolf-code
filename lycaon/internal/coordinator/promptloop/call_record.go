@@ -97,10 +97,7 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		workerReport:             out.WorkerReport,
 		completion:               out.Completion,
 		turnEffect:               out.TurnEffect,
-		recordNotices:            append(guidance.RenderRowWrites(out.Facts.RowWrites), guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices)...),
-	}
-	if unknown := guidance.RenderRecordOutcomeUnknown(out.Facts); unknown != "" {
-		record.recordNotices = append(record.recordNotices, unknown)
+		recordNotices:            guidance.RenderRowFacts(out.Facts),
 	}
 	record.changed, record.changedMore, record.recordsWritten = tc.ChangedNames()
 	return toolCaptures{callRecord: record, returnedOutput: returnedOutput{

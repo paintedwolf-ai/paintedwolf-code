@@ -18,17 +18,33 @@ func (s *Git) GitMutationContext(ctx context.Context, projectID string, roots []
 	if s == nil || s.gitReader == nil {
 		return ctx
 	}
-	return gitstate.WithMutationObserver(ctx, func(ctx context.Context, dir string, paths []string) (func(context.Context) error, error) {
-		for _, root := range roots {
-			if gitrepo.CanonicalDir(dir) == gitrepo.CanonicalDir(root.Path) {
-				return s.beginGitMutation(ctx, projectID, roots, root, paths, actor)
-			}
+	ctx = gitstate.WithContentKeeper(ctx, func(ctx context.Context, dir, path string) (bool, error) {
+		root, err := mutatedRoot(roots, dir)
+		if err != nil {
+			return false, err
 		}
-		return nil, fmt.Errorf("the Git mutation has no attached source root")
+		withheld, err := s.withheld(ctx, projectID, root.ID, path)
+		return err == nil && !withheld, err
+	})
+	return gitstate.WithMutationObserver(ctx, func(ctx context.Context, dir string, paths gitstate.MutationPaths) (func(context.Context) error, error) {
+		root, err := mutatedRoot(roots, dir)
+		if err != nil {
+			return nil, err
+		}
+		return s.beginGitMutation(ctx, projectID, roots, root, paths, actor)
 	})
 }
 
-func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []RootSpec, root RootSpec, paths []string, actor Contributor) (func(context.Context) error, error) {
+func mutatedRoot(roots []RootSpec, dir string) (RootSpec, error) {
+	for _, root := range roots {
+		if gitrepo.CanonicalDir(dir) == gitrepo.CanonicalDir(root.Path) {
+			return root, nil
+		}
+	}
+	return RootSpec{}, fmt.Errorf("the Git mutation has no attached source root")
+}
+
+func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []RootSpec, root RootSpec, paths gitstate.MutationPaths, actor Contributor) (func(context.Context) error, error) {
 	release, err := s.gitObservations.Acquire(ctx, gitObservationKey(projectID, root))
 	if err != nil {
 		return nil, err
@@ -45,11 +61,17 @@ func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []Ro
 			return nil, err
 		}
 	}
-	refs := make([]PathRef, 0, len(paths))
-	for _, path := range paths {
+	named := slices.Concat(paths.Known, paths.Exact)
+	refs := make([]PathRef, 0, len(named))
+	for _, path := range named {
 		refs = append(refs, PathRef{RootID: root.ID, Path: path})
 	}
 	if _, err := s.inventory.observePaths(ctx, projectID, roots, refs, map[string]string{root.ID: prior}, nil); err != nil {
+		release()
+		return nil, err
+	}
+	exact, err := s.inventory.readExactPaths(ctx, projectID, root, paths.Exact)
+	if err != nil {
 		release()
 		return nil, err
 	}
@@ -59,11 +81,12 @@ func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []Ro
 		defer cancel()
 		id, gitErr := s.observeRootGitState(observation, projectID, root, gitAttribution{actor: actor})
 		_, pathErr := s.inventory.observePaths(observation, projectID, roots, refs, map[string]string{root.ID: id}, &actor)
+		exactErr := s.inventory.recordExactPaths(observation, projectID, root, exact, observationCause{actor: &actor, batchID: newID(), gitTransitionID: id})
 		var signalErr error
 		if id != "" {
 			signalErr = sourcefeed.EmitGitSignal(observation, projectID, rootRefsOf(roots))
 		}
-		return errors.Join(gitErr, pathErr, signalErr)
+		return errors.Join(gitErr, pathErr, exactErr, signalErr)
 	}, nil
 }
 

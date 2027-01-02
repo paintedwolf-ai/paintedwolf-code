@@ -55,7 +55,7 @@ func TestWorkerReportRejectsForeignChildSession(t *testing.T) {
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue mismatch worker", err)
 	runtime.SetDependencies(Dependencies{
-		Storage:  persistence.Runtime{Sessions: sessionstore.NewSQL(database)},
+		Storage:  &persistence.Runtime{Sessions: sessionstore.NewSQL(database)},
 		Sessions: &sessions.Runtime{Manager: &session.Host{}},
 	})
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
@@ -72,7 +72,7 @@ func TestWorkerReportRequiresDurableChildSession(t *testing.T) {
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue ghost worker", err)
 	runtime.SetDependencies(Dependencies{
-		Storage:  persistence.Runtime{Sessions: sessionstore.NewSQL(database)},
+		Storage:  &persistence.Runtime{Sessions: sessionstore.NewSQL(database)},
 		Sessions: &sessions.Runtime{Manager: &session.Host{}},
 	})
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "ghost"}}
@@ -100,7 +100,7 @@ func reportingWorker(t *testing.T, name string) (*Runtime, tools.ToolContext) {
 	testutil.FailErr(t, "enqueue worker", err)
 	testutil.FailErr(t, "bind child session", runtime.Queue.SetChildSessionID(t.Context(), id, child.ID))
 	runtime.SetDependencies(Dependencies{
-		Storage:  persistence.Runtime{Sessions: store, Database: database},
+		Storage:  &persistence.Runtime{Sessions: store, Database: database},
 		Sessions: &sessions.Runtime{Manager: host},
 	})
 	return runtime, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}
@@ -284,6 +284,8 @@ func (p *projectFileProbe) HasChanges(_ context.Context, dir, _ string) (bool, e
 	return err == nil, err
 }
 
+func (p *projectFileProbe) ScratchChanged(context.Context, string) (bool, error) { return false, nil }
+
 func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 	ctx := t.Context()
 	for _, state := range []string{"gone", "unreadable", "no folder"} {
@@ -307,7 +309,7 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				probe := &projectFileProbe{}
 				host.Workers.WorkspaceCheck = probe
 				runtime := New(database, nil, worker.WorkersConfig{})
-				runtime.SetDependencies(Dependencies{Storage: persistence.Runtime{Sessions: store}, Sessions: &sessions.Runtime{Manager: host}})
+				runtime.SetDependencies(Dependencies{Storage: &persistence.Runtime{Sessions: store}, Sessions: &sessions.Runtime{Manager: host}})
 				id, err := runtime.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", WorkspaceRootID: rootID, WorkspacePath: primary, Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 				testutil.FailErr(t, "enqueue", err)
 				testutil.FailErr(t, "bind child", runtime.Queue.SetChildSessionID(ctx, id, child.ID))

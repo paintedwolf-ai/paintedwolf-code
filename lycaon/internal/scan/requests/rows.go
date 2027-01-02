@@ -25,19 +25,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// State is how far a request has come.
-type State string
-
-const (
-	StateRequested State = "requested"
-	StateStarted   State = "started"
-	StateFailed    State = "failed"
-)
-
-// stateSettled is what a started request reads as once its scans have ended. It
-// is never stored.
-const stateSettled = "settled"
-
 // Rows stores the requests and starts their scans.
 type Rows struct {
 	Database    db.Handle

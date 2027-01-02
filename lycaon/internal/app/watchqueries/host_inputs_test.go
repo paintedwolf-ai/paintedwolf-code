@@ -313,7 +313,7 @@ func seedWatchedRows(t *testing.T, host *app.ServeApp, sess *wire.Session, root 
 			seq+1, role, map[string]string{"coordinator": "worker", "worker": "coordinator"}[role], at)
 	}
 	exec(`INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, ended_at, outcome, sub_state, exit_code)
-		VALUES ('watched-command', 1, ?1, 'earlier', 'program', 1, 'make', ?2, ?2, 'succeeded', 'exited', 0)`, sess.ID, at)
+		VALUES ('watched-command', 1, ?1, 'earlier', 'background', 1, 'make', ?2, ?2, 'succeeded', 'exited', 0)`, sess.ID, at)
 	exec(`INSERT INTO findings (session_id, agent, summary, ref, created_at) VALUES (?1, 'explorer', 'shared', 'a.go', ?2)`, sess.ID, at)
 
 	testdbseed.InsertSessionWorkflowRun(t, host.DB, "watched-run", sess.ID, "running")

@@ -1,0 +1,14 @@
+# AskPurpose: the purpose column of the user_questions relation.
+name: AskPurpose
+go_package: lycaon/internal/workflow/runstate
+go_const_prefix: AskPurpose
+description: What a question to a person is for, which selects its card.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/hitl/policy/ASK_USER_PURPOSE_INVALID.yaml
+values:
+  - id: clarify
+    comment: asks without artifacts.
+  - id: review
+    comment: shows artifacts to look over.
+  - id: compare
+    comment: shows artifacts to choose between.

@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -142,4 +145,87 @@ func TestRemovalStopsAtUnreadableChangesItDidNotList(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDiscardUnreadableRefusesReadableChanges(t *testing.T) {
+	f := newRemovalFixture(t)
+	if err := f.merge.DiscardUnreadable(t.Context(), "", f.jobID); err == nil {
+		t.Fatal("gave up changes that can still be read and decided")
+	}
+	if got := f.mergeStatus(t); got != string(api.WorkerMergeStatusPending) {
+		t.Fatalf("merge status = %q, want the changes pending", got)
+	}
+}
+
+func TestDamagedJobDoesNotKeepOtherWorkersFromAStop(t *testing.T) {
+	stopRun := func(q *SQLQueue) *RunStopService { return &RunStopService{Queue: q, Tasks: q.reads} }
+	for name, stop := range map[string]func(context.Context, *SQLQueue) error{
+		"chat": func(ctx context.Context, q *SQLQueue) error {
+			return (&CancelService{Queue: q, Tasks: q.reads}).AbortAllWorkers(ctx, "parent", testdbseed.DefaultProjectID, "chat stopped")
+		},
+		"folder": func(ctx context.Context, q *SQLQueue) error {
+			tasks, err := q.reads.List(ctx, testdbseed.DefaultProjectID)
+			if err != nil {
+				return err
+			}
+			var ids []string
+			for _, task := range tasks {
+				ids = append(ids, task.ID)
+			}
+			return (&CancelService{Queue: q, Tasks: q.reads}).AbortWorkerJobs(ctx, testdbseed.DefaultProjectID, ids, "folder removed")
+		},
+		"workflow run": func(ctx context.Context, q *SQLQueue) error {
+			return stopRun(q).CancelWorkersByRunID(ctx, "run", "run stopped")
+		},
+		"requested by the run": func(ctx context.Context, q *SQLQueue) error {
+			if err := db.New(q.store.db).RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
+				WorkflowRunID: db.NullString("run"), RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+			}); err != nil {
+				return err
+			}
+			return stopRun(q).SettleWorkerCancellationsByRunID(ctx, "run", "run stopped")
+		},
+	} {
+		for column, value := range map[string]string{"merge_status": "bogus", "created_at": "not-a-time"} {
+			t.Run(name+"/"+column, func(t *testing.T) {
+				q := damagedRunQueue(t, column, value, api.WorkerStatusPending)
+				testutil.FailErr(t, "stop", stop(t.Context(), q))
+				var left int
+				testutil.FailErr(t, "count workers left", q.store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs WHERE status != 'canceled'`).Scan(&left))
+				if left != 0 {
+					t.Fatalf("%d workers still active after the stop", left)
+				}
+			})
+		}
+	}
+}
+
+func TestDamagedJobDoesNotHideOtherWorkersHeldByAPause(t *testing.T) {
+	q := damagedRunQueue(t, "created_at", "not-a-time", api.WorkerStatusHeld)
+	reported := &poisonRunStopSession{}
+	service := &RunStopService{Queue: q, Tasks: q.reads, Holds: reported}
+	testutil.FailErr(t, "report the pause", service.ReportWorkersHeldByPause(t.Context(), "run", "pause-1"))
+	if len(reported.held) != 3 {
+		t.Fatalf("reported workers = %v, want all three", reported.held)
+	}
+}
+
+// damagedRunQueue holds three workers of one run and chat, the first of them damaged.
+func damagedRunQueue(t *testing.T, column, value string, status api.WorkerStatus) *SQLQueue {
+	t.Helper()
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, q.store.db, "run", "parent", testdbseed.DefaultProjectID)
+	q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
+	for i := range 3 {
+		id, err := q.Enqueue(t.Context(), api.WorkerTask{
+			Status: status, HoldReason: pauseHold(status), ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
+			WorkflowRunID: "run", AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+		})
+		testutil.FailErr(t, "enqueue worker", err)
+		if i == 0 {
+			_, err = q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = ?`, value, id)
+			testutil.FailErr(t, "damage "+column, err)
+		}
+	}
+	return q
 }

@@ -25,6 +25,7 @@ type Sessions interface {
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
@@ -36,12 +37,10 @@ type Transcript interface {
 	MessageEventsOutboxed() bool
 	ReadTranscriptSnapshot(ctx context.Context, id string, read func(store.TranscriptSnapshot) error) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
-	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	RescreenMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
-	StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) (api.Message, error)
-	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	StoreAnswer(ctx context.Context, sessionID, messageID string, change store.MessageChange, guard *store.PromotionVersionGuard) (api.Message, bool, error)
 }
 
 // Results are the recorded tool results that messages cite.

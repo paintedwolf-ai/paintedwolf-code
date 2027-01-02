@@ -43,7 +43,7 @@ var sequenceKindActions = append([]string{""}, sequenceActions...)
 // operationActions are the kinds of operation and what each can be asked to do;
 // the empty action starts it.
 var operationActions = map[string][]string{
-	"checkout":    {"", "detach", "paths", actionStay},
+	"checkout":    {"", "detach", actionStay},
 	"merge":       {"", actionContinue, actionAbort},
 	"stash":       {"save", "apply", "pop", "drop"},
 	"add":         {""},
@@ -155,28 +155,6 @@ func (p *operationPlan) clean() error {
 		p.args = append(p.args, "-d")
 	default:
 		return operationRefusal(RefusedOperationUnsupported)
-	}
-	p.args = append(append(p.args, "--"), r.Paths...)
-	return nil
-}
-
-// checkoutPaths writes paths from the index, or from a pinned commit into
-// both index and work tree (git checkout [REF] -- PATH).
-func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
-	r := p.request
-	if len(r.Paths) == 0 {
-		return operationRefusal(RefusedPathsRequired)
-	}
-	if err := validRepositoryPaths(r.Paths, true); err != nil {
-		return err
-	}
-	p.args = append([]string{"--literal-pathspecs"}, p.checkoutArgs()...)
-	if r.Ref != "" {
-		oid, err := p.pin(ctx, dir, r.Ref)
-		if err != nil {
-			return err
-		}
-		p.args = append(p.args, oid)
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
 	return nil

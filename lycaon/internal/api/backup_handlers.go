@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -41,6 +40,9 @@ func (s *Storage) handleBackup(w http.ResponseWriter, r *http.Request) {
 		SchemaUserVersion: schemaVer,
 	}, archivePath)
 	if err != nil {
+		if s.responses.ConfinementError(w, r, err) {
+			return
+		}
 		if errors.Is(err, backup.ErrCaptureIncomplete) {
 			s.responses.Fail(w, wire.ApiErrorCodeBackupIncomplete, "the backup could not capture every durable file")
 			s.responses.Logger.WarnContext(r.Context(), "backup capture incomplete", "error", err)
@@ -112,13 +114,8 @@ func (s *Storage) restoreTarget() (restoreTarget, error) {
 }
 
 func (s *Storage) handleBackupCapabilities(w http.ResponseWriter, _ *http.Request) {
-	expanded := backup.MaxExpandedArchiveBytes
-	if expanded > math.MaxInt64 {
-		s.responses.Fail(w, wire.ApiErrorCodeBackupUnavailable, "Backup transfer limits are invalid")
-		return
-	}
 	httpio.WriteJSON(w, http.StatusOK, wire.BackupCapabilities{
 		FormatVersion: backup.FormatVersion, SchemaRevision: db.SchemaVersion,
-		MaxArchiveBytes: backup.MaxArchiveBytes, MaxExpandedBytes: int64(expanded),
+		MaxArchiveBytes: backup.MaxArchiveBytes, MaxExpandedBytes: int64(backup.MaxExpandedArchiveBytes),
 	})
 }

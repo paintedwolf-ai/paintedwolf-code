@@ -45,6 +45,10 @@ func (g *observedDatabaseGate) Evaluate(_ context.Context, a hitl.ProposedAction
 
 func (*observedDatabaseGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
 
+func (*observedDatabaseGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *observedDatabaseGate) take() []toolcontract.ExecutionStage {
 	g.mu.Lock()
 	defer g.mu.Unlock()

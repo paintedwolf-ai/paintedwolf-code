@@ -330,8 +330,15 @@ func TestGitRestoreFolderLinkInChatAndWorkerAndCoordinatorScope(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
 	}
 	mutations := GitMutations{Git: git.NewManager(), Boundary: boundary}
-	if _, err := mutations.Restore(t.Context(), coordTC, git.GitRestoreOpts{Paths: []string{"realdir/a.go"}, Worktree: true}); err == nil {
-		t.Fatal("coordinator restore succeeded for path outside its write-glob list; expected refusal")
+	target := filepath.Join(chatDir, "realdir", "a.go")
+	testutil.FailErr(t, "edit realdir/a.go", os.WriteFile(target, []byte("edited\n"), 0o600))
+	for _, path := range []string{"realdir/a.go", "realdir", "."} {
+		if _, err := mutations.Restore(t.Context(), coordTC, git.GitRestoreOpts{Paths: []string{path}, Worktree: true}); err == nil {
+			t.Fatalf("coordinator restore of %q succeeded outside its write-glob list; expected refusal", path)
+		}
+		if raw, err := os.ReadFile(target); err != nil || string(raw) != "edited\n" {
+			t.Fatalf("refused restore of %q changed the file to %q (%v)", path, raw, err)
+		}
 	}
 }
 

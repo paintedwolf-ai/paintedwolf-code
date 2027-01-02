@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -187,9 +188,9 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 			stored := c.stored(t)
 			if tc.admits {
 				testutil.FailErr(t, "instruct", err)
-				outcome, round := api.WorkerInstructOutcomeQueued, tc.live
+				outcome, round := recordrelations.InstructQueued, tc.live
 				if tc.starts {
-					outcome, round = api.WorkerInstructOutcomeStarted, tc.live+1
+					outcome, round = recordrelations.InstructStarted, tc.live+1
 				}
 				if receipt.Outcome != outcome || receipt.Round != round || len(stored) != 1 || stored[0].RoundOrdinal != round {
 					t.Fatalf("receipt = %+v, stored = %+v, want %s in round %d", receipt, stored, outcome, round)

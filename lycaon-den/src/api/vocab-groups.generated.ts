@@ -43,7 +43,7 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "no_editable_file" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "no_editable_file" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "recovery_snapshot_unusable" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
@@ -67,10 +67,14 @@ export const API_ERROR_CODE_GROUPS = {
   diagnostics_export_failed: [],
   pricing_no_source: [],
   backup_invalid: [],
+  backup_storage_failed: [],
+  backup_upload_incomplete: [],
+  recovery_snapshot_not_found: ["recovery_snapshot_unusable"],
   backup_incomplete: [],
-  backup_incompatible: [],
+  backup_incompatible: ["recovery_snapshot_unusable"],
   backup_unavailable: [],
   store_incompatible: [],
+  history_integrity_failed: [],
   export_format_invalid: [],
   checkpoint_not_found: [],
   approval_grant_not_found: [],
@@ -103,6 +107,9 @@ export const API_ERROR_CODE_GROUPS = {
   file_briefing_not_found: [],
   file_briefing_unavailable: [],
   source_version_unavailable: [],
+  root_without_repository: [],
+  git_comparison_failed: [],
+  git_movement_commit_unrecorded: [],
   choice_transition_not_found: [],
   choice_transition_actor_denied: [],
   choice_transition_not_armed: ["stale_review"],
@@ -121,8 +128,16 @@ export const API_ERROR_CODE_GROUPS = {
   git_stash_failed: [],
   worktree_not_bound: [],
   worktree_already_bound: [],
+  session_has_worktree: [],
   worktree_branch_exists: [],
   worktree_dirty: [],
+  worktree_save_pending: [],
+  worktree_save_conflict: [],
+  worktree_unsaved_edits: [],
+  worktree_unmanaged: [],
+  worktree_replaced: [],
+  worktree_branch_changed: [],
+  worktree_damaged: [],
   worktree_stale: [],
   worktree_land_blocked: [],
   worktree_not_found: ["worktree_missing"],
@@ -155,6 +170,7 @@ export const API_ERROR_CODE_GROUPS = {
   event_replay_unavailable: [],
   invalid_request: ["document_update_refusal", "mode_upgrade_refusal", "refused_before_write"],
   provider_catalog_unavailable: [],
+  model_assignment_refused: [],
   invalid_workflow_transition: ["stale_review"],
   invalid_workflow_target: [],
   invalid_workflow_revision: [],
@@ -240,6 +256,9 @@ export const API_ERROR_CODE_GROUPS = {
   editor_revision_conflict: ["file_changed", "source_write_conflict"],
   editor_replica_epoch: [],
   editor_replica_identity: [],
+  window_identity_mismatch: [],
+  python_activity_ambiguous: [],
+  python_activity_not_visible: [],
   editor_root_detached: [],
   source_presentation_effect_changed: ["source_presentation_history_stale", "source_presentation_stale"],
   source_already_exists: ["file_changed"],
@@ -368,7 +387,7 @@ export const API_ERROR_CODE_GROUPS = {
   managed_secret_value_changed: [],
   managed_secret_value_unavailable: [],
   auth_unavailable: [],
-  recovery_snapshot_invalid: [],
+  recovery_snapshot_invalid: ["recovery_snapshot_unusable"],
   source_text_too_large: ["document_too_large", "document_update_refusal"],
   source_content_too_large: ["document_too_large", "document_update_refusal", "no_editable_file", "source_only_document"],
   source_version_changed: ["file_changed"],
@@ -395,7 +414,9 @@ export const API_ERROR_CODE_GROUPS = {
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
-  source_history_not_found: ["file_changed", "source_observation_missing", "source_presentation_history_stale"],
+  source_history_not_found: ["file_changed", "source_presentation_history_stale"],
+  source_location_not_found: [],
+  command_observation_not_found: ["source_observation_missing"],
   source_presentation_not_found: ["source_presentation_stale"],
   source_pin_not_found: [],
   source_effect_not_found: [],
@@ -545,6 +566,14 @@ export function isApiErrorCodeProviderTransient(value: string | undefined): bool
 }
 
 /**
+ * recovery_snapshot_unusable: The retained recovery snapshot cannot be
+ * restored; only a backup archive can.
+ */
+export function isApiErrorCodeRecoverySnapshotUnusable(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("recovery_snapshot_unusable");
+}
+
+/**
  * refused_before_write: The host refused the request before committing any
  * write.
  */
@@ -593,8 +622,8 @@ export function isApiErrorCodeSourceInterestBackoff(value: string | undefined): 
 }
 
 /**
- * source_observation_missing: The command observation, its session, or its
- * source history no longer exists.
+ * source_observation_missing: The command observation or its session no longer
+ * exists.
  */
 export function isApiErrorCodeSourceObservationMissing(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_observation_missing");
@@ -1086,13 +1115,13 @@ export function isEventTopicPromptAffecting(value: string | undefined): boolean 
   return isEventTopic(value) && (EVENT_TOPIC_GROUPS[value] as readonly EventTopicGroup[]).includes("prompt_affecting");
 }
 
-export type FeedbackResponseTypeGroup = "artifact_compatible" | "choice";
+export type FeedbackResponseTypeGroup = "artifact_compatible" | "choice" | "visible";
 
 /** The groups each FeedbackResponseType value belongs to. */
 export const FEEDBACK_RESPONSE_TYPE_GROUPS = {
-  text: ["artifact_compatible"],
-  single_choice: ["choice", "artifact_compatible"],
-  multi_choice: ["choice"],
+  text: ["visible", "artifact_compatible"],
+  single_choice: ["visible", "choice", "artifact_compatible"],
+  multi_choice: ["visible", "choice"],
   secret: [],
 } as const satisfies Record<FeedbackResponseType, readonly FeedbackResponseTypeGroup[]>;
 
@@ -1113,6 +1142,13 @@ export function isFeedbackResponseTypeArtifactCompatible(value: string | undefin
  */
 export function isFeedbackResponseTypeChoice(value: string | undefined): boolean {
   return isFeedbackResponseType(value) && (FEEDBACK_RESPONSE_TYPE_GROUPS[value] as readonly FeedbackResponseTypeGroup[]).includes("choice");
+}
+
+/**
+ * visible: The answer is no secret, so it is kept with the question.
+ */
+export function isFeedbackResponseTypeVisible(value: string | undefined): boolean {
+  return isFeedbackResponseType(value) && (FEEDBACK_RESPONSE_TYPE_GROUPS[value] as readonly FeedbackResponseTypeGroup[]).includes("visible");
 }
 
 export type FindingLedgerStateGroup = "absent" | "open" | "present" | "recorded";

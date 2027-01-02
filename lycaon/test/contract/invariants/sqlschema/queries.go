@@ -32,7 +32,6 @@ var queryRules = []invariants.Invariant{
 			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
 			invariants.Func("internal/worker/jobstate", "Reader.EnqueueJobEventTx"),
 			invariants.Func("internal/app", "newBlockedPrerequisites"),
-			invariants.Func("internal/worker", "latestAcceptedReport"),
 		},
 		Check: workerOutputOwner,
 	},
@@ -46,7 +45,11 @@ var queryRules = []invariants.Invariant{
 	{Name: "production-go-does-not-return-err-no-rows", Claim: "Stores translate sql.ErrNoRows before returning to callers.", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
 	{Name: "err-no-rows-is-matched-with-errors-is", Claim: "Code matches sql.ErrNoRows through a wrapper-aware check.", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
 	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
-	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
+	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_call.go:statementForCall", Reason: "text that shows an agent the row for an earlier call; the host does not run it, and values are written by SQLText"},
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_call.go:WriteOperation.callStatement", Reason: "text that shows an agent the row for an earlier call; the host does not run it, and values are written by SQLText"},
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_read.go:ReleasedRead.statement", Reason: "text that shows an agent the query for an earlier call; the host does not run it, and values are written by SQLText"},
+	}, Check: noSQLStringInterpolation},
 	{Name: "store-layer-has-no-hand-written-sql", Claim: "Store packages access SQL through generated query methods.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
 }
 
@@ -208,7 +211,6 @@ func workerOutputOwner(r *invariants.Run) {
 	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
 	events := r.FuncDecl("internal/worker/jobstate", "Reader.EnqueueJobEventTx")
 	poller := r.FuncDecl("internal/app", "newBlockedPrerequisites")
-	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
 	reads := map[string]int{}
 	for _, f := range production(r) {
 		if !f.Imports(wire) && !f.Imports(database) {
@@ -227,10 +229,6 @@ func workerOutputOwner(r *invariants.Run) {
 				if inside(reader) || inside(poller) || inside(events) {
 					return
 				}
-			case "LatestAcceptedWorkerReport":
-				if inside(report) {
-					return
-				}
 			}
 			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s bypasses the typed worker observation", name)
 		},
@@ -239,10 +237,9 @@ func workerOutputOwner(r *invariants.Run) {
 			invariants.Identity{Pkg: wire, Name: "WorkerOutputState"},
 			invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"},
 			invariants.Identity{Pkg: database, Recv: "Queries", Name: "WorkerPrerequisiteStates"},
-			invariants.Identity{Pkg: database, Recv: "Queries", Name: "LatestAcceptedWorkerReport"},
 		)
 	}
-	for _, name := range []string{"WorkerAssignmentState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
+	for _, name := range []string{"WorkerAssignmentState", "WorkerPrerequisiteStates"} {
 		r.Expect(reads[name], name+" observations")
 	}
 }

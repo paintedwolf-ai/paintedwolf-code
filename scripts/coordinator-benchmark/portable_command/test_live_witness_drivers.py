@@ -1,6 +1,7 @@
 """Exercise replay witness drivers against isolated protocol and ledger fixtures."""
 import contextlib
 import http.client
+import json
 import pathlib
 import sqlite3
 import tempfile
@@ -246,17 +247,12 @@ class LiveWitnessDriverTests(unittest.TestCase):
 
             def send_calls(_, session, calls):
                 [call] = calls
-                if call['name'] != 'command_output':
+                text = call['args']['command']
+                if 'process_details' not in text:
                     return [('setup', {'outcome': 'completed'})]
-                handle = call['args']['handle']
-                if handle != session + '-job':
-                    return [(handle, {'outcome': 'rejected', 'content': 'unavailable'})]
-                content = (
-                    '[command_output#1]\n'
-                    f'{{"handle":"{handle}","chunks":[{{"stream":"stdout","text":"{session}\\n"}},'
-                    '{"stream":"stderr","text":"excluded"}],"running":false,"exit_code":0}'
-                )
-                return [(handle, {'outcome': 'completed', 'content': content})]
+                rows = json.dumps([{'ended_at': 'now', 'exit_code': 0}]) + '\n' + json.dumps([{'text': session + '\n'}])
+                known = f"'{session}-job'" in text
+                return [('read', {'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'stdout': rows if known else ''})})]
 
             paths = []
             app = SimpleNamespace(request=request, wait_for=lambda check, reason: self.assertTrue(check(), reason))

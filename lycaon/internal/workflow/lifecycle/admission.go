@@ -237,6 +237,12 @@ func (m *Admission) initializeWorkflowStart(
 		if manifest.Blueprint != nil {
 			fixedPath = strings.TrimSpace(manifest.Blueprint.Path)
 		}
+		if !activationOnly && strings.TrimSpace(req.BlueprintPath) == "" {
+			req.BlueprintPath, err = m.Plans.WaitingPlan(ctx, sess.ProjectID, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		blueprintPath, err := m.Plans.ResolvePlanForStart(ctx, req, sess.ProjectID, fixedPath, manifest.ID, sess.ID, slashText)
 		if err != nil {
 			return nil, err

@@ -340,12 +340,12 @@ func (f *failingOnce) ToolResultMessageID(ctx context.Context, sessionID, toolCa
 	return f.Transcript.ToolResultMessageID(ctx, sessionID, toolCallID)
 }
 
-func (f *failingOnce) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+func (f *failingOnce) ChangeMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error) {
 	if f.update {
 		f.update = false
-		return api.Message{}, errors.New("the database is busy")
+		return api.Message{}, false, errors.New("the database is busy")
 	}
-	return f.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+	return f.Transcript.ChangeMessage(ctx, sessionID, messageID, change)
 }
 
 // Edits that could not be stored are stored with whatever the chat stores next, in their order.

@@ -72,7 +72,7 @@ func TestInspectionDeliveryDoesNotRequireSelectedCheck(t *testing.T) {
 		}
 	}
 	var unexpectedOperations int
-	testutil.FailErr(t, "inspect command operations", h.DB.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions WHERE operation_id NOT IN ('printf','write','read')`).Scan(&unexpectedOperations))
+	testutil.FailErr(t, "inspect command operations", h.DB.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions WHERE operation_id NOT IN ('printf','write','read','sqlite3')`).Scan(&unexpectedOperations))
 	if unexpectedOperations != 0 {
 		t.Fatalf("inspection invoked %d unexpected operations", unexpectedOperations)
 	}

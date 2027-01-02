@@ -10,19 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourceblob"
-
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 )
-
-// Index previews use stored blobs, without checkout filters or line-ending conversion.
-func readRestoreTreeFile(ctx context.Context, dir, tree, path string) (RestoreContent, error) {
-	entry, err := readRestoreTreeEntry(ctx, dir, tree, path)
-	if err != nil || !entry.exists {
-		return RestoreContent{}, err
-	}
-	return readRestoreObject(ctx, dir, hermeticOpts(0), entry, "blob")
-}
 
 // restoreTreeEntry is a file or link as a tree holds it.
 type restoreTreeEntry struct {

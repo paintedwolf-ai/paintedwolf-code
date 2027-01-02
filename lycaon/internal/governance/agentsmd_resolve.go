@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -232,7 +233,8 @@ func findAgentsMD(root string, relSlash string) (*ResolvedAgentsMD, error) {
 	full := filepath.Join(root, filepath.FromSlash(relSlash))
 	info, err := os.Lstat(full)
 	if err != nil {
-		if os.IsNotExist(err) {
+		// Nothing lies below a file.
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("stat AGENTS.md %q: %w", relSlash, err)

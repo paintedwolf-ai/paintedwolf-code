@@ -1,0 +1,16 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional: [file, reason]
+title: A settings file needs fixing first
+message: >-
+  {% if file %}{{ file }}{% else %}A file{% endif %} in the settings folder
+  could not be read, so saving here would replace it.{% if reason %} The problem: {{ reason }}{% endif %}
+suggested_action: >-
+  Fix the file, then save again.
+scenarios:
+  - id: default
+  - id: broken_yaml
+    vars:
+      file: limits.yaml
+      reason: "yaml: line 3: mapping values are not allowed in this context"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -106,5 +108,34 @@ func TestAssignmentDiagnosticsKeepPrivateInputOutOfLogs(t *testing.T) {
 	responder.ModelAssignmentError(w, req.WithContext(ctx), context.Canceled)
 	if w.Code != StatusClientClosedRequest {
 		t.Fatalf("canceled assignment = %d", w.Code)
+	}
+}
+
+func TestABrokenSettingsFileIsNamedToThePerson(t *testing.T) {
+	responder := &Responder{Logger: slog.New(slog.DiscardHandler), Notices: loadTestNotices(t)}
+	for name, tc := range map[string]struct {
+		err  error
+		code wire.ApiErrorCode
+		told []string
+	}{
+		"broken file": {
+			err:  fmt.Errorf("save: %w", &settingsoverlay.DeviceFileRepairError{Path: "/home/me/limits.yaml", Err: errors.New("line 3 is no setting")}),
+			code: wire.ApiErrorCodeDeviceSettingsNeedRepair, told: []string{"limits.yaml", "line 3 is no setting"},
+		},
+		"other fault": {err: errors.New("disk offline"), code: wire.ApiErrorCodeInternalError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			responder.SettingsSaveError(rec, httptest.NewRequest(http.MethodPatch, "/v1/settings/limits", nil), tc.err)
+			body := decodeErrorBody(t, rec)
+			if rec.Code != tc.code.HTTPStatus() || body.Code != tc.code {
+				t.Fatalf("answered %d %s, want %s", rec.Code, body.Code, tc.code)
+			}
+			for _, want := range tc.told {
+				if !strings.Contains(body.Message, want) {
+					t.Errorf("message %q leaves out %q", body.Message, want)
+				}
+			}
+		})
 	}
 }
