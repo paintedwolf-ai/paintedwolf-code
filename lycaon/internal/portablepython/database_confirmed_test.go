@@ -98,7 +98,7 @@ func TestDatabaseEffectsConfirmedOnlyCountsDirectRecordCommits(t *testing.T) {
 			RawArgs: map[string]any{
 				"code": `import sqlite3
 con = sqlite3.connect("@db/records.db")
-con.execute("INSERT INTO path_reservations(path) VALUES ('src/a.go')")
+con.execute("INSERT INTO shared_findings(summary, body) VALUES ('kept', 'b')")
 con.commit()
 con.close()
 `,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -40,6 +41,7 @@ func TestPythonDatabaseRefusalMatchesRealSqlite3Call(t *testing.T) {
 	svc := bundledPythonService(t)
 	ctx, parity := newRecordsParityFixture(t)
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	ctx = curationctx.WithSession(ctx, curationctx.Session{SessionID: f.Session, Mode: "agent"})
 	f.Runtime.Executor.Rejections.SetBlockPlane(parity.plane)
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 	testutil.FailErr(t, "new command effects", err)
@@ -182,6 +184,7 @@ func TestPythonDatabaseRefusalCells(t *testing.T) {
 	svc := bundledPythonService(t)
 	ctx, parity := newRecordsParityFixture(t)
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	ctx = curationctx.WithSession(ctx, curationctx.Session{SessionID: f.Session, Mode: "agent"})
 	f.Runtime.Executor.Rejections.SetBlockPlane(parity.plane)
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 	testutil.FailErr(t, "new command effects", err)
