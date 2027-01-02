@@ -524,3 +524,29 @@ describe("AssistantChatTurn checks in grounded dropdown", () => {
     }
   });
 });
+
+describe("AssistantChatTurn visual placement", () => {
+  it("renders attached visuals after the prose that introduces them", () => {
+    const wire = assistantMessage("msg-visual", "Work is complete.\n\nFinal screen:", {
+      artifact_ids: ["art-final-screen"],
+    });
+    const { container } = render(() => (
+      <AssistantChatTurn
+        item={{
+          kind: "assistant",
+          key: "msg-visual",
+          text: "Work is complete.\n\nFinal screen:",
+        }}
+        wireRow={() => wire}
+        sessionId="s1"
+      />
+    ));
+
+    const prose = container.querySelector(".assistant-prose");
+    const chip = screen.getByTestId("artifact-reference-chip");
+    expect(prose).not.toBeNull();
+    expect(
+      Boolean(prose!.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+  });
+});
