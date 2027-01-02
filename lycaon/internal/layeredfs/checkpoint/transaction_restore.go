@@ -201,11 +201,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		if !sameTarget(retained, before) || !recordedGroupMatches(before.HardLinkGroup, retained.identity) {
 			return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
 		}
-		if err := fseffect.HardLink(fseffect.HardLinkRequest{
-			Source:   fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot},
-			Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-			Replace:  true,
-		}); err != nil {
+		if err := txn.restoreHardLink(root, target.Path, fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot}, current); err != nil {
 			return err
 		}
 		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -214,11 +210,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		if peerRel, pErr := txn.findHardLinkPeer(root, target.Path.Rel, before); pErr != nil {
 			return pErr
 		} else if peerRel != "" {
-			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   fseffect.Location{Root: rootDir, Rel: peerRel},
-				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-				Replace:  true,
-			}); err != nil {
+			if err := txn.restoreHardLink(root, target.Path, fseffect.Location{Root: rootDir, Rel: peerRel}, current); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -269,11 +261,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 				}
 				srcLoc = fseffect.Location{Root: txn.retainedDir(), Rel: target.Before.RetainedSlot}
 			}
-			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   srcLoc,
-				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-				Replace:  true,
-			}); err != nil {
+			if err := txn.restoreHardLink(root, target.Path, srcLoc, current); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, target.Before.Mode, target.Before.Xattrs)
@@ -284,6 +272,41 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		}
 	}
 	return nil
+}
+
+// restoreHardLink links srcLoc into path only if path still holds current, keeping
+// any newer file saved there meanwhile.
+func (txn *Transaction) restoreHardLink(root *targetRoot, path layeredfs.QualifiedPath, srcLoc fseffect.Location, current targetImage) error {
+	at, err := root.entry(path.Rel)
+	if err != nil {
+		return err
+	}
+	defer at.close()
+	if at.parent == nil {
+		return nil
+	}
+	srcRoot, err := os.OpenRoot(srcLoc.Root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = srcRoot.Close() }()
+	srcDir := filepath.Dir(srcLoc.Rel)
+	srcParent := srcRoot
+	if srcDir != "." {
+		srcParent, err = srcRoot.OpenRoot(srcDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = srcParent.Close() }()
+	}
+	srcName := filepath.Base(srcLoc.Rel)
+	if err := publishTargetName(at.parent, at.name, current, func(temp string) error {
+		at.parent.observe.saw("link")
+		return fseffect.LinkRegularChild(srcParent, srcName, at.parent.root, temp)
+	}); err != nil {
+		return err
+	}
+	return syncTargetParent(at.parent)
 }
 
 func (txn *Transaction) findHardLinkPeer(root *targetRoot, skipRel string, want targetImage) (string, error) {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -168,5 +169,40 @@ func TestALandingKeepsWhatIsSavedInsideAFolderMeanwhile(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Rolling back a regular file by hard link (from a retained inode slot or a
+// surviving peer) must compare the target and keep what another program saved
+// there meanwhile.
+func TestRollbackByHardLinkKeepsWhatIsSavedMeanwhile(t *testing.T) {
+	primary := t.TempDir()
+	target := filepath.Join(primary, "target.txt")
+	peer := filepath.Join(primary, "peer.txt")
+	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("before"), 0o600))
+	testutil.FailErr(t, "seed peer", os.Link(target, peer))
+
+	txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "rollback-hardlink"})
+	testutil.FailErr(t, "begin", err)
+	testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
+	qp := layeredfs.QualifiedPath{RootID: "primary", Rel: "target.txt"}
+	current, err := txn.captureTarget(qp)
+	testutil.FailErr(t, "capture target", err)
+
+	other := filepath.Join(t.TempDir(), "other")
+	testutil.FailErr(t, "write theirs", os.WriteFile(other, []byte("theirs"), 0o600))
+	testutil.FailErr(t, "save theirs", os.Rename(other, target))
+
+	root, err := txn.targets.openTargetRoot("primary")
+	testutil.FailErr(t, "open root", err)
+	defer func() { _ = root.Close() }()
+
+	err = txn.restoreHardLink(root, qp, fseffect.Location{Root: primary, Rel: "peer.txt"}, current)
+	if !errors.Is(err, ErrStalePreviewTargetChanged) {
+		t.Fatalf("restoreHardLink = %v, want ErrStalePreviewTargetChanged", err)
+	}
+	got, readErr := os.ReadFile(target)
+	if readErr != nil || string(got) != "theirs" {
+		t.Fatalf("target = %q, %v, want %q", got, readErr, "theirs")
 	}
 }

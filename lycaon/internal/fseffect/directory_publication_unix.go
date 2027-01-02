@@ -113,7 +113,7 @@ func isDirectoryAt(parentFD int, name string) bool {
 
 func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, syncParentFD) }
 
-func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
+func hardLinkWithSync(req HardLinkRequest, sync func(int) error) (err error) {
 	src, err := cleanLocation(req.Source)
 	if err != nil {
 		return err
@@ -172,7 +172,9 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 		return err
 	}
 	defer func() {
-		_ = unix.Unlinkat(dstParent.fd, tmpName, 0)
+		if !errors.Is(err, errKeptAside) {
+			_ = unix.Unlinkat(dstParent.fd, tmpName, 0)
+		}
 		held.retire()
 	}()
 	// A durable name must never reference bytes or a link count that a crash can lose.
@@ -180,16 +182,22 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 		return err
 	}
 
-	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(targetAt{parent: dstParent}); err != nil {
-			return err
-		}
-	}
 	if !req.Replace {
+		if req.BeforeCommit != nil {
+			if err := req.BeforeCommit(targetAt{parent: dstParent}); err != nil {
+				return err
+			}
+		}
 		if err := renameNoReplace(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				return os.ErrExist
 			}
+			return err
+		}
+	} else if req.BeforeCommit != nil {
+		if err := publishCompared(dstParent, tmpName, nil, func() error {
+			return req.BeforeCommit(targetAt{parent: dstParent})
+		}); err != nil {
 			return err
 		}
 	} else if err := unix.Renameat(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
