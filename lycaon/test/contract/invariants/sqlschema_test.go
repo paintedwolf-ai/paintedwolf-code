@@ -44,6 +44,7 @@ CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENC
 func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, sqlschema.Family, "vocabulary-lists-have-declared-sources")
+	rule.Exempt = nil
 	markedSchema := `CREATE TABLE items (
     status TEXT NOT NULL CHECK (status IN (
         -- values:internal/sample.Status

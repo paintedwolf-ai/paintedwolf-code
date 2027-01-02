@@ -52,8 +52,6 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/recording.go:recordBatchTx", Reason: "records a source-ledger batch; its projects write only allocates their source-history ordinals"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/store.go:trackFileTx", Reason: "tracks a source-ledger file; its projects write only allocates its source-history ordinal"},
 	{Call: "check", Finding: "violation", Key: "internal/editordoc/publication_failure.go:settle", Reason: "commits a held editor edit on publication failure; its projects write only allocates source-history ordinals"},
-	{Call: "check", Finding: "violation", Key: "internal/sourceledger/commandwindow_retention.go:Retain", Reason: "keeps the private state a window began from until the window settles"},
-	{Call: "check", Finding: "violation", Key: "internal/sourceledger/commandwindow.go:RecoverInterruptedWindows", Reason: "ends the windows of an earlier launch at boot, before any subscriber"},
 
 	// The session plan is published through progress write observers.
 

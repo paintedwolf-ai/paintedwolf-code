@@ -66,9 +66,10 @@ WHERE session_id = sqlc.arg(session_id)
 SELECT line_ranges
 FROM evidence_records
 WHERE session_id = ? AND path = ? AND root_id = ?
+  AND json_valid(line_ranges)
   AND json_type(line_ranges, '$.source_delivery') = 'object'
-GROUP BY json_extract(line_ranges, '$.source_delivery.source.SourceID'),
-  json_extract(line_ranges, '$.source_delivery.source.SHA256')
+GROUP BY CASE WHEN json_valid(line_ranges) THEN json_extract(line_ranges, '$.source_delivery.source.SourceID') END,
+  CASE WHEN json_valid(line_ranges) THEN json_extract(line_ranges, '$.source_delivery.source.SHA256') END
 ORDER BY MAX(ordinal) DESC;
 
 -- ListSourceDeliveryPathsUnder names the files in one folder of which the
