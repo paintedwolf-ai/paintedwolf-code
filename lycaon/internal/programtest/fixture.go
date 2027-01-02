@@ -385,6 +385,9 @@ func (f *Fixture) AwaitIdleWindow(t testing.TB, commands *sourceledger.Commands,
 		if len(windows) != 1 || windows[0].Active || windows[0].Closing {
 			return false
 		}
+		if windows[0].Incomplete {
+			t.Fatal("the pass that ends the command window failed, so the window claims nothing")
+		}
 		id = windows[0].ID
 		return true
 	})

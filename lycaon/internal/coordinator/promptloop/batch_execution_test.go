@@ -30,15 +30,14 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	var assertCalls int32
 	var taskCalls int32
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("task", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		atomic.AddInt32(&taskCalls, 1)
-		n := atomic.LoadInt32(&taskCalls)
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: fmt.Sprintf("job-%d", n)}
+	park := parkingCommand(func() {})
+	testutil.FailErr(t, "register command", reg.Register("command", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if _, starts := args["scope"]; !starts {
+			return park(ctx, args, tctx)
 		}
-		return fmt.Sprintf(`{"job_id":"job-%d","status":"enqueued"}`, n), nil
-	})
-	_ = reg.Register("command", parkingCommand(func() {}))
+		startsWorker(tctx)
+		return fmt.Sprintf("started %d", atomic.AddInt32(&taskCalls, 1)), nil
+	}))
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -60,9 +59,9 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 		ID:   assistantID,
 		Role: api.MessageRoleAssistant,
 		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "task", Args: taskArgsWithScope("a", "src/a/**")},
-			{ID: "tc2", Name: "task", Args: taskArgsWithScope("b", "src/b/**")},
-			{ID: "tc3", Name: "task", Args: taskArgsWithScope("c", "src/c/**")},
+			{ID: "tc1", Name: "command", Args: map[string]any{"command": "start a", "scope": map[string]any{"paths": []any{"src/a/**"}}}},
+			{ID: "tc2", Name: "command", Args: map[string]any{"command": "start b", "scope": map[string]any{"paths": []any{"src/b/**"}}}},
+			{ID: "tc3", Name: "command", Args: map[string]any{"command": "start c", "scope": map[string]any{"paths": []any{"src/c/**"}}}},
 			{ID: "tc4", Name: "command", Args: parkingArgs},
 		},
 	}}
@@ -100,8 +99,9 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	if got := atomic.LoadInt32(&taskCalls); got != 3 {
 		t.Fatalf("task invocations = %d want 3", got)
 	}
-	if len(turnTools) != 4 || turnTools[3] != "command" {
-		t.Fatalf("turnTools = %v want 3 tasks then the command that waits", turnTools)
+	start := []string{"command", "workers.insert"}
+	if want := append(slices.Repeat(start, 3), "command"); !slices.Equal(turnTools, want) {
+		t.Fatalf("turnTools = %v want three starts then the wait %v", turnTools, want)
 	}
 	toolResults := 0
 	for _, msg := range appended {
@@ -117,7 +117,7 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	}
 	// Mutate original input args (including nested scope) to prove persisted snapshots are independent.
 	for _, tc := range history[0].ToolCalls[:3] {
-		tc.Args["prompt"] = "mutated"
+		tc.Args["command"] = "mutated"
 		scope := tc.Args["scope"].(map[string]any)
 		scope["paths"].([]any)[0] = "mutated/**"
 		scope["paths"] = []any{"mutated/**"}
@@ -129,7 +129,7 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	}
 	seenCalls := map[string]bool{}
 	for _, msg := range appended {
-		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil || msg.ToolResult.Tool != "task" {
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil || msg.ToolResult.ToolCallID == "tc4" {
 			continue
 		}
 		if msg.ToolResult.AssistantMessageID != assistantID {

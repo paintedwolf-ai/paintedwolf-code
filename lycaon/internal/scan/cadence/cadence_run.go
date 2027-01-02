@@ -3,11 +3,9 @@ package cadence
 import (
 	"context"
 	"log/slog"
-	"sort"
 	"sync"
 	"time"
 
-	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -101,20 +99,11 @@ func (d rootDispatcher) planDispatch(ctx context.Context, active map[string]bool
 }
 
 func (d rootDispatcher) evaluateScheduled(ctx context.Context, active map[string]bool) ([]string, time.Time) {
-	scheduled, err := d.c.series.ListScheduledSeries(ctx)
+	roots, err := d.c.series.ScheduledRoots(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "scan cadence list scheduled", "error", err)
 		return nil, nowUTC(d.c).Add(cadenceCfg(d.c).WriteBurstSettle())
 	}
-	byRoot := make(map[string][]scanbase.SeriesRow)
-	roots := make([]string, 0)
-	for _, row := range scheduled {
-		if _, seen := byRoot[row.CanonicalPath]; !seen {
-			roots = append(roots, row.CanonicalPath)
-		}
-		byRoot[row.CanonicalPath] = append(byRoot[row.CanonicalPath], row)
-	}
-	sort.Strings(roots)
 	now := nowUTC(d.c)
 	d.c.mu.Lock()
 	defer d.c.mu.Unlock()
@@ -129,11 +118,17 @@ func (d rootDispatcher) evaluateScheduled(ctx context.Context, active map[string
 			nextAt = at
 		}
 	}
-	for _, root := range roots {
+	for _, scheduled := range roots {
+		root := scheduled.CanonicalPath
 		if active[root] {
 			continue
 		}
-		plan, err := claims.evaluateRootLocked(ctx, root, byRoot[root], now, false)
+		if scheduled.Damaged != nil {
+			// Only a write can repair it, and a write wakes the dispatcher.
+			slog.WarnContext(ctx, "scheduled scans cannot be read", "path", root, "error", scheduled.Damaged)
+			continue
+		}
+		plan, err := claims.evaluateRootLocked(ctx, root, scheduled.Series, now, false)
 		if err != nil {
 			slog.WarnContext(ctx, "evaluate scheduled scan root", "path", root, "error", err)
 			wantAt(now.Add(cadenceCfg(d.c).WriteBurstSettle()))

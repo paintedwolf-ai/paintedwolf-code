@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -224,6 +225,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		describeCommandSuccessor(ctx, reach, tc, data)
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = data["tool_record_command"] == nil && data["tool_record_schema"] == nil &&
+			data["records_coordinator_writes"] == nil &&
 			tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
 	}
 	tr := &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, Data: data}
@@ -256,7 +258,12 @@ func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relat
 	if !ok {
 		return
 	}
-	data["tool_record_reads"] = len(relation.ReleasedReads[tc.Name]) > 0
+	reads := len(relation.ReleasedReads[tc.Name]) > 0
+	data["tool_record_reads"] = reads
+	if !reads && recordaccess.Topology(toolCtx).OnlyCoordinatorWrites(relation) {
+		data["records_coordinator_writes"], data["records_directs_workers"] = true, relation.Name.DirectsWorkers()
+		return
+	}
 	// The folder's own rights decide, so each relation is asked about its folder.
 	place := func(path string) (database, rel string, ok bool) {
 		rootID := toolCtx.Source.ActiveRootID

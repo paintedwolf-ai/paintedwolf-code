@@ -67,7 +67,7 @@ func (m *Manager) disconnectedRepositories(ctx context.Context, viewID string) (
 	states := make(map[string]disconnectedRepository)
 	for _, name := range names {
 		path := filepath.Join(records, name.Name())
-		raw, _, err := readBoundedRegularFromRoot(root, path, maxDurableRepoRecordBytes)
+		raw, _, err := readBoundedRegularFromRoot(root, path, anySize)
 		if err != nil {
 			return nil, err
 		}

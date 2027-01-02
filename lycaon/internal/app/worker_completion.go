@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 
-	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -12,14 +11,9 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// deliveryRowPreparer checks what a worker delivers against the shape of its
-// columns and then against what the round did.
+// deliveryRowPreparer checks what a worker delivers against what the round did.
 func (b *serveBuilder) deliveryRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return workerdeliveries.RowPreparer{Submit: func(ctx context.Context, columns map[string]any) (*wire.WorkerReportAcceptance, error) {
-		view := b.sessions.Manager.Catalog.ViewForSessionID(ctx, tc.Identity.SessionID)
-		if err := view.ValidateRow(catalogview.DeliveryShape, columns); err != nil {
-			return nil, err
-		}
 		report := maps.Clone(columns)
 		if summary, given := report["summary"]; given {
 			delete(report, "summary")

@@ -39,6 +39,11 @@ ON CONFLICT(canonical_path, scanner_id, fingerprint) DO UPDATE SET
     finding_json = excluded.finding_json
 WHERE excluded.last_event_at >= scan_finding_ledger.last_event_at;
 
+-- An absence that proved nothing never closed the finding.
+-- name: ReturnScanFindingLedgerUnseen :exec
+UPDATE scan_finding_ledger SET state = 'open'
+WHERE canonical_path = ? AND scanner_id = ? AND fingerprint = ? AND state = 'fixed';
+
 -- name: MarkScanFindingLedgerFixed :exec
 UPDATE scan_finding_ledger
 SET state = 'fixed',

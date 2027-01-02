@@ -7,6 +7,4 @@ capabilities:
 topology_roles:
   - worker
   - gate
-dispatch_lanes:
-  - review
 system_prompt_template: agents/plan-reviewer-alt.md

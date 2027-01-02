@@ -69,6 +69,7 @@ import type {
   ConsequenceBand,
   ConsequenceCode,
   ContentApplyDecision,
+  ContentApplyUncomparedReason,
   ContentAuthority,
   ContentReviewSkipDuration,
   ContentTrustTier,
@@ -301,7 +302,6 @@ import type {
   WebSearchProvider,
   WorkerBlockerClass,
   WorkerDependencyState,
-  WorkerInstructOutcome,
   WorkerMergeStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
@@ -581,6 +581,7 @@ export const API_ERROR_CODE = {
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
+  DEVICE_SETTINGS_NEED_REPAIR: "device_settings_need_repair",
   PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
   PROJECT_SPEND_LOOSER: "project_spend_looser",
   PROJECT_SPEND_CEILING_REQUIRED: "project_spend_ceiling_required",
@@ -1283,6 +1284,12 @@ export const CONTENT_APPLY_DECISION = {
   REJECT: "reject",
   APPROVE_PARTIAL: "approve_partial",
 } as const satisfies Record<string, ContentApplyDecision>;
+
+export const CONTENT_APPLY_UNCOMPARED_REASON = {
+  TOO_LARGE: "too_large",
+  NOT_TEXT: "not_text",
+  SAME_TEXT: "same_text",
+} as const satisfies Record<string, ContentApplyUncomparedReason>;
 
 export const CONTENT_AUTHORITY = {
   SYSTEM: "system",
@@ -2077,6 +2084,7 @@ export const MESSAGE_KIND = {
   HOST_SECRET_REDACTION_NOTICE: "host_secret_redaction_notice",
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
+  WORKER_CARD: "worker_card",
   WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   PERSON_DECISION: "person_decision",
@@ -2380,6 +2388,7 @@ export const SCAN_WARNING_KIND = {
   FILE_PARTIAL_SEMANTICS: "file_partial_semantics",
   TARGET_UNSCANNED: "target_unscanned",
   SOURCE_MOVED: "source_moved",
+  RUN_UNFINISHED: "run_unfinished",
 } as const satisfies Record<string, ScanWarningKind>;
 
 export const SEARCH_BUDGET = {
@@ -3132,11 +3141,6 @@ export const WORKER_DEPENDENCY_STATE = {
   BLOCKED: "blocked",
   UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
-
-export const WORKER_INSTRUCT_OUTCOME = {
-  QUEUED: "queued",
-  STARTED: "started",
-} as const satisfies Record<string, WorkerInstructOutcome>;
 
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",

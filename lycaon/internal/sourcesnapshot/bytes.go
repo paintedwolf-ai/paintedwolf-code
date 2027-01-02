@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -128,7 +129,7 @@ func (s *Store) Digest(ctx context.Context, entry Entry) (string, error) {
 	abs := absPath(entry.RootPath, entry.Path)
 	before, err := os.Lstat(abs)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %s: %w", ErrContentUnavailable, entry.Path, err)
 	}
 	if !entry.liveMetadataCompatible(before) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
@@ -137,8 +138,11 @@ func (s *Store) Digest(ctx context.Context, entry Entry) (string, error) {
 	if errors.Is(err, errChanged) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
 	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %s: %w", ErrContentUnavailable, entry.Path, err)
 	}
 	if entry.ContentID() != "" && !observed.entry(entry.RootPath, entry.Path).SameContent(entry) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
@@ -216,9 +220,13 @@ func (s *Store) IsCurrent(ctx context.Context, id string) (bool, error) {
 	defer rootRelease()
 	admitted := 0
 	admittedByRoot := make(map[string]map[string]struct{}, len(snapshot.Roots))
+	leftOut := snapshot.Gaps()
 	for _, root := range snapshot.Roots {
 		paths := make(map[string]struct{})
 		if _, err := admittedFiles(ctx, root, s.scopeFor(ctx, Request{}, root), func(ref fileRef) error {
+			if _, left := leftOut[treePath{root.Path, ref.Path}]; left && !readable(ref.Abs) {
+				return nil
+			}
 			paths[ref.Path] = struct{}{}
 			admitted++
 			return nil
@@ -279,6 +287,14 @@ func (s *Store) IsCurrent(ctx context.Context, id string) (bool, error) {
 		}
 	}
 	return current, nil
+}
+
+func readable(abs string) bool {
+	f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // the path was admitted below a project root
+	if err != nil {
+		return false
+	}
+	return f.Close() == nil
 }
 
 var errStop = errors.New("stop")

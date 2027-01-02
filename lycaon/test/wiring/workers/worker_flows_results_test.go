@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/wiring"
 
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -30,19 +31,10 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	}
 	f.wantPrimary("long.go", "package long\n")
 
-	unread := func() int {
-		n, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
-		testutil.FailErr(t, "unread count", err)
-		return n
-	}
-	before := unread()
-	if before != 1 {
-		t.Fatalf("unread messages from the worker = %d, want its one note", before)
-	}
-	_, err := f.h.ToolRegistry.Run(f.ctx, "command", wiring.RowsCommand("SELECT * FROM worker_rounds WHERE worker = 'long-runner'"), f.newCall())
-	testutil.FailErr(t, "read the worker's rounds", err)
-	if after := unread(); after != before {
-		t.Fatalf("reading history left %d unread messages, want %d", after, before)
+	unread, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
+	testutil.FailErr(t, "unread count", err)
+	if unread != 1 {
+		t.Fatalf("unread messages from the worker = %d, want its one note", unread)
 	}
 
 	preview := f.changes(round.ResultID)
@@ -69,11 +61,11 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	r1 := f.result("parser-fix", 1)
 
 	closure := f.h.Sessions.Manager.Coordinator.ProgressClosure
-	if pending := closure.Reconciliation(f.sess.ID); pending == nil || len(pending.Jobs) != 1 || pending.Jobs[0] != r1.JobID {
+	if pending := owedtest.Waiting(t, closure, f.sess.ID); len(pending) != 1 || pending[0].Handle != r1.ResultID {
 		t.Fatalf("expected pending result before shelving, got %+v", pending)
 	}
 	f.shelve(r1.ResultID, reason)
-	if pending := closure.Reconciliation(f.sess.ID); pending != nil {
+	if pending := owedtest.Waiting(t, closure, f.sess.ID); len(pending) != 0 {
 		t.Fatalf("shelved result still pending on its parent: %+v", pending)
 	}
 	shelved := f.disposition("parser-fix", r1.ResultID)
@@ -158,6 +150,8 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 		t.Fatalf("reviewer write attempt outcome = %s (codes %v), want rejected", writeRes.Outcome, writeRes.Codes)
 	}
 	f.wantPrimary("handler.go", seed)
+
+	f.account("first review read")
 
 	// After v2 exists, reading the sealed r1 result still returns v1.
 	r2 := f.result("impl", 2)

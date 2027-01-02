@@ -66,7 +66,7 @@ func TestWorkerMetadataSurvivesEveryInterruptedRemoval(t *testing.T) {
 			_, err := fresh.RecoverWorkerViews(t.Context())
 			testutil.FailErr(t, "discover surviving records", err)
 			none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
-			_, err = ReconcileStaleSandboxes(t.Context(), branches, source, fresh.PrepareFolderRelease, none)
+			_, err = ReconcileStaleSandboxes(t.Context(), branches, source, fresh.PrepareFolderRelease, testutil.AllBut(none))
 			testutil.FailErr(t, "sweep interrupted removal", err)
 			if _, err := os.Stat(meta); !os.IsNotExist(err) {
 				t.Fatalf("metadata remained after restart: %v", err)
@@ -99,7 +99,7 @@ func TestDeferredDisposalReleasesItsJournalWithTheMetadata(t *testing.T) {
 	check()
 	testutil.FailErr(t, "resolve retained file", os.Remove(saved))
 	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
-	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, none)
+	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, testutil.AllBut(none))
 	testutil.FailErr(t, "clear resolved metadata", err)
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Fatalf("resolved directory: %v", err)
@@ -116,7 +116,7 @@ func TestDeferredDisposalReleasesItsJournalWithTheMetadata(t *testing.T) {
 	checkReleased()
 	next, err := m.CreateWorkerWorkspace(ctx, source, "next")
 	testutil.FailErr(t, "prepare next worker", err)
-	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, none)
+	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, testutil.AllBut(none))
 	testutil.FailErr(t, "sweep next worker", err)
 	if _, err := os.Lstat(next.Root); !os.IsNotExist(err) {
 		t.Fatalf("next worker remained: %v", err)
@@ -135,7 +135,7 @@ func TestSweepsResolveInterruptedFirstMetadataWrites(t *testing.T) {
 	testutil.FailErr(t, "leave interrupted write", os.WriteFile(filepath.Join(dir, name), []byte("{"), 0o600))
 	m := NewManager(branches, HostSelector(), Filesystem{})
 	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
-	_, err := ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, none)
+	_, err := ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, testutil.AllBut(none))
 	testutil.FailErr(t, "sweep interrupted first write", err)
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Fatalf("interrupted write remained: %v", err)

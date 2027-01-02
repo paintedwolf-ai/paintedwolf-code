@@ -86,6 +86,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.WorkerNameUnknown.String():                    "worker_name_unknown",
 	policycode.WorkerCancelNotRunning.String():               "worker_cancel_not_running",
 	policycode.TaskWorkerNameTaken.String():                  "task_worker_name_taken",
+	policycode.WorkerScratchHandoverRefused.String():         "worker_scratch_handover_refused",
 	policycode.ResultHandleUnknown.String():                  "result_handle_unknown",
 	policycode.InstructWorkerAsking.String():                 "instruct_worker_asking",
 	policycode.InstructWorkerWaiting.String():                "instruct_worker_waiting",

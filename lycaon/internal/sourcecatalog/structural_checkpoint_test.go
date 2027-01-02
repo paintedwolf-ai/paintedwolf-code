@@ -165,7 +165,7 @@ func TestStructuralCheckpointRejectsCorruptionAndWrongIdentity(t *testing.T) {
 
 func TestStructuralCheckpointRejectsInvalidPageGraphs(t *testing.T) {
 	store := checkpointTestStore(t)
-	fingerprint := TreeRowFingerprint("a", "file", false, false, "")
+	fingerprint := TreeRowFingerprint("a", "file", false, false)
 	leaf := pagedview.RangePage[TreeItem]{Items: []pagedview.RangeItem[TreeItem]{{Key: DirectoryOrder("a", false), Value: TreeItem{Path: "a"}, Weight: 1, Fingerprint: fingerprint, BaselineFingerprint: fingerprint}}}
 	validEncoded := checkpointGraphFixture(t, store, []pagedview.RangePage[TreeItem]{leaf}, 1)
 	validGen, err := readStructuralCheckpoint(t.Context(), bytes.NewReader(validEncoded), store)
@@ -210,7 +210,7 @@ func checkpointGraphFixture(t *testing.T, store *indexStore, pages []pagedview.R
 
 func TestStructuralCheckpointRejectsForgedRowMeasures(t *testing.T) {
 	store := checkpointTestStore(t)
-	fingerprint := TreeRowFingerprint("a", "file", false, false, "")
+	fingerprint := TreeRowFingerprint("a", "file", false, false)
 	for _, test := range []struct {
 		name  string
 		alter func(*pagedview.RangeItem[TreeItem])

@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -64,6 +65,7 @@ type mountedWorkerRoot struct {
 
 type workerMount struct {
 	loading      map[Address]bool // presence means reading, true requests a follow-up
+	unread       unreadFolders    // folders whose last listing failed
 	workspaceKey string
 	incarnation  string
 	branchRoot   string
@@ -236,6 +238,7 @@ func (v *View) buildWorkerMount(ctx context.Context, resolver WorkerWorkspaceRes
 	}
 	m := &workerMount{
 		loading:      make(map[Address]bool),
+		unread:       make(unreadFolders),
 		workspaceKey: ws.WorkspaceKey,
 		incarnation:  inc,
 		branchRoot:   mounted.BranchRoot,

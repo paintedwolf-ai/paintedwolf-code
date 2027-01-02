@@ -29,7 +29,8 @@ func (s *ServeStartup) Ready(int) error {
 // Start runs the built app and joins its shutdown before resource cleanup.
 func (s *ServeStartup) Start(t *testing.T, app *app.ServeApp) string {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
+	// The test's context ends before its cleanups, which may still use the host.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	exited := make(chan error, 1)
 	go func() {
 		defer close(exited)

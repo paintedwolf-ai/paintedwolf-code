@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,19 +79,21 @@ func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 	}
 }
 
-// Restoring an older version changes the file's text, so a path rule holds it
-// like any other change.
+// Restoring an older version changes the file's text, so a rule about a path or
+// about writing holds it like any other change.
 func TestReviewRuleHoldsARestoredVersion(t *testing.T) {
 	const kind = wire.CheckpointKindContentApply
 	for _, tc := range []struct {
+		rule     string
 		decision wire.ContentApplyDecision
 		want     string
 	}{
-		{wire.ContentApplyReject, "new\n"},
-		{wire.ContentApplyApprove, "old\n"},
+		{"", wire.ContentApplyReject, "new\n"},
+		{"", wire.ContentApplyApprove, "old\n"},
+		{toolcontract.ToolWrite, wire.ContentApplyReject, "new\n"},
 	} {
-		t.Run(string(tc.decision), func(t *testing.T) {
-			run := newReviewScopeRun(t, "", "a.txt", "old\n", "sed -i s/old/new/ a.txt")
+		t.Run(tc.rule+"/"+string(tc.decision), func(t *testing.T) {
+			run := newReviewScopeRun(t, tc.rule, "a.txt", "old\n", "sed -i s/old/new/ a.txt")
 			run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "cat a.txt"},
 				wiring.CitableStep{Tool: "restore_version", Args: map[string]any{"path": "a.txt"}})
 			done := make(chan error, 1)

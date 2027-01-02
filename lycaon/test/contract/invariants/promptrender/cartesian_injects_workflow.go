@@ -189,10 +189,8 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			Roster: &inject.AgentRoster{
 				Effective: []string{"skeptic", "code-reviewer"},
 				Excluded: []inject.ExcludedAgent{{
-					Name:          "implementer",
-					Code:          policycode.AgentLaneMismatch,
-					SurfaceLane:   "review",
-					DeclaredLanes: []string{"implement"},
+					Name: "implementer",
+					Code: policycode.SessionAskModeActive,
 				}},
 			},
 			RunContext: api.CoordinatorRunContext{
@@ -669,6 +667,7 @@ func renderWorkerAssignmentAndPreamble(
 				{"filename": "spec.txt", "mime": "text/plain", "path": "@attachment/spec.txt", "kind": "text", "hint": "text", "size_bytes": 128},
 				{"filename": "note.txt", "mime": "text/plain", "path": "@attachment/note.txt", "kind": "text", "hint": "text"},
 			},
+			"handed_over":       []string{"notes.md", "reference"},
 			"recorded_verdicts": []map[string]any{{"phase": "claims", "evidence_key": "survey_claims", "fields": []map[string]any{{"name": "status", "value": "pass"}}}},
 			"elisions": []map[string]any{
 				{"list": inject.CutListOutlineSymbols, "subject": "internal/a/a.go", "shown": 2, "omitted": 1, "total": 3},

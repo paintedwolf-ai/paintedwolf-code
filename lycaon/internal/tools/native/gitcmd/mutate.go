@@ -84,7 +84,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git checkout":
 		res, err = runCheckout(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git switch":
-		res, err = runSwitch(ctx, p, scopedTC, out, stderr)
+		res, err = runSwitch(ctx, p, scopedTC, repo, out, stderr)
 	case "git merge":
 		res, err = runMerge(ctx, p, scopedTC, out, stderr)
 	case "git cherry-pick":
@@ -345,24 +345,27 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		return checkoutPaths(ctx, p, tc, dir, repo, firstOrEmpty(before), after, out, stderr)
 	case len(before) == 1 && before[0] == ".":
 		return checkoutPaths(ctx, p, tc, dir, repo, "", before, out, stderr)
-	case len(before) == 1:
-		target := before[0]
-		if entries, err := p.owners.Git.RevParse(ctx, repo.Root, []string{"refs/heads/" + target}); err == nil && len(entries) > 0 {
-			req = git.OperationRequest{Kind: "checkout", Branch: target}
-		} else if ok, _ := p.owners.Git.CommitExists(ctx, repo.Root, target); ok {
-			req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: target}
-		} else {
-			req = git.OperationRequest{Kind: "checkout", Branch: target}
+	case len(before) <= 1:
+		target := firstOrEmpty(before)
+		if target == "" {
+			target = "HEAD"
+		}
+		var err error
+		if req, err = git.NamedCheckout(ctx, repo.Root, target); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
 		}
 	default:
 		return settleMutationError(operandInvalid(p.command.spec, before[1], "-- before PATH operands"), toolcontract.EffectNone)
+	}
+	if has(p.Argv, "-f") {
+		req.Mode = git.ModeForce
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)
 }
 
-func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	ops := p.Argv.Operands().Values()
 	var req git.OperationRequest
 	switch {
@@ -376,7 +379,16 @@ func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meter
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: ref}
 	default:
-		req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
+		var err error
+		if req, err = git.NamedCheckout(ctx, repo.Root, ops[0]); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		if req.Branch == "" {
+			req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
+		}
+	}
+	if has(p.Argv, "--discard-changes") {
+		req.Mode = git.ModeForce
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)

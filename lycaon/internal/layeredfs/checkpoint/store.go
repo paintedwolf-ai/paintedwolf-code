@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,10 +122,40 @@ type stagedBlobs struct {
 	store *Store
 	// tmp names the copy of each content by its digest.
 	tmp map[string]string
+	// stored are the contents that the store was found to hold intact.
+	stored map[string]struct{}
 }
 
 func (s *Store) stageBlobs() *stagedBlobs {
-	return &stagedBlobs{store: s, tmp: make(map[string]string)}
+	return &stagedBlobs{store: s, tmp: make(map[string]string), stored: make(map[string]struct{})}
+}
+
+// has reports whether the store or an earlier copy holds the content. It reads stored content once.
+func (b *stagedBlobs) has(sha string, size int64) bool {
+	if sha == "" {
+		return false
+	}
+	if _, staged := b.tmp[sha]; staged {
+		return true
+	}
+	if _, stored := b.stored[sha]; stored {
+		return true
+	}
+	if _, err := b.store.VerifyBlob(sha, size); err != nil {
+		return false
+	}
+	b.stored[sha] = struct{}{}
+	return true
+}
+
+// keepOnly removes the copies of contents that sorted does not name.
+func (b *stagedBlobs) keepOnly(sorted []string) {
+	for sha, tmp := range b.tmp {
+		if _, kept := slices.BinarySearch(sorted, sha); !kept {
+			_ = os.Remove(tmp)
+			delete(b.tmp, sha)
+		}
+	}
 }
 
 // add copies r and validates its digest and size. Content the store or an earlier copy holds is not kept twice.
@@ -151,10 +182,7 @@ func (b *stagedBlobs) add(r io.Reader, expectedSHA string, expectedSize int64) (
 	if (expectedSHA != "" && actualSHA != expectedSHA) || (expectedSize >= 0 && n != expectedSize) {
 		return "", fmt.Errorf("%w: got sha=%s size=%d, want sha=%s size=%d", ErrCorruptBlob, actualSHA, n, expectedSHA, expectedSize)
 	}
-	if _, staged := b.tmp[actualSHA]; staged {
-		return actualSHA, nil
-	}
-	if _, err := b.store.VerifyBlob(actualSHA, n); err == nil {
+	if b.has(actualSHA, n) {
 		return actualSHA, nil
 	}
 	b.tmp[actualSHA], kept = f.Name(), true

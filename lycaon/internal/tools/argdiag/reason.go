@@ -43,6 +43,19 @@ type SchemaIssue struct {
 	Keyword []string `json:"keyword"`
 }
 
+// Field is the dotted path of the value.
+func (i SchemaIssue) Field() string {
+	path := ""
+	for _, segment := range i.Path {
+		if _, err := strconv.Atoi(segment); err == nil && path != "" {
+			path += "[" + segment + "]"
+			continue
+		}
+		path = joinArgPath(path, segment)
+	}
+	return path
+}
+
 // SchemaIssues returns leaf violations and exact paths of unsupported properties.
 func SchemaIssues(err *jsonschema.ValidationError) ([]SchemaIssue, []string) {
 	var issues []SchemaIssue

@@ -178,7 +178,6 @@ func (r *factToolRecorder) tools(factKey string, list []string) []string {
 
 func deriveSpawnFactFlags(
 	host HostFacts,
-	surfaceID string,
 	catalog *extpacks.EffectiveCatalog,
 ) (canSpawnImplementer, canSpawnWorkers bool, err error) {
 	if len(host.SpawnAllowlist) == 0 {
@@ -197,7 +196,6 @@ func deriveSpawnFactFlags(
 	for _, d := range defs {
 		byID[d.ID] = d
 	}
-	lane, laneGated := spawn.LaneForSurface(surfaceID)
 	seen := make(map[string]bool, len(host.SpawnAllowlist))
 	for _, raw := range host.SpawnAllowlist {
 		name := strings.TrimSpace(raw)
@@ -211,8 +209,7 @@ func deriveSpawnFactFlags(
 		}
 		isExternal := slices.Contains(prof.Capabilities, agentdef.CapabilityExternal)
 		isWorker := slices.Contains(prof.TopologyRoles, agentdef.TopologyRoleWorker)
-		servesLane := !laneGated || len(prof.DispatchLanes) == 0 || slices.Contains(prof.DispatchLanes, strings.TrimSpace(lane))
-		if !isWorker || !servesLane {
+		if !isWorker {
 			continue
 		}
 		if !host.WebSearch && isExternal {
@@ -299,7 +296,7 @@ func buildReaderFacts(
 	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, view.RecordOperations, command, schemas, deps); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, view.RecordOperations, deps); err != nil {
+	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.Mints, view.ReadableTables, view.RecordOperations, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	return pub.Project(), deps.deps, readerBindings, nil
@@ -355,7 +352,7 @@ func publishTurnReaderScalars(
 	loadableToolSet := toolNameSet(append(slices.Clone(offered), requestable...))
 	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, effects, host.CommandExternalHidden)
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
-	canSpawnImpl, canSpawnWorkers, err := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
+	canSpawnImpl, canSpawnWorkers, err := deriveSpawnFactFlags(host, catalog)
 	if err != nil {
 		return err
 	}

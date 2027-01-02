@@ -302,7 +302,8 @@ func itemFrom(id uint64, row map[string]any) progress.ItemWrite {
 	return item
 }
 
-// checkFrom reads a check, with the artifact the host found for it, if any. A range that does not fit an int is not a page range.
+// checkFrom reads a check, with the artifact the host found for it, if any. A range
+// that does not fit an int is not a page range.
 func checkFrom(id uint64, row map[string]any, about *progress.VerificationArtifact) (progress.CheckWrite, error) {
 	item, err := positive(row["plan_id"])
 	if err != nil {

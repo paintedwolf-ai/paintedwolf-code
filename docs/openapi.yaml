@@ -21187,16 +21187,15 @@ components:
         workflow:
           type: string
           description: Name of the workflow whose content review asks. Absent when a review rule asks.
-        whole_only:
-          type: boolean
-          description: True when this change can only be approved or rejected as a whole, such as a removal or binary change.
         hunks:
           type: array
-          minItems: 1
           description: |
-            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
+            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present.
           items:
             $ref: '#/components/schemas/ContentApplyHunk'
+        uncompared:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ContentApplyUncompared'
     ContentApplyResolveBody:
       type: object
       required:
@@ -21774,13 +21773,14 @@ components:
           minimum: 1
     ScanWarningKind:
       type: string
-      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.'
+      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.'
       enum:
         - rule_parse_error
         - file_partial_parse
         - file_partial_semantics
         - target_unscanned
         - source_moved
+        - run_unfinished
     ScanGuidanceSummary:
       x-go-generate: true
       type: object
@@ -21997,7 +21997,7 @@ components:
         - snapshot_id
         - created_at
         - file_count
-        - unobserved_directories
+        - unobserved_paths
       additionalProperties: false
       properties:
         snapshot_id:
@@ -22009,8 +22009,9 @@ components:
         file_count:
           type: integer
           minimum: 0
-        unobserved_directories:
+        unobserved_paths:
           type: integer
+          description: Folders and files this generation could not observe.
           minimum: 0
     SecurityFullPass:
       x-go-generate: true
@@ -23408,6 +23409,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_card
         - worker_continuation
         - worker_decision_answer
         - person_decision
@@ -24589,10 +24591,6 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -24626,6 +24624,16 @@ components:
           items:
             type: string
           description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+        worker_starts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerDispatch'
+          description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoordinatorNote'
+          description: Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
         file_edits:
           type: array
           maxItems: 64
@@ -24721,6 +24729,9 @@ components:
         preview:
           x-go-pointer: true
           $ref: '#/components/schemas/ActionPreview'
+        host_note:
+          type: string
+          description: What the host says about the result, apart from the result's own text in the preview.
         links:
           type: array
           maxItems: 3
@@ -31772,6 +31783,7 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - device_settings_need_repair
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required
@@ -34396,6 +34408,9 @@ components:
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
+        waiting:
+          type: boolean
+          description: True when the round was to begin only after the workers it follows. Absent when it could begin at once.
         child_session_id:
           type: string
           format: uuid
@@ -34407,32 +34422,6 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
-    WorkerInstructOutcome:
-      type: string
-      description: What an instruction to a worker did.
-      enum:
-        - queued
-        - started
-    WorkerInstructReceipt:
-      x-go-generate: true
-      type: object
-      required:
-        - outcome
-        - instruction_seq
-      additionalProperties: false
-      properties:
-        outcome:
-          $ref: '#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -34878,6 +34867,19 @@ components:
           type: boolean
         deleted:
           type: boolean
+    CoordinatorNote:
+      x-go-generate: true
+      type: object
+      required:
+        - text
+      additionalProperties: false
+      description: What a worker told its coordinator while it kept working.
+      properties:
+        text:
+          type: string
+        needs_reply:
+          type: boolean
+          description: The worker asks for an answer and goes on without it.
     FileEditSnapshot:
       x-go-generate: true
       type: object
@@ -36534,6 +36536,34 @@ components:
         suppressed_count:
           type: integer
           minimum: 1
+    ContentApplyUncomparedReason:
+      type: string
+      enum:
+        - too_large
+        - not_text
+        - same_text
+    ContentApplyUncompared:
+      x-go-generate: true
+      type: object
+      description: |
+        A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change.
+      required:
+        - reason
+        - after_bytes
+      additionalProperties: false
+      properties:
+        reason:
+          $ref: '#/components/schemas/ContentApplyUncomparedReason'
+        before_bytes:
+          x-go-pointer: true
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the present file; absent when the change creates it.
+        after_bytes:
+          type: integer
+          format: int64
+          minimum: 0
     PreviewAttachment:
       x-go-generate: true
       type: object
@@ -37008,11 +37038,26 @@ components:
             type: integer
             format: int64
           description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandDatabaseWrite:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - rows
+      properties:
+        operation:
+          type: string
+          description: Declared operation on a record relation, such as plan.insert.
+        rows:
+          type: integer
+          minimum: 1
+          description: Rows the operation was asked for.
     CommandDatabaseReads:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      description: What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
       required:
         - statements
       properties:
@@ -37024,6 +37069,11 @@ components:
           type: integer
           minimum: 0
           description: Later statements left out at the receipt's size ceiling.
+        writes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseWrite'
+          description: Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
     CommandExecutionReceipt:
       x-go-generate: true
       type: object
@@ -49308,7 +49358,8 @@ components:
             - workspace
             - loading
             - empty
-            - error
+            - unavailable
+          description: unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
         depth:
           type: integer
           minimum: 0
@@ -49321,9 +49372,6 @@ components:
         file_id:
           type: string
           format: uuid
-        error:
-          type: string
-          maxLength: 4096
         workspace_key:
           type: string
           format: uuid

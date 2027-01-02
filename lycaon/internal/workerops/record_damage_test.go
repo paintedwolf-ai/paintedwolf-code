@@ -1,12 +1,17 @@
 package workerops_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -114,5 +119,40 @@ func TestADamagedEarlierResultIsNotIdle(t *testing.T) {
 	testutil.FailErr(t, "account for the damaged result", err)
 	if v := f.state(t); v.State != api.WorkerStateIdle {
 		t.Fatalf("accounted result left %+v", v)
+	}
+}
+
+type damagedJobs struct{ jobs }
+
+func (j damagedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := j.Get(id)
+	if !found {
+		return nil, false, nil
+	}
+	return nil, false, &jobstate.DamagedError{Task: task, Err: errors.New("date cannot be read")}
+}
+
+// A session can account for a result whose job is damaged, or it waits for that
+// result for good.
+func TestAResultOfADamagedJobCanBeAccountedFor(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newFixture(t)
+			f.round(t, "done", "complete", "")
+			f.jobs["done"].Status = status
+			f.svc.Reader.Jobs = damagedJobs{f.jobs}
+			closure := progressclosure.New(f.records)
+			closure.SetStoppedWithWorkLeft(f.svc.WorkerStoppedWithWorkLeft)
+			rows := []recordrelations.WriteRequest{{
+				Relation: recordrelations.ResultAcknowledgements, Op: recordrelations.RequestInsert, ID: "result-done",
+				Values: map[string]any{"result_ref": "result-done"},
+			}}
+			prepared, err := progressclosure.AcknowledgementPreparer{Closure: closure, Database: f.db}.Prepare(t.Context(),
+				recordcommits.Commit{SessionID: f.coord.SessionID, Principal: f.coord.PrincipalID}, rows)
+			testutil.FailErr(t, "prepare the acknowledgement", err)
+			if len(prepared) != 1 || prepared[0] != nil {
+				t.Fatalf("stated %s of a worker whose job cannot be read", prepared)
+			}
+		})
 	}
 }

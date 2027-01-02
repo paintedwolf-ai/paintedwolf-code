@@ -9,13 +9,18 @@ import (
 	"strings"
 
 	"github.com/fatih/semgroup"
-	"github.com/google/osv-scalibr"
+	scalibr "github.com/google/osv-scalibr"
 	cpb "github.com/google/osv-scalibr/binary/proto/config_go_proto"
 	scalibrfs "github.com/google/osv-scalibr/fs"
 	"github.com/google/osv-scalibr/inventory"
 	"github.com/google/osv-scalibr/plugin"
 	pluginconfig "github.com/google/osv-scalibr/plugin/config"
 	"github.com/google/osv-scalibr/plugin/list"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
+	"github.com/zricethezav/gitleaks/v8/detect"
+	"github.com/zricethezav/gitleaks/v8/report"
+	"github.com/zricethezav/gitleaks/v8/sources"
+
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/egressclass"
@@ -28,10 +33,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
-	gconfig "github.com/zricethezav/gitleaks/v8/config"
-	"github.com/zricethezav/gitleaks/v8/detect"
-	"github.com/zricethezav/gitleaks/v8/report"
-	"github.com/zricethezav/gitleaks/v8/sources"
 )
 
 // Library scanner implementation names.
@@ -135,26 +136,34 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	if err := validateScalibrResult(sr); err != nil {
 		return nil, err
 	}
-	findings := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
+	findings, gaps := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
 	return &scanoutput.Result{
 		FindingsCount: len(findings),
 		Categories:    s.Categories(),
 		Findings:      findings,
+		Warnings:      gaps,
 	}, nil
 }
 
 // mapPackageVulns turns matched records into findings, then folds the records
 // that describe one vulnerability in one package (an ecosystem database record
-// and its GHSA twin both match) into a single row keyed by the canonical id.
-func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string) []api.SecurityFinding {
+// and its GHSA twin both match) into a single row keyed by the canonical id. A
+// record without an id cannot be told from another in the same package, so it
+// is kept and also leaves a gap.
+func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string) ([]api.SecurityFinding, []api.ScanWarning) {
+	var gaps []api.ScanWarning
 	out := make([]api.SecurityFinding, 0, len(vulns))
 	categories := scanoutput.SecurityCategories(api.ScanCategorySCA)
 	for _, pv := range vulns {
-		if pv == nil || pv.Vulnerability == nil || strings.TrimSpace(pv.Vulnerability.Id) == "" {
+		if pv == nil || pv.Vulnerability == nil {
+			gaps = append(gaps, api.ScanWarning{Kind: api.ScanWarningTargetUnscanned, Message: "the scanner matched an advisory without its record"})
 			continue
 		}
 		adv, level := packageAdvisory(pv)
-		msg := adv.OSVID
+		ruleID, msg := advisory.RuleID(adv), adv.OSVID
+		if ruleID == "" {
+			ruleID, msg = driverID+":finding", "an advisory without an id"
+		}
 		if pv.Vulnerability.Summary != "" {
 			msg = pv.Vulnerability.Summary
 		}
@@ -177,10 +186,17 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 				}
 			}
 		}
+		if adv.OSVID == "" {
+			gap := api.ScanWarning{Kind: api.ScanWarningTargetUnscanned, Message: "a matched advisory has no id"}
+			if len(locations) > 0 {
+				gap.File = locations[0].URI
+			}
+			gaps = append(gaps, gap)
+		}
 		out = append(out, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 			DriverID:   driverID,
 			ToolName:   "osv-scalibr",
-			RuleID:     advisory.RuleID(adv),
+			RuleID:     ruleID,
 			Level:      level,
 			Message:    msg,
 			Kind:       api.FindingKindSCA,
@@ -189,7 +205,7 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 			Categories: categories,
 		}))
 	}
-	return scanfindings.MergeByAdvisory(out)
+	return scanfindings.MergeByAdvisory(out), gaps
 }
 
 func scalibrCapabilities() *plugin.Capabilities {

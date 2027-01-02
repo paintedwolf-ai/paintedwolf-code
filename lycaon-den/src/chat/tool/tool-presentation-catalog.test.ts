@@ -17,7 +17,6 @@ import {
   TOOL_ACTION_LABELS,
   TOOL_ACTIVITY_PRESENTATION,
   TOOL_CARD_KINDS,
-  TOOL_CHAT_ITEMS,
   TOOL_PROGRAM_ACTIVITY,
   TOOL_RETIREMENT_SUCCESSORS,
   WAIT_TOOLS,
@@ -129,10 +128,6 @@ describe("presentation catalog enumeration", () => {
         weight: expectedActivity!.weight,
         role: expectedActivity!.role,
       });
-
-      if (TOOL_CHAT_ITEMS[tool]) {
-        expect(expectedActivity!.role, `${tool} chat_item coordination role`).toBe("coordination");
-      }
     }
   });
 

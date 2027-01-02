@@ -287,8 +287,12 @@ func TestWorkerWriteReservesThePathAsWrittenAndRefusesReadScopedMutation(t *test
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
 	}
 	jobs.readErr = errors.New("job unreadable")
-	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
+	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || errors.Is(err, ErrTaskUnavailable) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("a worker of unknown scope wrote: err=%v calls=%+v", err, calls)
+	}
+	jobs.task, jobs.readErr = nil, nil
+	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, ErrTaskUnavailable) {
+		t.Fatalf("a worker without a job wrote: %v", err)
 	}
 }
 
@@ -307,8 +311,7 @@ func TestReadBranchClaimKeepsProjectSourceRouting(t *testing.T) {
 
 type boundBranch struct{}
 
-func (*boundBranch) ValidateMeta(context.Context) error          { return nil }
-func (*boundBranch) EnsureParents(context.Context, string) error { return nil }
+func (*boundBranch) ValidateMeta(context.Context) error { return nil }
 func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 	root := t.TempDir()
 	meta := enginepaths.MetaDirForBranchRoot(root)
@@ -360,6 +363,49 @@ func TestEnsureBranchClaimsAndBindsWriteBranch(t *testing.T) {
 	testutil.FailErr(t, "ensure write worker branch", err)
 	if jobs.claims != 1 || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker || out.Source.WorkerBranchRoot != root || out.Source.BranchWorkspace != branch || len(out.Source.Roots) != 1 || out.Source.Roots[0].ID != "root" {
 		t.Fatalf("ensured branch context=%+v claims=%d", out.Source, jobs.claims)
+	}
+}
+
+func TestEnrichClaimsARecordedFolderThatLostItsContents(t *testing.T) {
+	folder := func(state workspace.JobMeta) string {
+		root := t.TempDir()
+		state.Roots = []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}}
+		meta := enginepaths.MetaDirForBranchRoot(root)
+		testutil.FailErr(t, "create branch metadata directory", os.MkdirAll(meta, 0o700))
+		testutil.FailErr(t, "persist branch state", workspace.WriteJobMeta(meta, state))
+		return root
+	}
+	complete := folder(workspace.JobMeta{SnapshotComplete: true})
+	task := func(root string) *api.WorkerTask {
+		return &api.WorkerTask{ID: "write-job", ParentSessionID: "parent", ChildSessionID: "child", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}
+	}
+	for _, row := range []struct {
+		root   string
+		claims int
+	}{
+		{complete, 0},
+		{folder(workspace.JobMeta{Settled: true}), 1},
+	} {
+		// Whoever only looks at the folders leaves them as they are.
+		looking := New(nil, reservationRoots{{ID: "root", Path: complete}}, func(string) (tools.BranchWorkspace, error) { return &boundBranch{}, nil })
+		looked := &enrichmentJobs{task: task(row.root), claimTask: task(complete)}
+		looking.SetTasks(looked)
+		looking.SetBranches(looked)
+		ctx := workercontext.WithJob(t.Context(), "write-job")
+		roots, err := looking.BoardRoots(ctx, &api.Session{ID: "child", ParentSessionID: "parent"})
+		looking.Close()
+		if looked.claims != 0 || (err == nil) != (row.claims == 0) || err == nil && len(roots) != 1 {
+			t.Fatalf("looking: claims=%d roots=%+v err=%v", looked.claims, roots, err)
+		}
+		service := New(nil, nil, func(string) (tools.BranchWorkspace, error) { return &boundBranch{}, nil })
+		jobs := &enrichmentJobs{task: task(row.root), claimTask: task(complete)}
+		service.SetTasks(jobs)
+		service.SetBranches(jobs)
+		out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
+		service.Close()
+		if err != nil || jobs.claims != row.claims || out.Source.WorkerBranchRoot != complete {
+			t.Fatalf("claims=%d want %d, folder %q: %v", jobs.claims, row.claims, out.Source.WorkerBranchRoot, err)
+		}
 	}
 }
 

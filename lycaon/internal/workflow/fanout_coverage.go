@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
-	toolguard "github.com/lycaon/lycaon/internal/workflow/toolguard"
+	"slices"
 	"strings"
 
+	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
+	toolguard "github.com/lycaon/lycaon/internal/workflow/toolguard"
+
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -95,6 +98,26 @@ func (m *Fanout) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, w
 		return nil, err
 	}
 	return m.Assignments.Bind(ctx, run, task)
+}
+
+// ReviewsInLoop reports whether the task's agent is a reviewer in a review
+// phase. A loop can leave its reviewers unnamed, so what the agent can do counts
+// too.
+func (m *Fanout) ReviewsInLoop(ctx context.Context, task api.WorkerTask) (bool, error) {
+	if task.WorkflowRunID == "" {
+		return false, nil
+	}
+	manifest, err := m.Resolver.ForRunID(ctx, task.WorkflowRunID)
+	if err != nil {
+		return false, err
+	}
+	phase, ok := manifest.PhaseByID(task.WorkflowPhase)
+	if !ok || phase.ReviewLoop == nil {
+		return false, nil
+	}
+	loop := phase.ReviewLoop
+	return agentdef.DeclaresAny(task.AgentType, agentdef.CapabilityReview, agentdef.CapabilityPlanReview, agentdef.CapabilitySecurity) ||
+		slices.Contains(runstate.DedupeReviewAgents(loop.RequiredAgents, loop.IfSpawnable, loop.CoverageReviewers), task.AgentType), nil
 }
 
 // RecordReviewTx records a task's review binding in the transaction that adds

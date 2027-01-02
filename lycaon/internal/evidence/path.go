@@ -25,6 +25,17 @@ type CitationRoots struct {
 	// Areas are the session's own folders. A file in them has its @scratch or
 	// @output address as its key, also where a worker recorded its absolute path.
 	Areas projectroot.SessionAreas
+	// Checkout holds the folders of Roots as the session has them when it works in
+	// its own copy. Their IDs and labels are those of Roots.
+	Checkout []projectroot.RootRef
+}
+
+// Present are the roots under which the session's files are now.
+func (r CitationRoots) Present() CitationRoots {
+	if len(r.Checkout) > 0 {
+		r.Roots, r.ProjectDir = r.Checkout, ""
+	}
+	return r
 }
 
 // VisibleRootIDs returns the set of currently visible non-outside project root IDs.

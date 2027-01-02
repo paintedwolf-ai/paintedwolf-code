@@ -48,12 +48,11 @@ func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool 
 		gitPaths = append(gitPaths, gitPath)
 	}
 	opts.Paths = gitPaths
-	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool}
-	reviewed := false
+	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool, root: gitRoot}
 	var saved []string
-	opts.Approved = review.approved
-	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		reviewed = true
+	recordFiles := func(files []git.RestoreFile) {
+		saved = saved[:0]
+		written = 0
 		for _, file := range files {
 			if !file.IndexOnly {
 				saved = append(saved, file.Path)
@@ -62,20 +61,23 @@ func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool 
 				}
 			}
 		}
-		if err := review.review(ctx, files); err != nil {
-			return err
-		}
-		if m.BeforeWorktree != nil {
-			return m.BeforeWorktree(ctx)
-		}
-		return nil
+	}
+	opts.Approved = review.approved
+	opts.BeforeWorktree = m.BeforeWorktree
+	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
+		recordFiles(files)
+		return review.review(ctx, files)
+	}
+	opts.ReviewSaved = func(ctx context.Context, files []git.RestoreFile) error {
+		recordFiles(files)
+		return review.checkDiscarded(ctx, files)
 	}
 	ctx, err = tools.GitHistoryContext(ctx, tctx, gitRoot)
 	if err != nil {
 		return result, 0, err
 	}
 	result, err = m.Git.Restore(ctx, gitRoot, opts)
-	review.keepReservations(result)
+	review.settle(ctx, result)
 	if err != nil {
 		var limitErr *git.RestorePathLimitError
 		if errors.As(err, &limitErr) {
@@ -85,11 +87,6 @@ func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool 
 			}
 		}
 		return result, 0, err
-	}
-	if !reviewed && m.BeforeWorktree != nil {
-		if err := m.BeforeWorktree(ctx); err != nil {
-			return result, 0, err
-		}
 	}
 	for _, path := range saved {
 		tctx.RecordSourcePath(path, api.NavigationEntryKindFile)
@@ -203,6 +200,9 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 	return hash, staging, err
 }
 
+// GitEntryAbs is where a path of Git's index lies, in the repository at root.
+func GitEntryAbs(root, rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+
 // readForCommit asks about the files under a rule whose content the commit takes
 // from disk, and returns the context in which Git may read them. Where the index
 // holds the same content already, the commit takes that and nobody is asked. Git
@@ -213,7 +213,7 @@ func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths
 		return ctx, nil, nil
 	}
 	ruled := slices.DeleteFunc(slices.Clone(paths), func(rel string) bool {
-		place := filepath.Join(root, filepath.FromSlash(rel))
+		place := GitEntryAbs(root, rel)
 		info, err := os.Lstat(place)
 		_, held := closed.At(place, pathrule.Read)
 		return err != nil || !info.Mode().IsRegular() || !held
@@ -224,7 +224,7 @@ func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths
 	var reads []string
 	for _, rel := range ruled {
 		if !slices.Contains(fromIndex, rel) {
-			reads = append(reads, filepath.Join(root, filepath.FromSlash(rel)))
+			reads = append(reads, GitEntryAbs(root, rel))
 		}
 	}
 	if err := tc.ReviewFileReads(ctx, reads...); err != nil {

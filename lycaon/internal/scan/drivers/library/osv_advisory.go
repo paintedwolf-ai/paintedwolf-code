@@ -5,11 +5,12 @@ import (
 	"strings"
 
 	"github.com/google/osv-scalibr/inventory"
+	osv "github.com/ossf/osv-schema/bindings/go/osvschema"
+
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/ecosystem"
 	"github.com/lycaon/lycaon/pkg/api"
-	osv "github.com/ossf/osv-schema/bindings/go/osvschema"
 )
 
 // Severity provenance stamped on advisory findings.
@@ -26,6 +27,9 @@ const maliciousPackageOriginsField = "malicious-packages-origins"
 func packageAdvisory(pv *inventory.PackageVuln) (*api.AdvisoryRef, api.FindingLevel) {
 	v := pv.Vulnerability
 	ref := advisory.BuildAdvisoryRef(v.Id, v.Aliases...)
+	if ref == nil {
+		ref = &api.AdvisoryRef{}
+	}
 	ref.Kind = api.AdvisoryKindVulnerability
 	severities := append([]*osv.Severity(nil), v.Severity...)
 	if p := pv.Package; p != nil {

@@ -157,7 +157,7 @@ func activityArguments(ctx context.Context, body []byte, digest string, declared
 
 // activityArgumentNames are the arguments activity rows present: their
 // subjects, process target and directory.
-var activityArgumentNames = []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message"}
+var activityArgumentNames = []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message", toolcontract.DatabaseArgument}
 
 // optionFlag reports whether the restored option spells flag, by spellings or name.
 func optionFlag(option map[string]any, flag string) bool {

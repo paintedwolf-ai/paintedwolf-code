@@ -99,10 +99,8 @@ func (e Evidence) Columns() []string {
 	return out
 }
 
-// Presentation is the action card of a read of the relation.
+// Presentation is what the card of a read of the relation counts.
 type Presentation struct {
-	// Tool names the tool-presentation.yaml entry whose card the read has.
-	Tool string `yaml:"tool"`
 	// Noun is what a complete read states it found. Empty states no number.
 	Noun string `yaml:"noun,omitempty"`
 	// Total counts through columns instead of rows.
@@ -251,8 +249,10 @@ type Entry struct {
 	Requires     []Require    `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a query must read when the required values
 	// name more than one record.
-	Disambiguates []Require    `yaml:"disambiguates,omitempty"`
-	Presentation  Presentation `yaml:"presentation,omitempty"`
+	Disambiguates []Require `yaml:"disambiguates,omitempty"`
+	// Label is what a step that read only this relation is called.
+	Label        string       `yaml:"label"`
+	Presentation Presentation `yaml:"presentation,omitempty"`
 	// Pattern is the column whose LIKE and GLOB patterns reach the reader.
 	Pattern string `yaml:"pattern,omitempty"`
 	// ReadsFrom is the integer column whose lower bound the reader applies, so
@@ -278,10 +278,12 @@ type Catalog struct {
 	Owners []string `yaml:"owners"`
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
-	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
-	RowCounts             RowCountText   `yaml:"row_counts"`
-	Unmatched             UnmatchedText  `yaml:"unmatched"`
-	Relations             map[Name]Entry `yaml:"relations"`
+	OutcomeNoticesUnknown string        `yaml:"outcome_notices_unknown"`
+	RowCounts             RowCountText  `yaml:"row_counts"`
+	Unmatched             UnmatchedText `yaml:"unmatched"`
+	// DatabaseLabels name the steps that no single relation can name.
+	DatabaseLabels map[Database]DatabaseLabels `yaml:"database_labels"`
+	Relations      map[Name]Entry              `yaml:"relations"`
 }
 
 // Load reads and validates the platform relation catalog.

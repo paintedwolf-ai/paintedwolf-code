@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -51,19 +52,19 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 			},
 		}
 	}
-	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
+	if n := spawn.TaskCharterRunes(charter); n > spawn.MaxTaskCharterRunes {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
 				"field": "brief", "reason": "brief_too_long",
-				"max_runes": spawn.MaxTaskCharterRunes,
+				"brief_characters": n, "brief_limit": spawn.MaxTaskCharterRunes,
 			},
 		}
 	}
 	if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
-		if !ok || len(text) > 8192 {
-			return api.WorkerTaskCharter{}, InvalidTaskArgument("shared_context", "expected_text_up_to_8192_bytes")
+		if !ok || utf8.RuneCountInString(text) > spawn.MaxSharedContextRunes {
+			return api.WorkerTaskCharter{}, InvalidTaskArgument("shared_context", "expected_text_up_to_8192_characters")
 		}
 		charter.SharedContext = strings.TrimSpace(guidance.StripHostBlocks(text))
 	}
@@ -155,16 +156,16 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		charter.Supplement = &supplemental
 	} else if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
-		if !ok || len(text) > 8192 {
-			return charter, InvalidTaskArgument("shared_context", "expected_text_up_to_8192_bytes")
+		if !ok || utf8.RuneCountInString(text) > spawn.MaxSharedContextRunes {
+			return charter, InvalidTaskArgument("shared_context", "expected_text_up_to_8192_characters")
 		}
 		charter.SharedContext += "\n\n" + guidance.StripHostBlocks(text)
 	}
-	combinedContextBytes := len(charter.SharedContext)
+	combined := utf8.RuneCountInString(charter.SharedContext)
 	if charter.Supplement != nil {
-		combinedContextBytes += len(charter.Supplement.SharedContext)
+		combined += utf8.RuneCountInString(charter.Supplement.SharedContext)
 	}
-	if combinedContextBytes > 16384 {
+	if combined > 2*spawn.MaxSharedContextRunes {
 		return charter, InvalidTaskArgument("shared_context", "combined_context_too_long")
 	}
 	return charter, nil

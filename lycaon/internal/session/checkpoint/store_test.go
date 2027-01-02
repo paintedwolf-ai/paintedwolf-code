@@ -156,78 +156,8 @@ func TestCheckpointWritesNothingIntoTheProjectTree(t *testing.T) {
 	}
 }
 
-func TestReconcileCheckpointRootsKeepsAttachedRoots(t *testing.T) {
-	stateRoot := t.TempDir()
-	liveRoot := t.TempDir()
-	orphanRoot := t.TempDir()
-	for _, projectDir := range []string{liveRoot, orphanRoot} {
-		store := New(stateRoot, projectDir, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
-		testutil.FailErr(t, "seed checkpoint root", os.MkdirAll(store.root, 0o700))
-	}
-	removed, err := ReconcileRoots(t.Context(), stateRoot, heldRoots{liveRoot})
-	testutil.FailErr(t, "reconcile checkpoint roots", err)
-	if removed != 1 {
-		t.Fatalf("removed = %d, want 1", removed)
-	}
-	if _, err := os.Stat(New(stateRoot, liveRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); err != nil {
-		t.Fatalf("live checkpoint root removed: %v", err)
-	}
-	if _, err := os.Stat(New(stateRoot, orphanRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); !os.IsNotExist(err) {
-		t.Fatalf("orphan checkpoint root survived: %v", err)
-	}
-}
-
-// A link to a disk that is away still names its folder, and a root that cannot
-// be resolved may name any.
-func TestReconcileCheckpointRootsKeepsWhatARootMayName(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve base", err)
-	disk, link, file := filepath.Join(base, "disk"), filepath.Join(base, "link"), filepath.Join(base, "file")
-	testutil.FailErr(t, "link disk", os.Symlink(disk, link))
-	testutil.FailErr(t, "create file", os.WriteFile(file, nil, 0o600))
-	for name, tc := range map[string]struct {
-		live         string
-		disk, orphan bool
-	}{
-		"link to a missing disk": {link, true, false},
-		"root below a file":      {filepath.Join(file, "root"), true, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			stateRoot := t.TempDir()
-			kept := map[string]bool{disk: tc.disk, filepath.Join(base, "orphan"): tc.orphan}
-			trees := map[string]string{}
-			for folder := range kept {
-				trees[folder] = enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), folder)
-				testutil.FailErr(t, "seed checkpoints", os.MkdirAll(trees[folder], 0o700))
-			}
-			_, err := ReconcileRoots(t.Context(), stateRoot, heldRoots{tc.live})
-			testutil.FailErr(t, "reconcile checkpoint roots", err)
-			for folder, want := range kept {
-				if _, err := os.Stat(trees[folder]); (err == nil) != want {
-					t.Errorf("checkpoints of %s kept: %v, want %v", filepath.Base(folder), err == nil, want)
-				}
-			}
-		})
-	}
-}
-
-// A root is stored with the letters somebody typed. Where the disk ignores case
-// the folder's own name may differ, and the files are saved under the stored one.
-func TestReconcileCheckpointRootsKeepsARootTypedInOtherLetters(t *testing.T) {
-	stateRoot, base := t.TempDir(), t.TempDir()
-	stored := testutil.FolderTypedInOtherLetters(t, base)
-	store := New(stateRoot, stored, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
-	testutil.FailErr(t, "save checkpoints", os.MkdirAll(store.root, 0o700))
-	removed, err := ReconcileRoots(t.Context(), stateRoot, heldRoots{stored})
-	testutil.FailErr(t, "reconcile checkpoint roots", err)
-	if _, statErr := os.Stat(store.root); statErr != nil || removed != 0 {
-		t.Fatalf("an attached root lost its checkpoints: removed %d, %v", removed, statErr)
-	}
-}
-
 // A folder that moves and leaves a link keeps everything its root had saved: a
-// turn that is under way goes on, an interrupted rewind is found, the clean-up
-// leaves both alone, and a detached root leaves nothing behind.
+// turn that is under way goes on, an interrupted rewind is found, and a detached root leaves nothing behind.
 func TestCheckpointsOutliveAMoveBehindALink(t *testing.T) {
 	store, dir := newTestCheckpointStore(t)
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -254,15 +184,10 @@ func TestCheckpointsOutliveAMoveBehindALink(t *testing.T) {
 	if len(man.Paths) != 2 {
 		t.Errorf("the checkpoint holds %d files, want both", len(man.Paths))
 	}
-	removed, err := ReconcileRoots(t.Context(), store.stateRoot, heldRoots{folder})
-	testutil.FailErr(t, "reconcile", err)
-	if removed != 0 {
-		t.Errorf("the clean-up removed %d trees of an attached root", removed)
-	}
 	_, err = LoadOperationJournal(store.stateRoot, sessionstore.RewindOperation{ID: "operation", SessionID: "session", AnchorMessageID: "anchor", ProjectDir: folder})
 	testutil.FailErr(t, "find the interrupted rewind", err)
 
-	keys, _ := RootKeys(folder)
+	keys := RootKeys(folder)
 	testutil.FailErr(t, "remove what the root saved", RemoveRootCheckpoints(store.stateRoot, keys))
 	left, err := os.ReadDir(enginepaths.SessionCheckpointsRootUnder(store.stateRoot))
 	testutil.FailErr(t, "list trees", err)
@@ -272,7 +197,7 @@ func TestCheckpointsOutliveAMoveBehindALink(t *testing.T) {
 }
 
 // Earlier versions kept a rewind under the folder that the root named when it
-// began. One that was interrupted after a move is found there and not cleaned up.
+// began. One that was interrupted after a move is found there.
 func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
 	store, dir := newTestCheckpointStore(t)
 	link := filepath.Join(t.TempDir(), "link")
@@ -286,8 +211,6 @@ func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
 	testutil.FailErr(t, "keep it as an earlier version did", os.Rename(
 		filepath.Join(trees, enginepaths.SavedRootKey(link)), filepath.Join(trees, enginepaths.ProjectKey(link))))
 
-	_, err = ReconcileRoots(t.Context(), store.stateRoot, heldRoots{link})
-	testutil.FailErr(t, "reconcile", err)
 	loaded, err := LoadOperationJournal(store.stateRoot, op)
 	testutil.FailErr(t, "find the interrupted rewind", err)
 	testutil.FailErr(t, "clean up earlier-version rewind", loaded.Cleanup(cp))

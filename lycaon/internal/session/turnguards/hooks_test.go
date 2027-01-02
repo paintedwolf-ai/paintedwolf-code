@@ -83,10 +83,11 @@ func readingFromImplementState(state surface.ImplementSessionState) workeroutcom
 
 type stubProgress struct {
 	snap progress.Snapshot
+	err  error
 }
 
 func (s *stubProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
-	return s.snap, nil
+	return s.snap, s.err
 }
 
 type stubSessions struct {
@@ -313,7 +314,7 @@ type stubPlanCloseout struct {
 	err     error
 }
 
-func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string, string) (workerplan.CloseoutVerdict, error) {
+func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string) (workerplan.CloseoutVerdict, error) {
 	return s.verdict, s.err
 }
 

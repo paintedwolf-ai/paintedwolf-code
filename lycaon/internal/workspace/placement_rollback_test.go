@@ -330,10 +330,10 @@ func TestPlacementPreservesNoncanonicalSiblings(t *testing.T) {
 	if len(trees) != 1 || trees[0].Root != binding.Root {
 		t.Errorf("unexpected inventory: %+v", trees)
 	}
-	if n, err := ReconcileStaleSandboxes(ctx, f.mgr.placement.branchRoot, project, settle, keep); err != nil || n != 0 {
+	if n, err := ReconcileStaleSandboxes(ctx, f.mgr.placement.branchRoot, project, settle, testutil.AllBut(keep)); err != nil || n != 0 {
 		t.Errorf("live sweep removed=%d err=%v", n, err)
 	}
-	if n, err := ReconcileSandboxRoots(ctx, f.mgr.placement.branchRoot, nil, settle, keep); err != nil || n != 0 {
+	if n, err := ReconcileSandboxRoots(ctx, f.mgr.placement.branchRoot, nil, settle, testutil.AllBut(keep)); err != nil || n != 0 {
 		t.Errorf("detached sweep removed=%d err=%v", n, err)
 	}
 	for _, path := range siblings {

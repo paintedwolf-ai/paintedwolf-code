@@ -450,12 +450,9 @@ func (p *preparedOperation) writtenPaths(ctx context.Context, root, scratch stri
 	if r.indexOnly() || r.Kind == "clean" {
 		return nil, nil
 	}
-	forced := false
 	if r.Kind == "reset" {
 		switch r.Mode {
-		case "hard":
-			forced = true
-		case "merge", "keep":
+		case "hard", "merge", "keep":
 		default:
 			return nil, nil
 		}
@@ -470,7 +467,7 @@ func (p *preparedOperation) writtenPaths(ctx context.Context, root, scratch stri
 		written = append(written, paths...)
 		return err
 	}
-	if forced {
+	if r.overwrites() {
 		if err := add(overwrittenPaths(ctx, root, "", r.Paths...)); err != nil {
 			return nil, err
 		}

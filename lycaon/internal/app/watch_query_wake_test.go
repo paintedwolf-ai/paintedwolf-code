@@ -145,10 +145,7 @@ func (a *watchApp) call(t *testing.T, tool, program string, args map[string]any)
 	testutil.FailErr(t, "begin "+program, err)
 	tc := a.context
 	tc.Identity.ToolCallID = callID
-	tc.Invocation = tools.Invocation{
-		ID: receipt.ID, ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: tool,
-		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
-	}
+	tc.Invocation = tools.RecordedInvocation(receipt, a.Sessions.Invocations, a.session.ProjectID, a.session.ID, "", callID, tool, receipt.ArgsDigest, contract)
 	return a.answerWithoutQuestion(t, program, func(ctx context.Context) (string, error) {
 		if tool == "python" {
 			// Python is given the databases only on a request that can use them in a command.

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -307,7 +308,8 @@ func unknownWorkerOperation(r recordrelations.WriteRequest) error {
 
 // Enter admits the commit against a stop of the session, and checks what the
 // queue decides about each start. It waits for a landing that still changes the
-// folder of an instructed worker.
+// folder of an instructed worker. Copies for the new workers are made here,
+// outside the transaction.
 func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) (func(), error) {
 	var instructed []string
 	for _, r := range requests {
@@ -329,7 +331,9 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		release()
 		return nil, rowRefusal(requests[0], err)
 	}
+	var staged []PreparedStart
 	leave := func() {
+		w.discardUnstarted(context.WithoutCancel(ctx), staged)
 		admitted()
 		release()
 	}
@@ -338,12 +342,45 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		if err == nil && task != nil {
 			err = runstate.RefuseToolCall(toolcontract.ToolCommand, w.queue.CheckStart(ctx, *task))
 		}
+		if err == nil && r.Operation == insertWorkerRow {
+			var start PreparedStart
+			if start, err = decodeStart(r); err == nil {
+				err = w.stageHandover(ctx, start)
+			}
+			if err == nil {
+				staged = append(staged, start)
+			}
+		}
 		if err != nil {
 			leave()
 			return nil, rowRefusal(r, err)
 		}
 	}
 	return leave, nil
+}
+
+// stageHandover makes the copies of a start, unless an earlier delivery of the
+// commit already started it.
+func (w *WorkerRows) stageHandover(ctx context.Context, start PreparedStart) error {
+	if len(start.Handover) == 0 {
+		return nil
+	}
+	if _, started, err := w.starts.deps.Tasks.ReadTask(ctx, start.Task.ID); err != nil || started {
+		return err
+	}
+	return w.starts.stageHandover(ctx, start)
+}
+
+// discardUnstarted removes the copies of starts that were not committed.
+func (w *WorkerRows) discardUnstarted(ctx context.Context, staged []PreparedStart) {
+	for _, start := range staged {
+		if len(start.Handover) == 0 {
+			continue
+		}
+		if _, started, err := w.starts.deps.Tasks.ReadTask(ctx, start.Task.ID); err == nil && !started {
+			w.starts.discardHandover(start)
+		}
+	}
 }
 
 // preparedJob is the job that a request adds, or nil when it adds none.
@@ -495,26 +532,14 @@ func (w *WorkerRows) cancelStopped(ctx context.Context, c recordcommits.Commit, 
 
 func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
 	w.queue.PublishEnqueued(ctx, row.JobID)
-	if w.onStart != nil {
-		task, ok, err := w.starts.deps.Tasks.ReadTask(ctx, row.JobID)
-		if err != nil {
-			return err
-		}
-		if ok {
-			w.onStart(ctx, c.SessionID, task.AgentType)
-		}
+	if w.onStart == nil {
+		return nil
 	}
-	round, ok, err := w.starts.deps.WorkerRecords.RoundByJob(ctx, row.JobID)
+	task, ok, err := w.starts.deps.Tasks.ReadTask(ctx, row.JobID)
 	if err != nil || !ok {
 		return err
 	}
-	subject, reviews, err := round.Subject()
-	if err != nil {
-		return err
-	}
-	if reviews {
-		w.starts.deps.Reviews.NoteReviewAccounted(c.SessionID, subject.JobID)
-	}
+	w.onStart(ctx, c.SessionID, task.AgentType)
 	return nil
 }
 
@@ -537,9 +562,10 @@ type storedStart struct {
 	Planned *PlannedWorker           `json:"planned,omitempty"`
 	New     workerrecords.WorkerSpec `json:"new"`
 
-	Subject *workerrecords.ReviewSubject `json:"subject,omitempty"`
-	Review  *storedReview                `json:"review,omitempty"`
-	OpID    string                       `json:"op_id"`
+	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
+	Review   *storedReview                `json:"review,omitempty"`
+	Handover []scratch.HandoverEntry      `json:"handover,omitempty"`
+	OpID     string                       `json:"op_id"`
 }
 
 type storedTaskHost struct {
@@ -577,7 +603,7 @@ type storedReview struct {
 func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
-		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, OpID: p.opID,
+		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, Handover: p.Handover, OpID: p.opID,
 		Host: hostOf(t),
 	}
 	if p.Review != nil {
@@ -599,7 +625,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 		return errors.New("prepared worker start is incomplete")
 	}
 	*p = PreparedStart{
-		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
+		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, Handover: in.Handover, opID: in.OpID,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}

@@ -49,6 +49,9 @@ type OperationRequest struct {
 	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
+	// ReviewSaved checks the files again that lose content once BeforeWorktree
+	// has saved unsaved text over them after Review.
+	ReviewSaved func(context.Context, []RestoreFile) error
 }
 
 func (r OperationRequest) appliesStash() bool {
@@ -286,7 +289,7 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal(RefusedRepositoryRootRequired)
 	}
-	deferBeforeWorktree := (req.Kind == "checkout" && req.Action == "paths") || (req.Kind == "reset" && req.Mode == "hard")
+	deferBeforeWorktree := req.overwrites()
 	var deferredPrepare func(context.Context) error
 	if deferBeforeWorktree && req.BeforeWorktree != nil {
 		deferredPrepare = req.BeforeWorktree
@@ -342,6 +345,11 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		result = OperationResult{
 			Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
 			Status: OperationFailed, ExitCode: -1,
+		}
+		if req.ReviewSaved != nil {
+			if err := req.ReviewSaved(ctx, prepared.files); err != nil {
+				return result, err
+			}
 		}
 	}
 	return prepared.apply(ctx, changing, repo, result)
@@ -579,6 +587,41 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 		}
 	}
 	return state, string(raw), err
+}
+
+// UncommittedPaths returns the files below dir whose content on disk is in no
+// commit that HEAD holds, relative to dir. Ignored files are left out.
+func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) {
+	head, err := resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	changed := []string{"ls-files", "--cached", "-z"}
+	if head != "" {
+		changed = []string{"--no-optional-locks", "diff", "--name-only", "--no-renames", "--relative", "-z", head, "--"}
+	}
+	out := map[string]bool{}
+	for _, args := range [][]string{changed, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+		paths, err := gitPaths(ctx, dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			out[path] = true
+		}
+	}
+	return out, nil
+}
+
+// UntrackedEntries returns what Git does not track below paths, or anywhere, and
+// with ignored only what it ignores. A folder with nothing tracked in it is one
+// entry and ends with a slash.
+func UntrackedEntries(ctx context.Context, dir string, ignored bool, paths ...string) ([]string, error) {
+	args := []string{"--literal-pathspecs", "ls-files", "--others", "--directory", "-z"}
+	if ignored {
+		args = append(args, "--ignored", "--exclude-standard")
+	}
+	return gitPaths(ctx, dir, append(append(args, "--"), paths...)...)
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

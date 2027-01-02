@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -234,12 +235,27 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 		})
 	}
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
-		scans, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+		states, err := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 		if err != nil {
 			return snap, err
 		}
-		for _, sc := range scans {
-			if fact, ok := scanCompletionFact(sc); ok {
+		for _, state := range slices.Backward(states) {
+			if !api.CodeScanStatus(state.Status).IsTerminal() {
+				continue
+			}
+			sc, err := b.scanning.Store.Reads.Get(ctx, state.ID)
+			if db.IsDamaged(err) {
+				// It ended, whatever its result was.
+				snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{ScanID: state.ID, Status: state.Status})
+				continue
+			}
+			if err != nil {
+				return snap, err
+			}
+			if sc == nil {
+				continue
+			}
+			if fact, ok := scanCompletionFact(*sc); ok {
 				snap.CompletedScans = append(snap.CompletedScans, fact)
 			}
 		}
@@ -262,7 +278,7 @@ func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
 		ScanID:        scan.ID,
 		Status:        string(scan.Status),
 		Categories:    strings.Join(categories, ", "),
-		FindingsCount: scan.FindingsCount,
+		FindingsCount: &scan.FindingsCount,
 	}, true
 }
 

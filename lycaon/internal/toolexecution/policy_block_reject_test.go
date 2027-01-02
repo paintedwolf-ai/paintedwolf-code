@@ -226,8 +226,7 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 			executor := NewExecutor(nil, reg, "implement")
 			executor.SetProgramEntry("command", func(args map[string]any) bool {
 				_, terminal := args["terminal_capture"]
-				_, snapshot := args["snapshot_capture"]
-				return terminal || snapshot
+				return terminal
 			})
 			ctx := fixtureToolContext(t.TempDir())
 			ctx.Source.AskMode, ctx.Source.ReadOnly = true, true
@@ -307,8 +306,7 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 			executor.Rejections.SetRejectFormatter(formatter)
 			executor.SetProgramEntry("command", func(args map[string]any) bool {
 				_, terminal := args["terminal_capture"]
-				_, snapshot := args["snapshot_capture"]
-				return terminal || snapshot
+				return terminal
 			})
 
 			credIndex := &unavailableCredentialIndex{failure: errors.New("credential admission must not run")}

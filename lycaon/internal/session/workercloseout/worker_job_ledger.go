@@ -138,5 +138,7 @@ func filterEvidenceLedger(ledger evidence.Ledger, handles, responses map[string]
 		}
 	}
 
-	return evidence.AssembleLedger(records)
+	selected := evidence.AssembleLedger(records)
+	selected.KeepOwnWrites(ledger)
+	return selected
 }

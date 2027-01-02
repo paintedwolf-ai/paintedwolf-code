@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ManualClock is a program clock that moves only when a test advances it.
@@ -85,4 +86,19 @@ func (c *ManualClock) Advance(d time.Duration) {
 	for _, timer := range due {
 		timer.f()
 	}
+}
+
+// HeldClock holds the host's waits on a whole program until a test advances it,
+// so a slow machine cannot hand the program back early. Anything shorter than
+// those waits runs in real time: a script that polls with sleep goes on.
+type HeldClock struct{ *ManualClock }
+
+// NewHeldClock starts a held clock at a fixed instant.
+func NewHeldClock() HeldClock { return HeldClock{NewManualClock()} }
+
+func (c HeldClock) AfterFunc(d time.Duration, f func()) func() bool {
+	if d < toolcontract.ProgramInlineWait {
+		return time.AfterFunc(d, f).Stop
+	}
+	return c.ManualClock.AfterFunc(d, f)
 }

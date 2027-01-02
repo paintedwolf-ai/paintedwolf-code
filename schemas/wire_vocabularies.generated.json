@@ -222,6 +222,7 @@
         "overlay_format_unsupported",
         "overlay_format_invalid",
         "project_settings_need_repair",
+        "device_settings_need_repair",
         "project_limits_device_only",
         "project_spend_looser",
         "project_spend_ceiling_required",
@@ -554,6 +555,7 @@
         ],
         "notice_rail_suppressed": [
           "source_view_not_found",
+          "source_view_revision_changed",
           "source_workspace_mismatch",
           "rate_limited"
         ],
@@ -575,6 +577,7 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "device_settings_need_repair",
           "project_limits_device_only",
           "project_spend_looser",
           "project_spend_ceiling_required",
@@ -1209,6 +1212,13 @@
         "local_listen",
         "loopback_connect",
         "direct_ip"
+      ]
+    },
+    "ContentApplyUncomparedReason": {
+      "values": [
+        "too_large",
+        "not_text",
+        "same_text"
       ]
     },
     "ContentAuthority": {
@@ -2451,6 +2461,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_card",
         "worker_continuation",
         "worker_decision_answer",
         "person_decision",

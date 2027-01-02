@@ -96,9 +96,9 @@ func TestACheckpointWaitsWhileAnotherReadsItsRepositories(t *testing.T) {
 	testutil.FailErr(t, "second checkpoint", <-second)
 }
 
-// Writes wait while a checkpoint lists the changes. A clone below .git can have any size, and a checkpoint
-// needs no digest of its files.
-func TestACheckpointReadsNoGitFilesToListChanges(t *testing.T) {
+// Writes wait while a checkpoint lists the changes. A clone can have any size: a checkpoint needs no digest
+// of the files below .git, and has those of the others from copying them before.
+func TestACheckpointReadsNoFilesToListChanges(t *testing.T) {
 	dir := t.TempDir()
 	trunk, backing := filepath.Join(dir, "trunk"), filepath.Join(dir, "backing")
 	for _, d := range []string{trunk, backing} {
@@ -146,7 +146,7 @@ func TestACheckpointReadsNoGitFilesToListChanges(t *testing.T) {
 		}
 	}}})
 	testutil.FailErr(t, "publish", err)
-	if !slices.Equal(slices.Compact(read), []string{"tool/made.txt"}) {
+	if len(read) != 0 {
 		t.Errorf("read %v", read)
 	}
 	if !slices.Equal(left, []string{"tool/.git/HEAD", "tool/.git/objects/object"}) {

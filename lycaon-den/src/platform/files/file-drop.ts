@@ -179,7 +179,7 @@ export function classifyDroppedItem(
   }
 
   const abs = item.absolutePath;
-  if (!abs.trim() || !isAbsolutePath(abs, platform)) {
+  if (!abs || !isAbsolutePath(abs, platform)) {
     return { kind: "reject", reason: DROP_REJECT_UNIMPORTABLE_PATH };
   }
 

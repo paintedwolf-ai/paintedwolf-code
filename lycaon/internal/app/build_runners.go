@@ -159,10 +159,12 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 	}
 }
 
-// reconcileStoreCoupledStorage removes host storage of detached roots, ended
-// workers and retired scans. Project data and drafts go only with the recorded
-// removal of their project. It refuses once the store path is replaced: the
-// registry then describes another store and every tree would look orphaned.
+// reconcileStoreCoupledStorage removes host storage that the store let go: the
+// checkpoints of deleted sessions, detached roots' catalogs, released worker
+// folders and the results of deleted scans. Files the store has no record of
+// stay, and project data and drafts go only with the recorded removal of their
+// project. It refuses once the store path is replaced: the registry then
+// describes another store and every tree would look orphaned.
 func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if err := b.storage.Verify(); err != nil {
 		return err
@@ -177,7 +179,7 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 			roots = append(roots, root.Path)
 		}
 	}
-	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(ctx, b.storage.Directory, b.storage.Projects)
+	removedCheckpoints, checkpointErr := removeReleasedCheckpoints(ctx, db.New(b.storage.Database), b.storage.Directory)
 	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx, roots)
 	var removedSandboxes int
 	var sandboxErr error
@@ -188,11 +190,20 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	removedWork, workErr := exec.RemoveEndedWork()
 	if removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills+removedWork > 0 {
 		slog.InfoContext(ctx, "reconciled orphan store-coupled storage",
-			"checkpoint_roots", removedCheckpoints,
+			"session_checkpoints", removedCheckpoints,
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
 			"scan_spills", removedSpills, "ended_process_work", removedWork)
 	}
 	return errors.Join(checkpointErr, catalogErr, sandboxErr, spillErr, workErr)
+}
+
+func removeReleasedCheckpoints(ctx context.Context, q *db.Queries, dataDir string) (int, error) {
+	sessions, err := q.ReleasedFiles(ctx, db.ReleasedSession)
+	if err != nil || len(sessions) == 0 {
+		return 0, err
+	}
+	gone, removed, err := sessioncheckpoint.RemoveSessions(dataDir, sessions)
+	return removed, errors.Join(err, q.ForgetReleased(ctx, db.ReleasedSession, gone))
 }
 
 func (b *serveBuilder) registerRecovery(e bootrecovery.Entry) error {

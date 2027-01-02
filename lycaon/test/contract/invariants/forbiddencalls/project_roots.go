@@ -15,7 +15,7 @@ var projectRoots = []invariants.Invariant{{
 	Claim:   "Tools address files through the resolver hub, which joins every project root with a validated relative path.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/projectpaths/projectpaths.go"), invariants.Func("internal/tools", "ToolContext.ActiveRootPath")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/tools/native/gitcmd/file_entries.go:entryAbs:direct-return", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/git_commit_restore.go:GitEntryAbs:direct-return", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {

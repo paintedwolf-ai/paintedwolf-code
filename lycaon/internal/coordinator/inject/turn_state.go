@@ -46,16 +46,25 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	// Each state present on the roster gates the guidance for it, and each
 	// action on a result names the results that admit it.
 	ask := reader.AskMode()
+	var unacknowledged []string
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
 			occ["workers_"+state] = true
 		}
 		changes := addResultActions(occ, w)
-		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits && !changes {
-			occ["delivered_nothing_to_land"] = true
+		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits {
+			if handle, _ := w["result_handle"].(string); handle != "" {
+				unacknowledged = append(unacknowledged, handle)
+			}
+			if !changes {
+				occ["delivered_nothing_to_land"] = true
+			}
 		}
 		addInstructable(occ, w, state, changes, ask)
+	}
+	if len(unacknowledged) == 1 && in.WorkersOmitted == 0 {
+		occ["acknowledge_handle"] = unacknowledged[0]
 	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectTurnState, anchor.MatchContext{
 		Surface:   "coordinator",

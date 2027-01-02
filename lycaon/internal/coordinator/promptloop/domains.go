@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/workerprogress"
@@ -106,8 +107,10 @@ type ContextSurfaceDeps struct {
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
 	SwapObservedSessionMode         func(sessionID string, mode api.SessionMode) (api.SessionMode, bool)
-	ReconcileStandingTools          func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta)
-	OnModelFailover                 func(ctx context.Context, sess *api.Session, fromProvider, fromModel, toProvider, toModel string)
+	// ReconcileStandingTools withdraws loaded tools that are no longer permitted
+	// and sets what the request about to be built can offer or load.
+	ReconcileStandingTools func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan)
+	OnModelFailover        func(ctx context.Context, sess *api.Session, fromProvider, fromModel, toProvider, toModel string)
 }
 
 type ModelDeps struct {
@@ -118,9 +121,12 @@ type ModelDeps struct {
 	Cost                             cost.CostTracker
 	CompactionConfig                 func(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error)
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
-	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
-	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas
-	PrepClock                        observability.PhaseClock
+	// RecordRefusedSize takes the capacity a provider named when it refused a
+	// request of input estimated tokens, zero when it named none.
+	RecordRefusedSize           func(sessionID, providerID, model string, window, input int)
+	CompactAfterContextOverflow func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
+	SessionAreasFor             func(ctx context.Context, sessionID string) projectroot.SessionAreas
+	PrepClock                   observability.PhaseClock
 }
 
 type ToolsDeps struct {

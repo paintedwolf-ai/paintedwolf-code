@@ -116,12 +116,14 @@ type releaseAttempt struct {
 }
 
 type barrierCoordinator struct {
-	viewID      string
-	mu          sync.Mutex
-	cond        *sync.Cond
-	active      bool
-	closing     bool
-	released    bool
+	viewID   string
+	mu       sync.Mutex
+	cond     *sync.Cond
+	active   bool
+	closing  bool
+	released bool
+	// ending closes when the first release begins.
+	ending      chan struct{}
 	curAttempt  *releaseAttempt
 	inFlight    int64
 	opsInFlight int64
@@ -165,7 +167,7 @@ func (b *barrierCoordinator) park(closeBacking func()) bool {
 }
 
 func newBarrierCoordinator(viewID string) *barrierCoordinator {
-	b := &barrierCoordinator{viewID: viewID}
+	b := &barrierCoordinator{viewID: viewID, ending: make(chan struct{})}
 	b.cond = sync.NewCond(&b.mu)
 	return b
 }
@@ -235,6 +237,9 @@ func (b *barrierCoordinator) beginRelease() (bool, bool, *releaseAttempt) {
 		return false, true, b.curAttempt
 	}
 	att := &releaseAttempt{done: make(chan struct{})}
+	if !b.closing {
+		close(b.ending)
+	}
 	b.closing = true
 	b.curAttempt = att
 	b.cond.Broadcast()
@@ -457,11 +462,11 @@ func flushDirtyFiles(ctx context.Context, c *Core, changed map[string]uint64) er
 	return flushErr
 }
 
-// flushDirtyFile flushes one file. One that is gone needs no flush.
+// flushDirtyFile flushes one file. One that is gone from storage that is there needs no flush.
 func flushDirtyFile(c *Core, path string) error {
 	hookErr := runJournalSyncHook(c, "dirty_backing:"+path)
 	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if err = c.backing.fileError(err); errors.Is(err, os.ErrNotExist) {
 		return hookErr
 	}
 	if err != nil {

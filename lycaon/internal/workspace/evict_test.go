@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -74,6 +76,36 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	}
 	if stamp, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(root), "LAST_USED")); err != nil || stamp.ModTime().IsZero() {
 		t.Fatal("rebuild must stamp last use")
+	}
+}
+
+// Everybody who finds a branch without its tree may rebuild it. It is rebuilt once, and
+// whoever waited gets that tree with what has been written to it since.
+func TestACallerThatWaitedForARebuildGetsItsTree(t *testing.T) {
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, root := createBranch(t, mgr, "job-once")
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), filepath.Dir(mgr.BranchBase()), root, nil))
+	const callers = 4
+	var restores atomic.Int32
+	results := make(chan error, callers)
+	rebuild := func() {
+		_, err := mgr.RebuildWorkerWorkspace(t.Context(), root, func(_ context.Context, _ workspace.SandboxLayout, branchRoot string) error {
+			restores.Add(1)
+			return os.WriteFile(filepath.Join(branchRoot, "main.go"), []byte("rebuilt\n"), 0o644)
+		})
+		if err == nil {
+			_, err = os.Stat(filepath.Join(root, "main.go"))
+		}
+		results <- err
+	}
+	for range callers {
+		go rebuild()
+	}
+	for range callers {
+		testutil.FailErr(t, "rebuild", <-results)
+	}
+	if got := restores.Load(); got != 1 {
+		t.Fatalf("the tree was rebuilt %d times", got)
 	}
 }
 

@@ -67,6 +67,7 @@ func (m *Model) Build() promptloop.ModelDeps {
 		}
 	}
 	if m.History != nil {
+		deps.RecordRefusedSize = m.History.ObserveRefusedSize
 		deps.CompactAfterContextOverflow = func(ctx context.Context, sess *api.Session, rows []api.Message, reportedWindow int) ([]api.Message, error) {
 			if sess == nil {
 				return rows, nil

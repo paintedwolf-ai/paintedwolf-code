@@ -60,3 +60,46 @@ func TestReceiptListsEachFailureAtTheCommandThatFailed(t *testing.T) {
 		})
 	}
 }
+
+// A construct can end with a status of its own after a failure inside it was
+// handled. Each status a failure ended with is listed, however it came about.
+func TestReceiptListsEveryStatusAFailureEndedWith(t *testing.T) {
+	const handled = "grep absent /dev/null || true; "
+	for name, source := range map[string]string{
+		"subshell":                "( " + handled + "exit 3 )",
+		"subshell, same failure":  "( grep absent /dev/null )",
+		"substitution":            "v=$( " + handled + "exit 3 )",
+		"function":                "check() { " + handled + "return 3; }; check",
+		"eval":                    "check() { eval '" + handled + "return 3'; }; check",
+		"pipeline of a group":     "{ " + handled + "exit 3; } | cat",
+		"background job":          "( " + handled + "exit 3 ) & wait $!",
+		"subshell in a subshell":  "( ( " + handled + "exit 3 ); exit 5 )",
+		"subshell in a pipeline":  "( " + handled + "exit 3 ) | cat",
+		"loop inside a subshell":  "( for i in 1 2; do " + handled + "done; exit 3 )",
+		"condition in a subshell": "( if grep absent /dev/null; then :; else exit 3; fi )",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCheckFixture(t, "exit 0")
+			result := f.check(t, source)
+			if result.Status == 0 || result.OmittedNonzeroExecutions != 0 {
+				t.Fatalf("status %d, %d failures not listed", result.Status, result.OmittedNonzeroExecutions)
+			}
+			var listed, recorded []int
+			for _, execution := range result.NonzeroExecutions {
+				listed = append(listed, *execution.StatusCode)
+			}
+			page, err := f.Recorder.ReadProgramPage(t.Context(), f.Session, result.ProgramID, "", 50)
+			testutil.FailErr(t, "read the program's record", err)
+			for _, execution := range page.Executions {
+				if execution.StatusCode != nil && *execution.StatusCode != 0 {
+					recorded = append(recorded, *execution.StatusCode)
+				}
+			}
+			slices.Sort(listed)
+			slices.Sort(recorded)
+			if got, want := slices.Compact(listed), slices.Compact(recorded); !slices.Equal(got, want) {
+				t.Errorf("listed statuses %v, recorded %v", got, want)
+			}
+		})
+	}
+}

@@ -232,6 +232,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,
 		PromptEngine: promptEngine,
+		Scratch:      folders,
 		Invocations:  invocations,
 		Records:      records,
 	}, nil

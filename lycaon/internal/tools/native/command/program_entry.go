@@ -85,6 +85,9 @@ type ProgramRuntime struct {
 	ParkThreshold time.Duration
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// SavesDuring tells the call which files others saved after the ordinal and
+	// its programs took away. Nil tells nothing.
+	SavesDuring func(ctx context.Context, tc tools.ToolContext, ordinal int64)
 	// Effects records the file edits a program makes after its call returns.
 	Effects      tools.ProgramEffectSink
 	PostTool     func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) string
@@ -188,6 +191,11 @@ type programRun struct {
 // freezes frame and surface, records the program, evaluates it under
 // supervision, settles it and returns the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
+	return r.run(ctx, tool, args, tc, nil)
+}
+
+// run is Run with variables that the host adds to the program's environment.
+func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, environment []string) (string, error) {
 	source, tc, err := validateProgramCall(tool, args, tc)
 	if err != nil {
 		return "", err
@@ -306,7 +314,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 		releaseOutputs()
 	}
-	run.launch.environment, err = programEnvironment(tc)
+	run.launch.environment, err = programEnvironment(tc, environment...)
 	if err != nil {
 		return "", endUnstartedProgram(ctx, r, run, err)
 	}

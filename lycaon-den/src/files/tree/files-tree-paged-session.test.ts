@@ -51,6 +51,42 @@ it("waits for coalesced revalidation instead of retrying stale row reads in a lo
   } finally { detach(); await session.close(); vi.useRealTimers(); }
 });
 
+it("carries out a command however often the view moves first", async () => {
+  const host = treeViewFixture();
+  const apply = host.client.applySourceViewIntent.bind(host.client);
+  let refusals = 7;
+  host.client.applySourceViewIntent = async (...args) => {
+    if (refusals-- > 0) throw Object.assign(new Error("Changed intent"), { code: "source_view_revision_changed" });
+    return apply(...args);
+  };
+  const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
+  const detach = session.attach();
+  try {
+    await session.command({ kind: "toggle", address: { root_id: "root", path: "." } });
+    expect(session.error()).toBeUndefined();
+  } finally { detach(); await session.close(); }
+});
+
+it("reads an outdated state again instead of failing the view", async () => {
+  vi.useFakeTimers();
+  const host = treeViewFixture();
+  const read = host.client.getSourceView.bind(host.client);
+  let refused = false;
+  host.client.getSourceView = async (...args) => {
+    if (!refused) { refused = true; throw Object.assign(new Error("Changed intent"), { code: "source_view_revision_changed" }); }
+    return read(...args);
+  };
+  const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
+  const detach = session.attach();
+  try {
+    const ready = session.ready();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await ready;
+    expect(refused).toBe(true);
+    expect(session.error()).toBeUndefined();
+  } finally { detach(); await session.close(); vi.useRealTimers(); }
+});
+
 it.each(["expand", "folder"])("recovers an expired view for %s commands", async operation => {
   let expired = false;
   const creates: SourceTreeViewCreate[] = [];

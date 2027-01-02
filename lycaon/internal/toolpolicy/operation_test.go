@@ -136,7 +136,7 @@ func TestAStartIsRefusedWithTheReasonOfTheRoster(t *testing.T) {
 			}
 		}
 	}
-	for _, code := range append(measured, policycode.NotAWorker, policycode.AgentLaneMismatch, policycode.WorkerWorkspaceRequired, policycode.WebSearchDisabled) {
+	for _, code := range append(measured, policycode.NotAWorker, policycode.WorkerWorkspaceRequired, policycode.WebSearchDisabled) {
 		if !met[code] {
 			t.Errorf("no roster gave %v", code)
 		}

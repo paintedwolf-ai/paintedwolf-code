@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RecordWrites is what the calls of an executor make record relations writable with.
@@ -41,6 +43,8 @@ type RecordWrites struct {
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
+	// Shape refuses a row whose columns do not take what was written in them.
+	Shape func(ctx context.Context, sessionID string, r recordrelations.WriteRequest) error
 	// Rules asks the rules of the posture, the workflow and the project about one
 	// row. Without it no row is written.
 	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
@@ -173,8 +177,40 @@ func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequ
 			out.RecordWritten(string(part.Rows[i].Relation))
 			if i < len(requests) {
 				out.RecordOperation(requests[i].Operation)
+				noteWorkerStart(out, requests[i].Operation, part.Rows[i])
+				noteCoordinatorNote(out, part.Rows[i])
 			}
 		}
+	}
+}
+
+// noteWorkerStart states the worker that a row gave a round. An instruction to a
+// worker that still works joins its round and starts none.
+func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordcommits.RowResult) {
+	op, _ := recordrelations.OperationNamed(operation)
+	joins := op.Is(recordrelations.FactContinuesWorker) && row.Outcome != string(api.WorkerInstructOutcomeStarted)
+	if row.JobID == "" || joins || !recordrelations.InvocationClassesOf(operation).StartsRound {
+		return
+	}
+	started := api.WorkerDispatch{WorkerID: row.JobID}
+	var facts struct {
+		Worker         string `json:"worker"`
+		AgentType      string `json:"agent_type"`
+		ChildSessionID string `json:"child_session_id"`
+		Waiting        bool   `json:"waiting"`
+	}
+	if json.Unmarshal(row.Facts, &facts) == nil {
+		started.Label, started.AgentType, started.ChildSessionID, started.Waiting = facts.Worker, facts.AgentType, facts.ChildSessionID, facts.Waiting
+	}
+	out.RecordWorkerStart(started)
+}
+
+// noteCoordinatorNote states a note that a worker left for its coordinator. One
+// to a worker carries no such fact.
+func noteCoordinatorNote(out *tools.ToolInvocationOut, row recordcommits.RowResult) {
+	var note api.CoordinatorNote
+	if row.Relation == recordrelations.Notes && len(row.Facts) > 0 && json.Unmarshal(row.Facts, &note) == nil {
+		out.RecordNote(note)
 	}
 }
 
@@ -292,6 +328,11 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 		}
 		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
 			return nil, err
+		}
+		if r.writes.Shape != nil {
+			if err := r.writes.Shape(ctx, tc.Identity.SessionID, request); err != nil {
+				return nil, err
+			}
 		}
 		if err := c.askRules(ctx, request); err != nil {
 			return nil, err

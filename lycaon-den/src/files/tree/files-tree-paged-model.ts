@@ -155,7 +155,7 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     const key = addressKey(row.address);
     rows.set(displayIndex(index), row.kind === "directory" || row.kind === "file" || row.kind === "workspace"
       ? { kind: "entry", key, entry: treeEntry(row, labels, rootWorkers) }
-      : row.kind === "error" ? { kind: "error", key: `${key}:error`, depth: row.depth, message: row.error ?? "Could not list files." }
+      : row.kind === "unavailable" ? { kind: "unavailable", key: `${key}:unavailable`, depth: row.depth }
       : { kind: "empty", key: `${key}:empty`, depth: row.depth });
   }
   let added = 0;

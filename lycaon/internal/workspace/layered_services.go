@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -168,6 +169,11 @@ func (v *branchLayeredView) release(ctx context.Context) (adapter.ReleaseReceipt
 type branchViewReleaser struct{ branchRoot string }
 
 func (r branchViewReleaser) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	leave, err := holdFolder(context.WithoutCancel(ctx), r.branchRoot, soleUse)
+	if err != nil {
+		return adapter.ReleaseReceipt{}, err
+	}
+	defer leave()
 	branchClaimsMu.RLock()
 	view := branchClaimStates[filepath.Clean(r.branchRoot)].layered
 	branchClaimsMu.RUnlock()
@@ -283,10 +289,11 @@ func BranchProcessRecorder(branchRoot string) func(osprocess.Incarnation) error 
 // worker completion. An empty ID without an error selects baseline capture for an earlier format.
 // When settled is non-nil, the publication chains onto the branch's last settled checkpoint (if any).
 func PublishBranchCheckpoint(ctx context.Context, stateRoot, branchRoot string, settled ...SettledCheckpoint) (string, error) {
-	view, handled, err := branchCaptureView(ctx, stateRoot, branchRoot)
+	view, handled, leave, err := branchCaptureView(ctx, stateRoot, branchRoot)
 	if err != nil || !handled {
 		return "", err
 	}
+	defer leave()
 	var parents []string
 	if len(settled) > 0 && settled[0] != nil {
 		if prev, err := lastHeldCheckpoint(branchRoot, settled[0]); err != nil {
@@ -312,31 +319,26 @@ func PublishServedMount(ctx context.Context, stateRoot, branchRoot string) error
 }
 
 // branchCaptureView finds the view a branch's checkpoint is captured through, reopening one that an
-// earlier process left. handled is false for a branch of an earlier format.
-func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view *branchLayeredView, handled bool, err error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
-	if ok && rec.layered == nil && rec.reopen != nil {
-		layered, err := rec.reopen(ctx)
-		if err != nil {
-			return nil, true, err
-		}
-		rec.layered = layered
-		ok = true
+// earlier process left. The caller holds the folder until leave. handled is false for a branch of an
+// earlier format.
+func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view *branchLayeredView, handled bool, leave func(), err error) {
+	rec, leave, err := enterFolder(ctx, branchRoot, sharedUse)
+	if err != nil {
+		return nil, true, nil, err
 	}
-	if ok && rec.layered != nil {
-		return rec.layered, true, nil
+	if rec.layered != nil {
+		return rec.layered, true, leave, nil
 	}
+	defer leave()
 	checkpoints, err := BranchUsesCheckpoints(branchRoot)
 	if err != nil {
-		return nil, true, branchUnreadable(ctx, stateRoot, branchRoot, err)
+		return nil, true, nil, branchUnreadable(ctx, stateRoot, branchRoot, err)
 	}
 	if checkpoints {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return nil, true, branchUnreadable(ctx, stateRoot, branchRoot, errors.New("no view to capture through"))
+		return nil, true, nil, branchUnreadable(ctx, stateRoot, branchRoot, errors.New("no view to capture through"))
 	}
-	return nil, false, nil
+	return nil, false, nil, nil
 }
 
 // publishLayeredCheckpoint journals the publication around the transaction: a crash between the two

@@ -241,7 +241,7 @@ func createPrivateNodeLocked(c *Core, qpath QualifiedPath, flags OpenFlags, crea
 	workDirFD := int(c.backing.workDirFile.Fd())
 	wf, err := createExclusiveBackingFile(workDirFD, workName, workPath, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, c.backing.fileError(err)
 	}
 	_ = wf.Close()
 	markDirtyBackingFileLocked(c, workPath)
@@ -285,6 +285,17 @@ func joinRel(parentRel, name string) string {
 	return filepath.ToSlash(parentRel + "/" + name)
 }
 
+// RememberContent records the digest of the content that a reader found in entry's file while writes went
+// on. It holds until the next write, and a listing then needs not read the file. A file written since the
+// listing that returned entry gets none.
+func (c *Core) RememberContent(entry ChangeEntry, sha string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if node := c.state.nodesByID[entry.NodeID]; node != nil && node.gen == entry.Generation && node.writes == entry.Writes {
+		node.knownSHA = sha
+	}
+}
+
 // OpenBackingReader opens a read-only stream to a private node's backing content by NodeID and Generation.
 func (c *Core) OpenBackingReader(nodeID NodeID, gen Generation) (io.ReadCloser, error) {
 	if err := c.barrier.enterOp(); err != nil {
@@ -303,5 +314,5 @@ func (c *Core) OpenBackingReader(nodeID NodeID, gen Generation) (io.ReadCloser, 
 	}
 	bName, bPath := node.flags.backingName, node.flags.backingPath
 	c.mu.RUnlock()
-	return openBackingFileRO(int(c.backing.workDirFile.Fd()), bName, bPath)
+	return c.backing.openWorkingFile(openBackingFileRO, bName, bPath)
 }

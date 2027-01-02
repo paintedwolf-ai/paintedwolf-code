@@ -20,13 +20,13 @@ import (
 func TestSanitizeToolCallsForExecutionDropsEmptyArgPhantom(t *testing.T) {
 	valid := api.ToolCall{
 		ID:   "call_valid",
-		Name: "task",
-		Args: taskCallArgs("implementer", "work"),
+		Name: "command",
+		Args: startWorkerArgs("implementer", "work"),
 	}
 	metadata := map[string]any{"provider": map[string]any{"opaque": "from-phantom"}}
 	phantom := api.ToolCall{
 		ID:           "call_phantom",
-		Name:         "task",
+		Name:         "command",
 		Args:         nil,
 		ExtraContent: metadata,
 	}
@@ -60,8 +60,8 @@ func TestSanitizeToolCallsCarryDroppedMetadataKeys(t *testing.T) {
 			want: map[string]any{"vendor": map[string]any{"signature": "kept", "extra": "dropped"}, "other": "kept"},
 		},
 	} {
-		valid := api.ToolCall{ID: "valid", Name: "task", Args: taskCallArgs("implementer", "work"), ExtraContent: tc.kept}
-		phantom := api.ToolCall{ID: "phantom", Name: "task", ExtraContent: dropped}
+		valid := api.ToolCall{ID: "valid", Name: "command", Args: startWorkerArgs("implementer", "work"), ExtraContent: tc.kept}
+		phantom := api.ToolCall{ID: "phantom", Name: "command", ExtraContent: dropped}
 		got := sanitizeToolCallsForExecution([]api.ToolCall{valid, phantom})
 		if len(got) != 1 {
 			t.Fatalf("calls = %d want 1", len(got))
@@ -152,7 +152,7 @@ func TestSanitizeToolCallsForExecutionKeepsMalformedCall(t *testing.T) {
 
 func TestSanitizeToolCallsForExecutionKeepsLoneEmptyCall(t *testing.T) {
 	got := sanitizeToolCallsForExecution([]api.ToolCall{
-		{ID: "tc1", Name: "task", Args: map[string]any{}},
+		{ID: "tc1", Name: "command", Args: map[string]any{}},
 	})
 	if len(got) != 1 {
 		t.Fatalf("calls = %d want lone empty call kept for reject path", len(got))
@@ -203,7 +203,7 @@ func TestEmptyToolOfferReplacesPriorTurnAllowlist(t *testing.T) {
 func TestRetainOfferedToolCallsDropsUnoffered(t *testing.T) {
 	calls := []api.ToolCall{
 		{ID: "tc1", Name: "read", Args: map[string]any{"path": "x.go"}},
-		{ID: "tc2", Name: "update_progress", Args: map[string]any{"content": "x"}},
+		{ID: "tc2", Name: "command", Args: map[string]any{"content": "x"}},
 	}
 	got := retainOfferedToolCalls(nil, "a1", calls, []string{"read"})
 	if len(got) != 1 || got[0].ID != "tc1" {
@@ -214,7 +214,7 @@ func TestRetainOfferedToolCallsDropsUnoffered(t *testing.T) {
 func TestRetainOfferedToolCallsEmptyOfferKeepsAnsweredOnly(t *testing.T) {
 	calls := []api.ToolCall{
 		{ID: "tc1", Name: "read"},
-		{ID: "tc2", Name: "update_progress"},
+		{ID: "tc2", Name: "command"},
 	}
 	history := []api.Message{{
 		Role:       api.MessageRoleTool,
@@ -229,7 +229,7 @@ func TestRetainOfferedToolCallsEmptyOfferKeepsAnsweredOnly(t *testing.T) {
 func TestRetainOfferedToolCallsNilOfferKeepsAll(t *testing.T) {
 	calls := []api.ToolCall{
 		{ID: "tc1", Name: "read"},
-		{ID: "tc2", Name: "update_progress"},
+		{ID: "tc2", Name: "command"},
 	}
 	got := retainOfferedToolCalls(nil, "a1", calls, nil)
 	if len(got) != 2 {
@@ -239,8 +239,8 @@ func TestRetainOfferedToolCallsNilOfferKeepsAll(t *testing.T) {
 
 func TestSanitizeToolCallsForExecutionPreservesParallelDistinctTasks(t *testing.T) {
 	calls := []api.ToolCall{
-		{ID: "tc1", Name: "task", Args: taskCallArgs("a", "one")},
-		{ID: "tc2", Name: "task", Args: taskCallArgs("b", "two")},
+		{ID: "tc1", Name: "command", Args: startWorkerArgs("a", "one")},
+		{ID: "tc2", Name: "command", Args: startWorkerArgs("b", "two")},
 	}
 	got := sanitizeToolCallsForExecution(calls)
 	if len(got) != 2 {
@@ -259,10 +259,10 @@ func TestOfferedArgumentSchemasStayBoundToModelRequest(t *testing.T) {
 		"properties": map[string]any{"brief": map[string]any{"type": "object"}},
 	}
 	st := &promptLoopTurnState{}
-	st.stampOfferedToolNames([]tools.ToolMeta{{Name: "task", ArgsSchema: schema}})
+	st.stampOfferedToolNames([]tools.ToolMeta{{Name: "command", ArgsSchema: schema}})
 	schema["properties"].(map[string]any)["brief"].(map[string]any)["type"] = "string"
 	invalid := map[string]any{"brief": "serialized charter"}
-	if tools.ValidateToolArgs(st.offeredToolSchemas["task"], invalid) == nil {
+	if tools.ValidateToolArgs(st.offeredToolSchemas["command"], invalid) == nil {
 		t.Fatal("changing registry metadata changed the request's argument schema")
 	}
 	st.stampOfferedToolNames(nil)

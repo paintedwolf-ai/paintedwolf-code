@@ -30,7 +30,7 @@ func (r *fileMutation) move() error {
 	}
 	destination := operands[len(operands)-1]
 	sources := operands[:len(operands)-1]
-	info, found, err := r.p.paths.LookupOperand(r.ctx, entryAbs(r.repo.Root, destination))
+	info, found, err := r.p.paths.LookupOperand(r.ctx, native.GitEntryAbs(r.repo.Root, destination))
 	if err != nil {
 		return err
 	}
@@ -94,11 +94,11 @@ func (r *fileMutation) move() error {
 		if plan.overwrite {
 			fmt.Fprintf(r.stderr, "warning: overwriting '%s'\n", plan.to)
 		}
-		result, err := r.p.filesystem.Operations.Move.Move(r.ctx, native.MoveInput{Memory: r.p.filesystem.Revisions.Memory, Pairs: []native.FilePair{{From: entryAbs(r.repo.Root, plan.from), To: entryAbs(r.repo.Root, plan.to)}}, Directories: true, NoClobber: !plan.overwrite, SaveDraftsAfterReview: true}, r.reviewContext(plan.expected, func() error {
+		result, err := r.p.filesystem.Operations.Move.Move(r.ctx, native.MoveInput{Memory: r.p.filesystem.Revisions.Memory, Pairs: []native.FilePair{{From: native.GitEntryAbs(r.repo.Root, plan.from), To: native.GitEntryAbs(r.repo.Root, plan.to)}}, Directories: true, NoClobber: !plan.overwrite, SaveDraftsAfterReview: true}, r.reviewContext(plan.expected, func() error {
 			if plan.overwrite {
 				return nil
 			}
-			_, err := os.Lstat(entryAbs(r.repo.Root, plan.to))
+			_, err := os.Lstat(native.GitEntryAbs(r.repo.Root, plan.to))
 			if os.IsNotExist(err) {
 				return nil
 			}
@@ -137,7 +137,7 @@ func (r *fileMutation) reviewMoves(plans []trackedMove) error {
 	changes := make([]native.RuledChange, 0, len(plans))
 	for _, plan := range plans {
 		if plan.problem == "" {
-			changes = append(changes, native.RuledChange{Op: api.SourceChangeOpRename, From: r.entry(plan.from), To: entryAbs(r.repo.Root, plan.to), Whole: true})
+			changes = append(changes, native.RuledChange{Op: api.SourceChangeOpRename, From: r.entry(plan.from), To: native.GitEntryAbs(r.repo.Root, plan.to), Whole: true})
 		}
 	}
 	return r.reviewRuled(changes)
@@ -149,7 +149,7 @@ func (r *fileMutation) planMove(source, target string) (trackedMove, error) {
 		plan.problem = "can not move directory into itself"
 		return plan, nil
 	}
-	info, err := os.Lstat(entryAbs(r.repo.Root, source))
+	info, err := os.Lstat(native.GitEntryAbs(r.repo.Root, source))
 	if os.IsNotExist(err) {
 		plan.problem = "bad source"
 		return plan, nil
@@ -158,11 +158,11 @@ func (r *fileMutation) planMove(source, target string) (trackedMove, error) {
 		return plan, err
 	}
 	if info.IsDir() {
-		if _, err := os.Stat(entryAbs(r.repo.Root, path.Join(source, ".git"))); err == nil {
+		if _, err := os.Stat(native.GitEntryAbs(r.repo.Root, path.Join(source, ".git"))); err == nil {
 			return plan, unsupportedFileForm(r.p, source, "a directory without a nested repository")
 		}
 	}
-	destInfo, destErr := os.Lstat(entryAbs(r.repo.Root, target))
+	destInfo, destErr := os.Lstat(native.GitEntryAbs(r.repo.Root, target))
 	if destErr == nil {
 		if destInfo.IsDir() || info.IsDir() {
 			plan.problem = "destination already exists"
@@ -195,7 +195,7 @@ func (r *fileMutation) planMove(source, target string) (trackedMove, error) {
 		if info.IsDir() {
 			plan.moves = append(plan.moves, native.FilePair{From: entry.path, To: name})
 		}
-		if _, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil {
+		if _, err := os.Lstat(native.GitEntryAbs(r.repo.Root, entry.path)); err == nil {
 			plan.onDisk[entry.path], plan.onDisk[name] = true, true
 		} else if !os.IsNotExist(err) {
 			return plan, err

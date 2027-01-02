@@ -172,8 +172,9 @@ type Project struct {
 	LastActivityAt     *time.Time
 	LastOpenedAt       time.Time
 	CreatedAt          time.Time
-	// Fault is why the stored project cannot be opened. Only List returns such a
-	// project: its folders still count as attached.
+	// Fault is why the stored project cannot be opened. Only List and
+	// GetForRemoval return such a project: its folders still count as attached,
+	// and it can still be removed.
 	Fault string
 }
 

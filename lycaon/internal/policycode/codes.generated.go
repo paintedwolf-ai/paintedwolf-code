@@ -8,7 +8,6 @@ import "github.com/lycaon/lycaon/pkg/api"
 
 // Declared codes.
 var (
-	AgentLaneMismatch                           = Code{"AGENT_LANE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	AmbientGroundingEscalated                   = Code{"AMBIENT_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign}
 	AmbientUngroundedCompletion                 = Code{"AMBIENT_UNGROUNDED_COMPLETION", api.ToolResultUiVisibilityBenign}
 	ApprovalCanceled                            = Code{"approval_canceled", api.ToolResultUiVisibilityNormal}
@@ -641,6 +640,7 @@ var (
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
+	WorkerScratchHandoverRefused                = Code{"WORKER_SCRATCH_HANDOVER_REFUSED", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}

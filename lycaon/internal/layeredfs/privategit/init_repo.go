@@ -23,6 +23,8 @@ type initializedRepo struct {
 	submoduleRels  []string
 	metrics        InitMetrics
 	noSourceRepo   bool
+	// failure is why the last start failed.
+	failure error
 	// keptTips are the tips whose objects leaseID retains.
 	keptTips []string
 	// verified means this process established or checked the repository, so later Git access

@@ -29,7 +29,7 @@ func (b *serveBuilder) wireScan() error {
 			return oErr != nil || owed
 		},
 		Requested: func(ctx context.Context, sessionID, scanID string) (bool, error) {
-			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+			requested, qErr := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 			if qErr != nil {
 				return false, qErr
 			}
@@ -126,13 +126,13 @@ func (b *serveBuilder) wireScan() error {
 
 // runningScans lists the unfinished scans a session asked for.
 func (b *serveBuilder) runningScans(ctx context.Context, sessionID string) ([]string, error) {
-	requested, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+	requested, err := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	var running []string
 	for _, one := range requested {
-		if one.Status.IsActive() {
+		if api.CodeScanStatus(one.Status).IsActive() {
 			running = append(running, one.ID)
 		}
 	}

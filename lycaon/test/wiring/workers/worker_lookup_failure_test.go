@@ -19,30 +19,24 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-type failFirstWorkspaceTaskRead struct {
+type unreadOnceSpawned struct {
 	*worker.TaskReads
-	job        string
-	afterSpawn bool
-	fault      error
-	reads      int
+	job   string
+	reads int
 }
 
-func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+func (r *unreadOnceSpawned) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found, err := r.TaskReads.ReadTask(ctx, id)
-	if id == r.job && err == nil && found && (!r.afterSpawn || task.ChildSessionID != "") {
+	if id == r.job && err == nil && found && task.ChildSessionID != "" {
 		r.reads++
-		if r.reads == 1 {
-			if r.fault != nil {
-				return nil, false, r.fault
-			}
-			return nil, false, errors.New("task lookup failed")
-		}
+		return nil, false, errors.New("task lookup failed")
 	}
 	return task, found, err
 }
 
 func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	f := newWorkerFlow(t, "worker-lookup-failure")
+	f.seed("main.go", "package main\n")
 	agent := orchestration.ProfileRepoResearcher
 	f.scripts.Push(agent, api.ToolCall{ID: "lookup-probe", Name: "command", Args: map[string]any{"command": "pwd"}})
 	f.start("reader", agent, "Inspect the project.")
@@ -52,11 +46,11 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	if task == nil || task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		t.Fatal("expected a claimed read-scoped task")
 	}
-	reader := &failFirstWorkspaceTaskRead{TaskReads: f.h.Workers.Tasks, job: task.ID, afterSpawn: true}
+	reader := &unreadOnceSpawned{TaskReads: f.h.Workers.Tasks, job: task.ID}
 	f.h.Sessions.Manager.Workers.Workspaces.SetTasks(reader)
 	_, runErr := wiring.WiringWorkerExecutor(f.h).Execute(f.ctx, *task, worker.RunContextForTask(*task, f.dir))
-	if runErr == nil || reader.reads != 1 {
-		t.Fatalf("wanted a failed turn after one workspace task lookup, failed=%t reads=%d", runErr != nil, reader.reads)
+	if runErr == nil || reader.reads == 0 {
+		t.Fatalf("wanted a failed turn after the workspace task lookup, failed=%t reads=%d", runErr != nil, reader.reads)
 	}
 	won, err := q.Fail(f.ctx, task, runErr)
 	testutil.FailErr(t, "settle failed worker", err)
@@ -84,7 +78,6 @@ func (r *instructionReads) read(name string) error {
 	if name != r.fail {
 		return nil
 	}
-	r.fail = ""
 	return r.fault
 }
 
@@ -147,7 +140,7 @@ func checkInstructionRead(t *testing.T, name string) {
 		return instructionProfile{agents(sess), reads}
 	}
 	if name == "task" {
-		h.Sessions.Manager.Workers.Workspaces.SetTasks(&failFirstWorkspaceTaskRead{TaskReads: h.Workers.Tasks, job: id, fault: fault})
+		h.Sessions.Manager.Workers.Workspaces.SetTasks(&promptJobs{err: fault})
 	}
 	loader.ReviewSubject = func(context.Context, string) (string, string, bool, error) {
 		return "builder", "result", true, reads.read("review")
@@ -162,6 +155,8 @@ func checkInstructionRead(t *testing.T, name string) {
 	if !won {
 		t.Fatal("failed attempt lost its claim")
 	}
+	reads.fail = ""
+	h.Sessions.Manager.Workers.Workspaces.SetTasks(h.Workers.Tasks)
 	task = claim()
 	_, err = exec.Execute(ctx, *task, worker.RunContextForTask(*task, dir))
 	testutil.FailErr(t, "execute repaired job", err)

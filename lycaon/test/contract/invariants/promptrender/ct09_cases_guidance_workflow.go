@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
@@ -57,7 +56,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"no", "yes"}),
 		indexKnob("unread", []string{"waits_for_unread", "waits_for_unread == \"workers\""}, []string{"none", "run", "workers"}),
 		indexKnob("request", []string{"request", "request.text", "request.source"}, []string{"none", "status", "text"}),
-		indexKnob("roster", []string{"excluded_agents", "agent.code", "agent.declared_lanes"}, []string{"none", "web-off-coordinator", "no-workspace", "repo-empty", "lane-mismatch"}),
+		indexKnob("roster", []string{"excluded_agents", "agent.code"}, []string{"none", "web-off-coordinator", "no-workspace", "repo-empty"}),
 		indexKnob("feedback", []string{"pending_feedback", "pending_feedback.prompt"}, []string{"none", "open", "prompt"}),
 		indexKnob("report", []string{"report_document_enabled", "report_rating"}, []string{"none", "unrated", "rated"}),
 		indexKnob("advance", []string{"phase_exit.coordinator_advances"}, []string{"host", "coordinator"}),
@@ -161,9 +160,6 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				roster = &r
 			case 3:
 				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "repo-researcher"}, 1, true, true)
-				roster = &r
-			case 4:
-				r := inject.ResolveAgentRoster(spawn.SurfaceImplementDispatch, []string{"implementer", "plan-writer"}, 1, false, true)
 				roster = &r
 			}
 			switch knobValue[int](knobs, set, "feedback") {

@@ -43,7 +43,7 @@ var sequenceKindActions = append([]string{""}, sequenceActions...)
 // operationActions are the kinds of operation and what each can be asked to do;
 // the empty action starts it.
 var operationActions = map[string][]string{
-	"checkout":    {"", "detach"},
+	"checkout":    {"", "detach", actionStay},
 	"merge":       {"", actionContinue, actionAbort},
 	"stash":       {"save", "apply", "pop", "drop"},
 	"add":         {""},
@@ -166,7 +166,7 @@ func (p *operationPlan) detach(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	p.args = []string{"checkout", "--no-recurse-submodules", "--detach", oid, "--"}
+	p.args = p.checkoutArgs("--detach", oid, "--")
 	return nil
 }
 

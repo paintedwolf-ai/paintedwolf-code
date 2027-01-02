@@ -368,7 +368,7 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		summary.identity = identity
 		return err
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, visit, after, memory)
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, nil, visit, after, memory)
 	return summary, err
 }
 
@@ -378,7 +378,7 @@ func countMutationChildren(ctx context.Context, location fseffect.Location, memo
 		return 0, err
 	}
 	defer release()
-	dir, err := fseffect.OpenRead(location)
+	dir, err := projectpaths.OpenForHost(location.Root, location.Rel)
 	if err != nil {
 		return 0, err
 	}

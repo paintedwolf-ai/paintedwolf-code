@@ -8,17 +8,13 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// Settlement reservation per live execution, from the catalog's
-// settlement_reservation rule: a child is admitted only while every started
-// execution and the parent keep their final-settlement trace capacity.
 const (
-	settlementEvents = 32
-	settlementBytes  = 16384
 	traceRecordBytes = 256
 	// A retained diagnostic includes its error reference and at most one
 	// stdout endpoint token. It never retains the closed pipe graph.
@@ -27,7 +23,8 @@ const (
 
 type evaluationLimits map[string]int64
 
-var evaluationLimitIDs = []string{"statement_visits", "loop_iterations", "function_depth", "source_depth", "child_executions", "concurrent_processes", "trace_events", "trace_bytes", "pipeline_stages", "stream_bytes"}
+var evaluationLimitIDs = []string{"statement_visits", "loop_iterations", "function_depth", "source_depth", "child_executions", "concurrent_processes", "trace_events", "trace_bytes", "pipeline_stages", "stream_bytes",
+	"child_reserve_events", "child_reserve_bytes", "parent_reserve_events", "parent_reserve_bytes"}
 
 var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
@@ -38,6 +35,9 @@ var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 	for _, limit := range catalog.Language.Limits {
 		limits[limit.ID] = limit.Maximum
 	}
+	reserve := catalog.Language.SettlementReserve
+	limits["child_reserve_events"], limits["child_reserve_bytes"] = reserve.ChildEvents, reserve.ChildBytes
+	limits["parent_reserve_events"], limits["parent_reserve_bytes"] = reserve.ParentEvents, reserve.ParentBytes
 	for _, id := range evaluationLimitIDs {
 		if limits[id] < 1 {
 			return nil, fmt.Errorf("compiled language has no %s ceiling", id)
@@ -135,13 +135,14 @@ func (f *frame) beginRecorded(ctx context.Context, loc commandsurface.SyntaxLoca
 	return child, nil
 }
 
-// begin allocates a dynamic execution for a reached node. Its trace capacity is
-// reserved until close records exactly one settlement.
+// begin allocates a dynamic execution for a reached node. It is admitted only
+// while it, every started execution and the parent keep the trace capacity to
+// record how they ended. close gives its part back with exactly one settlement.
 func (f *frame) begin(loc commandsurface.SyntaxLocation, command string) (*childRun, error) {
 	e := f.e
 	e.mu.Lock()
-	events := e.traceEvents + (e.live+2)*settlementEvents
-	bytes := e.traceBytes + (e.live+2)*settlementBytes
+	events := e.traceEvents + (e.live+1)*e.limits["child_reserve_events"] + e.limits["parent_reserve_events"]
+	bytes := e.traceBytes + (e.live+1)*e.limits["child_reserve_bytes"] + e.limits["parent_reserve_bytes"]
 	if events > e.limits["trace_events"] || bytes > e.limits["trace_bytes"] {
 		e.mu.Unlock()
 		limit, observed := "trace_events", events

@@ -283,6 +283,11 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 	if services.coordinator.SettlementUnresolved(jobID) {
 		return fmt.Errorf("%w: view %q", claim.ErrSettlementUnresolved, jobID)
 	}
+	leave, err := holdFolder(context.Background(), branchRoot, soleUse)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	branchClaimsMu.RLock()
 	rec := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()

@@ -128,7 +128,7 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 		ch <- modelcall.StreamChunk{
 			ToolCalls: []api.ToolCall{{
 				ID:   "tc-surface-1",
-				Name: "recall",
+				Name: "skills_read",
 				Args: map[string]any{"query": "status"},
 			}},
 			Done: true,
@@ -160,7 +160,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		var observedToolSurface string
 		var pinnedSurfaces []string
 		reg := toolstest.NewRegistry()
-		testutil.FailErr(t, "register recall", reg.Register("recall", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 			observedToolSurface = tctx.Turn.TurnSurfaceID
 			return `{"ok":true}`, nil
 		}))
@@ -169,7 +169,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		loop := NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
 				Tools:  reg,
-				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}}},
+				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}}},
 				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
 					return settings.DefaultSessionLimits(), nil
 				},

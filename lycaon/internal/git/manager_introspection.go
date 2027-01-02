@@ -159,18 +159,44 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
-	prepared, err = prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
+	mode := restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}
+	prepared, err = prepareRestoreReview(ctx, dir, source, mode, opts.Paths)
 	if err != nil {
 		return result, err
 	}
-	defer prepared.close()
-	if len(prepared.named) == 0 {
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
+	if len(prepared.named) == 0 && (opts.Review == nil || opts.BeforeWorktree == nil) {
 		return result, nil
 	}
 	changing := ctx
 	if opts.Review != nil {
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return result, err
+		}
+		if opts.BeforeWorktree != nil {
+			if err := prepared.validate(ctx, dir); err != nil {
+				return result, err
+			}
+			if err := opts.BeforeWorktree(ctx); err != nil {
+				return result, err
+			}
+			source = prepared.source
+			prepared.close()
+			if prepared, err = prepareRestoreReview(ctx, dir, source, mode, opts.Paths); err != nil {
+				return result, err
+			}
+			if opts.ReviewSaved != nil {
+				if err := opts.ReviewSaved(ctx, prepared.files); err != nil {
+					return result, err
+				}
+			}
+		}
+		if len(prepared.named) == 0 {
+			return result, nil
 		}
 		if changing, err = openReviewed(ctx, opts.Approved, dir, prepared.files, false); err != nil {
 			return result, err

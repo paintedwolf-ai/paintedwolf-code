@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -254,20 +253,10 @@ func writeArchive(ctx context.Context, root, destPath string, manifest Manifest,
 	}()
 
 	_, commitErr := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(destPath),
-		Source:   io.TeeReader(reader, digest),
-		Mode:     fileMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			_, err := target.Lstat()
-			switch {
-			case err == nil:
-				return os.ErrExist
-			case errors.Is(err, os.ErrNotExist):
-				return nil
-			default:
-				return err
-			}
-		},
+		Location:  fseffect.PathLocation(destPath),
+		Source:    io.TeeReader(reader, digest),
+		Mode:      fileMode,
+		NoReplace: true,
 	})
 	if commitErr != nil {
 		_ = reader.CloseWithError(commitErr)

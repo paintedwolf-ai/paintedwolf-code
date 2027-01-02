@@ -21,7 +21,7 @@
 
 {{ coverage_assignment }}
 
-{% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if can_read.review_subjects %} If `more_facts` is present, that many facts are left out here; read the whole with `sqlite3 -readonly {{ coordination_records }} "SELECT facts, candidate FROM review_subjects WHERE assignment_id = '<id>'"`.{% endif %}{% if can_read.scan_coverage %} `SELECT path, line, warning_kind, detail FROM scan_coverage WHERE scan_id = '<scan_id>'` on the folder's database shows what a scan left out; inspect the relevant source too. Samples do not establish full scope.{% endif %}{% if can_write.deliveries_insert %} Deliver the column `coverage_review` using `subject.facts.revision`, with a cited assessment for every assigned fact.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
+{% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if can_read.review_subjects %} If `more_facts` is present, that many facts are left out here; read the whole with `sqlite3 -readonly {{ coordination_records }} "SELECT facts, candidate FROM review_subjects WHERE assignment_id = '<id>'"`.{% endif %}{% if can_read.scan_coverage %} `SELECT path, line, warning_kind, detail FROM scan_coverage WHERE scan_id = '<scan_id>'` on the folder's database shows what a scan left out; inspect the relevant source too. Samples do not establish full scope.{% endif %}{% if can_write.deliveries_insert %} Deliver the column `coverage_review` with `subject.facts.revision` and a cited assessment for every assigned fact: {{ delivery_form.coverage_review }}.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
 {% else %}Complete the assigned investigation or advisory review using its stated criteria. No whole-survey coverage assessment is required.
 {% endif %}
 {% endif %}{% if scan_inventory or coverage_assignment %}The scan data above describes the evidence this assignment is bound to.
@@ -47,6 +47,10 @@ Focus paths:
 
 File orientation (structural hints for suggested paths — not a substitute for survey first pass on layout or large files{% if command_runs_programs %}; for edits, inspect exact source windows through `command`{% endif %}):
 {% for file in file_orientations %}- **{{ file.path }}** — {{ file.total_lines }} lines, {{ file.size_bytes }} bytes{% if file.symbols %} ({% for sym in file.symbols %}{{ sym.kind }} {{ sym.name }} L{{ sym.line }}{% if not forloop.Last %}; {% endif %}{% endfor %}{% if file.symbols_elided %}; +{{ file.symbols_elided }} more not listed{% endif %}){% endif %}
+{% endfor %}{% endif %}{% if handed_over %}
+
+The coordinator gave you copies of these from its scratch folder. They are yours to change:
+{% for name in handed_over %}- `$scratch/{{ name }}`
 {% endfor %}{% endif %}{% if attachments %}
 
 Parent attachments (metadata only — page with the named tool; `prompt-attachments/` paths are host data, not project paths):
