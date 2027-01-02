@@ -196,7 +196,7 @@ func (l *HostTurns) runWakeTurn(ctx context.Context, sessionID string, pending *
 	if errors.As(err, &unreadErr) && !errors.Is(err, context.Canceled) {
 		return false, err
 	}
-	if err == nil && pending.ticket.Open() && l.hostTurnBlocked(ctx, sessionID) {
+	if err == nil && pending.ticket.Open() && !pending.workflowRelease && l.hostTurnBlocked(ctx, sessionID) {
 		l.Nudges.enqueuePending(sessionID, *pending)
 		return false, nil
 	}
