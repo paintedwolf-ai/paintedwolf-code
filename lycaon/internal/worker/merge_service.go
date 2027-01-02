@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -124,6 +125,7 @@ type MergeService struct {
 	OnPromoted    func(ctx context.Context, task api.WorkerTask)
 	Projects      ProjectStore
 	SessionRoots  SessionRootsResolver
+	PathGrants    func(sessionID, projectID string) []pathgrant.Path
 	Scans         OverlayScanHook
 	SourceLedger  sourceledger.PromoteRecorder
 	SourceHistory sourceledger.JobHistory
@@ -221,7 +223,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID, nil)
+	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, s.goneTarget(ctx, chat, task, roots, err)
 	}

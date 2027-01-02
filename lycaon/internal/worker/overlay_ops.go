@@ -97,7 +97,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
 	defer lock.release()
-	work, err := s.resolvePromoteWork(ctx, sessionID, overlayID, in.Resolutions)
+	work, err := s.resolvePromoteWork(ctx, sessionID, overlayID, hasHunkResolutions(in.Resolutions))
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -251,7 +251,7 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	}
 	var assessment PromoteAssessment
 	var ok bool
-	if len(choices) == 0 && work.bound != nil && work.bound.preview != nil {
+	if len(choices) == 0 && work.bound != nil {
 		assessment, err = assessBoundCheckpointTask(ctx, s, work.sessionID, work.task, work.paths, work.bound)
 		ok = true
 	} else {
@@ -520,12 +520,13 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	defer claim.stop()
 	revertPending := func() error { return claim.release(ctx) }
+	approved := approvedLandingWritePaths(s, work.sessionID, work.task)
 	if work.checkpointID != "" {
 		var preview *checkpoint.PromotionPreview
 		if plans.bound != nil {
 			preview = plans.bound.preview
 		}
-		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, preview); err != nil {
+		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, preview, approved...); err != nil {
 			return api.WorkerMergeResult{}, errors.Join(err, revertPending())
 		}
 	}
@@ -540,6 +541,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	facts := promotionSourceFacts{documents: documents}
 	tx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, direct, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
+		ApprovedWritePaths:    approved,
 		DeferPermissions:      true,
 		ReadLanded: func(landed map[string]checkpoint.LandedChange) error {
 			var readErr error
@@ -550,7 +552,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, s.failedTransactionStart(ctx, claim, err)
 	}
-	if err := applyPromoteEffects(claimCtx, tx, promote, work, plans); err != nil {
+	if err := applyPromoteEffects(claimCtx, tx, promote, work, plans, approved); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
 	if len(promoteMutationPaths(plans.all)) > 0 {
@@ -608,8 +610,7 @@ func hasHunkResolutions(resolutions []api.WorkerPromoteResolution) bool {
 	return false
 }
 
-func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string, resolutions []api.WorkerPromoteResolution) (work promoteWork, err error) {
-	hasHunks := hasHunkResolutions(resolutions)
+func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string, hasHunks bool) (work promoteWork, err error) {
 	defer func() { err = s.refuseUnreadableResult(ctx, overlayID, err) }()
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
@@ -641,7 +642,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	review := s.reviews.get(overlayID)
 	shownFiles := s.reviews.shownFiles(overlayID)
 	if review != nil {
-		if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
+		if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review, approvedLandingWritePaths(s, sessionID, task)...); err != nil {
 			if hasHunks && errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
 				review = nil
 				shownFiles = nil
@@ -658,7 +659,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
-	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID, resolutions)
+	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		err = s.goneTarget(ctx, chat, task, roots, err)
 		lease.Release()
@@ -695,16 +696,18 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	defer claim.stop()
 
+	approved := approvedLandingWritePaths(s, work.sessionID, work.task)
 	if work.checkpointID != "" {
 		if bound == nil || bound.preview == nil {
 			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, claim.release(ctx))
 		}
-		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, bound.preview); err != nil {
+		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, bound.preview, approved...); err != nil {
 			return out, errors.Join(err, claim.release(ctx))
 		}
 	}
 	zeroTx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
+		ApprovedWritePaths:    approved,
 		DeferPermissions:      true,
 	})
 	if err != nil {
@@ -712,7 +715,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	revertPending := func() error { return claim.release(ctx) }
 	if work.checkpointID != "" {
-		if err := applyTaskCheckpoint(claimCtx, zeroTx, work.task, work.roots, bound); err != nil {
+		if err := applyTaskCheckpoint(claimCtx, zeroTx, work.task, work.roots, bound, approved); err != nil {
 			return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 		}
 	}
@@ -733,9 +736,9 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 }
 
 // applyPromoteEffects lands a checkpoint from its bound preview, or the plans of a task without one.
-func applyPromoteEffects(ctx context.Context, tx *promoteTransaction, promote PromoteRoots, work promoteWork, plans promotePlans) error {
+func applyPromoteEffects(ctx context.Context, tx *promoteTransaction, promote PromoteRoots, work promoteWork, plans promotePlans, approvedWritePaths []string) error {
 	if work.checkpointID == "" {
 		return tx.apply(ctx, promote, work.task)
 	}
-	return applyTaskCheckpoint(ctx, tx, work.task, work.roots, plans.bound)
+	return applyTaskCheckpoint(ctx, tx, work.task, work.roots, plans.bound, approvedWritePaths)
 }

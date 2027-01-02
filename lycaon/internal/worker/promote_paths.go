@@ -29,7 +29,7 @@ func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, ta
 		return nil, nil
 	}
 	roots := s.taskRootRefs(ctx, task)
-	entries, _, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID, nil)
+	entries, _, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return nil, err
 	}

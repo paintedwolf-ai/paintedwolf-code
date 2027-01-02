@@ -1005,7 +1005,7 @@ func TestPromoteRequiresTheProjectToHoldARecordedLanding(t *testing.T) {
 	testutil.FailErr(t, "find roots", err)
 	cp, err := promotionCheckpointID(t.Context(), task, nil)
 	testutil.FailErr(t, "select checkpoint", err)
-	_, bound, err := svc.inspectPromotePlan(t.Context(), ChatResults{}, task, roots, cp, nil)
+	_, bound, err := svc.inspectPromotePlan(t.Context(), ChatResults{}, task, roots, cp)
 	testutil.FailErr(t, "bind landing", err)
 	tx, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "prior"), ID: "prior"})
 	testutil.FailErr(t, "begin", err)

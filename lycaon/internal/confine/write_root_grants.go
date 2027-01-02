@@ -40,21 +40,91 @@ func controlPlaneContains(canonicalPath string) bool {
 		!underAny(canonicalPath, resolveEach(agentWorkspaceRootsUnderControlPlane()))
 }
 
-// ControlPlane is a snapshot of the control-plane layout for callers that ask
-// about many paths at once.
+// LandingTargetDenial says why a canonical landing entry cannot be written.
+type LandingTargetDenial string
+
+const (
+	// LandingTargetAllowed means the entry is not blocked by host or credential floors.
+	LandingTargetAllowed LandingTargetDenial = ""
+	// LandingTargetHostStorage means the entry belongs to host storage and stays closed without exception.
+	LandingTargetHostStorage LandingTargetDenial = "host_storage"
+	// LandingTargetProtectedPath means the entry is in key-material or credential-stores
+	// and needs exact-path write approval for the chat.
+	LandingTargetProtectedPath LandingTargetDenial = "protected_path"
+)
+
+// ControlPlane is a snapshot of the control-plane and protected-path layout
+// for callers that ask about many paths at once.
 type ControlPlane struct {
 	// Tops are the state tree and each registered worker placement folder.
 	Tops []string
 	// Workspaces are the agent workspaces inside Tops, which are not control plane.
 	Workspaces []string
+
+	configuredReadDeny []string
+	readAllowBack      []string
+	executable         string
+	keyMaterial        []string
+	credentialStores   []credentialStoreEntry
+	approvedExact      []string
 }
 
-// CurrentControlPlane resolves the layout from current host facts.
+type credentialStoreEntry struct {
+	path string
+	dir  string
+	base string
+}
+
+// CurrentControlPlane resolves the control-plane and protected-path layout once
+// from current host facts.
 func CurrentControlPlane() ControlPlane {
-	return ControlPlane{
-		Tops:       controlPlaneReadDenyRootsResolved(),
-		Workspaces: resolveEach(agentWorkspaceRootsUnderControlPlane()),
+	cp := ControlPlane{
+		Tops:        controlPlaneReadDenyRootsResolved(),
+		Workspaces:  resolveEach(agentWorkspaceRootsUnderControlPlane()),
+		keyMaterial: KeyMaterialWritePaths(),
 	}
+	if !secretReadDenyDisabled() {
+		cp.configuredReadDeny = resolveEach(configuredReadDenyRoots())
+		cp.readAllowBack = SecretReadAllowBackRoots()
+	}
+	if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+		cp.executable = fspath.CanonicalPath(exe)
+	}
+	for _, store := range CredentialStorePaths() {
+		store = filepath.Clean(store)
+		if store == "" || store == "." {
+			continue
+		}
+		cp.credentialStores = append(cp.credentialStores, credentialStoreEntry{
+			path: store,
+			dir:  filepath.Dir(store),
+			base: filepath.Base(store),
+		})
+	}
+	return cp
+}
+
+// WithApprovedWritePaths returns a copy of c that opens key-material and
+// credential-stores entries covered by exact-path write approvals for a chat.
+// Host storage stays closed without exception.
+func (c ControlPlane) WithApprovedWritePaths(paths []string) ControlPlane {
+	if len(paths) == 0 {
+		return c
+	}
+	approved := make([]string, 0, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		p = filepath.Clean(p)
+		if !filepath.IsAbs(p) && !isWindowsAbsPath(p) {
+			continue
+		}
+		approved = append(approved, fspath.CanonicalPath(p))
+	}
+	c.approvedExact = approved
+	return c
 }
 
 // Contains reports whether canonical path p is control plane.
@@ -75,31 +145,93 @@ func (c ControlPlane) Meets(p string) bool {
 	return false
 }
 
-// LandingTargetDenied reports whether landing a change at canonical path p is
-// forbidden. When allowAncestorMkdir is true (only changing an existing
-// directory's mode without removing or replacing its contents), an ancestor of
-// the control plane or of a credential/key path stays allowed; paths inside
-// those floors are always denied.
-func (c ControlPlane) LandingTargetDenied(p string, allowAncestorMkdir bool) bool {
+// ClassifyLandingTarget reports whether landing a change at canonical entry path p
+// is forbidden and why. Folders above p are already resolved; the last component
+// is not followed, so replacing or removing a symlink is judged by the link's own
+// path rather than its target. When allowAncestorMkdir is true (only changing an
+// existing directory's mode without removing or replacing its contents), an ancestor
+// of host storage or of a credential/key path stays allowed; paths inside those
+// floors are denied unless opened by exact-path approval on key-material or
+// credential-stores.
+func (c ControlPlane) ClassifyLandingTarget(p string, allowAncestorMkdir bool) LandingTargetDenial {
 	if strings.TrimSpace(p) == "" {
-		return false
+		return LandingTargetAllowed
+	}
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) && !isWindowsAbsPath(p) {
+		return LandingTargetHostStorage
 	}
 	if c.Contains(p) {
-		return true
+		return LandingTargetHostStorage
 	}
-	if refused, _ := AttachedWriteRootRefused(p); refused {
-		return true
+	if len(c.configuredReadDeny) > 0 && underAny(p, c.configuredReadDeny) && !underAny(p, c.readAllowBack) {
+		return LandingTargetHostStorage
 	}
-	if ClassifyBlockedWrite(p).Kind != WriteSubjectOrdinary {
-		return true
+	if c.executable != "" && PathEqual(p, c.executable) {
+		return LandingTargetHostStorage
 	}
-	if ControlPlaneWriteDenied(p) {
-		return true
+	if !allowAncestorMkdir && c.Meets(p) {
+		return LandingTargetHostStorage
 	}
-	if allowAncestorMkdir {
-		return false
+	if underAny(p, c.keyMaterial) {
+		if c.exactApproved(p) {
+			return LandingTargetAllowed
+		}
+		return LandingTargetProtectedPath
 	}
-	return c.Meets(p) || len(ProtectedPathsWithin(p)) > 0
+	if target, ok := c.credentialTarget(p); ok {
+		if c.exactApproved(target) {
+			return LandingTargetAllowed
+		}
+		return LandingTargetProtectedPath
+	}
+	if !allowAncestorMkdir {
+		for _, km := range c.keyMaterial {
+			if strings.TrimSpace(km) != "" && PathAtOrUnder(km, p) && !c.exactApproved(km) {
+				return LandingTargetProtectedPath
+			}
+		}
+		for _, store := range c.credentialStores {
+			if PathAtOrUnder(store.path, p) && !c.exactApproved(store.path) {
+				return LandingTargetProtectedPath
+			}
+		}
+	}
+	return LandingTargetAllowed
+}
+
+// LandingTargetDenied reports whether landing a change at canonical entry path p is
+// forbidden.
+func (c ControlPlane) LandingTargetDenied(p string, allowAncestorMkdir bool) bool {
+	return c.ClassifyLandingTarget(p, allowAncestorMkdir) != LandingTargetAllowed
+}
+
+func (c ControlPlane) exactApproved(p string) bool {
+	for _, approved := range c.approvedExact {
+		if PathEqual(p, approved) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c ControlPlane) credentialTarget(p string) (string, bool) {
+	if len(c.credentialStores) == 0 {
+		return "", false
+	}
+	dir, base := filepath.Split(p)
+	dir = filepath.Clean(dir)
+	for _, store := range c.credentialStores {
+		if PathEqual(store.dir, dir) && NameContains(store.path, base, store.base) {
+			return store.path, true
+		}
+	}
+	for _, store := range c.credentialStores {
+		if PathAtOrUnder(p, store.path) {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // ControlPlanePathDenied is the one verdict the approval gate and the path

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -340,14 +343,24 @@ func (b *boundCheckpointPlan) includedAncestorJobIDs() map[string]bool {
 	return out
 }
 
-func (s *MergeService) inspectPromotePlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, resolutions []api.WorkerPromoteResolution) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
+func approvedLandingWritePaths(s *MergeService, sessionID string, task *api.WorkerTask) []string {
+	if s == nil || s.PathGrants == nil || task == nil {
+		return nil
+	}
+	rootSession := cmp.Or(strings.TrimSpace(task.ParentSessionID), strings.TrimSpace(sessionID))
+	grants := s.PathGrants(rootSession, task.ProjectID)
+	var out []string
+	for _, g := range grants {
+		if !g.Tree && g.Access.Permits(pathgrant.AccessWrite) && strings.TrimSpace(g.Path) != "" {
+			out = append(out, g.Path)
+		}
+	}
+	return out
+}
+
+func (s *MergeService) inspectPromotePlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
 	if checkpointID != "" {
 		bound, ok, err := s.buildBoundCheckpointPlan(ctx, chat, task, roots, checkpointID, nil)
-		if err != nil && errors.Is(err, layeredfs.ErrInvalidRoot) && len(resolutions) > 0 {
-			if entries, fallback, recovered, fbErr := inspectPromotePlanWithDrops(s, ctx, chat, task, roots, checkpointID, resolutions); recovered {
-				return entries, fallback, fbErr
-			}
-		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -360,33 +373,9 @@ func (s *MergeService) inspectPromotePlan(ctx context.Context, chat ChatResults,
 	return entries, nil, err
 }
 
-func inspectPromotePlanWithDrops(s *MergeService, ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, resolutions []api.WorkerPromoteResolution) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, bool, error) {
-	dropChoices := map[string]checkpoint.ConflictResolution{}
-	addDroppedChoices(dropChoices, resolutions)
-	if len(dropChoices) > 0 {
-		bound, ok, err := s.buildBoundCheckpointPlan(ctx, chat, task, roots, checkpointID, dropChoices)
-		if err == nil && ok {
-			entries, entryErr := session.InspectManifestChangedEntries(ctx, task, roots, bound.store, bound.effectiveManifest())
-			return entries, bound, true, entryErr
-		}
-		if err != nil && !errors.Is(err, layeredfs.ErrInvalidRoot) {
-			return nil, nil, true, err
-		}
-	}
-	return inspectCheckpointManifestEntries(ctx, task, roots, checkpointID)
-}
-
-func inspectCheckpointManifestEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, bool, error) {
-	store, manifest, promoter, opened, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
-	if err != nil || !opened {
-		return nil, nil, false, err
-	}
-	entries, err := session.InspectManifestChangedEntries(ctx, task, roots, store, manifest)
-	return entries, &boundCheckpointPlan{store: store, manifest: manifest, promoter: promoter}, true, err
-}
-
 func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) (*boundCheckpointPlan, bool, error) {
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
+	approved := approvedLandingWritePaths(s, chat.SessionID, task)
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID, approved...)
 	if err != nil || !ok {
 		return nil, ok, err
 	}
@@ -528,9 +517,20 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel, other string) PromoteConflict {
+	var side conflictSide
+	if conf.Cause == checkpoint.CauseNotPermitted {
+		switch conf.DeniedTargetKind {
+		case confine.LandingTargetHostStorage:
+			side = sideHostStorage
+		case confine.LandingTargetProtectedPath:
+			side = sideProtectedPath
+		}
+	}
 	out := PromoteConflict{
-		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		why: []conflictWhy{{Cause: conf.Cause, Other: other}},
+		Path:      rel,
+		Reason:    api.WorkerPromoteReasonThreeWayUnresolved,
+		why:       []conflictWhy{{Cause: conf.Cause, Side: side, Other: other}},
+		entryOnly: len(conf.SupportedResolutions) == 1 && conf.SupportedResolutions[0] == checkpoint.ResolutionKeepTarget,
 	}
 	if conf.AttributesOverlap {
 		out.why = append(out.why, conflictWhy{Cause: checkpoint.CauseAttributesOverlap})
@@ -607,7 +607,7 @@ func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResult
 
 // applyTaskCheckpoint joins a bound checkpoint preview (stacked or not) to its promotion transaction.
 // It computes no new preview or stacked composition.
-func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.WorkerTask, roots []projectroot.RootRef, bound *boundCheckpointPlan) error {
+func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.WorkerTask, roots []projectroot.RootRef, bound *boundCheckpointPlan, approvedWritePaths []string) error {
 	if task == nil {
 		return nil
 	}
@@ -619,13 +619,13 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 		if err != nil {
 			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 		}
-		record, err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
+		record, err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview, approvedWritePaths...)
 		if err != nil {
 			return err
 		}
 		return tx.keepRepositories(ctx, bound, task, targetRoots, record)
 	}
-	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, bound.preview); err != nil {
+	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, bound.preview, approvedWritePaths...); err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, bound.manifest)

@@ -666,30 +666,66 @@ func TestLandingTargetDenied(t *testing.T) {
 		SetCredentialStorePathsSource(prevStores)
 	})
 
+	// Symlinks in an ordinary folder pointing at protected files are judged by the link's own entry path.
+	linkToKey := filepath.Join(home, "work", "link-to-key")
+	linkToCred := filepath.Join(home, "work", "link-to-cred")
+	linkToState := filepath.Join(home, "work", "link-to-state")
+	testutil.FailErr(t, "symlink key", os.Symlink(filepath.Join(home, ".ssh", "authorized_keys"), linkToKey))
+	testutil.FailErr(t, "symlink cred", os.Symlink(filepath.Join(home, ".aws", "credentials"), linkToCred))
+	testutil.FailErr(t, "symlink state", os.Symlink(filepath.Join(state, "inside", "x"), linkToState))
+
 	plane := CurrentControlPlane()
 	cases := []struct {
 		name               string
 		path               string
 		allowAncestorMkdir bool
-		want               bool
+		want               LandingTargetDenial
 	}{
-		{name: "empty", path: "", want: false},
-		{name: "ordinary file", path: filepath.Join(home, "work", "ok.txt"), want: false},
-		{name: "draft workspace", path: filepath.Join(draft, "ok.txt"), want: false},
-		{name: "control plane file", path: filepath.Join(state, "inside", "x"), want: true},
-		{name: "control plane mkdir", path: filepath.Join(state, "newdir"), allowAncestorMkdir: true, want: true},
-		{name: "state ancestor delete", path: filepath.Join(home, ".config"), allowAncestorMkdir: false, want: true},
-		{name: "state ancestor mkdir", path: filepath.Join(home, ".config"), allowAncestorMkdir: true, want: false},
-		{name: "key material file", path: filepath.Join(home, ".ssh", "authorized_keys"), want: true},
-		{name: "key material mkdir", path: filepath.Join(home, ".ssh", "newdir"), allowAncestorMkdir: true, want: true},
-		{name: "credential store file", path: filepath.Join(home, ".aws", "credentials"), want: true},
-		{name: "credential rewrite sibling", path: filepath.Join(home, ".aws", ".tmp-credentials123"), want: true},
-		{name: "credential ancestor delete", path: filepath.Join(home, ".config", "gh"), allowAncestorMkdir: false, want: true},
-		{name: "credential ancestor mkdir", path: filepath.Join(home, ".config", "gh"), allowAncestorMkdir: true, want: false},
+		{name: "empty", path: "", want: LandingTargetAllowed},
+		{name: "ordinary file", path: filepath.Join(home, "work", "ok.txt"), want: LandingTargetAllowed},
+		{name: "draft workspace", path: filepath.Join(draft, "ok.txt"), want: LandingTargetAllowed},
+		{name: "symlink to key material", path: linkToKey, want: LandingTargetAllowed},
+		{name: "symlink to credential store", path: linkToCred, want: LandingTargetAllowed},
+		{name: "symlink to host storage", path: linkToState, want: LandingTargetAllowed},
+		{name: "control plane file", path: filepath.Join(state, "inside", "x"), want: LandingTargetHostStorage},
+		{name: "control plane mkdir", path: filepath.Join(state, "newdir"), allowAncestorMkdir: true, want: LandingTargetHostStorage},
+		{name: "state ancestor delete", path: filepath.Join(home, ".config"), allowAncestorMkdir: false, want: LandingTargetHostStorage},
+		{name: "state ancestor mkdir", path: filepath.Join(home, ".config"), allowAncestorMkdir: true, want: LandingTargetAllowed},
+		{name: "key material file", path: filepath.Join(home, ".ssh", "authorized_keys"), want: LandingTargetProtectedPath},
+		{name: "key material mkdir", path: filepath.Join(home, ".ssh", "newdir"), allowAncestorMkdir: true, want: LandingTargetProtectedPath},
+		{name: "credential store file", path: filepath.Join(home, ".aws", "credentials"), want: LandingTargetProtectedPath},
+		{name: "credential rewrite sibling", path: filepath.Join(home, ".aws", ".tmp-credentials123"), want: LandingTargetProtectedPath},
+		{name: "credential ancestor delete", path: filepath.Join(home, ".config", "gh"), allowAncestorMkdir: false, want: LandingTargetProtectedPath},
+		{name: "credential ancestor mkdir", path: filepath.Join(home, ".config", "gh"), allowAncestorMkdir: true, want: LandingTargetAllowed},
 	}
 	for _, tc := range cases {
-		if got := plane.LandingTargetDenied(tc.path, tc.allowAncestorMkdir); got != tc.want {
-			t.Errorf("%s: LandingTargetDenied(%q, %v) = %v, want %v", tc.name, tc.path, tc.allowAncestorMkdir, got, tc.want)
+		if got := plane.ClassifyLandingTarget(tc.path, tc.allowAncestorMkdir); got != tc.want {
+			t.Errorf("%s: ClassifyLandingTarget(%q, %v) = %q, want %q", tc.name, tc.path, tc.allowAncestorMkdir, got, tc.want)
 		}
+		if got := plane.LandingTargetDenied(tc.path, tc.allowAncestorMkdir); got != (tc.want != LandingTargetAllowed) {
+			t.Errorf("%s: LandingTargetDenied(%q, %v) = %v, want %v", tc.name, tc.path, tc.allowAncestorMkdir, got, tc.want != LandingTargetAllowed)
+		}
+	}
+
+	// Exact-path write approvals open key-material and credential-stores, never host storage.
+	approved := plane.WithApprovedWritePaths([]string{
+		filepath.Join(home, ".ssh", "authorized_keys"),
+		filepath.Join(home, ".aws", "credentials"),
+		filepath.Join(state, "inside", "x"),
+	})
+	if got := approved.ClassifyLandingTarget(filepath.Join(home, ".ssh", "authorized_keys"), false); got != LandingTargetAllowed {
+		t.Errorf("approved key material = %q, want allowed", got)
+	}
+	if got := approved.ClassifyLandingTarget(filepath.Join(home, ".ssh", "id_rsa"), false); got != LandingTargetProtectedPath {
+		t.Errorf("unapproved sibling key material = %q, want protected_path", got)
+	}
+	if got := approved.ClassifyLandingTarget(filepath.Join(home, ".aws", "credentials"), false); got != LandingTargetAllowed {
+		t.Errorf("approved credential store = %q, want allowed", got)
+	}
+	if got := approved.ClassifyLandingTarget(filepath.Join(home, ".aws", ".tmp-credentials123"), false); got != LandingTargetAllowed {
+		t.Errorf("approved credential rewrite sibling = %q, want allowed", got)
+	}
+	if got := approved.ClassifyLandingTarget(filepath.Join(state, "inside", "x"), false); got != LandingTargetHostStorage {
+		t.Errorf("host storage with approval = %q, want host_storage", got)
 	}
 }
