@@ -82,3 +82,20 @@ func TestRecordWritePreparesOnlyWhereTheTurnMayMakeIt(t *testing.T) {
 		}
 	}
 }
+
+func TestCanRunPreparesMultiStatementTransaction(t *testing.T) {
+	served := TurnWrites{Mode: recordrelations.WriteModeNormal, Serves: func(string) bool { return true }}
+	coord := recordrelations.Reach{
+		CommandExecution: true,
+		WriteOperations:  map[string]bool{"fanout_legs.insert": true},
+	}
+	script := "BEGIN;\nINSERT INTO fanout_legs(agent_type, subject, prompt) VALUES ('path-explorer', 'A', 'Look');\nINSERT INTO fanout_legs(agent_type, subject, prompt) VALUES ('path-explorer', 'B', 'Look');\nCOMMIT;"
+	words := []string{"sqlite3", `"$db/records.db"`, script}
+	if !CanRun(t.Context(), words, coord, served) {
+		t.Fatalf("multi-statement transaction did not prepare for authorized coordinator")
+	}
+	withoutGrant := recordrelations.Reach{CommandExecution: true}
+	if CanRun(t.Context(), words, withoutGrant, served) {
+		t.Fatalf("multi-statement transaction prepared without write grant")
+	}
+}

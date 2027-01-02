@@ -69,7 +69,7 @@ func (s *Handler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			s.responses.ModelAssignmentError(w, r, err)
 			return
 		}
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	s.publishModelPolicyEvent(r.Context(), string(scope), projectDir)

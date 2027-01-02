@@ -9,7 +9,6 @@
 - It started {% for job in jobs %}{% if not forloop.First %}, {% endif %}`{{ job }}`{% endfor %} in the background.{% endif %}{% if worker %}
 - It gave `{{ worker }}` its work.{% endif %}{% if instruction %}
 - Its instruction to the worker was recorded as `{{ instruction }}`.{% endif %}{% if step_done %}
-- It completed a plan step.{% endif %}{% if verdict %}
-- Its verdict `{{ verdict }}` was recorded.{% endif %}{% if report_accepted %}
+- It completed a plan step.{% endif %}{% if report_accepted %}
 - Its report was accepted.{% endif %}{% if operation %}
 - It left `{{ operation }}` in the state `{{ state }}`.{% endif %}

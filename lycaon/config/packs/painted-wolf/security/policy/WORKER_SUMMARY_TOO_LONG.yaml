@@ -8,10 +8,10 @@ when: paintedwolf.reject_observation == "summary_too_long"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
-message: Worker survey exceeded the parent character budget
-what: Worker survey exceeded the parent character budget ({{ paintedwolf.actual_chars }} > {{ paintedwolf.max_chars }}).
-cause: Parent worker_summary envelopes must stay within compaction budget so coordinator context stays usable.
-why: Parent worker_summary envelopes must stay within compaction budget so coordinator context stays usable.
+message: The summary is too long
+what: The summary has {{ paintedwolf.actual_chars }} characters; at most {{ paintedwolf.max_chars }} are allowed.
+cause: The coordinator gets the summary as a whole, so its length is limited.
+why: A shorter summary leaves the coordinator room for the rest of its work.
 fix: '{{ paintedwolf.next_steps }} Preserve the report status, findings and unresolved risks; summarize conclusions and refer to existing evidence instead of pasting tool dumps.'
 instead: 'Keep the brief within {{ paintedwolf.max_chars }} characters. Reuse observed evidence and preserve unresolved risks when submitting the corrected report.'
 x-paintedwolf-scenarios:

@@ -48,6 +48,14 @@ func (c PromoteConflict) baseDelta() string {
 	return BranchDelta(c.Base, c.Branch)
 }
 
+// projectDelta is what the project changed since the same base.
+func (c PromoteConflict) projectDelta() string {
+	if c.baseUnknown {
+		return ""
+	}
+	return BranchDelta(c.Base, c.Primary)
+}
+
 // PromoteMergeResult is the exact content one path gets without a conflict.
 type PromoteMergeResult struct {
 	Path    string
@@ -94,6 +102,9 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 		out.Conflicts = append(out.Conflicts, projectConflictForOutput(c, opts.Detail, text))
 	}
 	out.PathStatus = buildPathStatus(assessment, out.Applied, opts.Dropped)
+	if normalizePromoteDetail(opts.Detail) == PromoteDetailFull {
+		out.PathDeltas = assessment.pathDeltas()
+	}
 	ready, err := buildReadyResolutions(ctx, assessment)
 	if err != nil {
 		return err

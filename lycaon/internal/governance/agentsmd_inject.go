@@ -118,37 +118,3 @@ func CapAgentsMDBody(content string, maxBytes int, path string) string {
 func hardTruncateAgentsMDBody(content string, maxBytes int) string {
 	return runeclamp.FitBytesWithMarker(content, maxBytes, AgentsMDBodyTruncatedMarker)
 }
-
-// FirstConcreteScopePath picks the first non-glob scope or leg path suitable for chain resolution.
-func FirstConcreteScopePath(paths []string) string {
-	for _, p := range paths {
-		p = strings.TrimSpace(p)
-		if p == "" || p == "." {
-			continue
-		}
-		if strings.ContainsAny(p, "*?[") {
-			if base := scopePathBase(p); base != "" {
-				return base
-			}
-			continue
-		}
-		return p
-	}
-	return "AGENTS.md"
-}
-
-func scopePathBase(p string) string {
-	p = strings.TrimSpace(p)
-	var keep []string
-	for _, seg := range strings.Split(p, "/") {
-		if strings.ContainsAny(seg, "*?[") {
-			break
-		}
-		keep = append(keep, seg)
-	}
-	base := strings.Trim(strings.Join(keep, "/"), "/")
-	if base == "" {
-		return ""
-	}
-	return base
-}

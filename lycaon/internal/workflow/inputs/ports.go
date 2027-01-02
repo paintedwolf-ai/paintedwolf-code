@@ -17,7 +17,7 @@ type Transcript interface {
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	HoldsToolCall(ctx context.Context, sessionID, toolCallID string) (bool, error)
-	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) (api.Message, bool, error)
 }
 type Ambient interface {
 	EnsureSessionWorkflow(context.Context, string) (*api.WorkflowRun, error)

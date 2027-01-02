@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // ExecutionRevision is what one program operation captured for one path before
@@ -145,11 +146,26 @@ func (r ExecutionRevision) SourcePin() (SourcePin, bool) {
 		return SourcePin{SourceID: "document:" + r.DocumentID, Revision: strconv.FormatInt(r.DocumentRevision, 10),
 			Representation: r.Representation, SHA256: r.ContentSHA256, EndByte: r.ContentBytes}, true
 	case PublishedDiskRevision:
-		return SourcePin{SourceID: "disk:" + r.RootID + "/" + r.Path, Revision: "sha256:" + r.DiskSHA256,
+		return SourcePin{SourceID: diskSource + r.RootID + "/" + r.Path, Revision: "sha256:" + r.DiskSHA256,
 			Representation: r.Representation, SHA256: r.ContentSHA256, EndByte: r.ContentBytes}, true
 	}
 	return SourcePin{}, false
 }
+
+const (
+	diskSource   = "disk:"
+	stagedSource = "index:"
+)
+
+// InIndex is the pin of text that Git's index holds for the file of p.
+func (p SourcePin) InIndex() SourcePin {
+	p.SourceID = stagedSource + strings.TrimPrefix(p.SourceID, diskSource)
+	return p
+}
+
+// Staged reports text that was read from Git's index, which says nothing about
+// the file on disk.
+func (p SourcePin) Staged() bool { return strings.HasPrefix(p.SourceID, stagedSource) }
 
 func isSHA256(s string) bool {
 	if len(s) != 64 {

@@ -283,7 +283,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	// 1. Offered vs discoverable-only vs absent (varying tool reach one dimension at a time).
-	floorOut, floorCmd := renderAsk(t, []string{"command", "task"}, nil, 1, true)
+	floorOut, floorCmd := renderAsk(t, []string{"command"}, nil, 1, true)
 	for _, want := range []string{
 		"`command`",
 	} {
@@ -292,10 +292,9 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 		}
 	}
 
-	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "task"}, 1, true)
+	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command"}, 1, true)
 	for _, want := range []string{
 		"`request_tools(need=\"command\")`",
-		"`request_tools(need=\"task\")`",
 	} {
 		if !strings.Contains(deferredOut, want) {
 			t.Fatalf("discoverable-only render missing %q:\n%s", want, deferredOut)
@@ -310,14 +309,14 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	noFolderOut, _ := renderAsk(t, []string{"web_search"}, nil, 0, false)
-	for _, forbidden := range []string{"`command`", "`source_changes`", "`task`", "Git status"} {
+	for _, forbidden := range []string{"`command`", "`source_changes`", "Git status"} {
 		if strings.Contains(noFolderOut, forbidden) {
 			t.Fatalf("no-folder render leaked unreachable %q:\n%s", forbidden, noFolderOut)
 		}
 	}
 
 	// 2. Single Git root vs non-Git root vs multi-root (varying only has_git / root_count).
-	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command", "task"}, nil, 1, false)
+	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command"}, nil, 1, false)
 	if !strings.Contains(nonGitAsk, "`command`") {
 		t.Fatalf("non-Git Ask render missing file-read guidance:\n%s", nonGitAsk)
 	}
@@ -327,7 +326,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 		}
 	}
 
-	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command", "task"}, nil, 2, true)
+	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command"}, nil, 2, true)
 	if multiGitAsk == floorOut {
 		t.Fatal("changing from one Git root to multiple roots did not change Ask guidance")
 	}

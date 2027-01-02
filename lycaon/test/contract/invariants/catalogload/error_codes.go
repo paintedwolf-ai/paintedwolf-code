@@ -56,9 +56,18 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
+			// The generated types declare codes; a handler raises one by building its type.
+			if f.Dir == "internal/api/refusal" {
+				continue
+			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.CompositeLit:
+					if refused, ok := node.Type.(*ast.SelectorExpr); ok && invariants.SelectorName(refused) == "refusal."+refused.Sel.Name {
+						if v, ok := apiCodes["ApiErrorCode"+refused.Sel.Name]; ok {
+							inv.handlers[v] = refused.Pos()
+						}
+					}
 					// View failures are resource state, not HTTP error codes.
 					if invariants.TypeName(node.Type) == "SourceViewFailure" {
 						return false
@@ -225,7 +234,7 @@ func errorEmitCallee(fun ast.Expr) (string, bool) {
 func loggerReceiver(x ast.Expr) bool {
 	switch r := x.(type) {
 	case *ast.Ident:
-		return r.Name == "slog"
+		return r.Name == "slog" || r.Name == "logger"
 	case *ast.SelectorExpr:
 		return r.Sel.Name == "Logger" || r.Sel.Name == "logger"
 	case *ast.CallExpr:

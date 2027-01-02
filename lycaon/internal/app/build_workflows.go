@@ -114,11 +114,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 			return nil
 		},
 		BindMovedFiles: func(ctx context.Context, completed api.CodeScan) error {
-			runs, lErr := b.workflows.Store.Runs.ListRunning(ctx)
-			if lErr != nil {
-				return lErr
-			}
-			return scanning.BindMovedFiles(ctx, b.scanning.Store, runs, completed)
+			return scanning.BindMovedFiles(ctx, b.scanning.Store, b.workflows.Store.Runs.ListRunning, completed)
 		},
 	})
 	if err != nil {

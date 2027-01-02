@@ -6,6 +6,14 @@ type RowCountText struct {
 	Same    string `yaml:"same"`
 }
 
+// ResultWorkerText is what a result says of the worker that a row started, or
+// whose result it took, reviewed or noted as read.
+type ResultWorkerText struct {
+	Stopped string `yaml:"stopped"`
+	Unread  string `yaml:"unread"`
+	Scratch string `yaml:"scratch"`
+}
+
 // UnmatchedText is what a result says of a statement that wrote no row.
 type UnmatchedText struct {
 	Change string `yaml:"change"`

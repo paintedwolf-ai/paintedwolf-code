@@ -570,8 +570,10 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 // which another look is owed. A look at any other source is thrown away.
 func TestAWriteDuringALook(t *testing.T) {
 	var f *watchReadFixture
-	var write func(context.Context)
-	f = newWatchReadFixture(t, oneRowReaders(false, func(ctx context.Context) ([]recordrelations.Incomplete, error) { write(ctx); return nil, nil }), everyRecordKind()...)
+	var write func(context.Context) error
+	f = newWatchReadFixture(t, oneRowReaders(false, func(ctx context.Context) ([]recordrelations.Incomplete, error) {
+		return nil, write(ctx)
+	}), everyRecordKind()...)
 	advances := int64(0)
 	for _, relation := range snapshotRelations() {
 		if relation.Name == recordrelations.GitRefs || relation.Name == recordrelations.GitStatus {
@@ -582,17 +584,19 @@ func TestAWriteDuringALook(t *testing.T) {
 			inputs := slices.DeleteFunc(slices.Clone(sub.Analysis.RevisionInputs), func(in sqlshape.RevisionInput) bool { return in.Contract == sqlshape.ContractClock })
 			stands := !slices.ContainsFunc(inputs, func(in sqlshape.RevisionInput) bool { return in.Contract == sqlshape.ContractObserved })
 			written := 0
-			write = func(ctx context.Context) {
+			write = func(ctx context.Context) error {
 				written++
 				for _, input := range inputs {
-					if input.Contract == sqlshape.ContractObserved {
+					if input.Contract.InMemory() {
 						advances++
 						f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: f.route.SessionID}, advances)
 						continue
 					}
-					_, err := f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
-					testutil.FailErr(t, "advance "+input.Table, err)
+					if _, err := f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table); err != nil {
+						return fmt.Errorf("advance %s: %w", input.Table, err)
+					}
 				}
+				return nil
 			}
 			look := func() queryengine.EvalSnapshot {
 				t.Helper()
@@ -607,7 +611,7 @@ func TestAWriteDuringALook(t *testing.T) {
 			if valid, err := f.evaluator.ValidateBasis(t.Context(), f.route, during); err != nil || valid != stands {
 				t.Fatalf("the look holds = %t, %v, want %t", valid, err, stands)
 			}
-			write = func(context.Context) {}
+			write = func(context.Context) error { return nil }
 			if later := look(); later.Position.MovedSince(during.Position) != (len(inputs) > 0) {
 				t.Fatalf("the write does not show: %+v, then %+v", during.Position, later.Position)
 			}
@@ -631,8 +635,9 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 					testutil.FailErr(t, "schema", err)
 				}
 			case recordrelations.WatchContractObserved:
-				// Named files are followed one by one, without events.
-				if input.Store != namedFilesStore && !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool {
+				// Named files are followed one by one, and endpoint probes
+				// announce themselves directly, without events.
+				if input.Store != namedFilesStore && input.Store != endpointStore && !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool {
 					return slices.Contains(observedStoresForEvent(wire.EventEnvelope{Topic: topic}), input.Store)
 				}) {
 					t.Errorf("%s: no event advances %s", relation.Name, input.Store)

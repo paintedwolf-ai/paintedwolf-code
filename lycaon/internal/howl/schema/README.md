@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 feb4c38aa29071af93150ebe7b0379ed319261d0f874ef2f5fb1ea21b11c921c
+DDL SHA-256 f30c18755b898f6eec691b19ec20968a9ca27bb4531d26bf2923b5a42c41f121
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -508,7 +508,7 @@ CREATE TABLE notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, s
 ## records.instructions
 
 ```sql
-CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
+CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('queued', 'started')), round INTEGER, job_id TEXT, created_at TEXT);
 ```
 
 ## records.worker_reports
@@ -544,7 +544,7 @@ CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, ro
 ## records.result_changes
 
 ```sql
-CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT, project_delta TEXT, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
+CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT /* the lines that the worker changed; NULL where there is no text to compare */, project_delta TEXT /* in a conflict, the lines that the project changed meanwhile */, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
 ```
 
 ## records.landings

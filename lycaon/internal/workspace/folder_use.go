@@ -35,6 +35,17 @@ func holdFolder(ctx context.Context, branchRoot string, use folderUse) (leave fu
 	return sync.OnceFunc(func() { gate.Release(int64(use)) }), nil
 }
 
+// tryHoldFolder takes the folder gate without waiting and returns ErrBranchInUse
+// when another caller already holds it.
+func tryHoldFolder(branchRoot string, use folderUse) (leave func(), err error) {
+	value, _ := folderGates.LoadOrStore(filepath.Clean(branchRoot), semaphore.NewWeighted(int64(soleUse)))
+	gate := value.(*semaphore.Weighted)
+	if !gate.TryAcquire(int64(use)) {
+		return nil, ErrBranchInUse
+	}
+	return sync.OnceFunc(func() { gate.Release(int64(use)) }), nil
+}
+
 // enterFolder holds the folder for use and gives its record, whose view it reopens first if an earlier
 // process left the folder. The record is empty for a folder that this process does not know.
 func enterFolder(ctx context.Context, branchRoot string, use folderUse) (branchClaimRecord, func(), error) {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -68,12 +69,12 @@ func (s *Activity) handleUpdateHostResource(w http.ResponseWriter, r *http.Reque
 		case wire.HostResourceAccessSettingDeny:
 			effect = settings.ApprovalEffectDeny
 		default:
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "access"}, "access must be inherit, ask, or deny")
+			s.responses.InvalidField(w, "access", "must be inherit, ask, or deny")
 			return
 		}
 		if err := s.settingsSvc.Approvals.SetHostResourceRule(scope, projectDir, id, effect); err != nil {
 			if !settingsadmin.ProjectApprovalsWriteError(s.responses, w, err) {
-				s.responses.InternalError(w, r, err)
+				s.responses.SettingsSaveError(w, r, err)
 			}
 			return
 		}

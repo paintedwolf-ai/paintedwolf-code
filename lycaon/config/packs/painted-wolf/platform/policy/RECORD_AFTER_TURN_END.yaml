@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_line, paintedwolf.database_other_relation, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_line, paintedwolf.database_other_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "RECORD_AFTER_TURN_END"
 effect: block
 x-paintedwolf-category: recoverable
@@ -26,7 +26,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_line: 2
-      database_relation: plan
       database_other_relation: user_questions
       program_effects_final: true
       program_completed_effects: 0
@@ -34,7 +33,6 @@ x-paintedwolf-scenarios:
   - id: a-later-read-from-python
     vars:
       tool: python
-      database_relation: decision_requests
       database_other_relation: decision_requests
       program_effects_final: true
       program_completed_effects: 0

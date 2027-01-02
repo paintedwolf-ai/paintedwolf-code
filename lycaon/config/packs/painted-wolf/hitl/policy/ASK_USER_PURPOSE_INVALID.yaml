@@ -16,4 +16,4 @@ fix: "Omit purpose to let artifacts select review, or pass the purpose that matc
 instead: Correct purpose or artifacts
 x-paintedwolf-scenarios:
   - id: default
-    vars: {"ask_purpose": "clarify", "ask_purposes": ["clarify", "review", "compare"], "ask_artifact_count": 2, "session_role": "coordinator", "tool": "command"}
+    vars: {"ask_purpose": "clarify", "ask_purposes": [clarify, review, compare], "ask_artifact_count": 2, "session_role": "coordinator", "tool": "command"}  # codegen:AskPurpose

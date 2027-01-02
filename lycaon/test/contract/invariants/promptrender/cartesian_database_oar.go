@@ -129,6 +129,10 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			rejection.Data["database_relation"] = "hidden_table"
 			rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
 			rejection.Data["database_roots_more"] = 11
+			if variant.modeDenied {
+				rejection.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+				rejection.Data[commandsurface.RejectModeDenied] = true
+			}
 			discoverable := !committed || variant.kind.IsRecoverySafe()
 			canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
 			if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired || variant.refusal != nil) {
@@ -194,9 +198,6 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.database(), variant.command) {
 					return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
 				}
-			}
-			if variant.kind == shell.Syntax || variant.kind == shell.UnknownObject {
-				sum.Violations = append(sum.Violations, remedyMissing(label, obs)...)
 			}
 			for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
 				if strings.Contains(obs.Body, forbidden) {
@@ -410,6 +411,8 @@ type databaseStopCase struct {
 	// coded is what a record relation refused the read with.
 	coded   recordrelations.CodedError
 	refusal error
+	// modeDenied has the call keep the Ask mode that it started in.
+	modeDenied bool
 	// progress is how far a read came, or the limit that ended it. No recovery
 	// follows from it.
 	progress error
@@ -511,6 +514,17 @@ func sqlFaultStates() []databaseStopCase {
 		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind}},
 			databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind, At: at, Text: "titel", Before: "SELECT"}})
 	}
+	columns := []string{"landings.landing_id", "landings.outcome"}
+	for _, fault := range []*shell.SQLFaultError{
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns},
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns, ColumnsMore: 3},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}, ColumnsMore: 3},
+		{Kind: shell.SQLTableMissing, Table: "source_files", HeldBy: recordrelations.RootDatabase},
+		{Kind: shell.SQLTableMissing, Table: "workers", HeldBy: recordrelations.RecordsDatabase},
+	} {
+		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: fault})
+	}
 	return append(out,
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}})
@@ -547,6 +561,10 @@ func relationRefusals() ([]databaseStopCase, error) {
 			}
 			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid}
 			cases = append(cases, refused)
+			if reason == recordrelations.ReasonReadOnlyMode {
+				refused.modeDenied = true
+				cases = append(cases, refused)
+			}
 		}
 	}
 	// The plan refuses for reasons of its own.

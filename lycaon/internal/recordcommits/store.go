@@ -112,6 +112,16 @@ type Gated interface {
 	Enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error)
 }
 
+// Reserving is a Service whose rows also depend on something that the main
+// transaction does not guard, such as the other files of a project. Reserve
+// takes that and checks the requests against it, outside the transaction. The
+// store holds it from before the first change until the requests are settled,
+// and calls the service inside it, so the service must not take it again. A stop
+// of the session does not end it. A typed refusal decides the requests.
+type Reserving interface {
+	Reserve(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (release func(), err error)
+}
+
 // Exclusive is a Service that judges a commit by the rows it leaves. Apply gets
 // all of the service's requests in the commit at once, at the place of the first.
 //
@@ -332,8 +342,8 @@ func (e *ServiceError) Error() string {
 	return fmt.Sprintf("record service %q is unavailable", e.Service)
 }
 
-// enter takes the gates of the services that requests name. leave may be called
-// more than once.
+// enter takes the gates of the services that requests name, then what those
+// services reserve. leave may be called more than once.
 func (s *Store) enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error) {
 	var held []func()
 	leave = func() {
@@ -349,6 +359,18 @@ func (s *Store) enter(ctx context.Context, c Commit, requests []recordrelations.
 			continue
 		}
 		release, err := gated.Enter(ctx, c, ofService(requests, name))
+		if err != nil {
+			leave()
+			return leave, err
+		}
+		held = append(held, release)
+	}
+	for _, name := range slices.Sorted(slices.Values(servicesOf(requests))) {
+		reserving, ok := s.services[name].(Reserving)
+		if !ok {
+			continue
+		}
+		release, err := reserving.Reserve(ctx, c, ofService(requests, name))
 		if err != nil {
 			leave()
 			return leave, err

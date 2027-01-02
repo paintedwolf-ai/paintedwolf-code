@@ -40,10 +40,12 @@ func FileOutside(abs string) OriginFile {
 // address, and by its absolute path where that is known.
 func FileInSession(sessionID, address, abs string) OriginFile {
 	if area, rel, ok := projectroot.SessionAddress(address); ok {
-		address = path.Join("@"+area, rel)
+		address = sessionFileAddress(area, rel)
 	}
 	return OriginFile{path: NormalizeLedgerPath(address), session: sessionID, abs: filepath.ToSlash(abs)}
 }
+
+func sessionFileAddress(area, rel string) string { return path.Join("@"+area, rel) }
 
 // AreaPath is the absolute path of an @scratch or @output address, or "" where the
 // folder is not known.

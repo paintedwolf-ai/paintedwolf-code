@@ -29,7 +29,6 @@ var capabilityLabels = []struct{ id, label string }{
 	{toolpresentation.RoleInspection, "viewing images, video, and rendered views"},
 	{toolpresentation.RoleResearch, "web research"},
 	{toolpresentation.RoleEndpoint, "HTTP requests"},
-	{toolpresentation.RoleSecurityScan, "security scans"},
 	{toolpresentation.RoleCoordination, "managed secrets"},
 }
 

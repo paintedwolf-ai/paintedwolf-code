@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -240,7 +241,7 @@ func (f *fixture) record(t *testing.T, opID string, plan workerops.InstructionPl
 	if _, known := f.recorded[opID]; !known {
 		f.recorded[opID] = recordedInstruction{plan: plan, job: job}
 	}
-	if receipt.Outcome == api.WorkerInstructOutcomeStarted && f.jobs[receipt.JobID] == nil {
+	if receipt.Outcome == recordrelations.InstructStarted && f.jobs[receipt.JobID] == nil {
 		f.enqueued = append(f.enqueued, plan)
 		f.jobs[receipt.JobID] = &api.WorkerTask{ID: receipt.JobID, Status: api.WorkerStatusPending, ChildSessionID: receipt.ChildSessionID, AgentType: receipt.AgentType}
 	}
@@ -290,7 +291,7 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 		Worker: "surveyor", Instructions: "implement the fix you found", AgentType: "implementer", Goal: "Fix the parser",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || receipt.Accounted != "result-job-1" {
+	if receipt.Outcome != recordrelations.InstructStarted || receipt.Round != 2 || receipt.JobID != "job-2" || receipt.Accounted != "result-job-1" {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 	if len(f.enqueued) != 1 || f.enqueued[0].ScopeMode != "write" || f.enqueued[0].AgentType != "implementer" {
@@ -315,7 +316,7 @@ func TestInstructQueuesForARunningRound(t *testing.T) {
 	testutil.FailErr(t, "admit", err)
 	receipt, err := f.instruct(t, "instruct", workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
 	testutil.FailErr(t, "instruct", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.Round != 1 || len(f.enqueued) != 0 {
+	if receipt.Outcome != recordrelations.InstructQueued || receipt.Round != 1 || len(f.enqueued) != 0 {
 		t.Fatalf("receipt = %+v enqueued = %d", receipt, len(f.enqueued))
 	}
 	// An agent change waits for the round to end.
@@ -337,7 +338,7 @@ func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
 			testutil.FailErr(t, "admit", err)
 			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 			testutil.FailErr(t, "instruct", err)
-			if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.JobID != "job-1" || f.passes != 1 {
+			if receipt.Outcome != recordrelations.InstructQueued || receipt.JobID != "job-1" || f.passes != 1 {
 				t.Fatalf("receipt = %+v passes = %d", receipt, f.passes)
 			}
 		})
@@ -686,7 +687,7 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 	started, stale := 0, 0
 	for i := range 2 {
 		if errs[i] == nil {
-			if receipts[i].Outcome == api.WorkerInstructOutcomeStarted {
+			if receipts[i].Outcome == recordrelations.InstructStarted {
 				started++
 			}
 			continue
@@ -892,7 +893,7 @@ func TestInstructRunningWorkerRefusedMessageRollsBackCharter(t *testing.T) {
 		Worker: "surveyor", Instructions: "change course", Goal: "updated goal",
 	}, f.enqueue("unused-job"))
 	testutil.FailErr(t, "instruct running worker after trigger removed", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.InstructionSeq == 0 {
+	if receipt.Outcome != recordrelations.InstructQueued || receipt.InstructionSeq == 0 {
 		t.Fatalf("receipt = %+v, want queued with non-zero seq", receipt)
 	}
 	reloaded, err = f.records.Worker(t.Context(), f.coord, f.workerID)
@@ -930,7 +931,7 @@ func TestInstructionRechecksBothProfilesButReplaysCommittedWork(t *testing.T) {
 			in.Instructions = "read the parser"
 			retry, err := f.instruct(t, "second", in, f.enqueue("unused"))
 			testutil.FailErr(t, "send after restoring profile", err)
-			if retry.Outcome != api.WorkerInstructOutcomeQueued || len(f.enqueued) != 0 {
+			if retry.Outcome != recordrelations.InstructQueued || len(f.enqueued) != 0 {
 				t.Fatalf("retry %+v started %v", retry, f.enqueued)
 			}
 		})

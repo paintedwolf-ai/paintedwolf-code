@@ -3,18 +3,22 @@ id: WORKER_TYPE_UNAVAILABLE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.agent_type, paintedwolf.rejection_code, paintedwolf.workflow_allowed_agents]
 when: paintedwolf.rejection_code == "WORKER_TYPE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 message: Worker type is unavailable
-what: The requested worker type is not available on this host.
-cause: The worker type or its tool profile could not be resolved on this host.
+what: "The agent {{ paintedwolf.agent_type }} is not available on this host."
+cause: No agent of that name with a set of tools exists here.
 why: Starting an unavailable type cannot create a worker or a durable round record.
-fix: Choose an agent type exposed on the current coordinator tool surface.
+fix: '{% if paintedwolf.workflow_allowed_agents %}Start one of these agents instead: {{ paintedwolf.workflow_allowed_agents }}.{% else %}No other agent can start now.{% endif %}'
 instead: Select an available worker type
 x-paintedwolf-scenarios:
   - id: unknown_type
+    vars:
+      agent_type: missing-worker
+      workflow_allowed_agents: [repo-researcher, implementer]
+  - id: nothing_else
     vars:
       agent_type: missing-worker

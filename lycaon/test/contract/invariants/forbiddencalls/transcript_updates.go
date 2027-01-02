@@ -155,3 +155,84 @@ func reportCardUpdates(r *invariants.Run, pkg *invariants.TypedPackage, updates 
 		})
 	}
 }
+
+// The rule reads types and calls inside the store. It does not see a change
+// function that puts a copy read earlier over the row it is given.
+var storedMessageChanges = []invariants.Invariant{{
+	Name:  "stored-messages-change-on-the-row-of-their-transaction",
+	Claim: "A stored message is changed on the row that its own write transaction reads, so what another writer stored, the reference of a withheld secret included, stays.",
+	Anchors: []invariants.Anchor{
+		invariants.Package("internal/session/store"),
+		invariants.Decl("pkg/api", "Message"),
+	},
+	Check: checkStoredMessageChanges,
+}}
+
+func checkStoredMessageChanges(r *invariants.Run) {
+	pkgs := r.TypedPackages(invariants.Source...)
+	updates := loadTranscriptUpdates(r, pkgs)
+	seen := 0
+	for _, pkg := range pkgs {
+		if pkg.Path != storePath {
+			continue
+		}
+		for i, file := range pkg.Syntax() {
+			f := pkg.Files[i]
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				obj, _ := pkg.Info.Defs[fn.Name].(*types.Func)
+				if !updates.methods[obj] {
+					continue
+				}
+				seen++
+				if obj.Exported() && carriesMessage(obj.Signature().Params()) {
+					r.ReportAt(fn.Name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Body.Pos())}, "%s takes a whole message and updates the stored one; take a MessageChange", obj.Name())
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					id, ok := n.(*ast.Ident)
+					if !ok {
+						return true
+					}
+					if read, ok := pkg.Info.Uses[id].(*types.Func); ok && readsOutsideTransaction(read, pkg.Types) && !updates.updates(read.Origin()) {
+						r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos())}, "%s reads the message outside the transaction that changes it", read.Name())
+					}
+					return true
+				})
+			}
+		}
+	}
+	r.Expect(seen, "store functions that update messages")
+}
+
+// readsOutsideTransaction reports a reader of the store that returns messages
+// and takes neither a transaction nor its queries.
+func readsOutsideTransaction(fn *types.Func, store *types.Package) bool {
+	if fn.Pkg() != store || !fn.Exported() || !carriesMessage(fn.Signature().Results()) {
+		return false
+	}
+	for v := range fn.Signature().Params().Variables() {
+		if ptr, ok := v.Type().(*types.Pointer); ok {
+			switch ptr.Elem().String() {
+			case "database/sql.Tx", internalPath + "db.Queries":
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func carriesMessage(tuple *types.Tuple) bool {
+	for v := range tuple.Variables() {
+		t := v.Type()
+		if slice, ok := t.(*types.Slice); ok {
+			t = slice.Elem()
+		}
+		if isAPIMessageType(t) {
+			return true
+		}
+	}
+	return false
+}

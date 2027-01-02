@@ -39,7 +39,7 @@ import (
 
 // Dependencies defines the required inputs to build the session manager.
 type Dependencies struct {
-	Storage           persistence.Runtime
+	Storage           *persistence.Runtime
 	Catalog           configuration.Catalog
 	Providers         providers.Runtime
 	Execution         execution.Runtime

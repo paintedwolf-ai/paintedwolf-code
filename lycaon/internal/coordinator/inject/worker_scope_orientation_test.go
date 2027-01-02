@@ -63,6 +63,20 @@ func symbolRichJSON(t *testing.T, dir, name string, n int) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o644))
 }
 
+// An outline shows a file's content, so it ends where the project folder ends.
+func TestScopeFileOrientationsStayInsideTheFolder(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "project")
+	testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
+	symbolRichJSON(t, parent, "beside.json", 1)
+	testutil.FailErr(t, "link out", os.Symlink(parent, filepath.Join(dir, "out")))
+	got, err := BuildScopeFileOrientations(t.Context(), dir, api.TaskScope{Paths: []string{"../beside.json", "out/beside.json"}})
+	testutil.FailErr(t, "BuildScopeFileOrientations", err)
+	if len(got) != 0 {
+		t.Errorf("outlined files outside the folder: %+v", got)
+	}
+}
+
 // An outline past the render ceiling must still render, and say what it dropped.
 func TestRenderWorkerTaskAssignmentSurvivesSymbolRichScopeFile(t *testing.T) {
 	dir := t.TempDir()

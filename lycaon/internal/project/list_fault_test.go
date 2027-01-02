@@ -10,8 +10,9 @@ import (
 )
 
 // A stored project that cannot be opened hides no other project, its folder
-// still counts as attached, and it can be removed.
+// still counts as attached, and the project or only its folder can be removed.
 func TestListKeepsProjectsBesideOneThatCannotBeOpened(t *testing.T) {
+	heals := map[string]bool{"host label": true, "folder's date": true, "promotion's date": true}
 	for name, damage := range map[string]string{
 		"host label":       `UPDATE project_roots SET label = 'scratch' WHERE id = 'broken-root'`,
 		"creation date":    `UPDATE projects SET created_at = 'never' WHERE id = 'broken'`,
@@ -51,6 +52,12 @@ func TestListKeepsProjectsBesideOneThatCannotBeOpened(t *testing.T) {
 			testutil.FailErr(t, "load the project for its removal", err)
 			if leaving.Fault == "" || len(leaving.Roots) != 1 {
 				t.Errorf("the project to remove has fault %q and folders %v", leaving.Fault, leaving.Roots)
+			}
+			change, err := registry.DetachRoot(t.Context(), "broken", "broken-root")
+			testutil.FailErr(t, "remove the folder", err)
+			_, err = registry.Get(t.Context(), "broken")
+			if len(change.After.Roots) != 0 || (change.After.Fault == "") != heals[name] || (err == nil) != heals[name] {
+				t.Errorf("without its folder the project has fault %q and folders %v, and opening it says %v", change.After.Fault, change.After.Roots, err)
 			}
 		})
 	}

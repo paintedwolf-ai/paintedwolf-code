@@ -15,8 +15,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Whatever plugin cannot read its file, the other files are scanned, each unread
-// file is named, and the scan does not count as complete.
+// Whatever plugin cannot read its file, or whatever dependency file the scan has
+// no reader for, the other files are scanned, each unread file is named, and the
+// scan counts as complete only for the files it read.
 func TestScalibrScansBesideFilesItCannotRead(t *testing.T) {
 	t.Parallel()
 	healthy, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "test", "testdata", "scan", "package-lock.json"))
@@ -27,10 +28,15 @@ func TestScalibrScansBesideFilesItCannotRead(t *testing.T) {
 		"python/poetry.lock":    "[[package]\nname = ",
 		"web/package-lock.json": "{\"lockfileVersion\": 2, \"packages\": ",
 		"monorepo/other/go.mod": "\x00\x01\x02",
+		"crates/Cargo.lock":     "[[package]\n",
+		"site/composer.lock":    "null\n",
+		"app/gems.locked":       "no section\n",
+		"net/paket.lock":        "NUGET\n",
 	}
 	project := t.TempDir()
 	files := maps.Clone(unreadable)
 	files["package-lock.json"] = string(healthy)
+	files["README.md"] = "No dependencies here.\n"
 	var paths []string
 	for name, body := range files {
 		path := filepath.Join(project, filepath.FromSlash(name))
@@ -57,6 +63,9 @@ func TestScalibrScansBesideFilesItCannotRead(t *testing.T) {
 			want := slices.Sorted(maps.Keys(unreadable))
 			if got := slices.Sorted(maps.Keys(unread)); !slices.Equal(got, want) {
 				t.Errorf("unread files = %v, want %v", got, want)
+			}
+			if read := slices.Sorted(maps.Keys(result.ReadFiles())); !slices.Equal(read, []string{"README.md", "package-lock.json"}) {
+				t.Errorf("read files = %v", read)
 			}
 			coverage := scanoutput.CoverageForResult(result, string(sourcesnapshot.CaptureExact), string(sourcesnapshot.AdmissionScope))
 			if coverage != api.ScanCoveragePartial {

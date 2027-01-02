@@ -146,8 +146,6 @@ type ToolInvocationOut struct {
 	Skill *api.SkillActivation
 	// Process identifies a live process returned by the tool.
 	Process *api.ToolProcessHandle
-	// Verdict is Den UI metadata for a recorded review_loop verdict.
-	Verdict *api.VerdictOutcome
 	// CommandProgram is the settled command program receipt for a portable command call.
 	CommandProgram *api.CommandProgramReceipt
 	// PythonReceiptID is the durable Python receipt ID stored at settlement; empty if not stored.
@@ -545,6 +543,8 @@ type InvocationHost struct {
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
+	// RecordRequestsInto is RecordRequests with out in place of the call's result.
+	RecordRequestsInto func(out *ToolInvocationOut) *shell.RecordRequestHost `json:"-"`
 	// BindRecordReadersForReach adds the relations whose rows depend on the
 	// reach of the connection that reads them, and on what that invocation can read.
 	BindRecordReadersForReach func(ToolContext, *recordrelations.Reach, *recordrelations.Readers) `json:"-"`

@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workflow/publication"
@@ -40,21 +41,29 @@ func (m *Cards) StampFeedbackAnswer(ctx context.Context, sessionID, runID, phase
 		}
 		index = i
 	}
-	if index < 0 || strings.TrimSpace(msgs[index].WorkflowFeedback.Answer) != "" {
+	if index < 0 {
 		return
 	}
-	updated := msgs[index]
-	metaCopy := *updated.WorkflowFeedback
-	metaCopy.Answer = strings.TrimSpace(answer)
-	if id := strings.TrimSpace(answererID); id != "" {
-		metaCopy.ResolvedBy = "user"
-		metaCopy.ResolvedByPersonID = id
-	}
-	updated.WorkflowFeedback = &metaCopy
-	if _, err := m.TranscriptStore.UpdateMessage(ctx, sessionID, updated.ID, updated); err != nil {
+	stored, changed, err := m.TranscriptStore.ChangeMessage(ctx, sessionID, msgs[index].ID, func(msg *api.Message) (bool, error) {
+		if msg.WorkflowFeedback == nil || strings.TrimSpace(msg.WorkflowFeedback.Answer) != "" {
+			return false, nil
+		}
+		feedback := *msg.WorkflowFeedback
+		feedback.Answer = strings.TrimSpace(answer)
+		if id := strings.TrimSpace(answererID); id != "" {
+			feedback.ResolvedBy = "user"
+			feedback.ResolvedByPersonID = id
+		}
+		msg.WorkflowFeedback = &feedback
+		return true, nil
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "answer not shown on its card", "session_id", sessionID, "message_id", msgs[index].ID, "error", err)
 		return
 	}
-	m.Transcript.PublishPatch(ctx, sessionID, updated)
+	if changed {
+		m.Transcript.PublishPatch(ctx, sessionID, stored)
+	}
 }
 
 type Cards struct {
