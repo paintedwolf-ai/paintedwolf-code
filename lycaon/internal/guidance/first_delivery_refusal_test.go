@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
-func firstDeliveryTestLedger(t *testing.T) *evidence.Ledger {
+func firstDeliveryTestLedger(t *testing.T) evidence.Ledger {
 	t.Helper()
 	return evidence.AssembleLedger([]evidence.Record{
 		evidencetest.NumberedDelivery(t, "read#1", "deploy.sh", 1,
