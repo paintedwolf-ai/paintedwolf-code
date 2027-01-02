@@ -404,13 +404,14 @@ describe("FilesTree scratch folder disclosure persistence", () => {
         const buildGoneTree = () => ({
           rows: [
             { address: { root_id: "r1", path: "." }, name: "app", kind: "directory" as const, depth: 0, expanded: true },
+            { address: { root_id: "r1", path: "README.md" }, name: "README.md", kind: "file" as const, depth: 1, expanded: false },
           ],
           sections: [{ kind: "project" as const, start: 0 }],
         });
         const second = createStatefulScratchHost({ viewId: "view-2", outsideLocations: nextLocations, buildTree: buildGoneTree });
         renderTree(second.client, "chat-1");
 
-        await screen.findByText("app");
+        await screen.findByText("README.md");
         await Promise.resolve();
         await Promise.resolve();
         expect(second.discloseCommands).toEqual([]);
