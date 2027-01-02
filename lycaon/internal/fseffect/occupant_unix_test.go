@@ -96,6 +96,12 @@ func TestANameIsTakenOnlyFromWhatWasCompared(t *testing.T) {
 			_, err := Link(LinkRequest{Location: PathLocation(path), Target: "elsewhere", Replace: true, BeforeCommit: compare(before, save)})
 			return err
 		},
+		"hard link": func(t *testing.T, path, before string, save func()) error {
+			src := filepath.Join(filepath.Dir(path), "hardlink-source")
+			testutil.FailErr(t, "seed hardlink source", os.WriteFile(src, []byte("ours"), 0o600))
+			defer func() { _ = os.Remove(src) }()
+			return HardLink(HardLinkRequest{Source: PathLocation(src), Location: PathLocation(path), Replace: true, BeforeCommit: compare(before, save)})
+		},
 		"replace child": child(func(root *os.Root, name string, was Occupant) error { return ReplaceChild(root, "staged", name, was) }),
 		"remove child":  child(func(root *os.Root, name string, was Occupant) error { return RemoveChild(root, "aside", name, was) }),
 	}

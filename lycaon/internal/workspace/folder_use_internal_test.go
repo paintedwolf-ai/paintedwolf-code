@@ -136,3 +136,61 @@ func TestOneStepAtATimeOwnsAFolder(t *testing.T) {
 		})
 	}
 }
+
+// Eviction and removal must not remove a worker's folder while a reader holds
+// the folder gate.
+func TestRemovalAndEvictionRefuseWhileFolderGateIsHeld(t *testing.T) {
+	t.Run("evict", func(t *testing.T) {
+		m, root := restartedFolder(t)
+		view, ok, err := branchView(t.Context(), m.placement.stateRoot, root, sharedUse)
+		if err != nil || !ok {
+			t.Fatalf("open the folder: %t, %v", ok, err)
+		}
+		if err := EvictJobTree(t.Context(), m.placement.stateRoot, root, nil); !errors.Is(err, ErrBranchInUse) {
+			t.Fatalf("EvictJobTree while folder gate held = %v, want ErrBranchInUse", err)
+		}
+		if _, err := os.Stat(root); err != nil {
+			t.Fatalf("folder disappeared while gate was held: %v", err)
+		}
+		view.close(t.Context(), &err)
+		testutil.FailErr(t, "close the view", err)
+	})
+
+	t.Run("evict checkpoint branch", func(t *testing.T) {
+		m, root := restartedFolder(t)
+		view, ok, err := branchView(t.Context(), m.placement.stateRoot, root, sharedUse)
+		if err != nil || !ok {
+			t.Fatalf("open the folder: %t, %v", ok, err)
+		}
+		if err := m.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, ErrBranchRetained) {
+			t.Fatalf("EvictWorkerBranch while folder gate held = %v, want ErrBranchRetained", err)
+		}
+		if _, err := os.Stat(root); err != nil {
+			t.Fatalf("folder disappeared while gate was held: %v", err)
+		}
+		view.close(t.Context(), &err)
+		testutil.FailErr(t, "close the view", err)
+		testutil.FailErr(t, "evict once folder gate is free", m.EvictWorkerBranch(t.Context(), root, nil))
+	})
+
+	t.Run("remove", func(t *testing.T) {
+		m, root := restartedFolder(t)
+		view, ok, err := branchView(t.Context(), m.placement.stateRoot, root, sharedUse)
+		if err != nil || !ok {
+			t.Fatalf("open the folder: %t, %v", ok, err)
+		}
+		project, err := openBranchProject(m.placement.stateRoot, root, false)
+		testutil.FailErr(t, "open project", err)
+		defer func() { _ = project.Close() }()
+		var losses releaseLosses
+		_, err = releaseFolder(t.Context(), m.placement.stateRoot, project, nil, &Binding{ID: BranchName(root), Root: root}, &losses)
+		if !errors.Is(err, ErrBranchInUse) {
+			t.Fatalf("releaseFolder while folder gate held = %v, want ErrBranchInUse", err)
+		}
+		if _, err := os.Stat(root); err != nil {
+			t.Fatalf("folder disappeared while gate was held: %v", err)
+		}
+		view.close(t.Context(), &err)
+		testutil.FailErr(t, "close the view", err)
+	})
+}
