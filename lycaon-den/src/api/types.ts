@@ -13029,7 +13029,7 @@ export interface components {
             observed_verdict?: components["schemas"]["VerificationObservedVerdict"];
             exit_code?: number;
             assertion_satisfied?: boolean;
-            source_match: components["schemas"]["VerificationSourceMatch"];
+            source_match?: components["schemas"]["VerificationSourceMatch"];
             coverage: components["schemas"]["VerificationCoverage"];
             prior_user_intent?: boolean;
             detail_ref?: string;

@@ -831,6 +831,7 @@ var (
 	KeyRefusedListenPorts                       = NewFactKey[[]string]("paintedwolf.refused_listen_ports", oarcore.TypeListString)
 	KeyRefusedMultipleReadGrants                = NewFactKey[bool]("paintedwolf.refused_multiple_read_grants", oarcore.TypeBool)
 	KeyRefusedNestedSandboxProcesses            = NewFactKey[[]string]("paintedwolf.refused_nested_sandbox_processes", oarcore.TypeListString)
+	KeyRefusedOneUseTempPaths                   = NewFactKey[[]string]("paintedwolf.refused_one_use_temp_paths", oarcore.TypeListString)
 	KeyRefusedOwnSocketPaths                    = NewFactKey[[]string]("paintedwolf.refused_own_socket_paths", oarcore.TypeListString)
 	KeyRefusedPathRules                         = NewFactKey[[]string]("paintedwolf.refused_path_rules", oarcore.TypeListString)
 	KeyRefusedProjectFolders                    = NewFactKey[[]string]("paintedwolf.refused_project_folders", oarcore.TypeListString)

@@ -425,6 +425,8 @@ var (
 	SandboxLocalNetworkDenied                   = Code{"SANDBOX_LOCAL_NETWORK_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectDenied                = Code{"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectRequestInvalid        = Code{"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
+	SandboxOneUseTempPath                       = Code{"SANDBOX_ONE_USE_TEMP_PATH", api.ToolResultUiVisibilityBenign}
+	SandboxOneUseTempPathRefused                = Code{"SANDBOX_ONE_USE_TEMP_PATH_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxPathRuleRefused                      = Code{"SANDBOX_PATH_RULE_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}

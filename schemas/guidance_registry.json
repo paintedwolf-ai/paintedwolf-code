@@ -2401,6 +2401,16 @@
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
     },
+    "SANDBOX_ONE_USE_TEMP_PATH": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_capability",
+      "summary": "The requested path `{{ paintedwolf.path }}` is a per-run generated temporary path."
+    },
+    "SANDBOX_ONE_USE_TEMP_PATH_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "In `{{ tool }}`, the sandbox refused access to one-use temporary paths {{ paintedwolf.refused_one_use_temp_paths }}."
+    },
     "SANDBOX_PATH_RULE_REFUSED": {
       "branch_instruction": "Do not retry with another program, spelling, link or copy",
       "category": "control-plane",
