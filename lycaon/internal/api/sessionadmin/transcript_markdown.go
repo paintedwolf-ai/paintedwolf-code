@@ -124,13 +124,14 @@ func writeFileChanges(b *strings.Builder, result *wire.ToolResult) error {
 }
 
 // messagesForMarkdownExport keeps the conversation a person sees: a row's kind
-// must be shown to people and belong to the conversation (its model_history).
+// must be shown to people and belong to the conversation (its model_history). A
+// worker's card belongs to it too: the model has its report from elsewhere.
 // Internal rows and uncommitted draft prose are removed; visible tool calls and
 // results retain their transcript order.
 func messagesForMarkdownExport(messages []wire.Message) []wire.Message {
 	out := make([]wire.Message, 0, len(messages))
 	for _, msg := range messages {
-		if msg.Kind.HiddenFromPerson() || msg.Kind.ExcludedFromModelHistory() {
+		if msg.Kind.HiddenFromPerson() || msg.Kind.ExcludedFromModelHistory() && msg.Kind != wire.MessageKindWorkerCard {
 			continue
 		}
 		if wire.IsInternalTranscriptMessage(msg) {

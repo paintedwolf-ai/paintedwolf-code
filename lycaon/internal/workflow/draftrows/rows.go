@@ -117,9 +117,9 @@ func (p Preparer) Prepare(ctx context.Context, c recordcommits.Commit, requests 
 }
 
 var (
-	_ recordcommits.Service   = (*Compositions)(nil)
-	_ recordcommits.Service   = (*Saves)(nil)
-	_ recordcommits.Reserving = (*Saves)(nil)
-	_ recordcommits.Service   = (*Proposals)(nil)
-	_ recordcommits.Preparer  = Preparer(nil)
+	_ recordcommits.Service  = (*Compositions)(nil)
+	_ recordcommits.Service  = (*Saves)(nil)
+	_ recordcommits.Gated    = (*Saves)(nil)
+	_ recordcommits.Service  = (*Proposals)(nil)
+	_ recordcommits.Preparer = Preparer(nil)
 )

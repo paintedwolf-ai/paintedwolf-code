@@ -143,9 +143,6 @@ func applyToolResultSidecars(
 	if captures.programProgressPublished || (tr.Process != nil && tr.Process.Running) {
 		tr.UiVisibility = api.ToolResultUiVisibilityNormal
 	}
-	if captures.verdict != nil {
-		tr.Verdict = captures.verdict
-	}
 	if captures.commandProgram != nil {
 		tr.CommandProgram = captures.commandProgram
 	}

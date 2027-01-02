@@ -13,7 +13,7 @@ x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
 message: the sandbox refused a terminal control-plane path
-what: The sandbox refused terminal paths. Reads {{ paintedwolf.refused_terminal_read_paths }}; writes {{ paintedwolf.refused_terminal_write_paths }}.
+what: 'The sandbox refused paths of the host.{% if paintedwolf.refused_terminal_read_paths %} Reading: {{ paintedwolf.refused_terminal_read_paths }}.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writing: {{ paintedwolf.refused_terminal_write_paths }}.{% endif %}'
 cause: These paths belong to the host control plane; no approval opens them.
 why: Capability requests cannot authorize access to the host's own authority.
 fix: '{% if paintedwolf.scratch_available %}Use `$scratch` for working files. {% endif %}If host data is required, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to copy it into an attached folder.'

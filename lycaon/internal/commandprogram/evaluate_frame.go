@@ -99,6 +99,8 @@ type frame struct {
 	// failureHandled marks where the checked commands handle one themselves.
 	check          *checkScope
 	failureHandled bool
+	// work notes what the commands of this frame do for a verify that judges them.
+	work *judgedWork
 	// upstream are the pipeline stages before the one this frame runs in.
 	upstream *upstreamStages
 	// judged marks commands a verify judges, and round the loop condition they

@@ -180,10 +180,10 @@ func newPromotionCrashFixture(t *testing.T) (*promotionCrashFixture, *SQLRegistr
 func (f *promotionCrashFixture) recover(t *testing.T) (*Project, error) {
 	t.Helper()
 	reg := f.reopen(t)
-	promotions, err := reg.ListPromotions(t.Context())
+	promoting, err := reg.PromotingProjects(t.Context())
 	testutil.FailErr(t, "list promotions", err)
-	for _, promotion := range promotions {
-		if _, err := NewPromotionEngine(reg, nil).Run(t.Context(), promotion.ProjectID); err != nil {
+	for _, id := range promoting {
+		if _, err := NewPromotionEngine(reg, nil).Run(t.Context(), id); err != nil {
 			return nil, err
 		}
 	}

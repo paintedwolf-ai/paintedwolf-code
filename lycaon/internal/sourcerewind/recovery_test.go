@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
@@ -144,6 +145,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 
 func (f *recoveryFixture) restart(t *testing.T) *sourcerewind.Service {
 	t.Helper()
+	testutil.FailErr(t, "stop the previous source service", f.mutations.Close())
 	restarted := projectsource.NewSourceMutationService(f.handle, f.ledger)
 	testutil.FailErr(t, "recover source mutations", restarted.Recover(t.Context()))
 	return &sourcerewind.Service{Planner: f.ledger.Comparisons, Mutations: restarted}

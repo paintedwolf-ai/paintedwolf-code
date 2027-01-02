@@ -53,7 +53,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		restored = append(restored, gitPath)
 	}
 	opts.Paths = gitPaths
-	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore", root: gitRoot}
+	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore", root: gitRoot, stagedHere: m.stagedHere(tctx, gitRoot)}
 	opts.Review, opts.Approved, opts.ReviewSaved = review.review, review.approved, review.checkDiscarded
 	opts.BeforeWorktree = m.BeforeWorktree
 	result, err := m.Git.Restore(ctx, gitRoot, opts)

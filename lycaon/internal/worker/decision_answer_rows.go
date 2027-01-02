@@ -49,34 +49,29 @@ var (
 
 const answerAccepted = "answered"
 
-// givenAnswer is an answer with the question it was written for.
-type givenAnswer struct {
+// preparedAnswer is an answer with the question it was written for.
+type preparedAnswer struct {
 	Worker     string                    `json:"worker"`
 	Decision   api.WorkerDecisionRequest `json:"decision"`
 	Answer     string                    `json:"answer"`
 	ResolvedBy string                    `json:"resolved_by"`
+	// Message is what the worker reads. The row's facts leave it out.
+	Message *api.Message `json:"message,omitempty"`
 }
 
-// preparedAnswer carries the message that resumes the worker. Rendering reads
-// the prompt packs, which must not happen inside the main transaction.
-type preparedAnswer struct {
-	givenAnswer
-	Message api.Message `json:"message"`
-}
-
-// Prepare binds each answer to the question that is open under its request_id
-// and writes the message that its worker will read.
+// Prepare binds each answer to the question that is open under its request_id.
 func (s *DecisionAnswerRows) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
 	for i, r := range requests {
-		given, err := s.prepare(ctx, c, r)
+		answer, err := s.prepare(ctx, c, r)
 		if err != nil {
 			return nil, rowRefusal(r, err)
 		}
-		answer := preparedAnswer{givenAnswer: given}
-		if answer.Message, err = DecisionAnswerMessage(ctx, given.Decision, given.Answer, given.ResolvedBy); err != nil {
+		message, err := DecisionAnswerMessage(ctx, answer.Decision, answer.Answer, answer.ResolvedBy)
+		if err != nil {
 			return nil, err
 		}
+		answer.Message = &message
 		if out[i], err = literaljson.Marshal(answer); err != nil {
 			return nil, fmt.Errorf("encode prepared answer: %w", err)
 		}
@@ -84,8 +79,8 @@ func (s *DecisionAnswerRows) Prepare(ctx context.Context, c recordcommits.Commit
 	return out, nil
 }
 
-func (s *DecisionAnswerRows) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest) (givenAnswer, error) {
-	out := givenAnswer{ResolvedBy: DecisionResolvedByCoordinator}
+func (s *DecisionAnswerRows) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest) (preparedAnswer, error) {
+	out := preparedAnswer{ResolvedBy: DecisionResolvedByCoordinator}
 	text, err := workerRowText(r, "answer")
 	if err != nil {
 		return out, err
@@ -194,10 +189,11 @@ func (s *DecisionAnswerRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcomm
 		if err != nil {
 			return nil, err
 		}
-		if err := s.Resolver.resolveTx(ctx, tx, answer.Decision, answer.Message); err != nil {
+		if err := s.Resolver.resolveTx(ctx, tx, answer.Decision, *answer.Message); err != nil {
 			return nil, rowRefusal(r, resolveRefusal(answer.Worker, err))
 		}
-		facts, err := literaljson.Marshal(answer.givenAnswer)
+		answer.Message = nil
+		facts, err := literaljson.Marshal(answer)
 		if err != nil {
 			return nil, err
 		}
@@ -225,7 +221,7 @@ func resolveRefusal(worker string, err error) error {
 // Committed wakes the workers that were answered.
 func (s *DecisionAnswerRows) Committed(ctx context.Context, _ recordcommits.Commit, rows []recordcommits.RowResult) {
 	for _, row := range rows {
-		var answer givenAnswer
+		var answer preparedAnswer
 		if json.Unmarshal(row.Facts, &answer) == nil {
 			s.Resolver.announce(ctx, answer.Decision)
 		}
@@ -240,8 +236,8 @@ func decodeAnswer(r recordrelations.WriteRequest) (preparedAnswer, error) {
 	if err := json.Unmarshal(r.Prepared, &answer); err != nil {
 		return answer, fmt.Errorf("%w: answer %d: %w", recordcommits.ErrPreparedUnreadable, r.Position, err)
 	}
-	if answer.Message.Content == "" {
-		return answer, fmt.Errorf("%w: answer %d has no message for its worker", recordcommits.ErrPreparedUnreadable, r.Position)
+	if answer.Message == nil {
+		return answer, fmt.Errorf("%w: answer %d has no message", recordcommits.ErrPreparedUnreadable, r.Position)
 	}
 	return answer, nil
 }

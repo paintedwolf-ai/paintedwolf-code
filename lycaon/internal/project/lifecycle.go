@@ -4,6 +4,19 @@ import (
 	"fmt"
 )
 
+// UnreadableProjectError is a stored project that cannot be opened. The fault is
+// in its own rows: the store works, and so do the other projects.
+type UnreadableProjectError struct {
+	ProjectID string
+	Err       error
+}
+
+func (e *UnreadableProjectError) Error() string {
+	return fmt.Sprintf("project %s cannot be read: %v", e.ProjectID, e.Err)
+}
+
+func (e *UnreadableProjectError) Unwrap() error { return e.Err }
+
 // ValidateLifecycle checks the aggregate invariants shared by every registry.
 func ValidateLifecycle(p *Project) error {
 	if p == nil {

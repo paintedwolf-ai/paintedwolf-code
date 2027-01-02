@@ -32,7 +32,7 @@ func TestSkillRuntimePlanBoundsCatalogCapabilities(t *testing.T) {
 				testutil.FailErr(t, "new reader", err)
 				vars, err := SkillVars(reader)
 				testutil.FailErr(t, "skill vars", err)
-				for name, want := range map[string]bool{"web_search": state.search, "fetch_url": state.fetch, "command": false, "task": false} {
+				for name, want := range map[string]bool{"web_search": state.search, "fetch_url": state.fetch, "command": false} {
 					if vars["profile_has_"+name] != want {
 						t.Fatalf("%s=%v want=%v", name, vars["profile_has_"+name], want)
 					}

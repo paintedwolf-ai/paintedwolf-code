@@ -66,3 +66,38 @@ func TestWorkerGitPolicyUsesTheAddressedProject(t *testing.T) {
 		}
 	}
 }
+
+// A repository outside the attached folders, such as a clone in scratch, never
+// passes for the project: not its history, its instructions or its write roots.
+func TestGitOutsideTheFoldersIsNotTheProject(t *testing.T) {
+	project := projectroot.RootRef{ID: "project", Path: t.TempDir(), IsPrimary: true}
+	for name, roots := range map[string][]projectroot.RootRef{"one folder": {project}, "two folders": {project, {ID: "linked", Path: t.TempDir()}}} {
+		t.Run(name, func(t *testing.T) {
+			clone := t.TempDir()
+			outside := projectroot.RootRef{ID: "outside", Path: projectroot.OutsidePath, Outside: true}
+			tc := tools.ToolContext{Source: tools.InvocationSource{Roots: roots, ActiveRootID: project.ID, OutsideRoot: outside}}
+			scoped, err := withRepoRoot(tc, clone)
+			testutil.FailErr(t, "address the clone", err)
+			if scoped.ActiveRootPath() != clone || !slices.Equal(tools.ConfineRootsForAction(scoped), tools.ConfineRootsForAction(tc)) {
+				t.Fatalf("Git works in %q with write roots %v", scoped.ActiveRootPath(), tools.ConfineRootsForAction(scoped))
+			}
+			ctx := tools.WithAgentPolicy(t.Context(), func(_ context.Context, targets []agentpolicy.Target) error {
+				t.Fatalf("project instructions asked about %+v", targets)
+				return nil
+			})
+			for _, rel := range []string{"file.txt", "AGENTS.md"} {
+				path := filepath.Join(clone, rel)
+				testutil.FailErr(t, "check project instructions", scoped.CheckPathPolicy(ctx, path, true))
+				if _, policy := scoped.AgentPolicyTarget(path); policy {
+					t.Errorf("%s counts as the project's instructions", rel)
+				}
+				if root, _, ok := scoped.RecordedLocation(path); ok && root.ID != outside.ID {
+					t.Errorf("%s is recorded in %q", rel, root.ID)
+				}
+			}
+			if _, policy := scoped.AgentPolicyTarget(filepath.Join(project.Path, "AGENTS.md")); !policy {
+				t.Error("the project's instructions lost their review")
+			}
+		})
+	}
+}

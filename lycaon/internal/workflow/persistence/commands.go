@@ -256,6 +256,16 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	if err != nil {
 		return nil, err
 	}
+	if runstate.ExpectedRevision(ctx) <= 0 {
+		// Without a reviewed revision the cancellation ends the run as it
+		// stands now, also after a write since the caller read it.
+		for i := range runs {
+			if runs[i].ID == target.ID {
+				current := runs[i]
+				target = &current
+			}
+		}
+	}
 	now := time.Now().UTC()
 	queries := db.New(tx)
 	changed, err := queries.CancelActiveRootWorkflowLineage(ctx, db.CancelActiveRootWorkflowLineageParams{

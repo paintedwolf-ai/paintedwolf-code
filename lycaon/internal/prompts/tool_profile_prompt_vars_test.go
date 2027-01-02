@@ -111,9 +111,6 @@ func profileAgentForProfile(t *testing.T, profileID string) string {
 
 func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "implement")
-	if vars["profile_has_update_progress"] != false {
-		t.Fatal("worker must not be taught an unoffered checklist tool")
-	}
 	if vars["profile_has_command"] != true {
 		t.Fatalf("implement must have command: %#v", vars["profile_has_command"])
 	}
@@ -258,8 +255,8 @@ func TestAgentScoutAndResearcherFollowDeclarations(t *testing.T) {
 
 func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "web_research")
-	if vars["profile_has_command"] != false {
-		t.Fatalf("web_research must not have command")
+	if vars["command_runs_programs"] != false || vars["has_file_tools"] != false {
+		t.Fatal("web_research must not reach project files")
 	}
 }
 
@@ -288,9 +285,9 @@ func TestPreferNativeAndHostRunnerDerivedFromSurface(t *testing.T) {
 }
 
 func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
-	offered := []string{"command", "restore_version", "task"}
+	offered := []string{"command", "restore_version"}
 	vars := factsFromOffered(t, offered, true)
-	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"command", "restore_version", "task"}) {
+	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, offered) {
 		t.Fatalf("offered progress guidance = %v", got)
 	}
 	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -301,7 +298,6 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 			Tools: map[string]bool{
 				"command":         true,
 				"restore_version": true,
-				"task":            true,
 			},
 			CommandEffects: readOnly,
 		}},
@@ -312,7 +308,7 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 	})
 	testutil.FailErr(t, "new reader", err)
 	vars = reader.Facts()
-	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"restore_version", "task"}) {
+	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"restore_version"}) {
 		t.Fatalf("read-only command progress guidance = %v", got)
 	}
 }

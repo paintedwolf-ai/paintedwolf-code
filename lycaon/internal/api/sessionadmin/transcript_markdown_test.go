@@ -113,7 +113,7 @@ func TestRenderTranscriptMarkdownDropsInternalRowsAndLabelsRoles(t *testing.T) {
 }
 
 // The export holds exactly the kinds shown to a person that belong to the
-// conversation.
+// conversation, and the cards of workers.
 func TestRenderTranscriptMarkdownExportsConversationShownToPerson(t *testing.T) {
 	t.Parallel()
 	for _, kind := range wire.AllMessageKindValues() {
@@ -123,7 +123,7 @@ func TestRenderTranscriptMarkdownExportsConversationShownToPerson(t *testing.T) 
 			md := renderTranscriptMarkdown(t, []wire.Message{{
 				Role: wire.MessageRoleUser, Kind: kind, Content: content, Visibility: wire.MessageVisibilityTranscript,
 			}}, transcriptMarkdownOpts{SessionID: "s"})
-			want := !kind.HiddenFromPerson() && !kind.ExcludedFromModelHistory()
+			want := !kind.HiddenFromPerson() && !kind.ExcludedFromModelHistory() || kind == wire.MessageKindWorkerCard
 			if exported := strings.Contains(md, content); exported != want {
 				t.Fatalf("exported = %t, want %t (hidden from person %t, excluded from model history %t):\n%s",
 					exported, want, kind.HiddenFromPerson(), kind.ExcludedFromModelHistory(), md)

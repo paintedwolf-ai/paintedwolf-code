@@ -62,6 +62,8 @@ type ApprovalResult struct {
 	DenyCode policycode.Code
 	// DenySubject is the path the block names, so the reject can cite it.
 	DenySubject string
+	// DenyReadAsks reports that a person can release DenySubject to one exact read.
+	DenyReadAsks bool
 	// Decision names the gates and facts requiring an answer.
 	Decision *gate.Decision
 	// MatchedRules are ordered from device to project scope.

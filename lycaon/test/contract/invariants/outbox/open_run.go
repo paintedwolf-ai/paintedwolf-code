@@ -19,7 +19,7 @@ var RunFamily = invariants.Family{Name: "open-run", Invariants: []invariants.Inv
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/workflow/runstate", "RequireOpenRun"),
 			invariants.Decl("internal/workflow/runstate", "RefuseEnded"),
-			invariants.Decl("internal/workflow/persistence", "Transactions.revisionConflict"),
+			invariants.Decl("internal/workflow/persistence", "revisionConflictAt"),
 		},
 		Exempt: runRecords, Check: additionsAskTheirRun,
 	},
@@ -28,10 +28,9 @@ var RunFamily = invariants.Family{Name: "open-run", Invariants: []invariants.Inv
 // runDoors ask whether a run takes work. A write at the revision the run was
 // read at asks too: it reports the conflict when the run ended meanwhile.
 var runDoors = map[string]bool{
-	lycaonModule + "/internal/workflow/runstate.RequireOpenRun":                           true,
-	lycaonModule + "/internal/workflow/runstate.RefuseEnded":                              true,
-	"(*" + lycaonModule + "/internal/workflow/persistence.Transactions).revisionConflict": true,
-	lycaonModule + "/internal/workflow/persistence.revisionConflictAt":                    true,
+	lycaonModule + "/internal/workflow/runstate.RequireOpenRun":        true,
+	lycaonModule + "/internal/workflow/runstate.RefuseEnded":           true,
+	lycaonModule + "/internal/workflow/persistence.revisionConflictAt": true,
 }
 
 // runRecords give a run a row that starts nothing, each with the reason an
@@ -45,6 +44,7 @@ var runRecords = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Observe", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:BindRun", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:SeedIfMissing", Reason: "names the run beside the plan of the session, which outlives the run"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/progresstest/store.go:commit", Reason: "writes the plan of the session for a test, as Observe does"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintItem", Reason: "gives out an item number of the plan of the session and names no run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintCheck", Reason: "gives out a check number of the plan of the session and names no run"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_sessions.go:createSession", Reason: "opens a session with its first messages, which name no run"},

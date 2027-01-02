@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -64,7 +66,27 @@ func sessionAuthoredPaths(ctx context.Context, tctx tools.ToolContext) ([]string
 	if reader == nil {
 		return nil, nil
 	}
-	return reader.SessionAuthoredPaths(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Source.ActiveRootID)
+	rootID := tctx.Source.ActiveRootID
+	active, err := projectroot.ActiveRoot(tctx.Source.Roots, rootID)
+	outside := err == nil && active.External
+	if outside {
+		if rootID = tctx.Source.OutsideRoot.ID; rootID == "" {
+			return nil, nil
+		}
+	}
+	paths, err := reader.SessionAuthoredPaths(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, rootID)
+	if err != nil || !outside {
+		return paths, err
+	}
+	// Outside files are recorded by their place on the machine.
+	repository := fspath.CanonicalPath(active.Path)
+	var within []string
+	for _, path := range paths {
+		if rel, err := filepath.Rel(repository, projectroot.OutsideAbs(path)); err == nil && filepath.IsLocal(rel) {
+			within = append(within, filepath.ToSlash(rel))
+		}
+	}
+	return within, nil
 }
 
 // splitAuthored keeps authored paths that still differ from HEAD, in authored
