@@ -9,8 +9,8 @@ import (
 )
 
 func TestProjectWritingRoutesHoldTheProject(t *testing.T) {
-	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "project-writing-routes-hold-the-project")
+	rule.Exempt = nil
 	for _, tc := range []struct {
 		name, route string
 		want        invariantstest.Outcome
@@ -24,7 +24,6 @@ func TestProjectWritingRoutesHoldTheProject(t *testing.T) {
 		{"session git change without hold", `s.registerV1Operation(nil, opWriteSession, changeGit)`, invariantstest.Violates},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/fseffect/replace.go": `package fseffect
 func Replace() {}

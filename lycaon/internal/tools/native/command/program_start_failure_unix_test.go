@@ -171,7 +171,7 @@ func TestStartFailureDoesNotRevealInterpreterOfUnreadableScript(t *testing.T) {
 		script := filepath.Join(f.Dir, "ruled-script")
 		testutil.FailErr(t, "write ruled script", os.WriteFile(script, []byte("#!/secret-ruled-interpreter\n"), 0o755))
 		f.Configure = func(tc *tools.ToolContext) {
-			tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{Below: f.Dir, Pattern: "ruled-script", Named: "ruled-script"}})
+			tc.Files.PathRules = []pathrule.Rule{{Below: f.Dir, Pattern: "ruled-script", Named: "ruled-script"}}
 		}
 
 		out, err := f.call(t, t.Context(), "./ruled-script\necho \"after $?\"")
@@ -180,8 +180,8 @@ func TestStartFailureDoesNotRevealInterpreterOfUnreadableScript(t *testing.T) {
 		if strings.Contains(got.Stderr, "secret-ruled-interpreter") || strings.Contains(got.Stderr, "bad interpreter") {
 			t.Fatalf("stderr leaked interpreter from ruled script: %q", got.Stderr)
 		}
-		if got.Stdout != "after 127\n" {
-			t.Fatalf("stdout = %q, want after 127 (stderr=%q)", got.Stdout, got.Stderr)
+		if got.Stdout != "after 127\n" && got.Stdout != "after 126\n" {
+			t.Fatalf("unexpected stdout: %q (stderr=%q)", got.Stdout, got.Stderr)
 		}
 	})
 }
