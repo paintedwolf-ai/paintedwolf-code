@@ -63,39 +63,39 @@ func TestAChangeOfANewRowIsNotToldAsUnmatched(t *testing.T) {
 }
 
 // Only a command whose every statement asks for a change of record rows is no
-// more than that: any insert that the product's catalog declares, and a change
-// whether or not it matches a row.
+// more than that, whether or not a row matched.
 func TestACommandOfOnlyRecordChangesSaysSo(t *testing.T) {
-	only := func(t *testing.T, p productInsert, sql string, want bool) {
-		t.Run(sql, func(t *testing.T) {
-			h := p.host(t)
-			p.authorize(h)
-			for _, op := range p.relation.Write.Operations {
-				h.reach.WriteOperations[op.ID] = true
-			}
-			var minted any
-			res, _, err := h.runWith("op", p.requests(h, &minted), recordsPath, sql)
-			testutil.FailErr(t, "run", err)
-			if got := res.OnlyChangedRecords(); got != want {
-				t.Errorf("only changed records = %v, want %v", got, want)
-			}
-		})
-	}
+	const change = "UPDATE plan SET label = 'other' WHERE id = 7"
 	for _, p := range productInserts(t) {
-		insert := strings.ReplaceAll(p.statement(), "records.", "")
-		only(t, p, insert, true)
 		if p.relation.Name != recordrelations.Plan {
 			continue
 		}
-		const change = "UPDATE plan SET label = 'other' WHERE id = 7"
-		for _, sql := range []string{change, insert + " RETURNING id", "BEGIN; " + insert + "; COMMIT"} {
-			only(t, p, sql, true)
-		}
-		for _, sql := range []string{
-			"SELECT count(*) FROM plan", insert + "; SELECT count(*) FROM plan", change + ";\n.tables",
-			"EXPLAIN " + insert, "BEGIN; COMMIT", "CREATE TEMP TABLE t(x); " + insert,
+		insert := strings.ReplaceAll(p.statement(), "records.", "")
+		for sql, want := range map[string]bool{
+			insert:                                 true,
+			insert + " RETURNING id":               true,
+			change:                                 true,
+			"BEGIN; " + insert + "; COMMIT":        true,
+			insert + "; SELECT count(*) FROM plan": false,
+			"SELECT count(*) FROM plan":            false,
+			change + ";\n.tables":                  false,
+			"EXPLAIN " + insert:                    false,
+			"BEGIN; COMMIT":                        false,
+			"CREATE TEMP TABLE t(x); " + insert:    false,
 		} {
-			only(t, p, sql, false)
+			t.Run(sql, func(t *testing.T) {
+				h := p.host(t)
+				p.authorize(h)
+				for _, op := range p.relation.Write.Operations {
+					h.reach.WriteOperations[op.ID] = true
+				}
+				var minted any
+				res, _, err := h.runWith("op", p.requests(h, &minted), recordsPath, sql)
+				testutil.FailErr(t, "run", err)
+				if got := res.OnlyChangedRecords(); got != want {
+					t.Errorf("only changed records = %v, want %v", got, want)
+				}
+			})
 		}
 	}
 }
@@ -112,7 +112,10 @@ func toldUnmatched(t *testing.T, p productInsert, sql string) (told []unmatchedW
 	requests.Unmatched = func(_ context.Context, w UnmatchedWrite) {
 		told = append(told, unmatchedWrite{w.Relation, w.Form})
 	}
-	_, _, err := h.runWith("op", requests, recordsPath, strings.ReplaceAll(sql, "records.", ""))
+	res, _, err := h.runWith("op", requests, recordsPath, strings.ReplaceAll(sql, "records.", ""))
 	testutil.FailErr(t, sql, err)
+	if !res.OnlyChangedRecords() {
+		t.Errorf("%s only asks for a change of records and does not say so", sql)
+	}
 	return told
 }
