@@ -485,14 +485,15 @@ func (r FilesystemRules) grantAdmits(access FilesystemAccess, layer FloorLayer, 
 			return false
 		}
 	case AccessRead:
+		if ControlPlanePathDenied(grantCanon, false, "", "") {
+			return false
+		}
 		switch layer {
 		case FloorReadConfigured, FloorReadKeyMaterial:
-			sim.insertAllowBefore(fsRule{op: opRead, allow: true, matches: []fsMatch{{literal: grantCanon}, {subpath: grantCanon}}},
-				FloorReadControlPlane)
+			sim.rules = append(sim.rules, fsRule{op: opRead, allow: true, matches: []fsMatch{{literal: grantCanon}, {subpath: grantCanon}}})
 		case FloorPathRuleRead:
 			sim.pathRules = nil
-			sim.insertAllowBefore(fsRule{op: opRead, allow: true, matches: []fsMatch{{literal: grantCanon}, {subpath: grantCanon}}},
-				FloorReadControlPlane)
+			sim.rules = append(sim.rules, fsRule{op: opRead, allow: true, matches: []fsMatch{{literal: grantCanon}, {subpath: grantCanon}}})
 		default:
 			return false
 		}
