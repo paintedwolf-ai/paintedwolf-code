@@ -79,15 +79,15 @@ func TestTwoWorkersOneFinishesNoWakeSecondFinishesDetachesOnce(t *testing.T) {
 
 	// Two workers running when the coordinator's own program parks.
 	f.workers = workerReading(1,
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateWorking, JobStatus: api.WorkerJobStatusRunning},
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateWorking, JobStatus: api.WorkerJobStatusRunning},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning},
 	)
 	call := f.parkDetachable(t, "prog-loop", "cmd-7", runningJSON, false, false)
 
 	// First worker finishes while second still runs: no wake, lease stays armed.
 	f.workers = workerReading(2,
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateWorking, JobStatus: api.WorkerJobStatusRunning},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning},
 	)
 	f.loop.Subscriptions.resolveOwedWait(t.Context(), parkSession, OwedResult{
 		Wake: anchor.WorkerTaskFinished, Subject: "job-1", EndsWait: true, StartsTurn: true,
@@ -102,8 +102,8 @@ func TestTwoWorkersOneFinishesNoWakeSecondFinishesDetachesOnce(t *testing.T) {
 
 	// Second worker finishes: workers_idle is satisfied -> detach (never stop) and open one turn.
 	f.workers = workerReading(3,
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
 	)
 	f.loop.Subscriptions.resolveOwedWait(t.Context(), parkSession, OwedResult{
 		Wake: anchor.WorkerTaskFinished, Subject: "job-2", EndsWait: true, StartsTurn: true,
@@ -143,8 +143,8 @@ func TestBlockedWorkersDetachParkedOwnProgramWithSpecificNotice(t *testing.T) {
 		{
 			name: "second_worker_asks_decision",
 			reading: workerReading(2,
-				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
-				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateAsking, JobStatus: api.WorkerJobStatusRunning},
+				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
+				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"}, State: api.WorkerStateAsking, JobStatus: api.WorkerStatusRunning},
 			),
 			wake:        anchor.WorkerTaskFinished,
 			subject:     "job-2",
@@ -153,7 +153,7 @@ func TestBlockedWorkersDetachParkedOwnProgramWithSpecificNotice(t *testing.T) {
 		{
 			name: "failed_prerequisite_blocks_dependent",
 			reading: workerReading(2,
-				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateFailed, JobStatus: api.WorkerJobStatusFailed},
+				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateFailed, JobStatus: api.WorkerStatusFailed},
 				workeroutcomes.WorkerReading{
 					Key:          workeroutcomes.WorkerRoundKey{WorkerName: "beta", JobID: "job-2"},
 					State:        api.WorkerStateWaiting,
@@ -217,13 +217,13 @@ func TestParkedProgramAtHostWaitIsUntouchedByFinishedOrAskingWorkers(t *testing.
 		{
 			name: "wait_on_records_when_workers_finish",
 			reading: workerReading(2,
-				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
+				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
 			),
 		},
 		{
 			name: "wait_on_job_when_worker_asks",
 			reading: workerReading(2,
-				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateAsking, JobStatus: api.WorkerJobStatusRunning},
+				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateAsking, JobStatus: api.WorkerStatusRunning},
 			),
 			needsDec: true,
 		},
@@ -288,7 +288,7 @@ func TestOpenPersonQuestionApprovalAndGateProtectParkedProgram(t *testing.T) {
 			deps.WorkflowSource = workflowFixturePorts(tc.wf)
 			f.loop.SetDeps(deps)
 			f.workers = workerReading(2,
-				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
+				workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
 			)
 			call := f.parkDetachable(t, "prog-held", "cmd-held", `{"state":"running"}`, false, false)
 
@@ -345,7 +345,7 @@ func TestWorkerDeliversBeforeProgramParksOpensOneTurnWhenTurnEnds(t *testing.T) 
 
 	// Worker delivers BEFORE the command parks.
 	f.workers = workerReading(2,
-		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
+		workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
 	)
 	f.loop.Owed.Ask(t.Context(), parkSession)
 
@@ -373,7 +373,7 @@ func TestRestartWithParkedLeaseAndOwedWorkerOpensOneTurn(t *testing.T) {
 	t.Run("armed_parked_lease_at_restart", func(t *testing.T) {
 		before := newParkFixture(t)
 		before.workers = workerReading(2,
-			workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
+			workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
 		)
 		before.parkDetachable(t, "prog-restart-1", "cmd-r1", `{"state":"running"}`, false, false)
 
@@ -419,7 +419,7 @@ func TestRestartWithParkedLeaseAndOwedWorkerOpensOneTurn(t *testing.T) {
 	t.Run("detached_undelivered_lease_at_restart", func(t *testing.T) {
 		before := newParkFixture(t)
 		before.workers = workerReading(2,
-			workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerJobStatusComplete},
+			workeroutcomes.WorkerReading{Key: workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"}, State: api.WorkerStateDelivered, JobStatus: api.WorkerStatusComplete},
 		)
 		// Block RunWaitResume before crash so the detached lease stays resolved with resume_delivered=0.
 		depsBefore := loopDepsSnapshotForTest(before.loop)

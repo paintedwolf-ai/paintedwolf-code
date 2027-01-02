@@ -60,7 +60,7 @@ func TestScriptedLoopParksAndDetachesOnFinishedWorkerThenEndsOnceAfterLanding(t 
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:       workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "job-1"},
 					State:     api.WorkerStateWorking,
-					JobStatus: api.WorkerJobStatusRunning,
+					JobStatus: api.WorkerStatusRunning,
 				}},
 			}
 			var owedOpen atomic.Bool
@@ -113,7 +113,7 @@ func TestScriptedLoopParksAndDetachesOnFinishedWorkerThenEndsOnceAfterLanding(t 
 					Workers: []workeroutcomes.WorkerReading{{
 						Key:       workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "job-1"},
 						State:     api.WorkerStateDelivered,
-						JobStatus: api.WorkerJobStatusComplete,
+						JobStatus: api.WorkerStatusComplete,
 					}},
 				}
 				workersMu.Unlock()
@@ -227,7 +227,7 @@ func TestRealHostJobWaitIsNotTouchedWhenWorkersFinish(t *testing.T) {
 		Workers: []workeroutcomes.WorkerReading{{
 			Key:       workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "job-1"},
 			State:     api.WorkerStateDelivered,
-			JobStatus: api.WorkerJobStatusComplete,
+			JobStatus: api.WorkerStatusComplete,
 		}},
 	}
 	resumed := make(chan WaitDelivery, 2)
