@@ -12,8 +12,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/config"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 )
 
 // Skill is one loaded SKILL.md document.
