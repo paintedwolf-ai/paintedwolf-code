@@ -72,7 +72,8 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 			if workflowdef.PhaseHasGate(p, "fanout_planned") {
 				addIfWritable(recordrelations.FanoutLegs)
 			}
-			if workflowdef.PhaseHasGate(p, "worker_cycle_ready") || p.ReviewLoop != nil || reader.CanWriteRecordRelation(recordrelations.Workers, recordrelations.WriteFormInsert) {
+			canSpawn, _ := reader.Facts()["can_spawn_workers"].(bool)
+			if canSpawn && (workflowdef.PhaseHasGate(p, "worker_cycle_ready") || p.ReviewLoop != nil || reader.CanWriteRecordRelation(recordrelations.Workers, recordrelations.WriteFormInsert)) {
 				addIfWritable(recordrelations.Workers)
 			}
 			for _, g := range p.Gates {
