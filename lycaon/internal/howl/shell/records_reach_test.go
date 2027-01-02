@@ -233,10 +233,10 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 // reports partial overall while leaving the complete side's Source.Reason empty.
 func TestRecordsReachIndependentCoverage(t *testing.T) {
 	completeSrc := staticSource{rows: map[string][][]any{
-		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go"}},
+		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go", nil, "v1"}},
 	}}
 	partialSrc := staticSource{incomplete: true, rows: map[string][][]any{
-		"definitions": {{"d2", "f", "b.f", "function", "b.go", int64(1), int64(1), "go"}},
+		"definitions": {{"d2", "f", "b.f", "function", "b.go", int64(1), int64(1), "go", nil, "v1"}},
 	}}
 	reach := &recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true}
 	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
@@ -450,7 +450,7 @@ func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
 		LoopbackProbe: true,
 	}
 	rootSrc := staticSource{rows: map[string][][]any{
-		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go"}},
+		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go", nil, "v1"}},
 	}}
 	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
 		"records.db": newRecordsLease("records", readers, narrowReach),

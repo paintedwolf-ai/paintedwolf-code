@@ -54,6 +54,25 @@ var errDatabasesClosed = errors.New("session databases are closed or need recove
 // read the host's own store cannot establish damage or lost access.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	f, err := m.openDatabaseFrame(ctx, sess, profile)
+	if errors.Is(err, errNoRound) {
+		return nil, workspace.ErrUnavailable
+	}
+	return f, workspace.Unreadable(err)
+}
+
+// PromptDatabaseFrame returns the session's database frame, or the parent
+// chat's ledger frame when a worker's round has not opened its own yet, so the
+// ledger is the single source of database names.
+func (m *Service) PromptDatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
+	f, err := m.openDatabaseFrame(ctx, sess, profile)
+	if errors.Is(err, errNoRound) && sess != nil && sess.IsWorkerChild() && sess.ParentSessionID != "" && m.store != nil {
+		if parent, pErr := m.store.Get(ctx, sess.ParentSessionID); pErr == nil && parent != nil {
+			f, err = m.openDatabaseFrame(ctx, parent, "")
+		}
+	}
+	if errors.Is(err, errNoRound) {
+		return nil, workspace.ErrUnavailable
+	}
 	return f, workspace.Unreadable(err)
 }
 
@@ -68,10 +87,6 @@ func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, prof
 		profile = toolprofiles.DefaultToolProfileID
 	}
 	assignment, err := m.databaseAssignment(ctx, sess)
-	if errors.Is(err, errNoRound) {
-		// The instructions of a worker's next round are written before it runs.
-		return nil, workspace.ErrUnavailable
-	}
 	if err != nil {
 		return nil, err
 	}

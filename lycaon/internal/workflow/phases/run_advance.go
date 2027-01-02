@@ -220,7 +220,7 @@ func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
 		if run.Status == api.WorkflowRunStatusComplete && !opts.InReconcile && m.Settlement != nil {
-			if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
+			if _, _, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID); err != nil {
 				return nil, 0, err
 			}
 		}
@@ -276,12 +276,13 @@ func (m *Service) finishPhaseEntry(
 	}
 	pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
 	if pendingChildInvoke && !opts.InReconcile && m.Settlement != nil {
-		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		reconciled, recEntryID, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID)
 		if err != nil && enterErr == nil {
 			enterErr = err
 		}
 		if reconciled != nil {
 			run = reconciled
+			entryID = recEntryID
 		}
 	}
 	if enterErr == nil && hasEnteredDef && !terminalSink && !pendingChildInvoke &&
@@ -322,12 +323,12 @@ func (m *Service) finishPhaseEntry(
 		return nil, 0, enterErr
 	}
 	if terminalSink && !opts.InReconcile && m.Settlement != nil {
-		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		reconciled, recEntryID, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID)
 		if err != nil {
 			return nil, 0, err
 		}
 		if reconciled != nil {
-			return reconciled, entryID, nil
+			return reconciled, recEntryID, nil
 		}
 	}
 	return run, entryID, nil
@@ -499,8 +500,8 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts Adva
 			if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok &&
 				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
 				unlockVars()
-				reconciled, recErr := m.Settlement.ReconcileRun(ctx, run.ID)
-				return reconciled, currentEntryID, recErr
+				reconciled, recEntryID, recErr := m.Settlement.ReconcileRunWithEntry(ctx, run.ID)
+				return reconciled, recEntryID, recErr
 			}
 		}
 		held, holdErr := m.holdAutoAdvance(ctx, run, check)

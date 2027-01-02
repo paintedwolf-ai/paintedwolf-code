@@ -270,11 +270,15 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 			cause = isolation.PathDenialNonHumanRejected
 		}
 	}
-	return command.SandboxReadPathResult{
+	out := command.SandboxReadPathResult{
 		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
 		DenialCause: cause, ApprovalResolvedBy: resolved.ResolvedBy,
 		ProposedReadPath: proposed, UserGuidance: resolved.UserGuidance,
-	}, nil
+	}
+	if resolved.Authorized {
+		out.Access = &pathgrant.Path{Path: proposed, Access: pathgrant.AccessRead, Tree: pathSubject.Folder}
+	}
+	return out, nil
 }
 
 func (b *WriteRootCheckpointBroker) buildReadPathCard(

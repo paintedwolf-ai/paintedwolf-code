@@ -15,7 +15,9 @@ import (
 func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers {
 	t.Helper()
 	fieldStr := fakeFieldString(t)
-	readers := &recordrelations.Readers{}
+	readers := &recordrelations.Readers{
+		FileTextShown: func(context.Context, recordrelations.FileText) error { return nil },
+	}
 	v := reflect.ValueOf(readers).Elem()
 	for _, rel := range catalogRelations(t) {
 		field := v.FieldByName(goName(string(rel.Name)))
@@ -23,8 +25,12 @@ func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers
 			t.Fatalf("no reader slot for %s", rel.Name)
 		}
 		relName := rel.Name
+		hasFileText := len(rel.FileText) > 0
 		rowType := field.Type().Out(0).Elem()
-		field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+		field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
+			if hasFileText {
+				args[1].Interface().(recordrelations.Request).ShowsFileText(recordrelations.FileText{RootID: "r1", Path: "a.go", Text: "x"})
+			}
 			row := reflect.New(rowType).Elem()
 			for i := range row.NumField() {
 				sf := rowType.Field(i)

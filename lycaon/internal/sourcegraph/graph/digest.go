@@ -55,5 +55,11 @@ func (s *Source) snapshot(data rows, inventory, history bool) relation.Snapshot 
 		base = "history:" + s.baseDigest
 	}
 	digest := fingerprint("approved-inputs/v1", strconv.Itoa(relation.SchemaVersion), s.id.RootID, s.id.Visibility, s.id.Label, version, live, base)
-	return relation.Snapshot{ID: s.id.SnapshotID, Tables: data, ContentDigest: digest}
+	var defSpans map[string]relation.DefinitionSpan
+	if s.live != nil && len(s.live.defSpans) > 0 {
+		defSpans = s.live.defSpans
+	} else if len(s.answer.defSpans) > 0 {
+		defSpans = s.answer.defSpans
+	}
+	return relation.Snapshot{ID: s.id.SnapshotID, Tables: data, ContentDigest: digest, DefinitionSpans: defSpans}
 }

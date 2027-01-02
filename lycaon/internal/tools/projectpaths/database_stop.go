@@ -57,9 +57,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_files_total"] = filling.Total
 		}
 	}
-	if reason == shell.RecordsFailed {
-		slog.Error("record change failed", "error", causes(err))
-	}
+	logRecordStop(reason, err)
 	code := policycode.CommandDatabaseStateUnverified
 	if reason.IsStopped() {
 		code = policycode.CommandDatabaseStopped
@@ -201,6 +199,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, ReviewDetails: review, NoFallback: true}
+}
+
+func logRecordStop(reason shell.ErrorKind, err error) {
+	if reason == shell.RecordsFailed {
+		slog.Error("record change failed", "error", causes(err))
+	} else if reason == shell.Execution {
+		if _, ok := shell.RecoveryDatabase(err); ok {
+			slog.Error("record read failed", "error", causes(err))
+		}
+	}
 }
 
 // sqlFaultFacts states where SQL does not compile, and why, in the author's own

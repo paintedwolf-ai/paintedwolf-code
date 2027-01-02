@@ -29,7 +29,7 @@ func apiFiles(r *invariants.Run) []*ast.File {
 // serverRoutes are the routes internal/api registers, generated operations
 // resolved.
 func serverRoutes(r *invariants.Run) []wirespec.Route {
-	return invariants.Part(r.Corpus, "server routes", func() ([]wirespec.Route, error) {
+	return invariants.FamilyPart(r.Corpus, "server routes", func() ([]wirespec.Route, error) {
 		var files []*ast.File
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
 			if f.Dir == "internal/api" && wirespec.IsRouteFile(path.Base(f.Rel)) {
@@ -42,7 +42,7 @@ func serverRoutes(r *invariants.Run) []wirespec.Route {
 
 // specRoutes are the operations docs/openapi.yaml documents.
 func specRoutes(r *invariants.Run) []wirespec.Route {
-	return invariants.Part(r.Corpus, "openapi routes", func() ([]wirespec.Route, error) {
+	return invariants.FamilyPart(r.Corpus, "openapi routes", func() ([]wirespec.Route, error) {
 		return spec(r).Routes()
 	})
 }

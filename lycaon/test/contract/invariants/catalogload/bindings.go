@@ -26,7 +26,7 @@ type stockBindings struct {
 }
 
 func bindings(r *invariants.Run) stockBindings {
-	return invariants.Part(r.Corpus, "anchor bindings", func() (stockBindings, error) {
+	return invariants.FamilyPart(r.Corpus, "anchor bindings", func() (stockBindings, error) {
 		var out stockBindings
 		var err error
 		out.Registry, err = anchor.LoadRegistryFromConfigRoot()

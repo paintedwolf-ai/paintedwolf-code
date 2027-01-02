@@ -52,7 +52,7 @@ type conventionSpec struct {
 
 // conventions indexes the operations of the document once per corpus.
 func conventions(r *invariants.Run) *conventionSpec {
-	return invariants.Part(r.Corpus, "openapi conventions", func() (*conventionSpec, error) {
+	return invariants.FamilyPart(r.Corpus, "openapi conventions", func() (*conventionSpec, error) {
 		return indexConventions(invariantDoc(r)), nil
 	})
 }

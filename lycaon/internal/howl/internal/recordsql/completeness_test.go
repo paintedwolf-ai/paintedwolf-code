@@ -7,11 +7,12 @@ import (
 	"reflect"
 	"testing"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
 )
 
 func TestCompletenessRulesAndCoverageTable(t *testing.T) {
@@ -59,7 +60,11 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			rowType := field.Type().Out(0).Elem()
 			fieldStr := fakeFieldString(t)
 			currentInc := []recordrelations.Incomplete{{Reason: reason, Subject: "sub-1", Count: 2}}
-			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+			hasFileText := len(rel.FileText) > 0
+			field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
+				if hasFileText {
+					args[1].Interface().(recordrelations.Request).ShowsFileText(recordrelations.FileText{RootID: "r1", Path: "a.go", Text: "x"})
+				}
 				row := reflect.New(rowType).Elem()
 				for i := range row.NumField() {
 					f := row.Field(i)

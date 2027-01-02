@@ -1,6 +1,6 @@
 ```sh
 sqlite3 {{ coordination_records }} <<'SQL'
-INSERT INTO notes(worker_id, text, reply_to) VALUES ('NAME', 'WHAT IT SHOULD KNOW', json_array(NUMBER));
+{% if worker_leg %}INSERT INTO notes(text, reply_to) VALUES ('WHAT IT SHOULD KNOW', json_array(<number>));{% else %}INSERT INTO notes(worker_id, text, reply_to) VALUES ('NAME', 'WHAT IT SHOULD KNOW', json_array(<number>));{% endif %}
 SQL
 ```
 

@@ -442,6 +442,12 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true})
 }
 
+// ReconcileRunWithEntry reconciles runID and returns the settled run together
+// with its current committed phase entry identity.
+func (m *Children) ReconcileRunWithEntry(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	return m.reconcileRunWithEntry(ctx, runID, reconcileOptions{wakeUnchanged: true})
+}
+
 // ReconcileRunWithAdvanceHook reconciles runID and invokes onCommittedAdvance
 // only if reconciliation commits a phase advancement, strictly before
 // post-commit phase entry or successor dispatch runs.

@@ -87,7 +87,13 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 				return nil, err
 			}
 			for _, leg := range live {
-				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{Status: "complete", Summary: "ok"})
+				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{
+					Status:  "complete",
+					Summary: "ok",
+					CompletionReport: &api.WorkerCompletionReport{
+						LegStatus: api.CompletionLegStatusComplete,
+					},
+				})
 				if err != nil {
 					return nil, err
 				}

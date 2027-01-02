@@ -29,13 +29,13 @@ var objectsWithoutGoTypes = []invariants.Exemption{
 
 // structScan is the struct view of pkg/api, read once per corpus.
 func structScan(r *invariants.Run) wirespec.APIStructScan {
-	return invariants.Part(r.Corpus, "pkg/api structs", func() (wirespec.APIStructScan, error) {
+	return invariants.FamilyPart(r.Corpus, "pkg/api structs", func() (wirespec.APIStructScan, error) {
 		return wirespec.ScanAPIStructs(apiFiles(r)), nil
 	})
 }
 
 func structCatalog(r *invariants.Run) wirespec.StructCatalogResult {
-	return invariants.Part(r.Corpus, "wire struct catalog", func() (wirespec.StructCatalogResult, error) {
+	return invariants.FamilyPart(r.Corpus, "wire struct catalog", func() (wirespec.StructCatalogResult, error) {
 		return wirespec.StructCatalog(structScan(r), spec(r), r.Text(denTypesPath))
 	})
 }

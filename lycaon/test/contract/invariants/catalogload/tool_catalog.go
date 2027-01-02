@@ -120,7 +120,7 @@ var toolCatalog = []invariants.Invariant{{
 }}
 
 func schemaSite(r *invariants.Run, name string) snib.InputSite {
-	files := invariants.Part(r.Corpus, "schema files", func() (map[string]string, error) {
+	files := invariants.FamilyPart(r.Corpus, "schema files", func() (map[string]string, error) {
 		out := map[string]string{}
 		root := path.Dir(schemasDir)
 		for _, f := range r.Tree(root, ".yaml", ".yml") {

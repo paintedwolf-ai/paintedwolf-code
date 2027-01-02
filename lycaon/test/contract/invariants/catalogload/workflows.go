@@ -24,7 +24,7 @@ type workflowSet struct {
 // unreachable phases, which would erase the very fault we want to see.
 func declarations(r *invariants.Run) workflowSet {
 	files := invariants.WorkflowFiles(r)
-	return invariants.Part(r.Corpus, "workflow declarations", func() (workflowSet, error) {
+	return invariants.FamilyPart(r.Corpus, "workflow declarations", func() (workflowSet, error) {
 		set := workflowSet{map[string]workflowdef.Manifest{}, map[string]string{}}
 		for _, file := range files {
 			m, err := workflowdef.ParseManifestYAML(r.Bytes(file))
@@ -42,7 +42,7 @@ func declarations(r *invariants.Run) workflowSet {
 }
 
 func (s workflowSet) resolved(r *invariants.Run) map[string]workflowdef.Manifest {
-	return invariants.Part(r.Corpus, "resolved workflows", func() (map[string]workflowdef.Manifest, error) {
+	return invariants.FamilyPart(r.Corpus, "resolved workflows", func() (map[string]workflowdef.Manifest, error) {
 		return workflowdef.ResolveAllManifests(s.raw)
 	})
 }

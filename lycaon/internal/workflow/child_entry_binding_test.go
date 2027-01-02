@@ -446,7 +446,7 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 	}
 
 	// Build a RunManager over the upgraded store, fail one child read at startup so
-	// holdUnrecoverableRun pauses the parent, then resume: still only 1 child.
+	// HoldForRecovery pauses the parent, then resume: still only 1 child.
 	parentManifest := workflowdef.Manifest{
 		ID:       "parent-legacy-102",
 		Version:  "1.0.0",

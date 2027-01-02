@@ -64,7 +64,7 @@ facts:
     states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.
   - name: folder_databases
     type: string
-    states: Backticked sqlite3 operand(s) of the attached folder databases (e.g. `"$db/<folder>.db"`, comma-separated when several) when this reader can query folder tables; empty otherwise.
+    states: Backticked sqlite3 operand(s) of the attached folder databases (comma-separated when several) when this reader can query folder tables; empty otherwise.
   - name: execution_mode
     type: string
     states: Active coordinator execution mode family.
@@ -113,6 +113,9 @@ facts:
   - name: profile_command_network_egress
     type: bool
     states: The executor admits command programs that make outbound network requests.
+  - name: token_await_host_condition
+    type: bool
+    states: The executor admits command programs that wait for a job, watch, or host condition.
   - name: token_session_owned_process_control
     type: bool
     states: The executor admits command programs that stop the session's own jobs and processes.

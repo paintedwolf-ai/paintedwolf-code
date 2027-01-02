@@ -107,6 +107,8 @@ type SandboxReadPathResult struct {
 	ControlPlanePermit *confine.ControlPlanePermit
 	// ProposedReadPath is the approved path.
 	ProposedReadPath string
+	// Access is the exact read authority approved for this call.
+	Access *pathgrant.Path
 	// UserGuidance is explicit composer direction attached to a denial.
 	UserGuidance string
 }

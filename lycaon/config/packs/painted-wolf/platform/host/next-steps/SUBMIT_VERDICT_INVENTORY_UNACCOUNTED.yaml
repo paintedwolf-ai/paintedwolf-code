@@ -3,4 +3,4 @@ steps:
     operands: [2]
     complete: true
     say: "Read the omitted groups with {% if load %}{{ load }}, then {% endif %}{{ call }}; `candidate` is 0 for the groups that the refused verdict left out as well."
-    otherwise: 'Read the omitted groups in "$db/<folder>.db": scan_accounting('''', '''') where status is unaccounted and candidate is 0, with scanner and rule from scan_groups.'
+    otherwise: 'Read the omitted groups in the folder''s database: scan_accounting('''', '''') where status is unaccounted and candidate is 0, with scanner and rule from scan_groups.'

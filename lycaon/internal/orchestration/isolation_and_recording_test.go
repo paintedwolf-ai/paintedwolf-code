@@ -277,8 +277,9 @@ func claimAndCompleteIsolatedUnit(
 		testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
 	}
 	_, err = f.queue.Complete(dCtx, branched, api.WorkerResult{
-		Status:  "complete",
-		Summary: "done:" + unitID,
+		Status:           "complete",
+		Summary:          "done:" + unitID,
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 	})
 	return err
 }
@@ -340,7 +341,11 @@ func settlePendingIsolatedJobs(
 			testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
 		}
 		claimedRoots[claimed.ID] = branched.WorkspaceRoot
-		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + claimed.ID})
+		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{
+			Status:           "complete",
+			Summary:          "settled:" + claimed.ID,
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
+		})
 		testutil.FailErr(t, "Complete pending job", err)
 	}
 	if len(settledIDs) != len(expectedPending) {
@@ -393,8 +398,9 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			}
 
 			won, err := f.queue.Complete(ctx, branched, api.WorkerResult{
-				Status:  "complete",
-				Summary: "finished isolated read",
+				Status:           "complete",
+				Summary:          "finished isolated read",
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 			})
 			testutil.FailErr(t, "complete isolated read job", err)
 			if !won {
@@ -487,7 +493,11 @@ func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *te
 
 			switch terminal {
 			case "completed":
-				won, err := f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "done"})
+				won, err := f.queue.Complete(ctx, branched, api.WorkerResult{
+					Status:           "complete",
+					Summary:          "done",
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
+				})
 				testutil.FailErr(t, "Complete", err)
 				if !won {
 					t.Fatal("Complete did not commit")
@@ -633,6 +643,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 		testutil.FailErr(t, "create batch", err)
 		_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[0].ID, api.WorkerResult{
 			Status: "complete", Summary: "settled between readings",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 		})
 		testutil.FailErr(t, "settle stage before pipeline reading", err)
 
@@ -697,6 +708,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 			testutil.FailErr(t, "create batch", err)
 			_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[0].ID, api.WorkerResult{
 				Status: "complete", Summary: "prep settled",
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 			})
 			testutil.FailErr(t, "settle prep", err)
 			if settleStage == "build" {
@@ -705,6 +717,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 				testutil.FailErr(t, "advance to build", advErr)
 				_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[1].ID, api.WorkerResult{
 					Status: "complete", Summary: "build settled",
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 				})
 				testutil.FailErr(t, "settle build", err)
 			}
@@ -772,6 +785,7 @@ func TestPipelineReentersPhaseDuringLastWave(t *testing.T) {
 					mu.Unlock()
 					settled, sErr := workertopologytest.DispatchAndSettle(dCtx, rt, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
 						Status: "complete", Summary: "done:" + u.WorkID,
+						CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 					})
 					if sErr != nil {
 						return nil, sErr

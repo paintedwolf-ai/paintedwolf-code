@@ -53,7 +53,7 @@ type thirdPartyCopy struct {
 func (c thirdPartyCopy) dir() string { return thirdPartyDir + "/" + c.ID }
 
 func thirdPartyCopies(r *invariants.Run) []thirdPartyCopy {
-	return invariants.Part(r.Corpus, thirdPartyLedger, func() ([]thirdPartyCopy, error) {
+	return invariants.FamilyPart(r.Corpus, thirdPartyLedger, func() ([]thirdPartyCopy, error) {
 		var ledger struct {
 			Vendors []thirdPartyCopy `yaml:"vendors"`
 		}

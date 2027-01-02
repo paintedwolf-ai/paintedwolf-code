@@ -48,7 +48,7 @@ type epochFunc struct {
 // epochFuncs inspects every function that can reach the watch packages. Files
 // this host does not build are read from syntax.
 func epochFuncs(r *invariants.Run) []*epochFunc {
-	return invariants.RunPart(r, "epoch trusting functions", func(r *invariants.Run) ([]*epochFunc, error) {
+	return invariants.FamilyRunPart(r, "epoch trusting functions", func(r *invariants.Run) ([]*epochFunc, error) {
 		pkgs := r.TypedPackages(invariants.Source...)
 		flow := newEpochFlow(r, pkgs)
 		var funcs []*epochFunc

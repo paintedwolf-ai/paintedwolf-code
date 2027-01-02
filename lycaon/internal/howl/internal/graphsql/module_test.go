@@ -7,11 +7,12 @@ import (
 	"reflect"
 	"testing"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
 )
 
 type fixture struct {
@@ -96,7 +97,7 @@ func setup(t *testing.T, f bound) (*Module, *sql.Conn) {
 
 func TestConstraintParity(t *testing.T) {
 	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {
-		{"B", "go", "1"}, {"b", "go", "2"}, {"é", "go", "3"}, {"1", "go", "4"}, {"a ", "go", "5"},
+		{"B", "go", "1", nil}, {"b", "go", "2", nil}, {"é", "go", "3", nil}, {"1", "go", "4", nil}, {"a ", "go", "5", nil},
 	}}}}
 	m, c := setup(t, f)
 	m.Begin(t.Context())
@@ -176,7 +177,7 @@ func (f *fixture) Reserve(_ context.Context, _ string, n int64) (func(), error) 
 }
 
 func TestWarmLookup(t *testing.T) {
-	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {{"a", "go", "1"}, {"b", "go", "2"}}}}}
+	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {{"a", "go", "1", nil}, {"b", "go", "2", nil}}}}}
 	m, c := setup(t, f)
 	for turn := 0; turn < 2; turn++ {
 		m.Begin(t.Context())
@@ -204,7 +205,7 @@ func TestWarmLookup(t *testing.T) {
 func TestInterruptedEvidenceReadLeavesNoCachedDigest(t *testing.T) {
 	t.Parallel()
 	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {
-		{"a", "go", "1"}, {"b", "go", "2"},
+		{"a", "go", "1", nil}, {"b", "go", "2", nil},
 	}}}}
 	m, _ := setup(t, f)
 	read := func(interrupt bool) string {
