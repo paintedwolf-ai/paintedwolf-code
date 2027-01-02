@@ -1,9 +1,11 @@
 tags: [terminal]
 description: >-
   Write literal text and/or named control tokens ({Enter}, {Ctrl-C}, …) to a
-  held pty, then return the settled vt grid. Never send known plaintext passwords,
-  tokens, or passphrases. An opaque {{paintedwolf-secret:…}} reference is allowed when the
-  interactive prompt is the consuming boundary; the host resolves and screens it.
+  held pty, then observe up to the host quiescence cap (`state.output_settled`
+  reports whether output had quieted; `false` means output was still arriving).
+  Never send known plaintext passwords, tokens, or passphrases. An opaque
+  {{paintedwolf-secret:…}} reference is allowed when the interactive prompt is
+  the consuming boundary; the host resolves and screens it.
 path_arguments: []
 schema:
   type: object
@@ -15,6 +17,6 @@ schema:
       type: string
       enum: [ack, delta, screen]  # codegen:TerminalObserveMode
       default: screen
-      description: "Return ack, one output delta, or the settled screen."
+      description: "Return ack, one output delta, or the current screen (check output_settled)."
   required: [id, input]
   additionalProperties: false

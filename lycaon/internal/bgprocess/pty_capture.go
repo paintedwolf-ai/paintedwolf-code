@@ -13,10 +13,11 @@ import (
 
 // PTYCaptureResult holds output from one sealed terminal run.
 type PTYCaptureResult struct {
-	Screen   ScreenSnapshot
-	ExitCode int
-	TimedOut bool
-	Boundary confine.Boundary
+	Screen        ScreenSnapshot
+	OutputSettled bool
+	ExitCode      int
+	TimedOut      bool
+	Boundary      confine.Boundary
 }
 
 // ptyCaptureLimit is when a capture whose command has not exited takes the
@@ -88,6 +89,7 @@ func (r *Terminal) finishPTYCapture(ctx context.Context, sessionID, handle strin
 		return PTYCaptureResult{}, err
 	}
 	var timedOutScreen *ScreenSnapshot
+	var timedOutSettled bool
 	if !finished {
 		stopReason = TerminationTimedOut
 		proc, lookupErr := r.jobs.lookup(sessionID, handle)
@@ -111,6 +113,7 @@ func (r *Terminal) finishPTYCapture(ctx context.Context, sessionID, handle strin
 				return PTYCaptureResult{}, snapshotErr
 			}
 			timedOutScreen = &preStop.Screen
+			timedOutSettled = preStop.OutputSettled
 		}
 	}
 	snapshot, err := r.SnapshotPTY(ctx, sessionID, handle, PTYReadOpts{
@@ -119,15 +122,17 @@ func (r *Terminal) finishPTYCapture(ctx context.Context, sessionID, handle strin
 	if err != nil {
 		return PTYCaptureResult{}, err
 	}
+	outputSettled := snapshot.OutputSettled
 	if timedOutScreen != nil {
 		snapshot.Screen = *timedOutScreen
+		outputSettled = timedOutSettled
 	}
 	exitCode := -1
 	if snapshot.ExitCode != nil {
 		exitCode = *snapshot.ExitCode
 	}
 	return PTYCaptureResult{
-		Screen: snapshot.Screen, ExitCode: exitCode, TimedOut: timedOutScreen != nil,
+		Screen: snapshot.Screen, OutputSettled: outputSettled, ExitCode: exitCode, TimedOut: timedOutScreen != nil,
 		Boundary: snapshot.Boundary,
 	}, nil
 }

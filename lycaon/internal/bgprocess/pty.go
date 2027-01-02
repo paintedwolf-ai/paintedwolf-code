@@ -44,6 +44,7 @@ type PTYReadResult struct {
 	StartCursor            int64
 	NextCursor             int64
 	AvailableThroughCursor int64
+	OutputSettled          bool
 	Running                bool
 	Liveness               api.JobLiveness
 	ExitCode               *int

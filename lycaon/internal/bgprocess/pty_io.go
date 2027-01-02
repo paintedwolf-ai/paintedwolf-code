@@ -82,6 +82,7 @@ func (r *Terminal) ReadPTY(ctx context.Context, sessionID, handle string, opts P
 	var pageContinuation bool
 	var evictedBytes int64
 	var availableThrough int64
+	startedAt := time.Now()
 	var lastGrowth time.Time
 	gotData := false
 
@@ -122,6 +123,16 @@ func (r *Terminal) ReadPTY(ctx context.Context, sessionID, handle string, opts P
 		lastGrowth = time.Now()
 	}
 
+	settledAtDeadline := func() bool {
+		if pageContinuation {
+			return false
+		}
+		if gotData {
+			return time.Since(lastGrowth) >= idle
+		}
+		return time.Since(startedAt) >= idle
+	}
+
 	for {
 		drain()
 		r.jobs.mu.Lock()
@@ -129,37 +140,49 @@ func (r *Terminal) ReadPTY(ctx context.Context, sessionID, handle string, opts P
 		r.jobs.mu.Unlock()
 
 		if pageContinuation {
-			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, false), nil
 		}
 		if gotData && time.Since(lastGrowth) >= idle {
-			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, true), nil
 		}
 		if exited {
 			drain()
-			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, !pageContinuation), nil
 		}
-		if time.Now().After(deadline) {
-			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
+		if !time.Now().Before(deadline) {
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, settledAtDeadline()), nil
 		}
 
 		remain := time.Until(deadline)
+		if remain <= 0 {
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, settledAtDeadline()), nil
+		}
 		select {
 		case <-proc.done:
 			drain()
-			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, !pageContinuation), nil
 		case <-ticker.C:
 			tick.Wake()
 		case <-time.After(remain):
-			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
+			drain()
+			r.jobs.mu.Lock()
+			exited := proc.hasExit || proc.livenessUnknown
+			r.jobs.mu.Unlock()
+			settled := (exited || settledAtDeadline()) && !pageContinuation
+			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough, settled), nil
 		}
 	}
 }
 
-func (r *Terminal) ptyReadResult(proc *Process, text string, truncated, pageContinuation bool, evictedBytes, startCursor, availableThrough int64) PTYReadResult {
+func (r *Terminal) ptyReadResult(proc *Process, text string, truncated, pageContinuation bool, evictedBytes, startCursor, availableThrough int64, outputSettled bool) PTYReadResult {
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	if availableThrough == 0 {
 		availableThrough = proc.buffer.NextCursor()
+	}
+	exited := proc.hasExit || proc.livenessUnknown
+	if !exited && proc.buffer != nil && proc.readCursor < proc.buffer.NextCursor() {
+		outputSettled = false
 	}
 	out := PTYReadResult{
 		Text:                   text,
@@ -170,6 +193,7 @@ func (r *Terminal) ptyReadResult(proc *Process, text string, truncated, pageCont
 		StartCursor:            startCursor,
 		NextCursor:             proc.readCursor,
 		AvailableThroughCursor: availableThrough,
+		OutputSettled:          outputSettled,
 		Running:                proc.running,
 		Liveness:               proc.livenessLocked(),
 		Boundary:               proc.boundary,

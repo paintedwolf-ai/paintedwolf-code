@@ -181,3 +181,89 @@ func TestPTYScreenWideCellsKeepRuneIndexOnItsColumn(t *testing.T) {
 		t.Fatalf("column 2 = %q, want the cell after a two-column glyph", string(runes[2]))
 	}
 }
+
+func TestPTYOutputSettledReportsQuiescenceAndMidOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix openpty")
+	}
+	reg := newTestRegistry(t, DefaultConfig(), Hooks{})
+	configurePTYCaptureProjection(reg)
+	dir := t.TempDir()
+	runner := hostcmd.NewRunner()
+
+	t.Run("slow_printing_is_not_settled_until_done", func(t *testing.T) {
+		scriptPath := filepath.Join(dir, "slow.sh")
+		body := "#!/bin/sh\n" +
+			"i=0\n" +
+			"while [ \"$i\" -lt 45 ]; do\n" +
+			"  printf 'tick%d ' \"$i\"\n" +
+			"  sleep 0.04\n" +
+			"  i=$((i + 1))\n" +
+			"done\n" +
+			"printf '\\nDONE\\n'\n" +
+			"IFS= read -r _\n"
+		testutil.FailErr(t, "write slow.sh", os.WriteFile(scriptPath, []byte(body), 0o755))
+
+		handle, err := reg.Terminal.StartPTY(t.Context(), "s1", "", "p1", hostcmd.Request{
+			Launch:     lycexec.HostLaunch("bgprocess pty test"),
+			ProjectDir: dir,
+			Stages:     []lycexec.Stage{{Name: scriptPath}},
+		}, runner, lycexec.WinSize{Cols: lycexec.DefaultPTYCols, Rows: lycexec.DefaultPTYRows}, confine.SpawnFacts{})
+		testutil.FailErr(t, "StartPTY", err)
+		defer func() { _, _ = reg.Terminal.ClosePTY("s1", handle) }()
+
+		snapBusy, err := reg.Terminal.SnapshotPTY(t.Context(), "s1", handle, PTYReadOpts{
+			Idle: 150 * time.Millisecond, Timeout: 300 * time.Millisecond, WaitForOutput: true,
+		})
+		testutil.FailErr(t, "SnapshotPTY busy", err)
+		if snapBusy.OutputSettled {
+			t.Fatalf("SnapshotPTY while printing reported OutputSettled=true (running=%v)", snapBusy.Running)
+		}
+
+		readBusy, err := reg.Terminal.ReadPTY(t.Context(), "s1", handle, PTYReadOpts{
+			Idle: 150 * time.Millisecond, Timeout: 300 * time.Millisecond,
+		})
+		testutil.FailErr(t, "ReadPTY busy", err)
+		if readBusy.OutputSettled {
+			t.Fatalf("ReadPTY while printing reported OutputSettled=true (running=%v)", readBusy.Running)
+		}
+
+		snapDone, err := reg.Terminal.SnapshotPTY(t.Context(), "s1", handle, PTYReadOpts{
+			Idle: 200 * time.Millisecond, Timeout: 4 * time.Second,
+		})
+		testutil.FailErr(t, "SnapshotPTY done", err)
+		if !snapDone.OutputSettled {
+			t.Fatalf("SnapshotPTY after printing stopped reported OutputSettled=false (running=%v)", snapDone.Running)
+		}
+	})
+
+	t.Run("exited_program_is_settled", func(t *testing.T) {
+		scriptPath := filepath.Join(dir, "exit.sh")
+		body := "#!/bin/sh\nprintf 'BYE\\n'\nexit 0\n"
+		testutil.FailErr(t, "write exit.sh", os.WriteFile(scriptPath, []byte(body), 0o755))
+
+		handle, err := reg.Terminal.StartPTY(t.Context(), "s2", "", "p1", hostcmd.Request{
+			Launch:     lycexec.HostLaunch("bgprocess pty test"),
+			ProjectDir: dir,
+			Stages:     []lycexec.Stage{{Name: scriptPath}},
+		}, runner, lycexec.WinSize{Cols: lycexec.DefaultPTYCols, Rows: lycexec.DefaultPTYRows}, confine.SpawnFacts{})
+		testutil.FailErr(t, "StartPTY exit", err)
+		defer func() { _, _ = reg.Terminal.ClosePTY("s2", handle) }()
+
+		snap, err := reg.Terminal.SnapshotPTY(t.Context(), "s2", handle, PTYReadOpts{
+			Idle: 150 * time.Millisecond, Timeout: 2 * time.Second, WaitForOutput: true,
+		})
+		testutil.FailErr(t, "SnapshotPTY exit", err)
+		if !snap.OutputSettled {
+			t.Fatalf("SnapshotPTY exited reported OutputSettled=false (running=%v)", snap.Running)
+		}
+
+		readRes, err := reg.Terminal.ReadPTY(t.Context(), "s2", handle, PTYReadOpts{
+			Idle: 150 * time.Millisecond, Timeout: 2 * time.Second,
+		})
+		testutil.FailErr(t, "ReadPTY exit", err)
+		if !readRes.OutputSettled {
+			t.Fatalf("ReadPTY exited reported OutputSettled=false (running=%v)", readRes.Running)
+		}
+	})
+}

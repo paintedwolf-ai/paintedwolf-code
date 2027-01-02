@@ -25,11 +25,11 @@ Capture built or changed terminal interfaces, including non-interactive CLI repo
 1. Open with argv and an explicit working directory. Pin rows and columns when layout or wrapping is under review.
 2. Read the initial virtual screen, cursor, dimensions, and busy state.
 3. Send one bounded interaction at a time. Write a key as its name in braces, such as `{Tab}`, `{Enter}`, `{Esc}`, `{Up}` or `{Ctrl-C}`; anything else is typed as text. Type text only when it is no secret.
-4. Use `terminal_read` for incremental output and `terminal_snapshot` for the assertable settled screen.
+4. Use `terminal_read` for incremental output and `terminal_snapshot` for an assertable screen capture. Check `output_settled`; if `false`, output was still arriving when the call cap hit, so read or snapshot again instead of resending input.
 5. Retain snapshots before and after a transition when ordering or focus movement matters.
 6. Close the handle after the receipt is captured.
 
-Output quiescence is the settle boundary. A fixed delay neither proves idle nor explains a timeout.
+Output quiescence is the settle boundary, bounded by the call timeout (`output_settled` reports whether quiescence was reached). A fixed delay neither proves idle nor explains a timeout.
 
 ## What the snapshot establishes
 

@@ -1,6 +1,6 @@
 tags: [terminal]
 description: >-
-  Open an interactive terminal. Returns the session id plus ack, output delta, or settled screen (default; text fallback) per observe.
+  Open an interactive terminal. Returns the session id plus ack, output delta, or current screen (default; text fallback; check output_settled) per observe.
 path_arguments: []
 schema:
   type: object
@@ -14,7 +14,7 @@ schema:
       type: string
       enum: [ack, delta, screen]  # codegen:TerminalObserveMode
       default: screen
-      description: "Return ack, one output delta, or the settled screen."
+      description: "Return ack, one output delta, or the current screen (check output_settled)."
     socks_proxy: {type: boolean, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

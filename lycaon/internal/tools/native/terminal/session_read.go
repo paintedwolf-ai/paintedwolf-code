@@ -30,6 +30,7 @@ type TerminalReadResult struct {
 	Truncated              bool            `json:"truncated"`
 	PageContinuation       bool            `json:"page_continuation"`
 	EvictedBytes           int64           `json:"evicted_bytes"`
+	OutputSettled          bool            `json:"output_settled"`
 	Running                bool            `json:"running"`
 	Liveness               api.JobLiveness `json:"liveness,omitempty"`
 	ExitCode               *int            `json:"exit_code,omitempty"`
@@ -87,6 +88,7 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 		Truncated:              res.Truncated,
 		PageContinuation:       res.PageContinuation,
 		EvictedBytes:           res.EvictedBytes,
+		OutputSettled:          res.OutputSettled,
 		Running:                res.Running,
 		Liveness:               res.Liveness,
 		ExitCode:               res.ExitCode,

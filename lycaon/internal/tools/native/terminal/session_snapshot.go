@@ -24,15 +24,16 @@ type terminalSnapshotArgs struct {
 }
 
 type terminalSnapshotState struct {
-	Cols      int             `json:"cols"`
-	Rows      int             `json:"rows"`
-	CursorCol int             `json:"cursor_col"`
-	CursorRow int             `json:"cursor_row"`
-	Busy      bool            `json:"busy"`
-	AltScreen bool            `json:"alt_screen"`
-	Running   bool            `json:"running"`
-	Liveness  api.JobLiveness `json:"liveness,omitempty"`
-	ExitCode  *int            `json:"exit_code,omitempty"`
+	Cols          int             `json:"cols"`
+	Rows          int             `json:"rows"`
+	CursorCol     int             `json:"cursor_col"`
+	CursorRow     int             `json:"cursor_row"`
+	Busy          bool            `json:"busy"`
+	OutputSettled bool            `json:"output_settled"`
+	AltScreen     bool            `json:"alt_screen"`
+	Running       bool            `json:"running"`
+	Liveness      api.JobLiveness `json:"liveness,omitempty"`
+	ExitCode      *int            `json:"exit_code,omitempty"`
 }
 
 // SnapshotResult is the terminal_snapshot tool payload.
@@ -56,7 +57,7 @@ type SnapshotResult struct {
 // The empty id is intentional: no mutable terminal handle escapes the command.
 func CaptureFromScreen(
 	ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolContext,
-	screen bgprocess.ScreenSnapshot, caption string, runningAtCapture bool,
+	screen bgprocess.ScreenSnapshot, caption string, runningAtCapture, outputSettled bool,
 ) SnapshotResult {
 	if safe, err := bg.Output.ProjectCapturedText(
 		ctx, tctx.Identity.ProjectID, tctx.Identity.ParentSessionID, tctx.Identity.SessionID,
@@ -71,7 +72,8 @@ func CaptureFromScreen(
 		Surface: "tui",
 		State: terminalSnapshotState{
 			Cols: screen.Cols, Rows: screen.Rows, CursorCol: screen.CursorCol,
-			CursorRow: screen.CursorRow, AltScreen: screen.AltScreen, Running: runningAtCapture,
+			CursorRow: screen.CursorRow, OutputSettled: outputSettled,
+			AltScreen: screen.AltScreen, Running: runningAtCapture,
 		},
 		Caption: caption,
 	}
@@ -147,15 +149,16 @@ func captureTerminalSnapshot(
 		Surface: "tui",
 		Report:  &report,
 		State: terminalSnapshotState{
-			Cols:      res.Screen.Cols,
-			Rows:      res.Screen.Rows,
-			CursorCol: res.Screen.CursorCol,
-			CursorRow: res.Screen.CursorRow,
-			Busy:      res.Running,
-			AltScreen: res.Screen.AltScreen,
-			Running:   res.Running,
-			Liveness:  res.Liveness,
-			ExitCode:  res.ExitCode,
+			Cols:          res.Screen.Cols,
+			Rows:          res.Screen.Rows,
+			CursorCol:     res.Screen.CursorCol,
+			CursorRow:     res.Screen.CursorRow,
+			Busy:          res.Running,
+			OutputSettled: res.OutputSettled,
+			AltScreen:     res.Screen.AltScreen,
+			Running:       res.Running,
+			Liveness:      res.Liveness,
+			ExitCode:      res.ExitCode,
 		},
 		Caption: caption,
 	}

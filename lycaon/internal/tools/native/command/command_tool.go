@@ -84,7 +84,7 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	var payload any = res
 	if outcome.Terminal != nil {
 		caption := terminalCaptureCaption(args)
-		capture := terminaltool.CaptureFromScreen(ctx, t.Background, tctx, outcome.Terminal.Screen, caption, outcome.Terminal.TimedOut)
+		capture := terminaltool.CaptureFromScreen(ctx, t.Background, tctx, outcome.Terminal.Screen, caption, outcome.Terminal.TimedOut, outcome.Terminal.OutputSettled)
 		payload = struct {
 			*hostcmd.Result
 			TerminalCapture         terminaltool.SnapshotResult `json:"terminal_capture"`

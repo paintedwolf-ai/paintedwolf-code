@@ -12,17 +12,19 @@ import (
 
 // PTYSnapshotResult is a non-consuming terminal snapshot.
 type PTYSnapshotResult struct {
-	Screen   ScreenSnapshot
-	Running  bool
-	Liveness api.JobLiveness
-	ExitCode *int
-	Boundary confine.Boundary
-	Report   confine.Report
-	Network  []confine.EgressHost
-	Refusals confine.SandboxRefusals
+	Screen        ScreenSnapshot
+	OutputSettled bool
+	Running       bool
+	Liveness      api.JobLiveness
+	ExitCode      *int
+	Boundary      confine.Boundary
+	Report        confine.Report
+	Network       []confine.EgressHost
+	Refusals      confine.SandboxRefusals
 }
 
-// SnapshotPTY returns the settled screen without consuming output.
+// SnapshotPTY waits for output quiescence up to Timeout without consuming
+// output and reports whether output had settled when the screen was taken.
 func (r *Terminal) SnapshotPTY(ctx context.Context, sessionID, handle string, opts PTYReadOpts) (PTYSnapshotResult, error) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
@@ -31,7 +33,6 @@ func (r *Terminal) SnapshotPTY(ctx context.Context, sessionID, handle string, op
 	r.jobs.mu.Lock()
 	kind := proc.kind
 	screen := proc.screen
-	finalScreen := proc.finalScreen
 	r.jobs.mu.Unlock()
 	if kind != processKindPTY {
 		return PTYSnapshotResult{}, fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
@@ -51,8 +52,11 @@ func (r *Terminal) SnapshotPTY(ctx context.Context, sessionID, handle string, op
 	if opts.WaitForOutput {
 		r.waitPTYOutput(ctx, proc, timeout)
 	}
-	r.waitPTYQuiescence(ctx, proc, idle, timeout)
+	settled, settledCursor := r.waitPTYQuiescence(ctx, proc, idle, timeout)
 
+	r.jobs.mu.Lock()
+	finalScreen := proc.finalScreen
+	r.jobs.mu.Unlock()
 	var snap ScreenSnapshot
 	if finalScreen != nil {
 		snap = *finalScreen
@@ -60,14 +64,19 @@ func (r *Terminal) SnapshotPTY(ctx context.Context, sessionID, handle string, op
 		snap = screen.snapshot()
 	}
 	r.jobs.mu.Lock()
+	exited := proc.hasExit || proc.livenessUnknown
+	if !exited && proc.buffer != nil && proc.buffer.NextCursor() != settledCursor {
+		settled = false
+	}
 	out := PTYSnapshotResult{
-		Screen:   snap,
-		Running:  proc.running,
-		Liveness: proc.livenessLocked(),
-		Boundary: proc.boundary,
-		Report:   proc.facts.Report,
-		Network:  proc.facts.MediatedNetwork(),
-		Refusals: proc.facts.Refusals(),
+		Screen:        snap,
+		OutputSettled: settled || exited,
+		Running:       proc.running,
+		Liveness:      proc.livenessLocked(),
+		Boundary:      proc.boundary,
+		Report:        proc.facts.Report,
+		Network:       proc.facts.MediatedNetwork(),
+		Refusals:      proc.facts.Refusals(),
 	}
 	if proc.hasExit {
 		code := proc.exitCode
@@ -83,10 +92,11 @@ func (r *Terminal) SnapshotPTY(ctx context.Context, sessionID, handle string, op
 }
 
 // waitPTYQuiescence watches the main ring-buffer cursor; it does not drain
-// or advance terminal_read's high-water mark.
-func (r *Terminal) waitPTYQuiescence(ctx context.Context, proc *Process, idle, timeout time.Duration) {
+// or advance terminal_read's high-water mark. It returns whether output reached
+// the idle window (or the process exited) before timeout, and the cursor seen.
+func (r *Terminal) waitPTYQuiescence(ctx context.Context, proc *Process, idle, timeout time.Duration) (bool, int64) {
 	if proc == nil || proc.buffer == nil {
-		return
+		return true, 0
 	}
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(ptyReadPoll)
@@ -104,17 +114,36 @@ func (r *Terminal) waitPTYQuiescence(ctx context.Context, proc *Process, idle, t
 		r.jobs.mu.Lock()
 		exited := proc.hasExit || proc.livenessUnknown
 		r.jobs.mu.Unlock()
-		if exited || time.Since(lastGrowth) >= idle || time.Now().After(deadline) {
-			return
+		if exited {
+			return true, cur
+		}
+		if time.Since(lastGrowth) >= idle {
+			return true, cur
+		}
+		if !time.Now().Before(deadline) {
+			return false, cur
 		}
 		remain := time.Until(deadline)
+		if remain <= 0 {
+			return false, cur
+		}
 		select {
 		case <-proc.done:
-			return
+			return true, proc.buffer.NextCursor()
 		case <-ticker.C:
 			tick.Wake()
 		case <-time.After(remain):
-			return
+			cur := proc.buffer.NextCursor()
+			r.jobs.mu.Lock()
+			exited := proc.hasExit || proc.livenessUnknown
+			r.jobs.mu.Unlock()
+			if exited {
+				return true, cur
+			}
+			if cur == last && time.Since(lastGrowth) >= idle {
+				return true, cur
+			}
+			return false, cur
 		}
 	}
 }
