@@ -10,7 +10,7 @@ Authorization decides why an effect was allowed, denied or put to a person, turn
 
 ## Why authorization is separate from confinement
 
-Confinement answers what a process can physically reach. Authorization answers why a particular effect was allowed, denied or shown to a person. Neither replaces the other: a grant cannot make an unenforceable boundary safe, confinement cannot prove that a person intended a sensitive action, and an audit record does not enforce what it records. 
+Confinement answers what a process can physically reach. Authorization answers why a particular effect was allowed, denied or shown to a person. Neither replaces the other: a grant cannot make an unenforceable boundary safe, confinement cannot prove that a person intended a sensitive action, and an audit record does not enforce what it records.
 
 ## Approval pipeline
 

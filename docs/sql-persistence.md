@@ -51,7 +51,7 @@ The schema is organized around lifetime parentage:
 
 A relationship with its own meaningful lifetime is explicit; a child that is meaningless without its parent gets a foreign key and a deletion policy.
 
-Schema changes follow the one [schema change rule](compatibility.md#schema-changes); the refusal of unknown shapes is in [Compatibility](compatibility.md#main-store-durable-db). 
+Schema changes follow the one [schema change rule](compatibility.md#schema-changes); the refusal of unknown shapes is in [Compatibility](compatibility.md#main-store-durable-db).
 
 ### Marker versus shape
 
