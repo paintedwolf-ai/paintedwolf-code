@@ -332,6 +332,20 @@ type WriteSpec struct {
 	Operations []WriteOperation `yaml:"operations"`
 }
 
+// SettlesAfterCommand reports whether every write operation on w runs after the
+// command has ended rather than during the statement commit.
+func (w *WriteSpec) SettlesAfterCommand() bool {
+	if w == nil || len(w.Operations) == 0 {
+		return false
+	}
+	for _, op := range w.Operations {
+		if op.Settles != SettleInvocationEnd {
+			return false
+		}
+	}
+	return true
+}
+
 // OutcomeNotice returns the caller-facing notice for a committed row outcome,
 // or empty when that outcome needs no extra note. other is the row that its
 // {other} names.
@@ -340,10 +354,17 @@ func (w *WriteSpec) OutcomeNotice(outcome, other string) string {
 		return ""
 	}
 	notice := w.OutcomeNotices[outcome]
+	if notice == "" {
+		return ""
+	}
 	if other == "" && strings.Contains(notice, "{other}") {
 		return ""
 	}
-	return strings.ReplaceAll(notice, "{other}", other)
+	text := strings.ReplaceAll(notice, "{other}", other)
+	if w.SettlesAfterCommand() && AfterCommand.Outcome != "" {
+		text = strings.ReplaceAll(AfterCommand.Outcome, "{notice}", text)
+	}
+	return text
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.

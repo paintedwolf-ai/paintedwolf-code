@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -717,6 +718,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
+				if d.run.tc.Effects.Out != nil && d.run.tc.Effects.Out.HasPendingLanding() {
+					recordPendingLandingReads(d.run.tc.Effects.Out, tc.ActiveRootPath(), actual.Review.PathTargets)
+				}
 				return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(ctx, request.Argv.Values())
 					return actual.Invoke(ctx, tc, guardInput(request, streams))
@@ -969,4 +973,25 @@ func externalDatabaseWord(paths *projectpaths.ProgramPaths, fields commandprogra
 		}
 	}
 	return projectpaths.DatabaseMentioned(paths, argv)
+}
+
+func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs string, targets []commandprogram.PathTarget) {
+	if out == nil || rootAbs == "" || len(targets) == 0 {
+		return
+	}
+	cleanRoot := filepath.Clean(rootAbs)
+	var rels []string
+	for _, target := range targets {
+		if target.Write || strings.TrimSpace(target.Path) == "" {
+			continue
+		}
+		rel, err := filepath.Rel(cleanRoot, filepath.Clean(target.Path))
+		if err != nil {
+			continue
+		}
+		if rel == "." || filepath.IsLocal(rel) {
+			rels = append(rels, filepath.ToSlash(rel))
+		}
+	}
+	out.RecordReadAfterPendingLanding(rels...)
 }

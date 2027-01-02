@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/resultdecisions"
@@ -411,6 +413,28 @@ func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolConte
 	tc.Effects.Out.AddOverlayPromotion(out.OverlayPromotion)
 	for _, path := range out.LandedPaths {
 		tc.RecordChangedFile(ctx, path)
+	}
+	if readPaths := tc.Effects.Out.ReadsAfterPendingLanding(); len(readPaths) > 0 && len(out.LandedPaths) > 0 {
+		var overlapped []string
+		for _, landed := range out.LandedPaths {
+			cleanLanded := filepath.ToSlash(strings.TrimSpace(landed))
+			if cleanLanded == "" {
+				continue
+			}
+			for _, read := range readPaths {
+				if read == "." || projectroot.PathsOverlap(read, cleanLanded) {
+					if !slices.Contains(overlapped, cleanLanded) {
+						overlapped = append(overlapped, cleanLanded)
+					}
+					break
+				}
+			}
+		}
+		if len(overlapped) > 0 {
+			tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+				o.Facts = o.Facts.WithReadBeforeLanding(overlapped...)
+			})
+		}
 	}
 	reach := toolreach.FromContext(ctx)
 	if !reach.Known() {
