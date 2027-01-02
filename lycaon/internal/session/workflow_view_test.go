@@ -174,11 +174,6 @@ func (r *recordingWorkflowView) RecordReviewLoopVerdict(ctx context.Context, ses
 	return nil
 }
 
-func (r *recordingWorkflowView) ReconcileOrphanedRuns(ctx context.Context, sessionID string) error {
-	r.record("ReconcileOrphanedRuns")
-	return nil
-}
-
 func (r *recordingWorkflowView) ApplyCoordinatorBatchEvent(context.Context, string, batch.Event, int) error {
 	r.record("ApplyCoordinatorBatchEvent")
 	return nil
@@ -194,7 +189,7 @@ func TestApplyPromptUserTurnPropagatesFeedbackFailure(t *testing.T) {
 	st := storetest.New(t, "project-1")
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	workflowFixture1 := &recordingWorkflowView{feedbackErr: wantErr}
-	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Recovery: workflowFixture1, Cleanup: workflowFixture1})
+	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Cleanup: workflowFixture1})
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, "project-1")
 	testutil.FailErr(t, "create session", err)
 
@@ -324,25 +319,5 @@ func TestWorkflowCompositionRequiresCompletionAndRecovery(t *testing.T) {
 	mgr.SetWorkflowDomains(nil)
 	if mgr.Workers.Results.ValidateWorkflow() == nil {
 		t.Fatal("retained detached workflow services")
-	}
-}
-
-func TestTranscriptReadsDoNotReconcileOrphanedRuns(t *testing.T) {
-	ctx := t.Context()
-	st := storetest.New(t, testdbseed.DefaultProjectID)
-	mgr := NewHost(st, Models{Limits: settings.DefaultSessionLimits()}, nil)
-	view := &recordingWorkflowView{}
-	mgr.SetWorkflowDomains(workflowDomainFixture(view))
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-
-	_, err = mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{})
-	testutil.FailErr(t, "GetTranscriptPage", err)
-	err = mgr.Runner.Transcript.ReadWholeTranscript(ctx, sess.ID, func(api.SessionTranscriptPage) error { return nil })
-	testutil.FailErr(t, "ReadWholeTranscript", err)
-	for _, call := range view.calls {
-		if call == "ReconcileOrphanedRuns" {
-			t.Fatalf("transcript reads unexpectedly invoked ReconcileOrphanedRuns: %v", view.calls)
-		}
 	}
 }

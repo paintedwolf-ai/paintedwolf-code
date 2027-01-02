@@ -29,8 +29,8 @@ type entryDeliveryDecision struct {
 
 // entryDelivery is the single common decision for whether run's committed
 // phase entry still owes coordinator delivery (and is not turn-blocked) or is
-// held by an open host obligation. WakePhase, reconcileRunning, and transcript
-// orphan recovery all consult this decision.
+// held by an open host obligation. WakePhase and reconcileRunning both consult
+// this decision.
 func (m *Children) entryDelivery(ctx context.Context, run *api.WorkflowRun, vars map[string]any, allowLegacyWake bool) (entryDeliveryDecision, error) {
 	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return entryDeliveryDecision{}, nil
@@ -59,23 +59,6 @@ func (m *Children) entryDelivery(ctx context.Context, run *api.WorkflowRun, vars
 		dec.hostHeld = held
 	}
 	return dec, nil
-}
-
-// EntryOwesWork reports whether run's committed phase entry still owes
-// coordinator delivery or is held by an open host obligation.
-func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (bool, error) {
-	if m == nil || m.Runs == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return false, nil
-	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
-	if err != nil {
-		return false, err
-	}
-	dec, err := m.entryDelivery(ctx, run, vars, false)
-	if err != nil {
-		return false, err
-	}
-	return dec.wakeOwed || dec.hostHeld, nil
 }
 
 const (

@@ -33,7 +33,6 @@ type WorkflowDomains struct {
 	Fanout     WorkflowFanout
 	Phases     WorkflowPhases
 	Reports    WorkflowReports
-	Recovery   WorkflowRecovery
 	Cleanup    WorkflowCleanup
 }
 
@@ -100,10 +99,6 @@ type WorkflowPhases interface {
 
 type WorkflowReports interface {
 	MaybeDeliverTopologyReport(ctx context.Context, sessionID, messageID string) error
-}
-
-type WorkflowRecovery interface {
-	ReconcileOrphanedRuns(ctx context.Context, sessionID string) error
 }
 
 type WorkflowCleanup interface {
