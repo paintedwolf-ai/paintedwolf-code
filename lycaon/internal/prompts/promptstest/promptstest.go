@@ -110,7 +110,9 @@ func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolr
 	}
 	reach := recordrelations.Reach{WriteOperations: writes}
 	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
-		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRecordWrites(writes))
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).
+		WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
+		WithRecordWrites(writes))
 }
 
 // GuidanceRenderer returns a renderer over the bundled guidance templates.

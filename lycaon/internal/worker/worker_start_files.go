@@ -20,7 +20,7 @@ func checkStartFilesExist(tctx tools.ToolContext, home project.ProjectScope, tas
 	if task == nil || len(task.Files) == 0 || !home.HasRoots || strings.TrimSpace(reviewOf) != "" {
 		return nil
 	}
-	if task.Scope != nil && strings.TrimSpace(task.Scope.BaseOverlayID) != "" {
+	if resolveTaskBaseResultID(task.Scope) != "" {
 		return nil
 	}
 	for _, raw := range task.Files {
