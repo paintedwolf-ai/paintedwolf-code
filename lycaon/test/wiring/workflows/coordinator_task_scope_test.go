@@ -159,15 +159,15 @@ func TestWorkerScopeFactsAcrossAssignmentAndPreamble(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := api.TaskScope{Mode: tc.mode, Paths: tc.paths}
 			preamble := taskbrief.BuildPreambleData(root, []string{"src/**", "new/**"}, &scope)
-			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope, HasGit: true})
+			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope})
 			if !slices.Equal(preamble.TouchPaths, []string{"src/**"}) || preamble.ScopeAbsent != tc.absent {
 				t.Fatalf("touch paths=%v absent=%v, want only existing touch paths and absent=%v", preamble.TouchPaths, preamble.ScopeAbsent, tc.absent)
 			}
 			if preamble.ScopeMode != string(tc.mode) || assignment.ScopeMode != string(tc.mode) || !slices.Equal(preamble.ScopePaths, tc.paths) || !slices.Equal(assignment.ScopePaths, tc.paths) {
 				t.Fatalf("scope %v became preamble %s %v and assignment %s %v", scope, preamble.ScopeMode, preamble.ScopePaths, assignment.ScopeMode, assignment.ScopePaths)
 			}
-			if preamble.LinkedCheckout != tc.linked || assignment.LinkedCheckout != tc.linked || assignment.HasGit != (tc.mode == api.TaskScopeModeRead) {
-				t.Fatalf("linked checkout: preamble=%v assignment=%v, want %v; git access=%v", preamble.LinkedCheckout, assignment.LinkedCheckout, tc.linked, assignment.HasGit)
+			if preamble.LinkedCheckout != tc.linked || assignment.LinkedCheckout != tc.linked {
+				t.Fatalf("linked checkout: preamble=%v assignment=%v, want %v", preamble.LinkedCheckout, assignment.LinkedCheckout, tc.linked)
 			}
 		})
 	}

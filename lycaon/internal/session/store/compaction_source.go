@@ -87,14 +87,14 @@ func advanceCompactionSource(ctx context.Context, qtx *db.Queries, sessionID str
 // built, oldest first. It answers false when the view's boundary row is gone.
 func (s *sqlCompaction) CompactionSourceChanges(ctx context.Context, sessionID string, view CompactionView) ([]string, bool, error) {
 	if view.CoveredThroughOrd > 0 {
-		boundary, err := s.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: view.CoveredThroughID})
+		boundary, err := s.core.queries.GetMessageOrd(ctx, db.GetMessageOrdParams{SessionID: sessionID, ID: view.CoveredThroughID})
 		if db.IsNoRows(err) {
 			return nil, false, nil
 		}
 		if err != nil {
 			return nil, false, err
 		}
-		if boundary.Ord != view.CoveredThroughOrd {
+		if boundary != view.CoveredThroughOrd {
 			return nil, false, nil
 		}
 	}

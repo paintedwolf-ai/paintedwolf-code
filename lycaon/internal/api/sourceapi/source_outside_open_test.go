@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -137,7 +138,9 @@ func TestPickedOutsideLocationCanBeHiddenAndShown(t *testing.T) {
 		return callChatLocation(t, ctx, http.MethodPatch, server.Workspace.HandleUpdateSourceChatLocation,
 			p.ID, id, wire.UpdateSourceChatLocationRequest{Hidden: &hidden})
 	}
-	sourceViewErrorCode(t, update(uuid.NewString(), true), http.StatusNotFound)
+	if code := sourceViewErrorCode(t, update(uuid.NewString(), true), http.StatusNotFound); code != wire.ApiErrorCodeSourceLocationNotFound {
+		t.Fatalf("unknown location code = %s", code)
+	}
 	for _, hidden := range []bool{true, false} {
 		response := update(opened.Location.ID, hidden)
 		if response.Code != http.StatusOK {

@@ -267,7 +267,7 @@ func TestAGitPreparationRunsNothingOfTheProject(t *testing.T) {
 	t.Run("plain Git starts them", func(t *testing.T) {
 		s := seed(t, gitChange{})
 		ran, plain := setUp(t, s, true)
-		s.add(t, map[string]string{"held.txt": "edited\n"})
+		s.add(t, map[string]string{"held.txt": "edited here\n"})
 		plain("update-index", "--fsmonitor")
 		plain("status")
 		plain("diff")

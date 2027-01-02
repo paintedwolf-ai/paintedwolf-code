@@ -40,6 +40,9 @@ type ScopeError struct {
 	Path    string
 	Profile string
 	Kind    ScopeKind
+	// Allowed holds the patterns the path had to match; it is empty where no
+	// pattern would admit the path.
+	Allowed []string
 }
 
 func (e *ScopeError) Error() string {
@@ -54,8 +57,8 @@ func (e *ScopeError) Error() string {
 	}
 }
 
-func newOutsideReadScope(path, profile string) error {
-	return &ScopeError{Path: path, Profile: profile, Kind: ScopeRead}
+func newOutsideReadScope(path, profile string, allowed []string) error {
+	return &ScopeError{Path: path, Profile: profile, Kind: ScopeRead, Allowed: allowed}
 }
 
 func newOutsideWriteScope(path, profile string) error {

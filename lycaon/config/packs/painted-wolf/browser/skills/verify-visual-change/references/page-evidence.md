@@ -1,7 +1,5 @@
 # Page evidence reference
 
-Host rules: `docs/den.md` (visual evidence), `docs/visual-surface.md` (page tools).
-
 ## Capture binding
 
 | Binding | Use when | Do not |

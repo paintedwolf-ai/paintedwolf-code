@@ -1,0 +1,11 @@
+# RecordQuestionState: the state column of the decision_requests and
+# user_questions relations.
+name: RecordQuestionState
+go_package: lycaon/internal/questionrelations
+go_untyped: true
+go_const_prefix: question
+description: Whether a question to the coordinator or to a person still waits.
+values:
+  - id: waiting
+  - id: answered
+  - id: withdrawn

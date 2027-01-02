@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -53,6 +54,7 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	result := &api.ToolResult{Invocation: invocation}
 	reads := &workerCheckReads{history: []api.Message{{Role: api.MessageRoleTool, ToolResult: result}}}
 	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDeliveries(deliverytest.Of())
 	m.SetDataDir(t.TempDir())
 	ledger := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
 	m.SetEvidenceStore(ledger)
@@ -118,6 +120,7 @@ func TestWorkerChecksFollowTheJobAcrossSessionReuse(t *testing.T) {
 	ctx := t.Context()
 	reads := &workerCheckReads{}
 	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDeliveries(deliverytest.Of())
 	m.SetDataDir(t.TempDir())
 	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 	child, err := reads.Get(ctx, "child")
@@ -164,6 +167,7 @@ func TestUnreadableVerificationCannotOpenTheGateOrStartRepair(t *testing.T) {
 	ctx := t.Context()
 	reads := &workerCheckReads{}
 	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDeliveries(deliverytest.Of())
 	m.SetDataDir(t.TempDir())
 	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 	child, err := reads.Get(ctx, "child")
@@ -206,6 +210,7 @@ func TestUnidentifiedSourceAndUnreadableRootKeepGateClosed(t *testing.T) {
 	ctx := t.Context()
 	reads := &workerCheckReads{}
 	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDeliveries(deliverytest.Of())
 	m.SetDataDir(t.TempDir())
 	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 	m.SetWorkflow(phaseVerification{required: true})

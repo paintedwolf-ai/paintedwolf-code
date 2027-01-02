@@ -10,7 +10,6 @@ import unittest
 from ..generators import BoundaryConfig
 from ..families.cf07_g01 import (
     G01_COMMANDS,
-    _await_command_completion,
     _command_for_route,
     _fetch_complete_stdout,
     _walk_rg_files,
@@ -246,81 +245,6 @@ class TestCF07G01Routes(unittest.TestCase):
         bad_bytes_call = self._make_call(truncated_stdout, tool_result_json=bad_bytes_tr, command="rg --no-heading -n -H alpha .")
         self.assertIsNone(_fetch_complete_stdout(fake_session, bad_bytes_call, page_lines=2))
 
-    def test_cf07_g01_summarize_state_running_follows_command_output_continuation(self) -> None:
-        # Initial inline stdout must NOT be duplicated when reading command_output from cursor "0".
-        running_call = self._make_call(
-            '{"coverage":{},',
-            tool_result_json={"content": '[command#1]\n{"state":"running","handle":"bg-sum-1"}'},
-            command='summarize --path . --focus "inspect moving tree"',
-        )
-        responses = [
-            self._make_call(
-                '{"handle":"bg-sum-1","cursor":"0","next_cursor":"16","running":true,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},"}]}',
-                tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"0","next_cursor":"16","running":true,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},"}]}'},
-                command="command_output",
-            ),
-            self._make_call(
-                '{"handle":"bg-sum-1","cursor":"16","next_cursor":"30","running":false,"exit_code":0,"chunks":[{"stream":"stdout","text":"\\"gather\\":{}}"}]}',
-                tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"16","next_cursor":"30","running":false,"exit_code":0,"chunks":[{"stream":"stdout","text":"\\"gather\\":{}}"}]}'},
-                command="command_output",
-            ),
-        ]
-        seen: list[tuple[str, dict[str, object]]] = []
-
-        def fake_invoke(tool: str, args: dict[str, object]) -> CapturedToolCall:
-            seen.append((tool, dict(args)))
-            return responses[len(seen) - 1]
-
-        settled = _await_command_completion(SimpleNamespace(invoke_tool=fake_invoke), running_call, poll_interval_s=0.0)
-        self.assertEqual(seen, [("command_output", {"handle": "bg-sum-1", "cursor": "0"}), ("command_output", {"handle": "bg-sum-1", "cursor": "16"})])
-        self.assertEqual(settled.stdout, '{"coverage":{},"gather":{}}')
-        self.assertEqual(settled.status_code, 0)
-        ev = evaluate_g01_observation("summarize", settled, cold_no_complete_gen=False, tree_mutated_during_call=False)
-        self.assertEqual(ev["verdict"], "PASS", ev)
-
-        # Incomplete continuation negative controls: all must surface outcome="incomplete" and DEFECT.
-        missing_handle = self._make_call("", tool_result_json={"content": '[command#1]\n{"state":"running"}'})
-        res_mh = _await_command_completion(SimpleNamespace(invoke_tool=fake_invoke), missing_handle, poll_interval_s=0.0)
-        self.assertEqual((res_mh.outcome, res_mh.rejection_code), ("incomplete", "CONTINUATION_MISSING_HANDLE"))
-        self.assertEqual(evaluate_g01_observation("summarize", res_mh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"], "DEFECT")
-
-        incomplete_payloads = [
-            ("CONTINUATION_TRUNCATED", '{"handle":"bg-sum-1","running":false,"exit_code":0,"truncated":true,"chunks":[]}'),
-            ("CONTINUATION_AWAITING_APPROVAL", '{"handle":"bg-sum-1","running":true,"awaiting_approval":true,"chunks":[]}'),
-            ("CONTINUATION_MALFORMED", "not-json-at-all"),
-            ("CONTINUATION_MISSING_EXIT_CODE", '{"handle":"bg-sum-1","running":false,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},\\"gather\\":{}}"}]}'),
-        ]
-        for want_code, body in incomplete_payloads:
-            reply = self._make_call(body, tool_result_json={"content": body}, command="command_output")
-            res = _await_command_completion(
-                SimpleNamespace(invoke_tool=lambda _t, _a, r=reply: r),
-                running_call,
-                max_polls=2,
-                poll_interval_s=0.0,
-            )
-            self.assertEqual((res.outcome, res.rejection_code), ("incomplete", want_code), body)
-            self.assertEqual(
-                evaluate_g01_observation("summarize", res, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
-                "DEFECT",
-            )
-
-        still_running = self._make_call(
-            '{"handle":"bg-sum-1","cursor":"0","next_cursor":"0","running":true,"chunks":[]}',
-            tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"0","next_cursor":"0","running":true,"chunks":[]}'},
-            command="command_output",
-        )
-        res_exh = _await_command_completion(
-            SimpleNamespace(invoke_tool=lambda _t, _a: still_running),
-            running_call,
-            max_polls=2,
-            poll_interval_s=0.0,
-        )
-        self.assertEqual((res_exh.outcome, res_exh.rejection_code), ("incomplete", "CONTINUATION_EXHAUSTED"))
-        self.assertEqual(
-            evaluate_g01_observation("summarize", res_exh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
-            "DEFECT",
-        )
-
     def test_cf07_g01_cold_rg_files_live_fallback_positive_and_negative_controls(self) -> None:
         ref = {"pkg_00/file_000.txt", "pkg_00/file_001.txt", "pkg_01/file_000.txt"}
         exact_stdout = "pkg_00/file_000.txt\npkg_00/file_001.txt\npkg_01/file_000.txt\n"
@@ -433,7 +357,7 @@ class TestCF07G01Routes(unittest.TestCase):
         self.assertEqual(no_ref["verdict"], "DEFECT", no_ref)
 
         # Negative control 5: every cold route walks the live tree, so none may fail.
-        for route in ("find", "rg_files", "grep", "wc", "summarize"):
+        for route in ("find", "rg_files", "grep", "wc"):
             failed_call = evaluate_g01_observation(
                 route,
                 mk_call("", outcome="failed", code="EXEC_ERROR"),

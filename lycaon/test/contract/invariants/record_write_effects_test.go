@@ -146,6 +146,46 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_follows_a_returned_function": {
+			body:   "package fx\n\nfunc open(id string) (func() string, error) { return func() string { return id }, nil }\nfunc run(fn func() string) { _ = fn() }\nfunc given() func() string { return func() string { return \"\" } }\nfunc Apply() error { fn, err := open(\"x\"); _ = fn(); run(given()); return err }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_a_returned_function": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc open(path string) func() error { return func() error { return os.WriteFile(path, nil, 0o600) } }\nfunc run(fn func() error) error { return fn() }\nfunc Apply() error { return run(open(\"x\")) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_follows_a_package_variable": {
+			body:   "package fx\n\nimport \"sync\"\n\nvar names = sync.OnceValue(func() int { return 1 })\n\nfunc Apply() error { _ = names(); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_a_package_variable_set_elsewhere": {
+			body:   "package fx\n\nimport \"os\"\n\nvar save = func() error { return nil }\n\nfunc Register() { save = func() error { return os.WriteFile(\"x\", nil, 0o600) } }\nfunc Apply() error { return save() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_workspace_via_a_method_of_a_generic_type": {
+			body:   "package fx\n\nimport \"os\"\n\ntype box[T any] struct{ v T }\n\nfunc (box[T]) save() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { return box[int]{}.save() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_a_returned_function_from_elsewhere": {
+			body:   "package fx\n\nvar hooks []func() error\n\nfunc pick() (int, func() error) { return 0, hooks[0] }\nfunc Apply() error { _, fn := pick(); return fn() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_permits_an_own_interface_that_only_pure_types_fit": {
+			body:   "package fx\n\nimport \"database/sql\"\n\ntype row interface { Scan(dest ...any) error }\nfunc read(r row) error { return r.Scan() }\nfunc Apply(r *sql.Row) error { return read(r) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_rejects_an_own_interface_that_an_unproved_type_fits": {
+			body:   "package fx\n\nimport (\n\t\"bytes\"\n\t\"os\"\n)\n\ntype sink interface { WriteString(s string) (int, error) }\nvar _ *bytes.Buffer\nvar _ *os.File\nfunc Apply(s sink) error { _, err := s.WriteString(\"x\"); return err }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
 		"host_state_permits_absent_callback_and_context_cancel": {
 			body:   "package fx\n\nimport \"context\"\n\nfunc run(done func()) { if done != nil { done() } }\nfunc Apply() error { _, cancel := context.WithCancel(context.Background()); defer cancel(); run(nil); return nil }\n",
 			effect: recordrelations.EffectHostState,

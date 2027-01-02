@@ -864,6 +864,12 @@ CREATE TABLE IF NOT EXISTS sessions (
         scratch_name = '' OR (length(scratch_name) = 10 AND scratch_name NOT GLOB '*[^a-z2-7]*')
     ),
     worker_generation INTEGER NOT NULL DEFAULT 0 CHECK (worker_generation >= 0),
+    -- How the last turn ended; NULL while a turn runs or none has ended.
+    idle_disposition TEXT CHECK (idle_disposition IS NULL OR (status = 'idle' AND idle_disposition IN (
+        -- codegen:SessionIdleDisposition:start
+        'completed', 'user_stopped', 'turn_error', 'interrupted'
+        -- codegen:SessionIdleDisposition:end
+    ))),
     CHECK (
         (provider_id IS NULL AND model IS NULL) OR
         (provider_id IS NOT NULL AND model IS NOT NULL AND
@@ -7254,8 +7260,9 @@ CREATE TABLE IF NOT EXISTS scan_requests (
     -- The folders, files and scanners that were approved.
     start_json TEXT NOT NULL CHECK (json_valid(start_json)),
     state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN (
-        -- values:internal/scan/requests.State
+        -- codegen:ScanRequestState.stored:start
         'requested', 'started', 'failed'
+        -- codegen:ScanRequestState.stored:end
     )),
     pass_id TEXT NOT NULL DEFAULT '',
     scan_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(scan_ids_json)),
@@ -7333,11 +7340,17 @@ CREATE TABLE IF NOT EXISTS worker_deliveries (
 CREATE TABLE IF NOT EXISTS result_decisions (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    relation TEXT NOT NULL CHECK (relation IN ('landings', 'rejections', 'shelvings')),
+    relation TEXT NOT NULL CHECK (relation IN (
+        -- values:internal/session/resultdecisions.Relation
+        'landings', 'rejections', 'shelvings'
+    )),
     result_id TEXT NOT NULL,
     request_json TEXT NOT NULL CHECK (json_valid(request_json)),
     tool_call_id TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK (outcome IN ('requested', 'landed', 'rejected', 'shelved', 'conflicts', 'refused', 'interrupted')),
+    outcome TEXT NOT NULL CHECK (outcome IN (
+        -- values:internal/session/resultdecisions.Outcome
+        'requested', 'landed', 'rejected', 'shelved', 'conflicts', 'refused', 'interrupted'
+    )),
     code TEXT NOT NULL DEFAULT '',
     conflicting_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conflicting_paths_json)),
     report_json TEXT NOT NULL DEFAULT '' CHECK (report_json = '' OR json_valid(report_json)),

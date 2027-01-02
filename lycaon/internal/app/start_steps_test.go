@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -126,7 +127,7 @@ func answeredTurn(t *testing.T, app *ServeApp, chat string) {
 	_, err = st.Turns.SettleModelOutput(ctx, store.ModelOutput{ID: chat + "-output", TurnAttemptID: turn.Attempt.ID, SessionID: chat, Iteration: 1, MessageID: answer.ID, Content: answer.Content})
 	testutil.FailErr(t, "settle output", err)
 	answer.Visibility = api.MessageVisibilityTranscript
-	_, err = st.Transcript.StoreAnswer(ctx, chat, answer.ID, answer, nil)
+	_, _, err = st.Transcript.StoreAnswer(ctx, chat, answer.ID, storetest.With(answer), nil)
 	testutil.FailErr(t, "store answer", err)
 }
 

@@ -204,11 +204,11 @@ func attachedRootRefs(ctx context.Context, q *db.Queries, projectID string) ([]p
 	return refs, nil
 }
 
-// storeWindowCoverage writes coverage decided before the window's row ends.
-func (s *Commands) storeWindowCoverage(ctx context.Context, windowID string, coverage []FolderCoverage) error {
-	if len(coverage) == 0 {
-		return nil
-	}
+// publishCoverage stores coverage decided apart from the end of the window's row
+// and announces it, together with what also writes.
+func (s *Commands) publishCoverage(ctx context.Context, w *openCommandWindow, coverage []FolderCoverage, also func(*db.Queries) error) error {
+	var committedSignal *sourcefeed.StagedDelivery
+	defer func() { committedSignal.DeliverCommitted() }()
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
 	tx, err := s.sqlDB.BeginTx(ctx, nil)
@@ -216,10 +216,26 @@ func (s *Commands) storeWindowCoverage(ctx context.Context, windowID string, cov
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := writeWindowCoverage(ctx, s.queries.WithTx(tx), windowID, coverage); err != nil {
+	q := s.queries.WithTx(tx)
+	if err := writeWindowCoverage(ctx, q, w.id, coverage); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if also != nil {
+		if err := also(q); err != nil {
+			return err
+		}
+	}
+	var signal *sourcefeed.StagedDelivery
+	if roots := projectSignalRoots(ctx, q, w); len(roots) > 0 {
+		if signal, err = sourcefeed.EmitProjectSignalTx(ctx, tx, w.projectID, roots); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committedSignal = signal
+	return nil
 }
 
 // windowCoverage reads the stored coverage of windows, keyed by window id.

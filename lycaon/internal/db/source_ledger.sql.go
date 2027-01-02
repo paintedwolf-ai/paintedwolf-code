@@ -2049,8 +2049,16 @@ FROM source_operations o
 JOIN source_effects e ON e.operation_id = o.id
 JOIN source_versions v ON v.id = e.after_version_id
 WHERE o.project_id = ?1 AND o.session_id = ?2 AND o.session_id != ''
-  AND o.origin = 'agent' AND o.capture_quality = 'exact' AND o.cause IN ('agent_tool', 'agent_replacement')
-  AND e.op IN ('create', 'write', 'rename') AND e.entry_kind = 'file'
+  AND o.origin = 'agent' AND o.capture_quality = 'exact' AND o.cause IN (
+    -- codegen:SourceOperationCause.agent_write:start
+    'agent_tool', 'agent_replacement'
+    -- codegen:SourceOperationCause.agent_write:end
+  )
+  AND e.op IN (
+    -- codegen:SourceChangeOp.write:start
+    'write', 'create', 'rename'
+    -- codegen:SourceChangeOp.write:end
+  ) AND e.entry_kind = 'file'
   AND v.state = 'content' AND v.capture_state = 'stored' AND v.landing = 'working_file'
 ORDER BY v.seq
 `

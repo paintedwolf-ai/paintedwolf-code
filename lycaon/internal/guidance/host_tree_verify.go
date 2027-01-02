@@ -57,7 +57,7 @@ func quotedAt(display, content string, line int, excerpt string) bool {
 }
 
 func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool) {
-	candidates := make([]string, 0, len(roots.Roots)+1)
+	candidates := make([]string, 0, len(roots.Roots)+3)
 	for _, r := range roots.Roots {
 		if p := strings.TrimSpace(r.Path); p != "" {
 			candidates = append(candidates, p)
@@ -65,6 +65,11 @@ func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool)
 	}
 	if p := strings.TrimSpace(roots.ProjectDir); p != "" {
 		candidates = append(candidates, p)
+	}
+	for _, p := range []string{roots.Areas.Scratch, roots.Areas.Output} {
+		if p != "" {
+			candidates = append(candidates, p)
+		}
 	}
 	cleanAbs := filepath.Clean(abs)
 	resolvedAbs := cleanAbs

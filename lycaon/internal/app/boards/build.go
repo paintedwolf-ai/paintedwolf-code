@@ -38,7 +38,7 @@ import (
 // Dependencies holds the domain runtimes and services needed by boards.
 type Dependencies struct {
 	WebResearchExchange      webresearch.Exchange
-	Storage                  persistence.Runtime
+	Storage                  *persistence.Runtime
 	Sessions                 *sessions.Runtime
 	Workers                  *workerruntime.Runtime
 	Workflows                *workflows.Runtime

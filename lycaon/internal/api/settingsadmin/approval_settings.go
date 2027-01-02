@@ -132,11 +132,11 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			for i, rule := range rules {
 				if err := settings.ValidatePolicyRules([]settings.ApprovalRule{rule}); err != nil {
 					s.responses.Logger.DebugContext(r.Context(), "approval rule rejected", "index", i, "err", err)
-					message := "the approval rule has an unknown category or effect, or an invalid pattern"
+					reason := "has an unknown category or effect, or an invalid pattern"
 					if pattern := (*settings.PathPatternError)(nil); errors.As(err, &pattern) {
-						message = pattern.Error()
+						reason = pattern.Error()
 					}
-					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fmt.Sprintf("rules[%d]", i)}, message)
+					s.responses.InvalidField(w, fmt.Sprintf("rules[%d]", i), reason)
 					return
 				}
 			}
@@ -157,15 +157,14 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			} else {
 				parsed, ok := requestedPosture(req.ApprovalPosture)
 				if !ok {
-					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approval_posture"}, "unknown approval_posture (light|balanced|strict)")
+					s.responses.InvalidField(w, "approval_posture", "must be light, balanced, or strict")
 					return
 				}
 				posture = parsed
 			}
 		}
 		if global := s.Service.Approvals.Posture(); gate.Stricter(global, posture) != posture && posture != "" {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approval_posture"},
-				"project approval_posture may only be stricter than the global posture ("+string(global)+")")
+			s.responses.InvalidField(w, "approval_posture", "may only be stricter than the global posture, "+string(global))
 			return
 		}
 
@@ -184,8 +183,7 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			if raw["never_ask"] == nil {
 				neverAsk = nil
 			} else if req.NeverAsk != nil && *req.NeverAsk {
-				s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "never_ask"},
-					"project never_ask may only be false to restore approvals")
+				s.responses.InvalidField(w, "never_ask", "may only be false to restore approvals")
 				return
 			} else if req.NeverAsk != nil {
 				v := false
@@ -218,7 +216,7 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			if raw["approval_posture"] != nil {
 				var ok bool
 				if parsed, ok = requestedPosture(req.ApprovalPosture); !ok {
-					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approval_posture"}, "unknown approval_posture (light|balanced|strict)")
+					s.responses.InvalidField(w, "approval_posture", "must be light, balanced, or strict")
 					return
 				}
 			}
@@ -248,7 +246,7 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			}
 			return nil
 		}); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.SettingsSaveError(w, r, err)
 			return
 		}
 		confine.SetEgressPosture(s.Service.Approvals.EgressPosture())

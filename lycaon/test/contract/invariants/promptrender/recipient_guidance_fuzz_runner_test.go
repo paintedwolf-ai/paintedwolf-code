@@ -1317,7 +1317,6 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					SessionID:   sessID,
 					WorkerName:  "w-fuzz",
 					AgentType:   st.AgentID,
-					HasGit:      st.HasGit,
 					Scope:       api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}},
 					Attachments: atts,
 					HandedOver:  handedOver,

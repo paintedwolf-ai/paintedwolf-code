@@ -141,6 +141,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return err
 		}
 		if query != "" {
+			s.result.didOther = true
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
 		p, err := s.store.compile(ctx, text, toks)
@@ -153,6 +154,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		}
 		if secret && !p.HasRequestWrites() {
 			return s.misplacedSecret()
+		}
+		if p.HasRequestWrites() {
+			s.result.changedRecords = true
+		} else if p.Control == "" {
+			s.result.didOther = true
 		}
 		return s.executePlan(ctx, p)
 	})

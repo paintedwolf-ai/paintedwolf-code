@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -122,10 +123,7 @@ func (s *QuestionRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, e
 		args["artifacts"] = q.ArtifactIDs
 	}
 	if q.Secret != nil {
-		args["secret"] = map[string]any{
-			"name": q.Secret.Name, "variable": q.Secret.Variable, "purpose": q.Secret.Purpose,
-			"scope": q.Secret.Scope, "agent_use_ttl_seconds": q.Secret.AgentUseTTLSeconds,
-		}
+		args["secret"] = runstate.SecretInputRecord(*q.Secret)
 	} else {
 		args["purpose"] = q.Purpose
 	}

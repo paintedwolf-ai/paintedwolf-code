@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -115,7 +116,7 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 				contractcheck.FailErr(t, "new worker reader", err)
 				out, err := inject.RenderWorkerTaskAssignment(context.Background(), renderer, inject.WorkerTaskAssignmentInput{
 					Reader: workerReader, SessionID: "child-matrix", ProjectDir: root, WorkerName: "alpha-worker",
-					RoundInstructions: "Check edge cases.", ViewKind: viewKind, HasGit: hasGit,
+					RoundInstructions: "Check edge cases.", ViewKind: viewKind,
 					AgentType: "implementer", WorkerJobID: "job-matrix",
 					Scope: api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"lycaon/internal/workerstate"}},
 				})
@@ -277,7 +278,7 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		}, false)
 		return err
 	}))
-	if rec.Outcome != api.WorkerInstructOutcomeStarted {
+	if rec.Outcome != recordrelations.InstructStarted {
 		t.Fatalf("outcome = %q, want started", rec.Outcome)
 	}
 }

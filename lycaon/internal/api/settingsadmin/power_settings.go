@@ -27,7 +27,7 @@ func (s *Handler) HandleUpdatePowerSettings(w http.ResponseWriter, r *http.Reque
 			enabled = req.KeepAwakeWhileWorking
 		}
 		if err := s.Service.Power.PutKeepAwakeWhileWorking(enabled); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.SettingsSaveError(w, r, err)
 			return
 		}
 		s.Power.SetEnabled(enabled)

@@ -1,17 +1,16 @@
 """Sidecar driver and replay runner for wait/watch bug-bash cases (extending smoke.py & portable_command)."""
 from __future__ import annotations
 
-import contextlib
 import hashlib
+import http.server
 import json
 import os
 import pathlib
 import platform
-import re
 import socket
-import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from typing import Any, Callable
@@ -21,13 +20,13 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from harness_requests import tool_call
+from harness_requests import recording_provider, select_model, tool_call
 import plan_rows  # noqa: E402
 import record_rows  # noqa: E402
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from portable_command.handle_await import parse_content_json  # noqa: E402
+from command_results import ended_wait, parse_content_json  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
     create_isolated_session,
@@ -92,6 +91,38 @@ class WaitWatchApplication(smoke.Application):
         return diag
 
 
+def choose_watch_model(app: Any) -> None:
+    """Choose a model for the app. The product refuses a standing watch whose runs would have none."""
+    provider, model = "watch-fixture", "watch-model"
+    body = json.dumps({"data": [{"id": model, "object": "model"}]}).encode("utf-8")
+
+    class _CatalogHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, _format: str, *_args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _CatalogHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        app.request("/v1/providers", recording_provider(
+            provider_id=provider, label="Watch fixture", endpoint=endpoint, model_id=model,
+        ))
+        policy = app.request("/v1/settings/model-policy")
+        app.request("/v1/settings/model-policy", select_model(policy, provider, model), method="PATCH")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
+
+
 def _git_head(root: pathlib.Path = REPO_ROOT) -> str:
     try:
         proc = subprocess.run(
@@ -133,61 +164,6 @@ def _extract_handle(tool_result: dict[str, Any]) -> str:
     if isinstance(tool_result.get("handle"), str) and tool_result["handle"].strip():
         return tool_result["handle"].strip()
     return ""
-
-
-def _extract_exit_code_from_text(text: str) -> int | None:
-    m = re.search(r"\bexit_code=(-?\d+)\b", text)
-    if m:
-        return int(m.group(1))
-    m2 = re.search(r'"exit_code"\s*:\s*(-?\d+)', text)
-    if m2:
-        return int(m2.group(1))
-    return None
-
-
-def _extract_handle_from_text(text: str) -> str:
-    m = re.search(r"\bhandle=([^\s,;\]]+)", text)
-    if m:
-        return m.group(1).strip()
-    m2 = re.search(r'"handle"\s*:\s*"([^"]+)"', text)
-    if m2:
-        return m2.group(1).strip()
-    return ""
-
-
-def _extract_report_from_pending(pending_payload: dict[str, Any], expected_handle: str = "") -> tuple[str, int | None, str]:
-    """Extract the terminal completion report, exit code, and handle actually observed in /harness/llm/pending."""
-    messages = pending_payload.get("messages") or []
-    for msg in reversed(messages):
-        content = msg.get("content")
-        if not isinstance(content, str):
-            continue
-        obs_handle = _extract_handle_from_text(content)
-        exit_code = _extract_exit_code_from_text(content)
-        if obs_handle or exit_code is not None or "termination=" in content or "process_done" in content:
-            if expected_handle and not obs_handle and expected_handle in content:
-                obs_handle = expected_handle
-            return content, exit_code, obs_handle
-    return "", None, ""
-
-
-def _extract_report_from_wait_result(wait_result: dict[str, Any]) -> tuple[str, int | None, str]:
-    payload = parse_content_json(wait_result)
-    conditions = payload.get("conditions") or []
-    for cond in conditions:
-        if not isinstance(cond, dict):
-            continue
-        handles = cond.get("handles") or []
-        obs_handle = str(handles[0]) if handles else ""
-        report = cond.get("report") or ""
-        if report:
-            if not obs_handle:
-                obs_handle = _extract_handle_from_text(str(report))
-            return str(report), _extract_exit_code_from_text(str(report)), obs_handle
-    raw_content = wait_result.get("content") or wait_result.get("result") or ""
-    if isinstance(raw_content, str) and raw_content.strip():
-        return raw_content, _extract_exit_code_from_text(raw_content), _extract_handle_from_text(raw_content)
-    return "", None, ""
 
 
 def _observe_product_identities(storage_snap: dict[str, Any], wait_call_id: str = "") -> tuple[dict[str, Any], dict[str, str], list[str]]:
@@ -590,7 +566,12 @@ def run_case(
             wait_call_id, wait_res, wait_parsed = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
             # Capture the next pending model turn (which carries the in-turn wait tool result).
             next_req = driver.await_pending("c01-fast-exit:post_wait_pending")
-            report_text, observed_exit, observed_handle = _extract_report_from_pending(next_req, expected_handle=handle)
+            report_text, observed_exit = ended_wait(
+                next_req.get("messages"),
+                wait_parsed.get("program_id"),
+                tool_call_id=wait_call_id,
+            )
+            observed_handle = handle if report_text else ""
             report_ref = "rendered_input:pending.messages"
 
             storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
@@ -627,7 +608,7 @@ def run_case(
                 "wait_called",
                 handle=handle,
                 call_id=wait_call_id,
-                wait_status=wait_parsed.get("status"),
+                wait_state=wait_parsed.get("state"),
             )
             # Confirm parked state via independent storage/SSE wait-lease observation.
             parked_proof = _confirm_parked_lease(
@@ -641,7 +622,8 @@ def run_case(
 
             # Wait for resumed /harness/llm/pending carrying the terminal receipt.
             resumed_req = driver.await_pending("c01-parked-exit:resumed_pending")
-            report_text, observed_exit, observed_handle = _extract_report_from_pending(resumed_req, expected_handle=handle)
+            report_text, observed_exit = ended_wait(resumed_req.get("messages"), wait_parsed.get("program_id"))
+            observed_handle = handle if report_text else ""
 
             # Independently observe authoritative `phase=process_report_published` from sidecar.log.
             storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)

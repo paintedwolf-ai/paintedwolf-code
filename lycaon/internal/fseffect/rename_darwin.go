@@ -23,7 +23,9 @@ func renameExclusive(from int, name string, to int, dest string) error {
 	return err
 }
 
-func renameExchange(from int, name string, to int, dest string) error {
+// renameExchange is the kernel call; a test stands in a filesystem without
+// atomic exchange.
+var renameExchange = func(from int, name string, to int, dest string) error {
 	return unix.RenameatxNp(from, name, to, dest, unix.RENAME_SWAP)
 }
 

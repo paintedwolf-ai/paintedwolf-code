@@ -47,7 +47,7 @@ func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.
 		}
 		var tasksErr *plantasks.GraphError
 		if errors.As(err, &tasksErr) {
-			details := map[string]any{"reason": tasksErr.Reason}
+			details := map[string]any{"reason": tasksErr.Reason, "problem": tasksErr.Message()}
 			if tasksErr.Task != "" {
 				details["task"] = tasksErr.Task
 			}

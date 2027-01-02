@@ -172,7 +172,7 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.Branch) == "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "branch"}, "branch is required")
+		s.responses.InvalidField(w, "branch", "is required")
 		return
 	}
 	var expectedHead *string
@@ -275,7 +275,7 @@ func (s *Handler) HandleCreateGitRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	rootID := strings.TrimSpace(req.RootID)
 	if rootID == "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "root_id"}, "root_id is required")
+		s.responses.InvalidField(w, "root_id", "is required")
 		return
 	}
 	p, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
@@ -342,7 +342,7 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.Message) == "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "message"}, "commit message is required")
+		s.responses.InvalidField(w, "message", "is required")
 		return
 	}
 	var expectedHead *string
@@ -419,7 +419,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	default:
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "action"}, "action must be push, apply, pop, or drop")
+		s.responses.InvalidField(w, "action", "must be push, apply, pop, or drop")
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))

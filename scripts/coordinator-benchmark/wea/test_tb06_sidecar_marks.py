@@ -101,7 +101,7 @@ class TestTB06SidecarMarks(unittest.TestCase):
                 with patch.object(tb06, "_open_session", return_value=("session", "project", "root")), \
                         patch.object(tb06, "_run_agent_edit_turn", side_effect=edit), patch.object(tb06, "_http_call", side_effect=api), \
                         patch.object(tb06, "_send_tool_call", return_value=("progress", {"outcome": "completed"}, {})), \
-                        patch.object(tb06, "_run_write_worker_edit", side_effect=worker) as worker_run, \
+                        patch.object(tb06, "run_write_worker", side_effect=worker) as worker_run, \
                         patch.object(tb06, "_finish_session"):
                     typed, observation, findings = tb06._drive_e07_slot(app, slot, root)
                 expected = {"empty baseline": "e07_marked_files_mismatch", "wrong range": "e07_comparison_not_in_range",

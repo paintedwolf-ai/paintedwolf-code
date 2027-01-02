@@ -36,7 +36,7 @@ func TestResearchAndCatalogResolveAttachedRootsToTheirProject(t *testing.T) {
 		{Path: secondary, IsPrimary: &no}, {Path: primary, IsPrimary: &yes},
 	}})
 	testutil.FailErr(t, "create two-root project", err)
-	runtime := New(Dependencies{Storage: persistence.Runtime{Projects: registry}})
+	runtime := New(Dependencies{Storage: &persistence.Runtime{Projects: registry}})
 	paths, err := runtime.ProjectRootPaths(t.Context())
 	testutil.FailErr(t, "resolve research roots", err)
 	if len(paths) != 2 || paths[0] != primary || paths[1] != secondary {

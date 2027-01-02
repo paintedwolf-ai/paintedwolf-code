@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,6 +51,9 @@ func BuildScopeFileOrientations(ctx context.Context, projectDir string, scope ap
 		}
 		seen[rel] = struct{}{}
 		full := filepath.Join(projectDir, filepath.FromSlash(rel))
+		if !projectroot.PathWithinRoot(projectDir, full) {
+			continue
+		}
 		info, err := os.Stat(full)
 		if err != nil || info.IsDir() {
 			continue

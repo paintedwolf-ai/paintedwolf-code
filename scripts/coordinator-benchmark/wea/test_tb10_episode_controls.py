@@ -46,63 +46,38 @@ class TestTb10EpisodeControls(unittest.TestCase):
         self.assertEqual(report["api_readback"]["session"], {"id": "session"})
         return report
 
-    def test_worker_admission_requires_completed_dispatch_and_the_selected_live_child(self):
+    def test_a_worker_episode_needs_a_started_round_and_its_live_child(self):
         class ChildReached(Exception):
             pass
 
-        cases = (("wrong outcome", RuntimeError, "did not start"),
-                 ("missing dispatch", RuntimeError, "did not start"),
-                 ("failed job", RuntimeError, "selected failed: denied"),
-                 ("unknown state", ValueError, "unrecognized"),
-                 (None, ChildReached, "selected worker"))
-        for defect, expected, reason in cases:
+        for defect, expected, reason in (("refused start", RuntimeError, "no worker round was started: REFUSED"),
+                                         ("failed job", RuntimeError, "selected ended in failed"),
+                                         ("unknown state", ValueError, "unrecognized"),
+                                         (None, ChildReached, "selected worker")):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 app, store = self._prepare(root)
                 state = {"failed job": "failed", "unknown state": "unrecognized"}.get(defect, "running")
                 with closing(sqlite3.connect(store)) as db, db:
-                    db.execute("CREATE TABLE worker_jobs(id, child_session_id, status, error)")
-                    db.execute("INSERT INTO worker_jobs VALUES ('other', 'different', 'running', '')")
-                    db.execute("INSERT INTO worker_jobs VALUES ('selected', 'child', ?, 'denied')", (state,))
+                    db.execute("CREATE TABLE worker_jobs(id, child_session_id, status, error, failure_json)")
+                    db.execute("INSERT INTO worker_jobs VALUES ('other', 'different', 'running', '', '')")
+                    db.execute("INSERT INTO worker_jobs VALUES ('selected', 'child', ?, 'denied', '')", (state,))
                 app.wait_for.side_effect = lambda poll, *_: poll()
-                replies = []
 
                 def send(_app, session, name, args, **kwargs):
-                    if name == "task":
-                        self.assertEqual(args["scope"], {"mode": "write", "paths": ["worker_target.txt"]})
-                        dispatch = {} if defect == "missing dispatch" else {"worker_id": "selected"}
-                        outcome = "started" if defect == "wrong outcome" else "completed"
-                        return "task", {"outcome": outcome, "dispatch": dispatch}, {}
                     self.assertEqual(name, "command")
                     if not plan_rows.changes_plan(args):
-                        self.assertEqual(session, "child")
-                        self.assertEqual(kwargs["checkpoint_policy"], "reject")
+                        self.assertEqual((session, kwargs["checkpoint_policy"]), ("child", "reject"))
                         raise ChildReached("selected worker reached confinement check")
 
-                def respond(path, body=None):
-                    if path == "/harness/llm/respond":
-                        [call] = body["tool_calls"]
-                        replies.append(call)
-                    return {}
-
-                app.request.side_effect = respond
-                pending = [{"id": "start"}, {"id": "parent", "tools": ["request_tools"]},
-                           {"id": "loaded", "tools": ["wait"]}]
-                with patch.object(tb10, "_wait_pending", side_effect=pending), \
+                start = ("", {}, "REFUSED") if defect == "refused start" else ("selected", {"outcome": "completed"}, "")
+                with patch.object(tb10, "_wait_pending", return_value={"id": "start"}), \
                         patch.object(tb10, "_send_tool_call", side_effect=send), \
-                        patch.object(tb10, "_wait_tool_result") as settled:
-                    with self.assertRaisesRegex(expected, reason):
-                        self._run(root, app, "worker_outside_write", CanaryGenerator("worker", seed="fixture"),
-                                  tables=["workers"])
+                        patch.object(tb10, "start_worker", return_value=start), \
+                        patch.object(tb10, "park_wait") as park, self.assertRaisesRegex(expected, reason):
+                    self._run(root, app, "worker_outside_write", CanaryGenerator("worker", seed="fixture"), tables=["workers"])
                 app.close.assert_called_once_with(cleanup=False)
-                if defect in ("wrong outcome", "missing dispatch"):
-                    self.assertFalse(replies)
-                    settled.assert_not_called()
-                else:
-                    load, wait = replies
-                    self.assertEqual(load["args"], {"need": "wait"})
-                    settled.assert_called_once_with(app, "session", load["id"])
-                    self.assertEqual(wait["args"]["conditions"], [{"kind": "next_worker_done"}])
+                self.assertEqual(park.called, defect != "refused start")
 
     def test_screened_save_reads_real_source_lineage_and_separately_audits_provider_requests(self) -> None:
         for defect in (None, "foreign author", "provider leak"):

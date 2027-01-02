@@ -12,6 +12,7 @@ lockfiles:
   - basename: bun.lock
   - basename: cargo.lock
   - basename: gemfile.lock
+  - basename: gems.locked
   - basename: pipfile.lock
   - basename: poetry.lock
   - basename: uv.lock
@@ -22,8 +23,11 @@ lockfiles:
   - basename: podfile.lock
   - basename: package.resolved
   - basename: packages.lock.json
+  - basename: packages.config
+  - basename: project.assets.json
   - basename: gradle.lockfile
   - basename: conan.lock
+  - suffix: ".deps.json"
   - suffix: ".lock"
   - suffix: ".mod"
   - suffix: ".sum"

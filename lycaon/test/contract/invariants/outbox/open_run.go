@@ -19,7 +19,7 @@ var RunFamily = invariants.Family{Name: "open-run", Invariants: []invariants.Inv
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/workflow/runstate", "RequireOpenRun"),
 			invariants.Decl("internal/workflow/runstate", "RefuseEnded"),
-			invariants.Decl("internal/workflow/persistence", "Transactions.revisionConflict"),
+			invariants.Decl("internal/workflow/persistence", "revisionConflictAt"),
 		},
 		Exempt: runRecords, Check: additionsAskTheirRun,
 	},
@@ -28,9 +28,9 @@ var RunFamily = invariants.Family{Name: "open-run", Invariants: []invariants.Inv
 // runDoors ask whether a run takes work. A write at the revision the run was
 // read at asks too: it reports the conflict when the run ended meanwhile.
 var runDoors = map[string]bool{
-	lycaonModule + "/internal/workflow/runstate.RequireOpenRun":                           true,
-	lycaonModule + "/internal/workflow/runstate.RefuseEnded":                              true,
-	"(*" + lycaonModule + "/internal/workflow/persistence.Transactions).revisionConflict": true,
+	lycaonModule + "/internal/workflow/runstate.RequireOpenRun":        true,
+	lycaonModule + "/internal/workflow/runstate.RefuseEnded":           true,
+	lycaonModule + "/internal/workflow/persistence.revisionConflictAt": true,
 }
 
 // runRecords give a run a row that starts nothing, each with the reason an
@@ -40,8 +40,7 @@ var runRecords = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/scan/store_contexts.go:bindScanRecipientsTx", Reason: "records which run asked for a scan or its full pass; the scan belongs to the project and goes on without the run"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/store_execution.go:MarkPendingSuperseded", Reason: "moves the record of who asked from a superseded scan to its replacement"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/full_pass.go:BindFullPassRequester", Reason: "records which run asked for a full pass; the pass belongs to the project and goes on without the run"},
-	{Call: "check", Finding: "violation", Key: "internal/worker/sql_landed_change.go:insertLandedChangeTx", Reason: "records a change that is already in the project, and the scan it needs whether or not the run goes on"},
-	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Apply", Reason: "names the run beside the plan of the session, which outlives the run"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Observe", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:BindRun", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:SeedIfMissing", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintItem", Reason: "gives out an item number of the plan of the session and names no run"},
