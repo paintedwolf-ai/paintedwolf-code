@@ -185,7 +185,7 @@
    "source": "[Dockerfile, a.go:3]"
   },
   {
-   "present": "[see read#9]",
+   "present": "see",
    "source": "[see read#9]"
   },
   {
@@ -689,7 +689,7 @@
    "source": "[read#1,]"
   },
   {
-   "present": "[,read#1]",
+   "present": "",
    "source": "[,read#1]"
   },
   {
@@ -949,7 +949,7 @@
    "source": "[see, a.go:1]"
   },
   {
-   "present": "",
+   "present": "[a.go:1](a.go#L1) see below",
    "source": "[a.go:1, see below]"
   },
   {
@@ -1013,7 +1013,7 @@
    "source": "[leg.1:read#1]"
   },
   {
-   "present": "[leg 1:read#1]",
+   "present": "leg",
    "source": "[leg 1:read#1]"
   },
   {

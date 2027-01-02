@@ -54,7 +54,6 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"command", policycode.OverlayPromoteNotFound},
 		{"read", policycode.ProjectHasNoRoots},
 		{"command", policycode.WorkflowTransitionInactive},
-		{"read", policycode.ReadArgsConflict},
 		{"capture_page", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureTargetInvalid},

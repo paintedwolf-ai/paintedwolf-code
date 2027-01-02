@@ -225,6 +225,9 @@ func (c *programChecks) objectiveOutcome(outcome ProgramOutcome, hasAdmittedActi
 // exact, or only a related one failed.
 func (c *programChecks) related() bool {
 	exact, related := c.objectiveRuns()
+	if c.stated.OnlyBookkeeping() {
+		return len(c.bound) > 0 && !slices.ContainsFunc(c.bound, c.declared)
+	}
 	return len(related) > 0 && (len(exact) == 0 ||
 		commandprogram.FoldVerdicts(exact) == api.SourceVerdictPassed && commandprogram.FoldVerdicts(related) != api.SourceVerdictPassed)
 }
@@ -247,6 +250,7 @@ func (c *programChecks) verification(programID, verdict string, decision api.Ver
 	if len(c.bound) > 0 {
 		out.ObjectiveID, out.Decision = c.bound[0].Objective, string(decision)
 	}
+	out.OnlyChangedRecords = c.stated.OnlyBookkeeping()
 	if c.related() {
 		out.RunDisposition = string(api.VerificationRunDispositionRelated)
 	}

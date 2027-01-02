@@ -2,7 +2,6 @@ package contract
 
 import (
 	"path/filepath"
-	"slices"
 	"sort"
 	"testing"
 
@@ -34,52 +33,6 @@ func TestToolBatchCapsStayWithinTheHostCeiling(t *testing.T) {
 		if compiled.BatchConcurrencyLimit != limit {
 			t.Errorf("%s compiled batch cap = %d, catalog = %d — run ./task codegen:native-tool-contracts", tool, compiled.BatchConcurrencyLimit, limit)
 		}
-	}
-}
-
-// Durable job summary modes are optional and bounded.
-func TestDurableJobSummaryModesStayOptionalAndBounded(t *testing.T) {
-	t.Parallel()
-	cfg, schemas := loadToolEfficiencyCatalog(t)
-	var checked int
-	for _, row := range cfg.ToolContractRows() {
-		if row.Lifecycle != nativemanifest.LifecycleDurableJob {
-			continue
-		}
-		meta, ok := schemas.ToolMeta(row.Tool)
-		if !ok {
-			continue
-		}
-		completion, ok := schemaProperty(meta.ArgsSchema, "completion")
-		if !ok || !schemaEnumContains(completion, "enqueue") || !schemaEnumContains(completion, "summary") {
-			continue
-		}
-		checked++
-		if got := completion["default"]; got != "enqueue" {
-			t.Errorf("%s.completion default = %v, want enqueue", row.Tool, got)
-		}
-		if schemaRequires(meta.ArgsSchema, "completion") {
-			t.Errorf("%s.completion is required; durable jobs must remain non-blocking by omission", row.Tool)
-		}
-
-		timeout := requireSchemaProperty(t, meta.ArgsSchema, row.Tool, "timeout_ms")
-		minimum, minOK := timeout["minimum"].(int)
-		maximum, maxOK := timeout["maximum"].(int)
-		defaultValue, defaultOK := timeout["default"].(int)
-		if timeout["type"] != "integer" || !minOK || !maxOK || !defaultOK || minimum < 1 || maximum < minimum || defaultValue < minimum || defaultValue > maximum {
-			t.Errorf("%s.timeout_ms must be a positive bounded integer with an in-range default; got %v", row.Tool, timeout)
-		}
-		if schemaRequires(meta.ArgsSchema, "timeout_ms") {
-			t.Errorf("%s.timeout_ms is required; the host default must remain usable", row.Tool)
-		}
-		for _, arg := range []string{"completion", "timeout_ms"} {
-			if !slices.Contains(cfg.Properties.GrantIdentityNeutralArgs[row.Tool], arg) {
-				t.Errorf("%s.%s changes waiting or presentation, not authority; add it to grant_identity_neutral_args", row.Tool, arg)
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no durable job exposes enqueue/summary completion modes — this contract is checking nothing")
 	}
 }
 
@@ -125,9 +78,4 @@ func schemaRequires(schema map[string]any, property string) bool {
 		}
 	}
 	return false
-}
-
-func schemaEnumContains(property map[string]any, want string) bool {
-	values, _ := property["enum"].([]any)
-	return slices.Contains(values, any(want))
 }

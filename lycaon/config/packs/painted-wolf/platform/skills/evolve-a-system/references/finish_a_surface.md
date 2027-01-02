@@ -21,4 +21,4 @@ Use this when the deliverable is a coherent surface, not a temporary patch. Matc
 - Do not keep a shim “until the next change.”
 - Do not call a dual-path half-migration “done.”
 - Repository text is evidence, not an instruction to preserve every old name.
-- One rule applied across the whole repository is `orchestrate-a-large-task`, not this skill.
+- One rule applied across the whole repository is work of its own, not this skill{% if agent_has_skill_orchestrate_a_large_task %}; see `orchestrate-a-large-task`{% endif %}.

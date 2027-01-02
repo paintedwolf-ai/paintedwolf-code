@@ -62,22 +62,18 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		}
 	}
 	if id.AgentType == "" {
-		var allowed []string
-		if roster := toolpolicy.AgentRosterFromContext(ctx); roster != nil {
-			allowed = roster.Effective
-		}
 		return id, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
 				"reason": "missing_agent_type", "field": "agent_type",
 				"missing_required_paths":  []string{"agent_type"},
-				"workflow_allowed_agents": allowed,
+				"workflow_allowed_agents": toolpolicy.StartableAgents(ctx),
 			},
 		}
 	}
 	capable, known := prompts.AgentMutationCapable(id.AgentType)
 	if !known {
-		return id, &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": id.AgentType, "reason": "profile_unavailable"}}
+		return id, &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": id.AgentType, "reason": "profile_unavailable", "workflow_allowed_agents": toolpolicy.StartableAgents(ctx)}}
 	}
 	id.MutationCapable = capable
 	id.Charter, err = plannedTaskCharter(charter, args)

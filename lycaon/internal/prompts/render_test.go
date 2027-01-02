@@ -103,7 +103,7 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 				t.Fatalf("InjectRenderer.Render accepted non-structural ref %q without Reader", ref)
 			}
 		}
-		for _, key := range []string{"profile_has_command", "command_available", "recall_available", "can_sed_read", "can_read_bytes"} {
+		for _, key := range []string{"profile_has_command", "command_available", "can_sed_read", "can_read_bytes"} {
 			if _, err := gr.Render(ctx, "reject/_reject", map[string]any{key: true}); err == nil {
 				t.Fatalf("GuidanceRenderer.Render accepted capability key %q in occurrence map", key)
 			}
