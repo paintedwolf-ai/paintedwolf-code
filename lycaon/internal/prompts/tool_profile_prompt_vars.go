@@ -384,7 +384,8 @@ func ProfileCanOpenFiles(data AgentToolSurfaceData) bool {
 	if !enabled[toolcontract.ToolCommand] {
 		return false
 	}
-	return len(data.CommandEffects) == 0 || slices.Contains(data.CommandEffects, "read_only")
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	return data.CommandEffects == 0 || data.CommandEffects.Allows(readOnly)
 }
 
 // AgentCanOpenFiles reports whether an agent's commands can open files.
