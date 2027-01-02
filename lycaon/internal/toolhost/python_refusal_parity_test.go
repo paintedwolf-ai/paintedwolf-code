@@ -111,7 +111,6 @@ except sqlite3.Error:
 				runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
 
 				raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-					tc.Identity.SessionID = "sess-parity"
 					tc.Identity.Agent = "records-parity"
 					tc.Identity.ToolCallID = "call-" + tcCase.name + "-" + mode
 					tc.Host.Databases = frame
@@ -173,12 +172,7 @@ except sqlite3.Error:
 func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
 	svc := bundledPythonService(t)
 	observer := &recordingSourceObserver{}
-	f := programtest.New(t, programtest.Options{
-		Context: func(_ string, tc *tools.ToolContext) {
-			tc.Identity.SessionID = "sess-py-read"
-			tc.Identity.ToolCallID = "call-py-read-1"
-		},
-	})
+	f := programtest.New(t, programtest.Options{})
 	f.Runtime.SourceObserver = observer
 	runner := &portablePythonRunner{service: svc, boundary: f.Boundary, programs: f.Runtime}
 
@@ -191,7 +185,6 @@ func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
 	_, err := f.Invoke(t, t.Context(), "python", map[string]any{
 		"code": `with open("src/app.go") as f: print(len(f.read()))`,
 	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		tc.Identity.SessionID = "sess-py-read"
 		tc.Identity.ToolCallID = "call-py-read-1"
 		out, runErr := runner.Run(callCtx, args, tc)
 		if tc.Effects.Out != nil {
