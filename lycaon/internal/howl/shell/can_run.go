@@ -51,22 +51,45 @@ func CanRun(ctx context.Context, words []string, reach recordrelations.Reach, wr
 	if answer, known := canRunAnswers.Load(key); known {
 		return answer
 	}
+	answer := checkCanRunParsed(ctx, main, opts.Statements, reach, writes, writable) == nil
+	if ctx.Err() == nil {
+		canRunAnswers.Store(key, answer)
+	}
+	return answer
+}
+
+// CheckCanRun runs the same preparation and admission check as CanRun and
+// returns the refusal or compile error when a statement is not admitted.
+func CheckCanRun(ctx context.Context, words []string, reach recordrelations.Reach, writes TurnWrites) error {
+	if len(words) == 0 {
+		return errCannotPrepare
+	}
+	opts, err := Parse(words[1:])
+	if err != nil {
+		return err
+	}
+	main := path.Base(strings.Trim(opts.Operand, `"`))
+	reach = reach.ForPreparing()
+	var writable map[string]recordrelations.Relation
+	if main == recordrelations.RecordsName && !opts.ReadOnly {
+		writable = writableRecords(reach, writes)
+	}
+	return checkCanRunParsed(ctx, main, opts.Statements, reach, writes, writable)
+}
+
+func checkCanRunParsed(ctx context.Context, main string, statements []string, reach recordrelations.Reach, writes TurnWrites, writable map[string]recordrelations.Relation) error {
 	reader, err := OpenReader(ctx, Invocation{
 		Args: []string{main}, Broker: schemaBroker{reach: reach}, Budget: schemaBudget{},
 	})
 	if err != nil {
-		return false
+		return err
 	}
 	defer func() { _ = reader.Close() }()
 	if writable != nil {
 		reader.s.records.BindWritable("main", writable, recordsql.WriteHost{Mode: writes.Mode})
 		reader.s.store.policy.WritableRecords = writable
 	}
-	answer := reader.s.preparesAll(ctx, opts.Statements)
-	if ctx.Err() == nil {
-		canRunAnswers.Store(key, answer)
-	}
-	return answer
+	return reader.s.checkPreparesAll(ctx, statements)
 }
 
 func canRunKey(args []string, reach recordrelations.Reach, mode recordrelations.WriteMode, writable map[string]recordrelations.Relation) string {
@@ -91,7 +114,7 @@ func writableRecords(reach recordrelations.Reach, writes TurnWrites) map[string]
 
 var errCannotPrepare = errors.New("statement cannot prepare")
 
-func (s *session) preparesAll(ctx context.Context, statements []string) bool {
+func (s *session) checkPreparesAll(ctx context.Context, statements []string) error {
 	for _, script := range statements {
 		b := batch{
 			src: bufio.NewReaderSize(strings.NewReader(script), 4096),
@@ -104,31 +127,28 @@ func (s *session) preparesAll(ctx context.Context, statements []string) bool {
 				if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
 					return nil
 				}
-				if !s.preparesTokens(ctx, text, toks) {
-					return errCannotPrepare
-				}
-				return nil
+				return s.checkPreparesTokens(ctx, text, toks)
 			},
 		}
 		if err := b.run(ctx, s); err != nil {
-			return false
+			return err
 		}
 	}
-	return true
+	return nil
 }
 
-// preparesTokens compiles one statement under the session's policy without a step.
-func (s *session) preparesTokens(ctx context.Context, text string, toks []string) bool {
+// checkPreparesTokens compiles one statement under the session's policy without a step.
+func (s *session) checkPreparesTokens(ctx context.Context, text string, toks []string) error {
 	text = strings.TrimRight(text, " \t\n\f\r")
 	if len(toks) == 0 {
-		return false
+		return errCannotPrepare
 	}
 	switch admit.Fold(toks[0]) {
 	case ".", ";", "attach", "detach":
-		return false
+		return errCannotPrepare
 	}
 	_, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
-	return err == nil
+	return err
 }
 
 // schemaBroker leases the shipped layouts in memory, without a host behind them.
