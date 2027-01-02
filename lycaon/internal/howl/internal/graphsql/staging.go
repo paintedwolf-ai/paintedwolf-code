@@ -398,7 +398,7 @@ func (t *table) insertFile(cols []vtab.Value, named []string, rowid *int64) erro
 	if len(named) == 0 {
 		named = []string{"path", "content"}
 	}
-	t.m.staging.edits = append(m.staging.edits, stagedCodeEdit{
+	t.m.staging.edits = append(t.m.staging.edits, stagedCodeEdit{
 		rowID: rid,
 		edit: CodeEdit{
 			Alias:   t.key.alias,
