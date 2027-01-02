@@ -270,6 +270,17 @@ func screenSignaled(ctx context.Context, projector *captureprojection.Projector,
 	}
 }
 
+// screenUnstarted fits the command words of programs that did not start for the
+// receipt and leaves out those that carry such text.
+func screenUnstarted(ctx context.Context, projector *captureprojection.Projector, run *programRun, unstarted []tools.UnstartedProgram) {
+	for i := range unstarted[:min(len(unstarted), receiptUnstartedPrograms)] {
+		if word := unstarted[i].Program; word != "" && carriesSecret(ctx, projector, run, word) {
+			unstarted[i].Program = ""
+		}
+		unstarted[i].Program = runeclamp.FitBytes(unstarted[i].Program, signaledCommandBytes)
+	}
+}
+
 // carriesSecret reports text that output screening would redact or cannot screen.
 func carriesSecret(ctx context.Context, projector *captureprojection.Projector, run *programRun, text string) bool {
 	screening := run.capture.Screening

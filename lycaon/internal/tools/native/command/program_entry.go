@@ -98,6 +98,8 @@ type ProgramRuntime struct {
 	SourceRuns      SourceRunRecorder
 	FailureTracker  *CommandFailureTracker
 	DerivedWatches  DerivedWatchRegistrar
+	// EndedJob reads what the host reported of a job's end.
+	EndedJob func(ctx context.Context, sessionID, handle string) (EndedJobReport, error)
 	// WatchBuiltins binds the watched questions of a call for `wait` and `subscribe`.
 	WatchBuiltins func(tools.ToolContext) watchcommand.Port
 	// BeforeWait refuses a wait for something of the host that a call may not

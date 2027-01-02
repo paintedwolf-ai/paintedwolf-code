@@ -37,6 +37,10 @@ type ProgramOutcome struct {
 	State                    api.CommandProgramState          `json:"state"`
 	Verification             *ProgramVerification             `json:"verification,omitempty"`
 	BackgroundJobs           []ProgramBackgroundJob           `json:"background_jobs,omitempty"`
+	EndedJobs                []ProgramEndedJob                `json:"ended_jobs,omitempty"`
+	OmittedEndedJobs         int                              `json:"omitted_ended_jobs,omitempty"`
+	NotStarted               []tools.UnstartedProgram         `json:"not_started,omitempty"`
+	OmittedNotStarted        int                              `json:"omitted_not_started,omitempty"`
 	NonzeroExecutions        []ProgramExecutionOutcome        `json:"nonzero_executions,omitempty"`
 	OmittedNonzeroExecutions int                              `json:"omitted_nonzero_executions,omitempty"`
 	Status                   int                              `json:"status"`
@@ -144,11 +148,12 @@ type ProgramExecutionOutput struct {
 // receipt lists before it counts the rest as omitted.
 const receiptNonzeroExecutions = 4
 
-// receiptSignaledPrograms and signaledCommandBytes bound what a receipt says of
-// signaled programs.
+// These bound what a receipt says of signaled programs and of programs that did
+// not start.
 const (
-	receiptSignaledPrograms = 8
-	signaledCommandBytes    = 120
+	receiptUnstartedPrograms = 4
+	receiptSignaledPrograms  = 8
+	signaledCommandBytes     = 120
 )
 
 // receiptFacts are the receipt fields settlement knows before it publishes
@@ -161,6 +166,11 @@ type receiptFacts struct {
 	drafts        toolcontract.LaunchDrafts
 	unlisted      []string
 	signaled      []tools.SignaledProgram
+	notStarted    []tools.UnstartedProgram
+	// endedJobs are the jobs the program waited for. Of omittedEnded more, the
+	// result has neither the output nor the room to tell.
+	endedJobs    []ProgramEndedJob
+	omittedEnded int
 	// verified reserves the verification verdict a settled verification run
 	// states after publication.
 	verified bool
@@ -179,6 +189,9 @@ func (f receiptFacts) apply(out *ProgramOutcome) {
 	out.UnlistedEffects = f.unlisted
 	shown := min(len(f.signaled), receiptSignaledPrograms)
 	out.Signaled, out.OmittedSignaled = f.signaled[:shown:shown], len(f.signaled)-shown
+	out.EndedJobs, out.OmittedEndedJobs = f.endedJobs, f.omittedEnded
+	shown = min(len(f.notStarted), receiptUnstartedPrograms)
+	out.NotStarted, out.OmittedNotStarted = f.notStarted[:shown:shown], len(f.notStarted)-shown
 }
 
 // reserveVerification states the widest verdict a verification run can

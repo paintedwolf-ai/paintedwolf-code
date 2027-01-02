@@ -160,6 +160,10 @@ type Hooks struct {
 	Runs processruns.Recorder
 }
 
+// ReportedOutputBytes is how much of the end of a command's output the report of
+// its end holds.
+const ReportedOutputBytes = 4096
+
 // CompletionPublisher receives one terminal result for every visible command job.
 type CompletionPublisher func(ctx context.Context, completion Completion)
 

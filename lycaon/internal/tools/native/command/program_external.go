@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,6 +39,8 @@ type ExternalStages struct {
 	BaseEnvironment []string
 	ObserveStage    func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
 	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	// NotStarted hears that the program could not be started.
+	NotStarted func()
 	// window observes the source changes of the program this launch belongs to.
 	window *programWindow
 }
@@ -87,9 +88,8 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), errors.Join(err, projectpaths.RefuseOperandEarly(toolcontract.ExternalLaunchForm(), "", argv[0], "an environment without host-reserved keys"))
 	}
-	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
-		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+	if _, err := lycexec.LaunchLookup(argv[0], opts); err != nil {
+		return l.startFailure(ctx, err, argv[0], nonNilWriter(streams.Error))
 	}
 	opts.ServiceEnv = append([]string(nil), tctx.Host.HostResourceEnv...)
 	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), request.Process.ConsumerClosed
@@ -231,9 +231,11 @@ func (l ExternalStages) startFailure(ctx context.Context, err error, program str
 	if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
 		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope))
 	}
-	if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
-		_, _ = fmt.Fprintf(stderr, "bash: %s: command not found\n", program)
-		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+	if status, reason, ok := shellStartFailure(err, program, l.Cwd.Abs); ok {
+		if l.NotStarted != nil {
+			l.NotStarted()
+		}
+		return notStarted(stderr, status, reason), nil
 	}
 	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone})
 }

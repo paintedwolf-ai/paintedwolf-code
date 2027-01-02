@@ -34,7 +34,8 @@ func execNativeTarget(path string, argv []string) (err error) {
 		var record [5]byte
 		record[0] = stage
 		binary.LittleEndian.PutUint32(record[1:], uint32(errno))
-		_, _ = unix.Write(readyFD, record[:])
+		_, writeErr := unix.Write(readyFD, record[:])
+		execFailureReported = writeErr == nil && stage == launchExecReturned
 	}()
 	if err := unix.Fchdir(helperPinnedCwdFDArg); err != nil {
 		return err

@@ -701,8 +701,15 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
 	}
 	if out := run.tc.Effects.Out; out != nil {
-		out.WithLock(func(out *tools.ToolInvocationOut) { facts.signaled = slices.Clone(out.Command.Signaled) })
+		var ended []string
+		out.WithLock(func(out *tools.ToolInvocationOut) {
+			facts.signaled, facts.notStarted = slices.Clone(out.Command.Signaled), slices.Clone(out.Command.NotStarted)
+			ended = slices.Clone(out.Command.EndedJobs)
+		})
 		screenSignaled(context.WithoutCancel(ctx), r.Projector, run, facts.signaled)
+		screenUnstarted(context.WithoutCancel(ctx), r.Projector, run, facts.notStarted)
+		facts.endedJobs = fitEndedJobs(r.endedJobs(context.WithoutCancel(ctx), run, ended), CommandOutputBudget(run.tc.Host.ModelContextWindow)/2)
+		facts.omittedEnded = len(ended) - len(facts.endedJobs)
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}
@@ -714,6 +721,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(err, abandonErr)
+	}
+	for _, job := range outcome.EndedJobs {
+		run.tc.Effects.Out.AddLastingEnd(owedresults.KindProcess.End(job.Handle))
 	}
 	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{

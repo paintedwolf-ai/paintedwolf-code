@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -539,9 +538,9 @@ func (j *SessionJobs) awaitEnd(ctx context.Context, reference string, activity *
 	return jobEnd{handle: handle, job: job, exitCode: exitCode, stopped: stopped}, nil
 }
 
-// join takes the job's end: the result shows it, and no later wait finds it.
+// join takes the job's end: the result has to tell it, and no later wait finds it.
 func (j *SessionJobs) join(ctx context.Context, end jobEnd) (toolcontract.ProducerResult, error) {
-	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(end.handle))
+	tools.ResultOf(ctx).AddEndedJob(end.handle)
 	j.mu.Lock()
 	var outcome *jobOutcome
 	if end.job != nil {
