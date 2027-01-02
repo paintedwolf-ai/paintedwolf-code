@@ -75,6 +75,33 @@ func (c ControlPlane) Meets(p string) bool {
 	return false
 }
 
+// LandingTargetDenied reports whether landing a change at canonical path p is
+// forbidden. When allowAncestorMkdir is true (only changing an existing
+// directory's mode without removing or replacing its contents), an ancestor of
+// the control plane or of a credential/key path stays allowed; paths inside
+// those floors are always denied.
+func (c ControlPlane) LandingTargetDenied(p string, allowAncestorMkdir bool) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	if c.Contains(p) {
+		return true
+	}
+	if refused, _ := AttachedWriteRootRefused(p); refused {
+		return true
+	}
+	if ClassifyBlockedWrite(p).Kind != WriteSubjectOrdinary {
+		return true
+	}
+	if ControlPlaneWriteDenied(p) {
+		return true
+	}
+	if allowAncestorMkdir {
+		return false
+	}
+	return c.Meets(p) || len(ProtectedPathsWithin(p)) > 0
+}
+
 // ControlPlanePathDenied is the one verdict the approval gate and the path
 // resolver share, so a denied path neither mints a card nor resolves through a grant.
 // sessionScratch is the invocation's own scratch root; like the confinement floor,

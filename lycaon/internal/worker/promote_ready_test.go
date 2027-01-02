@@ -225,7 +225,7 @@ func TestDropRequiresReadableDirectorySelection(t *testing.T) {
 	ctx := t.Context()
 	_, err := svc.PreviewForSession(ctx, "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview", err)
-	work, err := svc.resolvePromoteWork(ctx, "", completed.ID, false)
+	work, err := svc.resolvePromoteWork(ctx, "", completed.ID, nil)
 	testutil.FailErr(t, "resolve published result", err)
 	defer work.lease.Release()
 	if work.checkpointID == "" {

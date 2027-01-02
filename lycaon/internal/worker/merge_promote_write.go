@@ -340,9 +340,26 @@ func (b *boundCheckpointPlan) includedAncestorJobIDs() map[string]bool {
 	return out
 }
 
-func (s *MergeService) inspectPromotePlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
+func (s *MergeService) inspectPromotePlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, resolutions []api.WorkerPromoteResolution) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
 	if checkpointID != "" {
 		bound, ok, err := s.buildBoundCheckpointPlan(ctx, chat, task, roots, checkpointID, nil)
+		if err != nil && errors.Is(err, layeredfs.ErrInvalidRoot) && len(resolutions) > 0 {
+			dropChoices := map[string]checkpoint.ConflictResolution{}
+			addDroppedChoices(dropChoices, resolutions)
+			if len(dropChoices) > 0 {
+				bound, ok, err = s.buildBoundCheckpointPlan(ctx, chat, task, roots, checkpointID, dropChoices)
+			}
+			if err != nil && errors.Is(err, layeredfs.ErrInvalidRoot) {
+				// Folder drops expand once manifest entries are known; load the
+				// manifest without an unfiltered preview so prepareCheckpointPromotePlans
+				// can expand the drops and run the filtered preview.
+				store, manifest, promoter, opened, openErr := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
+				if openErr == nil && opened {
+					entries, entryErr := session.InspectManifestChangedEntries(ctx, task, roots, store, manifest)
+					return entries, &boundCheckpointPlan{store: store, manifest: manifest, promoter: promoter}, entryErr
+				}
+			}
+		}
 		if err != nil {
 			return nil, nil, err
 		}

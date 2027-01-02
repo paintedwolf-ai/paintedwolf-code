@@ -221,7 +221,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
+	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, s.goneTarget(ctx, chat, task, roots, err)
 	}

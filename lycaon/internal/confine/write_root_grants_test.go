@@ -640,3 +640,56 @@ func TestReadOnlyScratchIdentityAfterAliasResolution(t *testing.T) {
 		t.Fatal("redirected scratch parent accepted")
 	}
 }
+
+func TestLandingTargetDenied(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval home", err)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	state := filepath.Join(home, ".config", "paintedwolf")
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	draft := enginepaths.DraftWorkspaceUnder(state, "p1")
+	for _, dir := range []string{
+		filepath.Join(home, "work"),
+		filepath.Join(state, "inside"),
+		draft,
+		filepath.Join(home, ".ssh"),
+		filepath.Join(home, ".aws"),
+		filepath.Join(home, ".config", "gh"),
+	} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o700))
+	}
+	prevKeys := SetKeyMaterialSource(func() KeyMaterial { return KeyMaterial{Paths: []string{"~/.ssh/"}} })
+	prevStores := SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/credentials", "~/.config/gh/hosts.yml"} })
+	t.Cleanup(func() {
+		SetKeyMaterialSource(prevKeys)
+		SetCredentialStorePathsSource(prevStores)
+	})
+
+	plane := CurrentControlPlane()
+	cases := []struct {
+		name               string
+		path               string
+		allowAncestorMkdir bool
+		want               bool
+	}{
+		{name: "empty", path: "", want: false},
+		{name: "ordinary file", path: filepath.Join(home, "work", "ok.txt"), want: false},
+		{name: "draft workspace", path: filepath.Join(draft, "ok.txt"), want: false},
+		{name: "control plane file", path: filepath.Join(state, "inside", "x"), want: true},
+		{name: "control plane mkdir", path: filepath.Join(state, "newdir"), allowAncestorMkdir: true, want: true},
+		{name: "state ancestor delete", path: filepath.Join(home, ".config"), allowAncestorMkdir: false, want: true},
+		{name: "state ancestor mkdir", path: filepath.Join(home, ".config"), allowAncestorMkdir: true, want: false},
+		{name: "key material file", path: filepath.Join(home, ".ssh", "authorized_keys"), want: true},
+		{name: "key material mkdir", path: filepath.Join(home, ".ssh", "newdir"), allowAncestorMkdir: true, want: true},
+		{name: "credential store file", path: filepath.Join(home, ".aws", "credentials"), want: true},
+		{name: "credential rewrite sibling", path: filepath.Join(home, ".aws", ".tmp-credentials123"), want: true},
+		{name: "credential ancestor delete", path: filepath.Join(home, ".config", "gh"), allowAncestorMkdir: false, want: true},
+		{name: "credential ancestor mkdir", path: filepath.Join(home, ".config", "gh"), allowAncestorMkdir: true, want: false},
+	}
+	for _, tc := range cases {
+		if got := plane.LandingTargetDenied(tc.path, tc.allowAncestorMkdir); got != tc.want {
+			t.Errorf("%s: LandingTargetDenied(%q, %v) = %v, want %v", tc.name, tc.path, tc.allowAncestorMkdir, got, tc.want)
+		}
+	}
+}

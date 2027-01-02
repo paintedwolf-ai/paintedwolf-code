@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -80,6 +81,8 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	if !respelled {
 		origin = entry
 	}
+	resolution, resolved, split := entryChoice(l.choices, origin, entry)
+	dropped := !split && (l.kept.left[entry.Path] || (resolved && resolution.Choice == ResolutionKeepTarget))
 	cur := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
 	fresh, err := l.plan.replacesLinkAbove(origin.Path)
 	if err != nil {
@@ -87,13 +90,16 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	}
 	if !fresh {
 		if cur, err = l.project.observe(origin.Path); err != nil {
-			return err
+			if !dropped || !errors.Is(err, layeredfs.ErrInvalidRoot) {
+				return err
+			}
+			cur = TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
+		} else {
+			cur.Path = entry.Path
+			l.observed[pathKey(entry.Path)] = cur
 		}
-		cur.Path = entry.Path
-		l.observed[pathKey(entry.Path)] = cur
 	}
 	l.evaluated[entry.Path], l.evaluated[origin.Path] = evaluatedEntry{entry, cur}, evaluatedEntry{origin, cur}
-	resolution, resolved, split := entryChoice(l.choices, origin, entry)
 	switch {
 	case split:
 		l.conflicts = append(l.conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, l.evaluated)...)

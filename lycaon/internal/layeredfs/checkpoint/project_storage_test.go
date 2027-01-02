@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 )
 
 func TestLandingChecksEveryResolvedTargetBeforeWriting(t *testing.T) {
@@ -90,6 +92,89 @@ func TestLandingAroundHostStorage(t *testing.T) {
 			}
 			_, err = os.Stat(state)
 			testutil.FailErr(t, "storage survives", err)
+		})
+	}
+}
+
+func TestLandingRefusesMkdirInsideHostStorage(t *testing.T) {
+	wide := t.TempDir()
+	state := filepath.Join(wide, "host")
+	t.Setenv(configdir.EnvConfigDir, state)
+	testutil.FailErr(t, "prepare storage", os.MkdirAll(state, 0o700))
+
+	txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "mkdir-state"})
+	testutil.FailErr(t, "begin", err)
+	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": wide}, []PlannedChange{
+		writeChange("ok.txt", "ok"),
+		{Path: inPrimary("host/newdir"), Action: ActionMkdir, Mode: 0o700},
+	}, nil)
+	if !errors.Is(err, layeredfs.ErrInvalidRoot) {
+		t.Fatalf("mkdir inside host storage returned %v, want ErrInvalidRoot", err)
+	}
+	for _, rel := range []string{"ok.txt", "host/newdir"} {
+		if _, statErr := os.Lstat(filepath.Join(wide, rel)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("%s not absent after refusal: %v", rel, statErr)
+		}
+	}
+}
+
+func TestLandingRefusesProtectedCredentialAndKeyPathsInAttachedHome(t *testing.T) {
+	cases := []struct {
+		name   string
+		setup  func(t *testing.T, facts rootfacts.Facts)
+		change PlannedChange
+	}{
+		{
+			name:   "key material file",
+			change: writeChange(".ssh/authorized_keys", "ssh-ed25519 AAAA"),
+		},
+		{
+			name:   "key material mkdir",
+			change: PlannedChange{Path: inPrimary(".ssh/newdir"), Action: ActionMkdir, Mode: 0o700},
+		},
+		{
+			name:   "credential store file",
+			change: writeChange(".aws/credentials", "[default]\n"),
+		},
+		{
+			name: "credential store rewrite sibling",
+			setup: func(t *testing.T, facts rootfacts.Facts) {
+				prev := confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/credentials"} })
+				t.Cleanup(func() { confine.SetCredentialStorePathsSource(prev) })
+			},
+			change: writeChange(".aws/.tmp-credentials123", "[default]\n"),
+		},
+		{
+			name: "delete folder containing credential store",
+			setup: func(t *testing.T, facts rootfacts.Facts) {
+				prev := confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.config/gh/hosts.yml"} })
+				t.Cleanup(func() { confine.SetCredentialStorePathsSource(prev) })
+				gh := filepath.Join(facts.Home, ".config", "gh")
+				testutil.FailErr(t, "mkdir gh", os.MkdirAll(gh, 0o700))
+				testutil.FailErr(t, "seed hosts", os.WriteFile(filepath.Join(gh, "hosts.yml"), []byte("github.com:\n"), 0o600))
+			},
+			change: PlannedChange{Path: inPrimary(".config/gh"), Action: ActionDelete},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(configdir.EnvConfigDir, "")
+			facts := rootfacts.Install(t)
+			if tc.setup != nil {
+				tc.setup(t, facts)
+			}
+			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "protected-home"})
+			testutil.FailErr(t, "begin", err)
+			err = txn.ApplyChanges(t.Context(), map[string]string{"primary": facts.Home}, []PlannedChange{
+				writeChange("work/repo/ok.txt", "ok"),
+				tc.change,
+			}, nil)
+			if !errors.Is(err, layeredfs.ErrInvalidRoot) {
+				t.Fatalf("landing %s returned %v, want ErrInvalidRoot", tc.name, err)
+			}
+			if _, statErr := os.Lstat(filepath.Join(facts.Home, "work/repo/ok.txt")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("ok.txt not absent after refusal: %v", statErr)
+			}
 		})
 	}
 }

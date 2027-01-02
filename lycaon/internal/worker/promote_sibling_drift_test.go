@@ -88,7 +88,7 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 			f.completeUnsealed(t, task)
 			svc := newMergeServiceForFixture(t, f)
 			ctx := t.Context()
-			work, err := svc.resolvePromoteWork(ctx, "", task.ID, false)
+			work, err := svc.resolvePromoteWork(ctx, "", task.ID, nil)
 			testutil.FailErr(t, "open result", err)
 			defer work.lease.Release()
 			work.hostDir = promoteTestDir(t, svc, work.task)
