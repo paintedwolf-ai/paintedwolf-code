@@ -1,14 +1,20 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -37,10 +43,6 @@ type ProgramOutcome struct {
 	State                    api.CommandProgramState          `json:"state"`
 	Verification             *ProgramVerification             `json:"verification,omitempty"`
 	BackgroundJobs           []ProgramBackgroundJob           `json:"background_jobs,omitempty"`
-	EndedJobs                []ProgramEndedJob                `json:"ended_jobs,omitempty"`
-	OmittedEndedJobs         int                              `json:"omitted_ended_jobs,omitempty"`
-	NotStarted               []tools.UnstartedProgram         `json:"not_started,omitempty"`
-	OmittedNotStarted        int                              `json:"omitted_not_started,omitempty"`
 	NonzeroExecutions        []ProgramExecutionOutcome        `json:"nonzero_executions,omitempty"`
 	OmittedNonzeroExecutions int                              `json:"omitted_nonzero_executions,omitempty"`
 	Status                   int                              `json:"status"`
@@ -78,7 +80,23 @@ type ProgramOutcome struct {
 	// settled after the command's own process exited.
 	SettledProcesses int `json:"settled_processes,omitempty"`
 	toolcontract.LaunchDrafts
+	WaitedJobs
+	UnstartedPrograms
 	SignaledPrograms
+}
+
+// WaitedJobs reports the jobs whose end a program waited for and how many did
+// not fit in the result.
+type WaitedJobs struct {
+	EndedJobs        []ProgramEndedJob `json:"ended_jobs,omitempty"`
+	OmittedEndedJobs int               `json:"omitted_ended_jobs,omitempty"`
+}
+
+// UnstartedPrograms names programs that failed to start because their command
+// word held unset variables, and how many did not fit in the result.
+type UnstartedPrograms struct {
+	NotStarted        []tools.UnstartedProgram `json:"not_started,omitempty"`
+	OmittedNotStarted int                      `json:"omitted_not_started,omitempty"`
 }
 
 // SignaledPrograms lists what kill and pkill signaled. The end of those
@@ -478,4 +496,113 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 		return nil
 	}
 	return limit
+}
+
+// EndedJobReport is what the host reported of a job's end. Line says only how it
+// ended. WithOutput reports that Report holds the last
+// bgprocess.ReportedOutputBytes of the output.
+type EndedJobReport struct {
+	Report, Line string
+	WithOutput   bool
+}
+
+// ProgramEndedJob tells of a job whose end the program waited for. NextCalls read
+// its output when Report does not hold all of it.
+type ProgramEndedJob struct {
+	Handle    string           `json:"handle"`
+	Report    string           `json:"report,omitempty"`
+	NextCalls []toolreach.Call `json:"next_calls,omitempty"`
+	line      string
+}
+
+// endedJobs tells of each job that the program waited for. It leaves out a job
+// for which it has neither all the output nor the place to read it, so its end
+// stays owed.
+func endedJobs(ctx context.Context, supervisor *ProgramSupervisor, run *programRun, handles []string) []ProgramEndedJob {
+	session, reach := run.tc.Identity.SessionID, programRunOutputReach(ctx, run)
+	jobs := make([]ProgramEndedJob, 0, len(handles))
+	for _, handle := range handles {
+		var ended EndedJobReport
+		if supervisor.EndedJob != nil {
+			var err error
+			if ended, err = supervisor.EndedJob(ctx, session, handle); err != nil {
+				slog.WarnContext(ctx, "how a job ended cannot be read", "session_id", session, "handle", handle, "error", err)
+			}
+		}
+		job := ProgramEndedJob{Handle: handle, Report: ended.Report, line: ended.Line}
+		written, known := writtenOutput(ctx, supervisor.Background, session, handle)
+		if ended.Report == "" || !known || written > 0 && !(ended.WithOutput && written <= bgprocess.ReportedOutputBytes) {
+			job.NextCalls = outputRead(reach, handle)
+			if job.NextCalls == nil {
+				continue
+			}
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs
+}
+
+// writtenOutput is the size of all output of a job, if the host still holds it.
+func writtenOutput(ctx context.Context, background *bgprocess.Registry, session, handle string) (size int, known bool) {
+	snapshot, err := background.Output.ReadCommandOutput(ctx, session, handle, 0)
+	if err != nil || snapshot.Output.Truncated {
+		return 0, false
+	}
+	for _, chunk := range snapshot.Output.Chunks {
+		size += len(chunk.Text)
+	}
+	return size, true
+}
+
+// outputRead is the call that reads a job's output, or nothing when this turn
+// cannot make it.
+func outputRead(reach toolreach.Request, handle string) []toolreach.Call {
+	if reach.RecordsDatabase(recordrelations.Output) == "" {
+		return nil
+	}
+	read := schema.RecordRead(recordrelations.Output, map[string]string{"task_id": handle}, "end_offset", "text")
+	if read == "" {
+		return nil
+	}
+	call, ok := reach.RecordCall(read + " ORDER BY seq")
+	if !ok {
+		return nil
+	}
+	return []toolreach.Call{call}
+}
+
+// fitEndedJobs fits what the result tells of the jobs into limit: first the
+// longest reports of jobs whose output can be read become a line, then the last
+// jobs are left out.
+func fitEndedJobs(jobs []ProgramEndedJob, limit int) []ProgramEndedJob {
+	size := func(job ProgramEndedJob) int {
+		encoded, err := literaljson.Marshal(job)
+		if err != nil {
+			return limit + 1
+		}
+		return len(encoded) + 1
+	}
+	fitted, total := slices.Clone(jobs), 0
+	longest := make([]int, len(jobs))
+	for i, job := range jobs {
+		longest[i] = i
+		total += size(job)
+	}
+	slices.SortStableFunc(longest, func(a, b int) int { return cmp.Compare(len(jobs[b].Report), len(jobs[a].Report)) })
+	for _, i := range longest {
+		if total <= limit {
+			return fitted
+		}
+		if job := &fitted[i]; len(job.NextCalls) > 0 && len(job.line) < len(job.Report) {
+			total -= size(*job)
+			job.Report = job.line
+			total += size(*job)
+		}
+	}
+	for total > limit {
+		last := len(fitted) - 1
+		total -= size(fitted[last])
+		fitted = fitted[:last]
+	}
+	return fitted
 }

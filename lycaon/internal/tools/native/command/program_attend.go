@@ -713,7 +713,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		})
 		screenSignaled(context.WithoutCancel(ctx), r.Projector, run, facts.signaled)
 		screenUnstarted(context.WithoutCancel(ctx), r.Projector, run, facts.notStarted)
-		facts.endedJobs = fitEndedJobs(r.endedJobs(context.WithoutCancel(ctx), run, ended), CommandOutputBudget(run.tc.Host.ModelContextWindow)/2)
+		facts.endedJobs = fitEndedJobs(endedJobs(context.WithoutCancel(ctx), r.Supervisor, run, ended), CommandOutputBudget(run.tc.Host.ModelContextWindow)/2)
 		facts.omittedEnded = len(ended) - len(facts.endedJobs)
 	}
 	if run.window.launchedExternal() {

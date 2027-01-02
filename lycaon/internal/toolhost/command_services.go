@@ -273,11 +273,11 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.UnreadMessages, programs.RecordSources = services.UnreadMessages, services.RecordSources
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
-	programs.Supervisor.Interrupter = services.Recorder
+	programs.Supervisor.Interrupter, programs.Supervisor.EndedJob = services.Recorder, services.EndedJob
 	if r.checkObserver != nil && services.Recorder != nil {
 		r.checkObserver.ChildReceipt = services.Recorder.VerificationReceipts().ReadChild
 	}
-	programs.ExternalHidden, programs.EndedJob = services.ExternalHidden, services.EndedJob
+	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
 	r.owners.clock = services.Clock
 	r.owners.owed = services.Owed
