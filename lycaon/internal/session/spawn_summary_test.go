@@ -627,7 +627,7 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, checked b
 		if !ok {
 			t.Fatalf("parse recovered envelope: %q", summary.Envelope)
 		}
-		if parsed.Proof.Changed != nil || len(parsed.Proof.ChangedPaths) != 0 || parsed.Proof.RoundChanges != workercompletion.RoundChangesUnknown {
+		if parsed.Proof.Changed != nil || len(parsed.Proof.ChangedPaths) != 0 || parsed.Proof.WorkspaceDirty {
 			t.Fatalf("recovered round without stored inspection claimed changes: %+v", parsed.Proof)
 		}
 	}
