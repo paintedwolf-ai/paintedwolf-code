@@ -19,6 +19,17 @@ func HostWriteRoot(tctx ToolContext) string {
 	return strings.TrimSpace(tctx.ActiveRootPath())
 }
 
+// ProjectWriteRoot is HostWriteRoot, or empty while Git works in a repository
+// outside the attached folders.
+func ProjectWriteRoot(tctx ToolContext) string {
+	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" {
+		if active, err := projectroot.ActiveRoot(tctx.Source.Roots, tctx.Source.ActiveRootID); err == nil && active.External {
+			return ""
+		}
+	}
+	return HostWriteRoot(tctx)
+}
+
 // ConfineRootsForAction shares write authority between policy and confinement.
 func ConfineRootsForAction(tctx ToolContext) []string {
 	if tctx.Source.ReadOnly {
@@ -29,11 +40,11 @@ func ConfineRootsForAction(tctx ToolContext) []string {
 		return workerBranchRoots(branch, tctx.Source.Roots)
 	}
 	out := make([]string, 0, len(tctx.Source.Roots)+1)
-	if s := HostWriteRoot(tctx); s != "" {
+	if s := ProjectWriteRoot(tctx); s != "" {
 		out = append(out, s)
 	}
 	for _, r := range tctx.Source.Roots {
-		if s := strings.TrimSpace(r.Path); s != "" {
+		if s := strings.TrimSpace(r.Path); s != "" && !r.External {
 			out = append(out, s)
 		}
 	}
