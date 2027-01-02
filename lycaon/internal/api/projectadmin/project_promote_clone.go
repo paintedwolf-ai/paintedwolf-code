@@ -61,7 +61,7 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 
 	// The save belongs to the project and outlives the window that asked for it.
 	ctx := context.WithoutCancel(r.Context())
-	expectedID := retryID
+	var expectedID string
 	if before.Promotion != nil {
 		expectedID = before.Promotion.ID
 	} else {
