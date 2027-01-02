@@ -157,14 +157,16 @@ func TestStepRefusalUsesTrueWorkflowPhaseAndLaterSteps(t *testing.T) {
 		defs = append(defs, op.def)
 		opByClass[op.class] = op
 	}
-	findCell := func(surfaceID string, mode api.SessionMode) oarproducers.AuthCell {
+	findCell := func(t *testing.T, surfaceID string, mode api.SessionMode) oarproducers.AuthCell {
 		t.Helper()
-		for _, c := range all {
-			if c.Role == "coordinator" && c.Mode == mode && c.Posture == api.SessionPostureOrchestrate && c.SurfaceID == surfaceID {
-				return c
+		for _, posture := range []api.SessionPosture{api.SessionPostureOrchestrate, api.SessionPostureBuild} {
+			for _, c := range all {
+				if c.Role == "coordinator" && c.Mode == mode && c.Posture == posture && c.SurfaceID == surfaceID {
+					return c
+				}
 			}
 		}
-		t.Fatalf("no coordinator cell for surface=%s mode=%s posture=orchestrate", surfaceID, mode)
+		t.Fatalf("no coordinator cell for surface=%s mode=%s in orchestrate/build posture", surfaceID, mode)
 		return oarproducers.AuthCell{}
 	}
 
@@ -242,7 +244,7 @@ func TestStepRefusalUsesTrueWorkflowPhaseAndLaterSteps(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cell := findCell(tc.surfaceID, tc.mode)
+			cell := findCell(t, tc.surfaceID, tc.mode)
 			exec, err := realExecutorForCell(baseProfiles, cell)
 			contractcheck.FailErr(t, "build executor", err)
 			var laterSurfaces []string
