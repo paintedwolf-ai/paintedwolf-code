@@ -344,7 +344,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		string(api.BackgroundProcessTerminationReasonStoppedByUser),
 		"visual_artifact_ids", "superseded_by", "obligations", "scan", "scan_ids", "per_scan",
 		"initialization_required", "off_menu", "review_work_id", "source_evidence",
-		"gates_satisfied", "fixed_versions", "multi_choice",
+		"gates_satisfied", "fixed_versions", "multi_choice", "accepted_residual",
 		"evidence_passed:", "evidence_passed:*", "hitl_consulted:", "hitl_consulted:*", "resolved_by:user",
 		"invoked:false", "invoked:true", "status:rejected", "Cause:", "Fix:",
 	} {
