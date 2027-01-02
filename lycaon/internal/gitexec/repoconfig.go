@@ -134,6 +134,10 @@ func unsafeRepoConfigResult(v any) error {
 }
 
 // Content and absence are part of the audit cache identity.
+func repoAuditCacheKey(repo gitrepo.Repo) (string, bool) {
+	return repoAuditCacheKeyForFiles(repo.LocalConfigFiles())
+}
+
 func repoAuditCacheKeyForFiles(files []string) (string, bool) {
 	if len(files) == 0 {
 		// Unresolved layouts are audited on every call.

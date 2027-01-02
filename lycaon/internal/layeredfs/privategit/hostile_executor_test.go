@@ -237,46 +237,34 @@ func TestGitExecutorIgnoresWorkerControlFiles(t *testing.T) {
 }
 
 func TestGitExecutorPreservesShallowCloneAndWorkerGit(t *testing.T) {
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve", err)
-	origin := filepath.Join(tmp, "origin")
-	testutil.FailErr(t, "mkdir origin", os.MkdirAll(origin, 0o755))
-	testutil.FailErr(t, "write v1", os.WriteFile(filepath.Join(origin, "file.txt"), []byte("v1\n"), 0o644))
-	gittest.InitCommit(t, origin, "first")
-	testutil.FailErr(t, "write v2", os.WriteFile(filepath.Join(origin, "file.txt"), []byte("v2\n"), 0o644))
-	gittest.Run(t, origin, "add", "file.txt")
-	gittest.Run(t, origin, "commit", "-m", "second")
+	h, wt := newReattachedMaterializedHostileRepo(t)
 
-	shallowTrunk := filepath.Join(tmp, "shallow-trunk")
-	gittest.Run(t, tmp, "clone", "--depth=1", "file://"+origin, shallowTrunk)
-	if _, err := os.Stat(filepath.Join(shallowTrunk, ".git", "shallow")); err != nil {
-		t.Fatalf("expected shallow file in clone: %v", err)
+	// 1. Worker's own legitimate shallow clone inside its worktree works.
+	nestedShallow := filepath.Join(wt, "nested-shallow")
+	gittest.Run(t, wt, "clone", "--depth=1", "file://"+h.trunk, nestedShallow)
+	if _, err := os.Stat(filepath.Join(nestedShallow, ".git", "shallow")); err != nil {
+		t.Fatalf("expected shallow file in worker clone: %v", err)
+	}
+	testutil.FailErr(t, "edit shallow", os.WriteFile(filepath.Join(nestedShallow, "file"), []byte("shallow edit\n"), 0o644))
+	gittest.Run(t, nestedShallow, "add", "file")
+	gittest.Run(t, nestedShallow, "commit", "-m", "worker shallow commit")
+	if got := strings.TrimSpace(gittest.Run(t, nestedShallow, "rev-list", "--count", "HEAD")); got != "2" {
+		t.Fatalf("worker shallow clone rev-list --count HEAD = %q, want 2", got)
 	}
 
-	target := filepath.Join(tmp, "worker-shallow")
-	mgr := newTestManager(t, filepath.Join(tmp, "backing"))
-	_, err = mgr.InitializeMaterializedSeed(t.Context(), MaterializedSeedConfig{
-		ViewID:    "view-shallow",
-		WorkerID:  "worker-shallow",
-		TrunkDir:  shallowTrunk,
-		TargetDir: target,
-	})
-	testutil.FailErr(t, "seed shallow", err)
-	t.Cleanup(func() { _ = mgr.ReleaseView("view-shallow") })
-
-	// Host GitExecutor works on the shallow clone.
-	exec := NewGitExecutor(mgr, "view-shallow")
+	// 2. Host GitExecutor respects .git/shallow (DisableGrafts only neutralizes info/grafts).
+	h.write("shallow", h.head+"\n")
+	exec := NewGitExecutor(h.mgr, h.viewID)
 	countOut, err := exec.Run(t.Context(), ".", "rev-list", "--count", "HEAD")
 	testutil.FailErr(t, "host rev-list shallow", err)
 	if strings.TrimSpace(countOut) != "1" {
 		t.Fatalf("shallow rev-list --count HEAD = %q, want 1", strings.TrimSpace(countOut))
 	}
 
-	// Worker's own legitimate Git use continues to work on the shallow clone.
-	testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(target, "file.txt"), []byte("v3\n"), 0o644))
-	gittest.Run(t, target, "add", "file.txt")
-	gittest.Run(t, target, "commit", "-m", "worker shallow commit")
-
+	// 3. Worker's own legitimate Git use in the reattached worktree continues to work.
+	testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(wt, "file"), []byte("worker edit\n"), 0o644))
+	gittest.Run(t, wt, "add", "file")
+	gittest.Run(t, wt, "commit", "-m", "worker own commit")
 	countAfter, err := exec.Run(t.Context(), ".", "rev-list", "--count", "HEAD")
 	testutil.FailErr(t, "host rev-list after worker commit", err)
 	if strings.TrimSpace(countAfter) != "2" {
