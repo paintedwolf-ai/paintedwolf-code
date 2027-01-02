@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 const (
@@ -201,6 +202,11 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			case ".schema":
 				if o := s.store.policy.Object(db, table); o.Kind == schema.Graph || o.Kind == schema.Record {
 					ddl = o.SQL
+					if o.Kind == schema.Record {
+						if rel, ok := recordrelations.Lookup(table); ok && rel.Write != nil {
+							ddl = annotateHostColumns(ddl, rel.Write)
+						}
+					}
 				}
 				if ddl != "" {
 					lines = append(lines, ddl+";")
@@ -221,4 +227,97 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 		sort.Strings(lines)
 	}
 	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"), rowSources{})
+}
+
+// annotateHostColumns marks host-owned columns in a CREATE TABLE statement
+// with an SQL comment from the same WriteSpec that refuses writes to them.
+func annotateHostColumns(ddl string, write *recordrelations.WriteSpec) string {
+	openIdx := strings.IndexByte(ddl, '(')
+	closeIdx := strings.LastIndexByte(ddl, ')')
+	if openIdx < 0 || closeIdx <= openIdx || write == nil {
+		return ddl
+	}
+	body := ddl[openIdx+1 : closeIdx]
+	var out strings.Builder
+	out.Grow(len(ddl) + 128)
+	out.WriteString(ddl[:openIdx+1])
+	start := 0
+	depth := 0
+	inSingle, inDouble, inComment := false, false, false
+	flush := func(end int, sep string) {
+		part := body[start:end]
+		if col := leadingColumnName(part); col != "" && write.IsHostColumn(col) {
+			trimmed := strings.TrimRight(part, " \t\r\n")
+			out.WriteString(trimmed)
+			out.WriteString(" /* set by host */")
+			out.WriteString(part[len(trimmed):])
+		} else {
+			out.WriteString(part)
+		}
+		out.WriteString(sep)
+		start = end + len(sep)
+	}
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		switch {
+		case inComment:
+			if c == '*' && i+1 < len(body) && body[i+1] == '/' {
+				inComment = false
+				i++
+			}
+		case inSingle:
+			if c == '\'' {
+				if i+1 < len(body) && body[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+		case inDouble:
+			if c == '"' {
+				if i+1 < len(body) && body[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+		case c == '/' && i+1 < len(body) && body[i+1] == '*':
+			inComment = true
+			i++
+		case c == '\'':
+			inSingle = true
+		case c == '"':
+			inDouble = true
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth > 0 {
+				depth--
+			}
+		case c == ',' && depth == 0:
+			flush(i, ",")
+		}
+	}
+	flush(len(body), "")
+	out.WriteString(ddl[closeIdx:])
+	return out.String()
+}
+
+func leadingColumnName(def string) string {
+	s := strings.TrimLeft(def, " \t\r\n")
+	if s == "" {
+		return ""
+	}
+	if s[0] == '"' {
+		end := strings.IndexByte(s[1:], '"')
+		if end < 0 {
+			return ""
+		}
+		return s[1 : 1+end]
+	}
+	i := 0
+	for i < len(s) && (s[i] == '_' || (s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= '0' && s[i] <= '9')) {
+		i++
+	}
+	return s[:i]
 }

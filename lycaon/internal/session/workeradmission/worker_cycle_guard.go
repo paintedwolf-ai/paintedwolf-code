@@ -62,7 +62,7 @@ func ObserveTaskDispatch(
 	}
 	publishTaskScopeFacts(gc, scope, caps, agentType)
 	gc.Workers.ProfileMutationCapable = identity.MutationCapable
-	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, agentType, gc)
+	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, identity, gc)
 	if code := ValidateTaskScopeForProfile(identity.MutationCapable, true, scope); code != "" {
 		observeCoordinatorTaskScope(gc, code, scope, nil, caps, agentType, "")
 		return nil
@@ -124,13 +124,15 @@ func publishRepoEmptyReadOnlyFacts(
 	ctx context.Context,
 	deps WorkerCycleGuardDeps,
 	sess *api.Session,
-	agentType string,
+	identity TaskIdentity,
 	gc *oar.GuardContext,
 ) {
-	if surveys, ok := prompts.AgentSurveysProjectTree(agentType); ok {
+	if surveys, ok := prompts.AgentSurveysProjectTree(identity.AgentType); ok {
 		gc.Grounding.ProfileSurveysProjectTree = surveys
 	}
-	if deps.RepoKnownEmpty == nil || sess == nil {
+	// Handing over files is not a survey of an empty tree: reading workers
+	// are admitted when the start names files for them to read.
+	if deps.RepoKnownEmpty == nil || sess == nil || len(identity.Files) > 0 {
 		return
 	}
 	gc.Grounding.RepoKnownEmpty = deps.RepoKnownEmpty(ctx, strings.TrimSpace(sess.WorkspacePath))

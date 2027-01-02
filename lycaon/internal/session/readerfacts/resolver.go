@@ -80,6 +80,7 @@ type Observation struct {
 	ReviewAssignments     map[string]bool
 	RecordsDatabase       string
 	FolderDatabase        bool
+	FolderDatabases       []string
 	RecordServices        []string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
@@ -125,6 +126,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewAssignments:     obs.ReviewAssignments,
 		RecordsDatabase:       obs.RecordsDatabase,
 		FolderDatabase:        obs.FolderDatabase,
+		FolderDatabases:       obs.FolderDatabases,
 		RecordServices:        obs.RecordServices,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
@@ -191,10 +193,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 	if unreadable {
 		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", frameErr)
 	}
-	recordsDatabase, folderDatabase := databases.RecordsOperand(), databases.ListsFolder()
+	recordsDatabase, folderDatabase, folderDatabases := databases.RecordsOperand(), databases.ListsFolder(), databases.FolderOperands()
 	if databases == nil && !unreadable && sess.IsWorkerChild() {
 		// A round's instructions are written before it opens its databases.
-		recordsDatabase, folderDatabase = upcomingDatabases(roots)
+		recordsDatabase, folderDatabase, folderDatabases = upcomingDatabases(roots)
 	}
 	branchRoot, source := workerworkspace.PromptSource(sess, task)
 	topology, err := src.Workspaces.RecordTopology(ctx, sess)
@@ -218,6 +220,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		ReviewAssignments:     topology.ReviewAssignments,
 		RecordsDatabase:       recordsDatabase,
 		FolderDatabase:        folderDatabase,
+		FolderDatabases:       folderDatabases,
 		IsRepo:                gitrepo.MayHold,
 	}
 	if r.PythonServices != nil {
@@ -239,12 +242,12 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 }
 
 // upcomingDatabases names the databases that a round over roots will open.
-func upcomingDatabases(roots []projectroot.RootRef) (records string, folder bool) {
+func upcomingDatabases(roots []projectroot.RootRef) (records string, folder bool, folders []string) {
 	var inventory workspace.Inventory
 	for _, root := range roots {
 		inventory.Roots = append(inventory.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
 	}
-	return recordrelations.QuotedOperand(inventory.AvailableNamespace(), recordrelations.RecordsName), len(roots) > 0
+	return recordrelations.QuotedOperand(inventory.AvailableNamespace(), recordrelations.RecordsName), len(roots) > 0, workspace.UpcomingFolderOperands(inventory)
 }
 
 func (r *Resolver) allowedAgents(ctx context.Context, sess *api.Session) ([]string, error) {

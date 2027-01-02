@@ -91,17 +91,15 @@ func (r *fileMutation) remove() error {
 		}
 		return nil
 	}
-	if has(r.p.Argv, "-f") {
-		paths := make([]string, len(entries))
-		for i, entry := range entries {
-			paths[i] = entry.path
-		}
-		settle, err := r.p.mutations().CheckUnstaging(r.ctx, r.tc, r.repo.Root, paths)
-		if err != nil {
-			return err
-		}
-		defer settle()
+	paths := make([]string, len(entries))
+	for i, entry := range entries {
+		paths[i] = entry.path
 	}
+	settle, err := r.p.mutations().CheckUnstaging(r.ctx, r.tc, r.repo.Root, paths)
+	if err != nil {
+		return err
+	}
+	defer settle()
 	if !has(r.p.Argv, "--cached") {
 		var present []trackedEntry
 		onDisk := map[string]bool{}

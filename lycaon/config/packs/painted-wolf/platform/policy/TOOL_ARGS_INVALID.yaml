@@ -18,7 +18,7 @@ fix: '{% if paintedwolf.record_columns %}`{{ paintedwolf.record_relation }}` tak
 
   {% endif %}{% if paintedwolf.column_forms %}{{ paintedwolf.column_forms }}
 
-  {% endif %}{% if paintedwolf.brief_limit %}The texts of the brief have {{ paintedwolf.brief_characters }} characters together; the limit is {{ paintedwolf.brief_limit }}. Move detail into `shared_context`, or into a file that `files` names, and start the worker again.{% endif %}{% if paintedwolf.database_allowed_values %}Set `{{ paintedwolf.rejection_field }}` to one of these values: {{ paintedwolf.database_allowed_values }}.{% endif %}{% if paintedwolf.workflow_allowed_agents %}Supply {{ paintedwolf.missing_required_paths }}. Agents you can start now: {{ paintedwolf.workflow_allowed_agents }}.{% endif %}{% if paintedwolf.argument_schema_matches_tool %}{% if paintedwolf.missing_required_paths %}Supply the required fields {{ paintedwolf.missing_required_paths }} using the published tool schema.{% else %}{% if paintedwolf.missing_required_arguments %}Required argument observations: {{ paintedwolf.missing_required_arguments }}
+  {% endif %}{% if paintedwolf.brief_limit %}The texts of the brief have {{ paintedwolf.brief_characters }} characters together; the limit is {{ paintedwolf.brief_limit }}. Move detail into `shared_context`, or into a file that `files` names, and start the worker again.{% endif %}{% if paintedwolf.database_allowed_values %}Set `{{ paintedwolf.rejection_field }}` to one of these values: {{ paintedwolf.database_allowed_values }}.{% endif %}{% if paintedwolf.workflow_allowed_agents %}{% if paintedwolf.missing_required_paths %}Supply {{ paintedwolf.missing_required_paths }}. Agents you can start now: {{ paintedwolf.workflow_allowed_agents }}.{% else %}Workers that can open files here: {{ paintedwolf.workflow_allowed_agents }}.{% endif %}{% endif %}{% if paintedwolf.argument_schema_matches_tool %}{% if paintedwolf.missing_required_paths %}Supply the required fields {{ paintedwolf.missing_required_paths }} using the published tool schema.{% else %}{% if paintedwolf.missing_required_arguments %}Required argument observations: {{ paintedwolf.missing_required_arguments }}
 
   Supply these missing arguments for the refused operation using its schema.
 
@@ -138,6 +138,14 @@ x-paintedwolf-scenarios:
       missing_required_paths: [agent_type]
       rejection_field: agent_type
       workflow_allowed_agents: [implementer, repo-researcher]
+  - id: worker-cannot-open-files
+    vars:
+      tool: command
+      record_relation: workers
+      database_row: 1
+      rejection_field: files
+      rejection_reason: worker_cannot_open_files
+      workflow_allowed_agents: [implementer, path-explorer, repo-researcher]
   - id: row-with-two-faults
     vars:
       tool: command

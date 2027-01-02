@@ -67,6 +67,54 @@ func (o *ToolInvocationOut) PlanItemCompleted() bool {
 	return o != nil && o.planItemCompleted.Load()
 }
 
+// MarkPendingLanding notes that this call queued a landings row to run at
+// command end.
+func (o *ToolInvocationOut) MarkPendingLanding() {
+	if o == nil {
+		return
+	}
+	o.WithLock(func(o *ToolInvocationOut) { o.pendingLanding = true })
+}
+
+// HasPendingLanding reports whether a landing is queued to run at command end.
+func (o *ToolInvocationOut) HasPendingLanding() bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.pendingLanding
+}
+
+// RecordReadAfterPendingLanding records project-relative paths read by a later
+// stage of the same command after a landing was queued.
+func (o *ToolInvocationOut) RecordReadAfterPendingLanding(paths ...string) {
+	if o == nil || len(paths) == 0 {
+		return
+	}
+	o.WithLock(func(o *ToolInvocationOut) {
+		if !o.pendingLanding {
+			return
+		}
+		for _, p := range paths {
+			if p != "" && !slices.Contains(o.readsAfterPendingLanding, p) {
+				o.readsAfterPendingLanding = append(o.readsAfterPendingLanding, p)
+			}
+		}
+	})
+}
+
+// ReadsAfterPendingLanding returns the project-relative paths read after a
+// landing was queued in this command.
+func (o *ToolInvocationOut) ReadsAfterPendingLanding() []string {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.readsAfterPendingLanding)
+}
+
 // MergeScope names the seam a child's outputs cross.
 type MergeScope int
 
@@ -204,6 +252,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
 		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
 		o.Facts = o.Facts.WithResultWorkers(child.Facts.ResultWorkers...).WithScratchWorkers(child.Facts.ScratchWorkers...)
+		o.Facts = o.Facts.WithReadBeforeLanding(child.Facts.ReadBeforeLanding...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)

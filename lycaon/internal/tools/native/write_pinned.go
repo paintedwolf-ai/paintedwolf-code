@@ -57,13 +57,21 @@ func (t *WriteTool) applyPinned(ctx context.Context, input WriteInput, tctx tool
 		text := st.Content
 		before = &text
 	}
-	return t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
-		landed, err := landPinnedText(ctx, tctx, resolved, st, input, final, "", func() error { return revisions.Verify(ctx, tctx, input.Sources...) })
+	checked, err := input.check(ctx, tctx, resolved, st, before != nil)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	written, err := t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
+		landed, err := landPinnedText(ctx, tctx, checked, resolved, st, input, final, "", func() error { return revisions.Verify(ctx, tctx, input.Sources...) })
 		if conflictsWithPin(err) {
 			return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 		}
 		return landed, err
 	})
+	if written.Accepted || written.Saved {
+		checked.Report(ctx, tctx)
+	}
+	return written, err
 }
 
 func capturedPin(pin toolcontract.ExecutionRevision, role toolcontract.ExecutionRevisionRole) bool {
@@ -89,7 +97,7 @@ func conflictsWithPin(err error) bool {
 // acceptance, so inputs cannot silently refresh while approval waits. An
 // encoding makes newContent the finished file, which an open document takes
 // over; empty keeps the representation the destination has.
-func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, input WriteInput, newContent, encoding string, admitSources func() error) (landing, error) {
+func landPinnedText(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, resolved projectpaths.Resolved, st sourceview.Text, input WriteInput, newContent, encoding string, admitSources func() error) (landing, error) {
 	if err := guardMutationContent("write", resolved.DisplayPath, newContent); err != nil {
 		return landing{}, err
 	}
@@ -103,7 +111,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 		if st.Disk != nil {
 			beforeRaw, baseSHA = st.Disk.RawBytes(), st.Disk.RawSHA256()
 		}
-		if err := applyAgentFileAdmitted(ctx, tctx, resolvedMutationTarget(resolved), after, beforeRaw, baseSHA, admitSources); err != nil {
+		if err := applyAgentFileAdmitted(ctx, tctx, checked, resolvedMutationTarget(resolved), after, beforeRaw, baseSHA, admitSources); err != nil {
 			return landing{}, err
 		}
 		reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
@@ -117,7 +125,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: pin.DocumentRevision, Content: newContent, Encoding: encoding,
 		OperationID: uuid.NewString(), SessionID: tctx.Identity.SessionID, Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID, ToolName: "write",
 		Pin: &tools.EditorDocumentPin{Revision: pin.DocumentRevision, BaseSHA256: pin.DiskSHA256, Absent: pin.DiskSHA256 == ""}}
-	preview, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, documents, documentEditTarget(resolved), edit, admitSources)
+	preview, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, checked, documents, documentEditTarget(resolved), edit, admitSources)
 	if err != nil {
 		return landing{}, err
 	}
@@ -169,7 +177,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 			return WriteResult{}, errors.New("exact write stream length changed")
 		}
 	}
-	st, current, raw, releaseRaw, err := revisions.captureDestinationBytes(ctx, tctx, resolved, input.Append || input.Replaces)
+	st, current, raw, releaseRaw, err := revisions.captureDestinationBytes(ctx, tctx, resolved, input.Append || !input.Edits)
 	defer releaseRaw()
 	if err != nil {
 		return WriteResult{}, err
@@ -180,17 +188,15 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 	if err := revisions.Verify(ctx, tctx, input.Sources...); err != nil {
 		return WriteResult{}, err
 	}
-	if input.Replaces {
-		taken, err := checkPinnedReplacement(ctx, tctx, resolved, st, current, raw)
-		if err != nil {
-			return WriteResult{}, err
-		}
-		defer func() {
-			if written.Accepted || written.Saved {
-				sourceview.ReportReplaced(ctx, tctx, taken...)
-			}
-		}()
+	checked, err := input.checkPinned(ctx, tctx, resolved, st, current, raw)
+	if err != nil {
+		return WriteResult{}, err
 	}
+	defer func() {
+		if written.Accepted || written.Saved {
+			checked.Report(ctx, tctx)
+		}
+	}()
 	admitSources := func() error { return revisions.Verify(ctx, tctx, input.Sources...) }
 	exists := current.Mode != toolcontract.AbsentRevision
 	if doc := st.Editor; doc != nil {
@@ -203,7 +209,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 			// The document has nothing that its file lacks, so bytes that it cannot
 			// hold land on the file.
 			st.Editor, admitSources = nil, savedTextOnly(ctx, tctx, resolved, input.Destination, admitSources)
-			return t.landExactBytes(ctx, tctx, resolved, st, input, raw, exists, review, revisions, admitSources)
+			return t.landExactBytes(ctx, tctx, checked, resolved, st, input, raw, exists, review, revisions, admitSources)
 		}
 		if err != nil {
 			return WriteResult{}, err
@@ -218,18 +224,18 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 		}
 		return t.writeText(ctx, tctx, resolved, st, &before, WriteInput{Path: input.Path, Content: text, Destination: input.Destination}, review, func(final string) (landing, error) {
 			finished, _ := textfile.WithLineEndingsOf(content, final)
-			landed, err := landPinnedText(ctx, tctx, resolved, st, input, finished, encoding, admitSources)
+			landed, err := landPinnedText(ctx, tctx, checked, resolved, st, input, finished, encoding, admitSources)
 			if conflictsWithPin(err) {
 				return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 			}
 			return landed, err
 		})
 	}
-	return t.landExactBytes(ctx, tctx, resolved, st, input, raw, exists, review, revisions, admitSources)
+	return t.landExactBytes(ctx, tctx, checked, resolved, st, input, raw, exists, review, revisions, admitSources)
 }
 
 // landExactBytes lands program output on a file that no document holds text of.
-func (t *WriteTool) landExactBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, input WriteInput, raw []byte, exists bool, review ContentReview, revisions ExecutionRevisions, admitSources func() error) (WriteResult, error) {
+func (t *WriteTool) landExactBytes(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, resolved projectpaths.Resolved, st sourceview.Text, input WriteInput, raw []byte, exists bool, review ContentReview, revisions ExecutionRevisions, admitSources func() error) (WriteResult, error) {
 	if input.Append && exists && (st.Disk == nil || int64(len(st.Content))+int64(len(input.Bytes)) > readcaps.MaxMutationBytes) {
 		result, err := landPinnedAppend(ctx, tctx, resolved, input.Destination, bytes.NewReader(input.Bytes), int64(len(input.Bytes)), admitSources, reviewBytes(review, tctx))
 		if err != nil {
@@ -248,7 +254,7 @@ func (t *WriteTool) landExactBytes(ctx context.Context, tctx tools.ToolContext, 
 		proposed = append(append([]byte(nil), raw...), input.Bytes...)
 	}
 	land := func(final []byte, staged contentReviewer) (landing, error) {
-		landed, err := landPinnedBytes(ctx, tctx, resolved, input.Destination, input.Mode, final, input.Replaces, admitSources, staged)
+		landed, err := landPinnedBytes(ctx, tctx, checked, resolved, input.Destination, input.Mode, final, admitSources, staged)
 		if conflictsWithPin(err) {
 			return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 		}
@@ -293,12 +299,15 @@ func savedTextOnly(ctx context.Context, tctx tools.ToolContext, resolved project
 	}
 }
 
-// checkPinnedReplacement checks what a file holds before a command writes over it.
-func checkPinnedReplacement(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, current toolcontract.ExecutionRevision, raw []byte) ([]sourceview.UnseenChange, error) {
+// checkPinned is check for captured bytes, which need not be text.
+func (input WriteInput) checkPinned(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, current toolcontract.ExecutionRevision, raw []byte) (sourceview.Checked, error) {
 	if current.Mode == toolcontract.AbsentRevision {
-		return nil, nil
+		return sourceview.CheckReplaced(ctx, tctx, resolved.Abs)
 	}
-	return sourceview.CheckReplaced(ctx, tctx, sourceview.Replaced{Abs: resolved.Abs, SHA256: current.DiskSHA256, Content: raw, Document: st.Editor})
+	if input.Append || input.Edits {
+		return sourceview.Edited(resolved.Abs), nil
+	}
+	return sourceview.CheckReplaced(ctx, tctx, resolved.Abs, sourceview.Replaced{Abs: resolved.Abs, SHA256: current.DiskSHA256, Content: raw, Document: st.Editor})
 }
 
 // DecodeFinishedFile reads the bytes a program leaves in an open document as
@@ -320,8 +329,8 @@ func DecodeFinishedFile(path string, finished []byte) (content, encoding string,
 // journals and keeps any replaced file recoverable. Immediately before commit
 // the destination must still hold the captured bytes (or still be absent),
 // and admitSources rechecks the inputs the bytes came from.
-func landPinnedBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, pin toolcontract.ExecutionRevision, mode os.FileMode, final []byte, replaces bool, admitSources func() error, review contentReviewer) (landing, error) {
-	result, err := applyAgentStream(ctx, tctx, agentStreamRequest{ReviewContent: review, Target: resolvedMutationTarget(resolved), Source: bytes.NewReader(final), Mode: newEntryMode(mode), Replaces: replaces,
+func landPinnedBytes(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, resolved projectpaths.Resolved, pin toolcontract.ExecutionRevision, mode os.FileMode, final []byte, admitSources func() error, review contentReviewer) (landing, error) {
+	result, err := applyAgentStream(ctx, tctx, checked, agentStreamRequest{ReviewContent: review, Target: resolvedMutationTarget(resolved), Source: bytes.NewReader(final), Mode: newEntryMode(mode),
 		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyRawBase(current, resolved.DisplayPath, pin.DiskSHA256); err != nil {
 				return err

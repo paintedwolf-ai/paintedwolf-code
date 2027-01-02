@@ -2,6 +2,9 @@ package git
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // StagedText is the text of a file as the index holds it.
@@ -13,8 +16,8 @@ type StagedText struct {
 	Content RestoreContent
 }
 
-// StagedOnly returns what the index holds for paths, relative to dir, where
-// neither HEAD nor the file on disk holds the same.
+// StagedOnly returns what the index holds for paths, which are files or folders
+// relative to dir, where neither HEAD nor the file on disk holds the same.
 func StagedOnly(ctx context.Context, dir string, paths []string) ([]StagedText, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -41,11 +44,15 @@ func StagedOnly(ctx context.Context, dir string, paths []string) ([]StagedText, 
 		}
 	}
 	var only []string
-	for _, path := range uniquePaths(paths) {
-		if absent[path] == len(lists) {
+	for path, times := range absent {
+		if times == len(lists) && slices.ContainsFunc(paths, func(at string) bool {
+			at = filepath.ToSlash(filepath.Clean(at))
+			return at == "." || at == path || strings.HasPrefix(path, at+"/")
+		}) {
 			only = append(only, path)
 		}
 	}
+	slices.Sort(only)
 	if len(only) == 0 {
 		return nil, nil
 	}

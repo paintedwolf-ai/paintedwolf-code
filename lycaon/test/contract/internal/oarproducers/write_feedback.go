@@ -232,17 +232,19 @@ func unreadChangeReports() []UnreadChangeState {
 		}
 	}
 	for _, author := range slices.Sorted(maps.Keys(authors)) {
-		facts := map[string]any{"unread_unstaged": []string{"src/main.go"}, "staged_text_objects": []string{"8baef1b4abc478178b004d62031cf7fe6db6f903"}}
-		for _, name := range authors[author] {
-			if name == "changed_by_unknown" {
-				name = "staged_by_unknown"
+		for _, taken := range []string{"unread_unstaged", "unread_staged_unknown"} {
+			facts := map[string]any{taken: []string{"src/main.go"}, "staged_text_objects": []string{"8baef1b4abc478178b004d62031cf7fe6db6f903"}}
+			for _, name := range authors[author] {
+				if name == "changed_by_unknown" {
+					name = "staged_by_unknown"
+				}
+				facts[name] = []string{"src/main.go"}
 			}
-			facts[name] = []string{"src/main.go"}
+			if author == "agent" {
+				facts["changing_agents"] = []string{"parser-fix"}
+			}
+			states = append(states, UnreadChangeState{Name: author + "/" + taken, Path: "src/main.go", Facts: facts})
 		}
-		if author == "agent" {
-			facts["changing_agents"] = []string{"parser-fix"}
-		}
-		states = append(states, UnreadChangeState{Name: author + "/unread_unstaged", Path: "src/main.go", Facts: facts})
 	}
 	return states
 }

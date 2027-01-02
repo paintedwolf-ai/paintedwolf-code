@@ -101,6 +101,25 @@ func TestAGitCommandStopsBeforeItDiscardsTypedText(t *testing.T) {
 	}
 }
 
+// Git removes a worktree with the files that it ignores and no commit holds.
+func TestRemovingAWorktreeStopsAtAnUnreadIgnoredFile(t *testing.T) {
+	u := newCommittedUnreadChange(t)
+	info := filepath.Join(u.Dir, ".git", "info")
+	testutil.FailErr(t, "create the folder", os.MkdirAll(info, 0o755))
+	testutil.FailErr(t, "ignore the file", os.WriteFile(filepath.Join(info, "exclude"), []byte("local/\nwt/\n"), 0o600))
+	gittest.Run(t, u.Dir, "worktree", "add", "-q", "-b", "side", "wt")
+	u.record(t, "wt/local/new.txt", api.SourceChangeOriginExternal, "", "", readText)
+	u.run(t, "cat wt/local/new.txt")
+	u.record(t, "wt/local/new.txt", api.SourceChangeOriginUser, "", readText, personText)
+	stopped := u.run(t, "git worktree remove wt")
+	if stopped.Refusal == nil || stopped.Refusal.Code != policycode.FileChangeNotRead.String() || u.text("wt/local/new.txt") != personText {
+		t.Fatalf("outcome %+v %+v, file %q", stopped, stopped.Refusal, u.text("wt/local/new.txt"))
+	}
+	if again := u.run(t, "git worktree remove wt"); !ran(again) || u.text("wt/local/new.txt") != "gone" {
+		t.Fatalf("outcome %+v %+v, file %q", again, again.Refusal, u.text("wt/local/new.txt"))
+	}
+}
+
 // What Git keeps is not lost: a stash holds the text, and a commit holds what
 // another branch replaces.
 func TestAGitCommandThatKeepsAnUnreadChangeRuns(t *testing.T) {
