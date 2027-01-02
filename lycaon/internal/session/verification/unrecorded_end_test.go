@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Programs that ended while the host was down are told from their own state after a
@@ -125,5 +126,25 @@ func TestRunsThatEndedUnrecordedAreToldFromTheirPrograms(t *testing.T) {
 	}
 	if !sawCrash || !sawZero || !sawRej {
 		t.Fatalf("settlements miss expected states: %+v", settlements)
+	}
+
+	// ReadCheckLedger reads the progress snapshot and runs in one transaction.
+	snap, ledgerPending, ledgerSettled, err := reopenedBindings.ReadCheckLedger(t.Context(), "sess-1")
+	testutil.FailErr(t, "read check ledger", err)
+	if len(snap.Rows) != 1 || len(ledgerPending) != 0 || len(ledgerSettled) != 3 {
+		t.Fatalf("ledger = rows:%d pending:%d settled:%d, want 1/0/3", len(snap.Rows), len(ledgerPending), len(ledgerSettled))
+	}
+
+	svc := New(nil, nil, nil, nil)
+	svc.SetSettlementReader(reopenedBindings)
+	summary := svc.VerificationSummary(t.Context(), &api.Session{ID: "sess-1"}, nil)
+	if summary == nil || summary.RequestedCheck == nil || len(summary.Attempts) != 3 {
+		t.Fatalf("summary from atomic ledger = %+v, want requested check and 3 attempts", summary)
+	}
+
+	// An unreadable ledger returns nil rather than an empty summary.
+	testutil.FailErr(t, "close reopened db", reopenedDB.Close())
+	if got := svc.VerificationSummary(t.Context(), &api.Session{ID: "sess-1"}, nil); got != nil {
+		t.Fatalf("summary on closed db = %+v, want nil", got)
 	}
 }

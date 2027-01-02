@@ -821,6 +821,17 @@ func (l *programLifetime) settled() {
 	}
 }
 
+// programOutcomeVerdict settles a program's verdict from its structured exit
+// facts. A program whose final status is zero still failed when any execution
+// inside it ended nonzero (excluding commands stopped early by a closed
+// downstream reader, which NonzeroExecutions already omits).
+func programOutcomeVerdict(outcome ProgramOutcome) string {
+	if outcome.Status != 0 || len(outcome.NonzeroExecutions) > 0 || outcome.OmittedNonzeroExecutions > 0 {
+		return api.SourceVerdictFailed
+	}
+	return api.SourceVerdictPassed
+}
+
 // stampProgramRun states the settled program's run for verification evidence.
 // The run is what the program's verify commands judged, or the whole program
 // when it has none. A verdict of checks that did not all run on one source
@@ -834,10 +845,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 	if tc.Effects.Out == nil {
 		return
 	}
-	command, status, verdict, cwd := source, outcome.Status, api.SourceVerdictPassed, paths.Cwd().DisplayPath
-	if status != 0 {
-		verdict = api.SourceVerdictFailed
-	}
+	command, status, verdict, cwd := source, outcome.Status, programOutcomeVerdict(outcome), paths.Cwd().DisplayPath
 	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
@@ -961,6 +969,11 @@ func (h *delayedVerificationHook) settle(ctx context.Context, out ProgramOutcome
 	}
 	settleCtx := context.WithoutCancel(ctx)
 	tc := h.run.tc
+	if out.Status == 0 && len(out.NonzeroExecutions) == 0 && out.OmittedNonzeroExecutions == 0 && h.settler.Recorder != nil {
+		if projection, err := h.settler.Recorder.ProjectProgram(settleCtx, tc.Identity.SessionID, out.ProgramID, 1); err == nil {
+			out.OmittedNonzeroExecutions = projection.NonzeroExecutions
+		}
+	}
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	stampProgramRun(settleCtx, tc, h.run.source, h.paths, out, h.sources, h.checks)
 	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out, h.hasAdmittedActivity)); err != nil {

@@ -24,6 +24,12 @@ type SettlementReader interface {
 	ListCheckRuns(ctx context.Context, rootSessionID string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error)
 }
 
+// checkLedgerReader reads the progress rows and check runs together in one
+// transaction so a concurrent settlement cannot split them.
+type checkLedgerReader interface {
+	ReadCheckLedger(ctx context.Context, rootSessionID string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error)
+}
+
 // SummaryInput holds host-owned inputs for BuildVerificationSummary.
 // Model-authored prose, checklist labels/states, and inline markers are never inputs.
 type SummaryInput struct {
@@ -248,19 +254,27 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		return nil, nil
 	}
 	var objectives []progress.Row
-	if m.progressStore != nil {
-		snap, err := m.progressStore.Snapshot(ctx, rootID)
+	var settlements []invocation.VerificationSettlement
+	var runningBindings []invocation.ProgramObjectiveBinding
+	if ledger, ok := m.settlements.(checkLedgerReader); ok {
+		snap, pending, settled, err := ledger.ReadCheckLedger(ctx, rootID)
 		if err != nil {
 			return nil, err
 		}
-		objectives = snap.Rows
-	}
-	var settlements []invocation.VerificationSettlement
-	var runningBindings []invocation.ProgramObjectiveBinding
-	if m.settlements != nil {
-		var err error
-		if runningBindings, settlements, err = m.settlements.ListCheckRuns(ctx, rootID); err != nil {
-			return nil, err
+		objectives, runningBindings, settlements = snap.Rows, pending, settled
+	} else {
+		if m.progressStore != nil {
+			snap, err := m.progressStore.Snapshot(ctx, rootID)
+			if err != nil {
+				return nil, err
+			}
+			objectives = snap.Rows
+		}
+		if m.settlements != nil {
+			var err error
+			if runningBindings, settlements, err = m.settlements.ListCheckRuns(ctx, rootID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var records []evidence.Record
