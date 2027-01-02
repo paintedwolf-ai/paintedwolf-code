@@ -88,6 +88,7 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 			ActiveRootID: "r1",
 		},
 	}
+	deniedTC.Identity.Agent = "fixture"
 	deniedTC.Effects.Out = &tools.ToolInvocationOut{}
 	deniedTC.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
 		Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: false,
@@ -116,6 +117,7 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 			ActiveRootID: "r1",
 		},
 	}
+	tc.Identity.Agent = "fixture"
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
 		Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: true,
