@@ -16,11 +16,12 @@ import (
 
 type textFixture struct {
 	fixture
-	files   map[string][]byte
-	listed  int
-	opened  []string
-	omitted map[string]bool
-	openErr map[string]error
+	files        map[string][]byte
+	listed       int
+	opened       []string
+	openExplicit map[string]bool
+	omitted      map[string]bool
+	openErr      map[string]error
 }
 
 func (f *textFixture) SnapshotID() string { return f.ID }
@@ -35,8 +36,12 @@ func (f *textFixture) ListTextPaths(context.Context) ([]string, bool, error) {
 	return paths, len(f.omitted) > 0, nil
 }
 
-func (f *textFixture) OpenText(_ context.Context, path string, _ bool) (relation.TextFile, bool, bool, error) {
+func (f *textFixture) OpenText(_ context.Context, path string, explicit bool) (relation.TextFile, bool, bool, error) {
 	f.opened = append(f.opened, path)
+	if f.openExplicit == nil {
+		f.openExplicit = map[string]bool{}
+	}
+	f.openExplicit[path] = explicit
 	if err := f.openErr[path]; err != nil {
 		return relation.TextFile{}, false, false, err
 	}
@@ -283,5 +288,225 @@ func TestLazyFilesContentAndDefinitionsBody(t *testing.T) {
 	}
 	if !slices.Equal(tf.opened, []string{"b.go"}) {
 		t.Fatalf("definitions.body opened %v, want [b.go]", tf.opened)
+	}
+}
+
+func TestLinesOrderByConsumed(t *testing.T) {
+	tf := &textFixture{
+		fixture: fixture{Snapshot: relation.Snapshot{ID: "snap1"}},
+		files: map[string][]byte{
+			"a.txt": []byte("z\na\nm\n"),
+			"b.txt": []byte("y\nb\n"),
+		},
+	}
+	m, c := setup(t, tf)
+
+	planText := func(query string, scope evidence.Scope) string {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		if _, err := m.Load(t.Context(), "main", []string{"lines"}, scope); err != nil {
+			t.Fatalf("load lines: %v", err)
+		}
+		rows, err := c.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query)
+		if err != nil {
+			t.Fatalf("explain %q: %v", query, err)
+		}
+		defer rows.Close()
+		var details []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan plan: %v", err)
+			}
+			details = append(details, detail)
+		}
+		return strings.Join(details, "\n")
+	}
+
+	if plan := planText("SELECT line, text FROM lines WHERE path = 'a.txt' ORDER BY line", evidence.Scope{Path: "a.txt"}); strings.Contains(plan, "TEMP B-TREE") {
+		t.Fatalf("ORDER BY line on single path should stream without temp B-tree, got:\n%s", plan)
+	}
+	if plan := planText("SELECT path, line, text FROM lines ORDER BY path, line", evidence.Scope{}); strings.Contains(plan, "TEMP B-TREE") {
+		t.Fatalf("ORDER BY path, line should stream without temp B-tree, got:\n%s", plan)
+	}
+	if plan := planText("SELECT line, text FROM lines WHERE path = 'a.txt' ORDER BY line DESC", evidence.Scope{Path: "a.txt"}); !strings.Contains(plan, "TEMP B-TREE") {
+		t.Fatalf("ORDER BY line DESC must not claim OrderByConsumed, got:\n%s", plan)
+	}
+}
+
+func TestDefinitionsBodyVersionAndByteOffsetIntegrity(t *testing.T) {
+	origSrc := "package main\n\nconst key = \"sk-secret-value-1234567890\"\n\nfunc Target() string {\n\treturn \"ok\"\n}\n\nfunc WithSecret() string {\n\treturn \"sk-secret-inside-1234567890\"\n}\n"
+	origVer := textfile.SHA256([]byte(origSrc))
+	targetStart := strings.Index(origSrc, "func Target()")
+	targetEnd := targetStart + len("func Target() string {\n\treturn \"ok\"\n}")
+	secretStart := strings.Index(origSrc, "func WithSecret()")
+	secretEnd := secretStart + len("func WithSecret() string {\n\treturn \"sk-secret-inside-1234567890\"\n}")
+
+	cases := []struct {
+		name           string
+		defID          string
+		defName        string
+		diskBytes      []byte
+		reportedVer    string // if non-empty, simulates a reader returning stale/unredacted FileVersion alongside different bytes
+		wantBody       string
+		wantIncomplete bool
+	}{
+		{
+			name:           "unchanged",
+			defID:          "d1",
+			defName:        "Target",
+			diskBytes:      []byte(origSrc),
+			wantBody:       origSrc[targetStart:targetEnd],
+			wantIncomplete: false,
+		},
+		{
+			name:           "changed_between_analysis_and_read",
+			defID:          "d1",
+			defName:        "Target",
+			diskBytes:      []byte("// 30-byte header shift added!\n" + origSrc),
+			wantBody:       "",
+			wantIncomplete: true,
+		},
+		{
+			name:           "hidden_secret_before_definition",
+			defID:          "d1",
+			defName:        "Target",
+			diskBytes:      []byte(strings.Replace(origSrc, "sk-secret-value-1234567890", "[REDACTED]", 1)),
+			reportedVer:    origVer, // even if FileVersion claims origVer, actual bytes shifted!
+			wantBody:       "",
+			wantIncomplete: true,
+		},
+		{
+			name:           "hidden_secret_inside_definition",
+			defID:          "d2",
+			defName:        "WithSecret",
+			diskBytes:      []byte(strings.Replace(origSrc, "sk-secret-inside-1234567890", "[REDACTED]", 1)),
+			reportedVer:    origVer,
+			wantBody:       "",
+			wantIncomplete: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tf := &textFixture{
+				fixture: fixture{Snapshot: relation.Snapshot{
+					ID: "snap1",
+					Tables: map[string][][]any{
+						"definitions": {
+							{"d1", "Target", "main.Target", "function", "a.go", int64(5), int64(1), "go", nil, origVer},
+							{"d2", "WithSecret", "main.WithSecret", "function", "a.go", int64(9), int64(1), "go", nil, origVer},
+						},
+					},
+					DefinitionSpans: map[string]relation.DefinitionSpan{
+						"d1": {Path: "a.go", StartByte: targetStart, EndByte: targetEnd, FileVersion: origVer},
+						"d2": {Path: "a.go", StartByte: secretStart, EndByte: secretEnd, FileVersion: origVer},
+					},
+				}},
+				files: map[string][]byte{"a.go": tc.diskBytes},
+			}
+			var src bound = tf
+			if tc.reportedVer != "" {
+				src = &versionOverrideTextFixture{textFixture: tf, overrideVer: tc.reportedVer}
+			}
+			m, c := setup(t, src)
+			m.Begin(t.Context())
+			if _, err := m.Load(t.Context(), "main", []string{"definitions"}, evidence.Scope{}); err != nil {
+				t.Fatalf("load definitions: %v", err)
+			}
+			var body sql.NullString
+			if err := c.QueryRowContext(t.Context(), "SELECT body FROM definitions WHERE name = ?", tc.defName).Scan(&body); err != nil {
+				t.Fatalf("query body: %v", err)
+			}
+			partial := m.LinesPartial()
+			m.End()
+
+			if tc.wantBody == "" {
+				if body.Valid {
+					t.Fatalf("expected omitted (NULL) body, got %q", body.String)
+				}
+			} else if !body.Valid || body.String != tc.wantBody {
+				t.Fatalf("body = (%v, %q), want %q", body.Valid, body.String, tc.wantBody)
+			}
+			if partial != tc.wantIncomplete {
+				t.Fatalf("incomplete = %v, want %v", partial, tc.wantIncomplete)
+			}
+		})
+	}
+}
+
+type versionOverrideTextFixture struct {
+	*textFixture
+	overrideVer string
+}
+
+func (f *versionOverrideTextFixture) OpenText(ctx context.Context, path string, explicit bool) (relation.TextFile, bool, bool, error) {
+	tf, ok, omitted, err := f.textFixture.OpenText(ctx, path, explicit)
+	if ok && f.overrideVer != "" {
+		tf.FileVersion = f.overrideVer
+	}
+	return tf, ok, omitted, err
+}
+
+func TestNamedPathsVsJoinWalkExplicitFlag(t *testing.T) {
+	aSrc := "alpha\n"
+	bSrc := "beta\n"
+	aVer := textfile.SHA256([]byte(aSrc))
+	bVer := textfile.SHA256([]byte(bSrc))
+	tf := &textFixture{
+		fixture: fixture{Snapshot: relation.Snapshot{
+			ID: "snap1",
+			Tables: map[string][][]any{
+				"files": {
+					{"a.txt", "text", aVer, nil},
+					{"b.txt", "text", bVer, nil},
+				},
+			},
+		}},
+		files: map[string][]byte{
+			"a.txt": []byte(aSrc),
+			"b.txt": []byte(bSrc),
+		},
+	}
+	m, c := setup(t, tf)
+
+	// 1. JOIN without named paths: explicit must be false for every joined path.
+	tf.openExplicit = nil
+	m.Begin(t.Context())
+	m.SetNamedPaths(nil)
+	if _, err := m.Load(t.Context(), "main", []string{"files", "lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("load join: %v", err)
+	}
+	rows, err := c.QueryContext(t.Context(), "SELECT l.path, l.text FROM files f JOIN lines l ON l.path = f.path")
+	if err != nil {
+		t.Fatalf("query join: %v", err)
+	}
+	for rows.Next() {
+	}
+	_ = rows.Close()
+	m.End()
+	if tf.openExplicit["a.txt"] || tf.openExplicit["b.txt"] {
+		t.Fatalf("JOIN walk passed explicit=true: %+v", tf.openExplicit)
+	}
+
+	// 2. Named paths (path IN ('a.txt', 'b.txt')): explicit must be true for both.
+	tf.openExplicit = nil
+	m.Begin(t.Context())
+	m.SetNamedPaths([]string{"a.txt", "b.txt"})
+	if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("load IN: %v", err)
+	}
+	rows, err = c.QueryContext(t.Context(), "SELECT path, text FROM lines WHERE path IN ('a.txt', 'b.txt')")
+	if err != nil {
+		t.Fatalf("query IN: %v", err)
+	}
+	for rows.Next() {
+	}
+	_ = rows.Close()
+	m.End()
+	if !tf.openExplicit["a.txt"] || !tf.openExplicit["b.txt"] {
+		t.Fatalf("path IN (...) expected explicit=true for both, got %+v", tf.openExplicit)
 	}
 }

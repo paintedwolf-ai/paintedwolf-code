@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"slices"
@@ -53,7 +55,7 @@ func (t *table) Open() (vtab.Cursor, error) {
 		return nil, errors.New("graph read was not prepared")
 	}
 	if s.streaming && t.key.name == "lines" {
-		return &linesCursor{m: t.m, key: t.key, ts: s.textSource, ctx: t.m.statement}, nil
+		return &linesCursor{m: t.m, s: s, key: t.key, ts: s.textSource, ctx: t.m.statement}, nil
 	}
 	s.lease.retain()
 	return &cursor{t: t, s: s, lease: s.lease, ctx: t.m.statement}, nil
@@ -62,17 +64,19 @@ func (t *table) Disconnect() error { return nil }
 func (t *table) Destroy() error    { return nil }
 
 type cursor struct {
-	t        *table
-	s        *scan
-	lease    *imageLease
-	ctx      context.Context
-	subset   []int32
-	indexed  bool
-	offset   int
-	lazyPath string
-	lazyText string
-	lazyPin  relation.SourcePin
-	lazyOK   bool
+	t             *table
+	s             *scan
+	lease         *imageLease
+	ctx           context.Context
+	subset        []int32
+	indexed       bool
+	offset        int
+	lazyPath      string
+	lazyText      string
+	lazyVersion   string
+	lazyActualSHA string
+	lazyPin       relation.SourcePin
+	lazyOK        bool
 }
 
 func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
@@ -187,70 +191,70 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 			path, _ := row[0].(string)
 			return c.lazyFileContent(path)
 		case c.t.key.name == "definitions" && col == 8:
-			id, _ := row[0].(string)
-			return c.lazyDefinitionBody(id)
+			return c.lazyDefinitionBody(row)
 		}
 	}
 	return row[col], nil
 }
 
-func (c *cursor) loadLazyFile(path string) (string, relation.SourcePin, bool, error) {
+func (c *cursor) loadLazyFile(path string) (bool, error) {
 	if c.lazyPath == path {
-		return c.lazyText, c.lazyPin, c.lazyOK, nil
+		return c.lazyOK, nil
 	}
 	c.lazyPath = path
 	c.lazyText = ""
+	c.lazyVersion = ""
+	c.lazyActualSHA = ""
 	c.lazyPin = relation.SourcePin{}
 	c.lazyOK = false
-	explicit := c.indexed || (c.s.explicitPath != "" && c.s.explicitPath == path)
+	explicit := c.s.isNamedPath(path)
 	tf, ok, omitted, err := c.s.textSource.OpenText(c.ctx, path, explicit)
 	if omitted {
 		c.t.m.linesPartial = true
 	}
 	if err != nil {
 		c.t.m.recordFailure(err)
-		return "", relation.SourcePin{}, false, err
+		return false, err
 	}
 	if !ok || tf.Reader == nil {
-		return "", relation.SourcePin{}, false, nil
+		return false, nil
 	}
 	data, readErr := io.ReadAll(tf.Reader)
 	closeErr := tf.Reader.Close()
 	if readErr != nil {
 		c.t.m.recordFailure(readErr)
-		return "", relation.SourcePin{}, false, readErr
+		return false, readErr
 	}
 	if closeErr != nil {
 		c.t.m.recordFailure(closeErr)
-		return "", relation.SourcePin{}, false, closeErr
+		return false, closeErr
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", relation.SourcePin{}, false, nil
+		return false, nil
 	}
+	sum := sha256.Sum256(data)
 	c.lazyText = string(data)
+	c.lazyVersion = tf.FileVersion
+	c.lazyActualSHA = hex.EncodeToString(sum[:])
 	c.lazyPin = tf.Pin
 	c.lazyOK = true
-	return c.lazyText, c.lazyPin, true, nil
+	return true, nil
 }
 
 func (c *cursor) lazyFileContent(path string) (vtab.Value, error) {
 	if path == "" {
 		return nil, nil
 	}
-	text, pin, ok, err := c.loadLazyFile(path)
-	if err != nil || !ok {
+	loaded, err := c.loadLazyFile(path)
+	if err != nil || !loaded {
 		return nil, err
 	}
-	c.t.m.setLastSpan(c.t.key, relation.TextSpan{
-		Source:    pin,
-		StartByte: 0,
-		EndByte:   int64(len(text)),
-		Text:      text,
-	})
-	return text, nil
+	c.t.m.recordFileSpan(c.t.key.alias, path, c.lazyPin, int64(len(c.lazyText)), c.lazyText)
+	return c.lazyText, nil
 }
 
-func (c *cursor) lazyDefinitionBody(id string) (vtab.Value, error) {
+func (c *cursor) lazyDefinitionBody(row []any) (vtab.Value, error) {
+	id, _ := row[0].(string)
 	if id == "" || c.s.defSpans == nil {
 		return nil, nil
 	}
@@ -258,19 +262,49 @@ func (c *cursor) lazyDefinitionBody(id string) (vtab.Value, error) {
 	if !ok || span.Path == "" {
 		return nil, nil
 	}
-	text, pin, loaded, err := c.loadLazyFile(span.Path)
+	loaded, err := c.loadLazyFile(span.Path)
 	if err != nil || !loaded {
 		return nil, err
 	}
-	if span.StartByte < 0 || span.EndByte < span.StartByte || span.EndByte > len(text) {
+	// Slice only from the exact bytes the span was measured in. If the file
+	// changed between analysis and read, or the reader redacted/altered bytes
+	// so offsets no longer match, omit the body and mark the answer incomplete.
+	if span.FileVersion == "" || c.lazyVersion != span.FileVersion || c.lazyActualSHA != span.FileVersion {
+		c.t.m.linesPartial = true
 		return nil, nil
 	}
-	body := text[span.StartByte:span.EndByte]
-	c.t.m.setLastSpan(c.t.key, relation.TextSpan{
-		Source:    pin,
-		StartByte: int64(span.StartByte),
-		EndByte:   int64(span.EndByte),
-		Text:      body,
+	if span.StartByte < 0 || span.EndByte < span.StartByte || span.EndByte > len(c.lazyText) {
+		c.t.m.linesPartial = true
+		return nil, nil
+	}
+	body := c.lazyText[span.StartByte:span.EndByte]
+	strAt := func(idx int) string {
+		if idx < len(row) {
+			s, _ := row[idx].(string)
+			return s
+		}
+		return ""
+	}
+	intAt := func(idx int) int64 {
+		if idx < len(row) {
+			n, _ := asInt64(row[idx])
+			return n
+		}
+		return 0
+	}
+	c.t.m.recordDefSpan(c.t.key.alias, defSpanRecord{
+		id:            id,
+		name:          strAt(1),
+		qualifiedName: strAt(2),
+		kind:          strAt(3),
+		path:          strAt(4),
+		line:          intAt(5),
+		col:           intAt(6),
+		fileVersion:   strAt(9),
+		pin:           c.lazyPin,
+		startByte:     int64(span.StartByte),
+		endByte:       int64(span.EndByte),
+		text:          body,
 	})
 	return body, nil
 }
@@ -286,6 +320,8 @@ func (c *cursor) Close() error {
 	c.subset = nil
 	c.lazyPath = ""
 	c.lazyText = ""
+	c.lazyVersion = ""
+	c.lazyActualSHA = ""
 	c.lazyPin = relation.SourcePin{}
 	c.lazyOK = false
 	return nil

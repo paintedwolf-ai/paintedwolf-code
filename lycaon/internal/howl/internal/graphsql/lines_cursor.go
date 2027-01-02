@@ -98,20 +98,46 @@ func linesBestIndex(info *vtab.IndexInfo) error {
 			info.EstimatedRows = 100
 		}
 	}
+	if len(info.OrderBy) > 0 {
+		info.OrderByConsumed = linesOrderBySatisfied(info.OrderBy, idxNum&linesBitPath != 0)
+	}
 	return nil
 }
 
+// linesOrderBySatisfied reports whether the cursor's natural (path ASC, line ASC)
+// emission order satisfies info.OrderBy. When singlePath is true, path is
+// constant so ORDER BY line (or path ASC/DESC, line ASC) is also satisfied.
+func linesOrderBySatisfied(orderBy []vtab.OrderBy, singlePath bool) bool {
+	if len(orderBy) == 0 {
+		return false
+	}
+	i := 0
+	if orderBy[i].Column == linesColPath {
+		if !singlePath && orderBy[i].Desc {
+			return false
+		}
+		i++
+	} else if !singlePath {
+		return false
+	}
+	if i == len(orderBy) {
+		return true
+	}
+	return i == len(orderBy)-1 && orderBy[i].Column == linesColLine && !orderBy[i].Desc
+}
+
 type linesCursor struct {
-	m          *Module
-	key        tableKey
-	ts         relation.TextSource
-	ctx        context.Context
-	explicit   bool
-	paths      []string
-	pathIdx    int
-	minLine    int64
-	maxLine    int64
-	likeNeedle []byte
+	m               *Module
+	s               *scan
+	key             tableKey
+	ts              relation.TextSource
+	ctx             context.Context
+	pathConstrained bool
+	paths           []string
+	pathIdx         int
+	minLine         int64
+	maxLine         int64
+	likeNeedle      []byte
 
 	file      relation.TextFile
 	reader    *bufio.Reader
@@ -133,7 +159,7 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 		return err
 	}
 	c.closeFile()
-	c.explicit = false
+	c.pathConstrained = false
 	c.paths = nil
 	c.pathIdx = 0
 	c.minLine = 1
@@ -160,7 +186,7 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 			c.eof = true
 			return nil
 		}
-		c.explicit = true
+		c.pathConstrained = true
 		c.paths = []string{path}
 	}
 	if bits&linesBitLineEQ != 0 {
@@ -224,7 +250,7 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 		return nil
 	}
 
-	if !c.explicit {
+	if !c.pathConstrained {
 		paths, partial, err := c.ts.ListTextPaths(c.ctx)
 		if partial {
 			c.m.linesPartial = true
@@ -349,7 +375,7 @@ func (c *linesCursor) openNextFile() (bool, error) {
 		}
 		path := c.paths[c.pathIdx]
 		c.pathIdx++
-		tf, ok, omitted, err := c.ts.OpenText(c.ctx, path, c.explicit)
+		tf, ok, omitted, err := c.ts.OpenText(c.ctx, path, c.s.isNamedPath(path))
 		if omitted {
 			c.m.linesPartial = true
 		}
@@ -397,14 +423,7 @@ func (c *linesCursor) Column(col int) (vtab.Value, error) {
 	case linesColLine:
 		return c.lineNo, nil
 	case linesColText:
-		c.m.setLastSpan(c.key, relation.TextSpan{
-			Source:    c.file.Pin,
-			StartByte: c.lineStart,
-			EndByte:   c.lineEnd,
-			Line:      c.lineNo,
-			HasLF:     c.lineHasLF,
-			Text:      c.lineText,
-		})
+		c.m.recordLineSpan(c.key.alias, c.file.Path, c.file.Pin, c.lineNo, c.lineStart, c.lineEnd, c.lineHasLF, c.lineText)
 		return c.lineText, nil
 	case linesColVersion:
 		return c.file.FileVersion, nil

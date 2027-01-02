@@ -1,6 +1,9 @@
 package shell
 
-import "github.com/lycaon/lycaon/internal/toolcontract"
+import (
+	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
 
 // bodySpans tracks the rendered value of the message, independently of
 // identity, labels, padding, and any other columns in the same row.
@@ -74,12 +77,13 @@ func (r *rowPlans) mappings(mode string, values []any, output []byte, start int,
 }
 
 func (r *rowPlans) codeTextMappings(mode string, values []any, output []byte, body *bodySpans) []toolcontract.StreamSourceMapping {
-	span, ok := r.codeText.spans(r.codeText.db, r.codeText.table)
-	if !ok || span.Source.SourceID == "" {
+	original, ok := values[body.column].(string)
+	if !ok {
 		return nil
 	}
-	original, ok := values[body.column].(string)
-	if !ok || original != span.Text {
+	key := r.codeText.rowKey(values)
+	span, ok := r.codeText.lookup(r.codeText.db, r.codeText.table, key, original)
+	if !ok || span.Source.SourceID == "" || original != span.Text {
 		return nil
 	}
 	var data []byte
@@ -136,4 +140,55 @@ func (r *rowPlans) codeTextMappings(mode string, values []any, output []byte, bo
 		src = end
 	}
 	return out
+}
+
+func (p codeTextPlan) rowKey(values []any) graphsql.TextRowKey {
+	var key graphsql.TextRowKey
+	strAt := func(idx int) (string, bool) {
+		if idx < 0 || idx >= len(values) {
+			return "", false
+		}
+		s, ok := values[idx].(string)
+		return s, ok
+	}
+	intAt := func(idx int) (int64, bool) {
+		if idx < 0 || idx >= len(values) {
+			return 0, false
+		}
+		switch x := values[idx].(type) {
+		case int64:
+			return x, true
+		case int32:
+			return int64(x), true
+		case int:
+			return int64(x), true
+		default:
+			return 0, false
+		}
+	}
+	if v, ok := strAt(p.pathCol); ok {
+		key.Path, key.HasPath = v, true
+	}
+	if v, ok := intAt(p.lineCol); ok {
+		key.Line, key.HasLine = v, true
+	}
+	if v, ok := strAt(p.idCol); ok {
+		key.ID, key.HasID = v, true
+	}
+	if v, ok := intAt(p.colCol); ok {
+		key.Col, key.HasCol = v, true
+	}
+	if v, ok := strAt(p.nameCol); ok {
+		key.Name, key.HasName = v, true
+	}
+	if v, ok := strAt(p.qualifiedCol); ok {
+		key.QualifiedName, key.HasQualified = v, true
+	}
+	if v, ok := strAt(p.kindCol); ok {
+		key.Kind, key.HasKind = v, true
+	}
+	if v, ok := strAt(p.versionCol); ok {
+		key.FileVersion, key.HasVersion = v, true
+	}
+	return key
 }

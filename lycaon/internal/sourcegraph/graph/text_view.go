@@ -1,19 +1,19 @@
 package graph
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// TextView is an optional capability on View for streaming file text through
-// the host's single file reader without materializing the folder in memory.
+// ErrTextUnavailable reports that a View has no file text reader (for example
+// a historical commit view), so text-table reads must be refused rather than
+// returning a silent empty result.
+var ErrTextUnavailable = errors.New("file text reader unavailable for this view")
+
+// TextView is a capability on View for streaming file text through the host's
+// single file reader without materializing the folder in memory.
 type TextView interface {
 	View
 	ListTextPaths(ctx context.Context) (paths []string, partial bool, err error)
@@ -32,20 +32,11 @@ func (s *Source) ListTextPaths(ctx context.Context) ([]string, bool, error) {
 	if err := s.view.Validate(ctx); err != nil {
 		return nil, false, err
 	}
-	if tv, ok := s.view.(TextView); ok {
-		return tv.ListTextPaths(ctx)
+	tv, ok := s.view.(TextView)
+	if !ok {
+		return nil, false, ErrTextUnavailable
 	}
-	files, err := s.view.Files(ctx, nil)
-	partial := errors.Is(err, ErrInventoryPartial)
-	if err != nil && !partial {
-		return nil, false, err
-	}
-	paths := make([]string, 0, len(files))
-	for _, f := range files {
-		paths = append(paths, f.Path)
-	}
-	slices.Sort(paths)
-	return slices.Compact(paths), partial, nil
+	return tv.ListTextPaths(ctx)
 }
 
 // OpenText opens one readable text file through the view's unified file reader.
@@ -53,38 +44,9 @@ func (s *Source) OpenText(ctx context.Context, path string, explicit bool) (rela
 	if err := s.view.Validate(ctx); err != nil {
 		return relation.TextFile{}, false, false, err
 	}
-	if tv, ok := s.view.(TextView); ok {
-		return tv.OpenText(ctx, path, explicit)
+	tv, ok := s.view.(TextView)
+	if !ok {
+		return relation.TextFile{}, false, false, ErrTextUnavailable
 	}
-	// Fallback for in-memory test Views that do not implement TextView.
-	files, err := s.view.Files(ctx, nil)
-	if err != nil && !errors.Is(err, ErrInventoryPartial) {
-		return relation.TextFile{}, false, false, err
-	}
-	for _, f := range files {
-		if f.Path != path {
-			continue
-		}
-		data, err := s.view.Read(ctx, f)
-		if err != nil {
-			if errors.Is(err, ErrOversized) {
-				return relation.TextFile{}, false, false, nil
-			}
-			return relation.TextFile{}, false, false, err
-		}
-		if bytes.IndexByte(data, 0) >= 0 {
-			return relation.TextFile{}, false, false, nil
-		}
-		version := f.Digest
-		if version == "" {
-			sum := sha256.Sum256(data)
-			version = hex.EncodeToString(sum[:])
-		}
-		return relation.TextFile{
-			Path:        f.Path,
-			FileVersion: version,
-			Reader:      io.NopCloser(bytes.NewReader(data)),
-		}, true, false, nil
-	}
-	return relation.TextFile{}, false, false, nil
+	return tv.OpenText(ctx, path, explicit)
 }

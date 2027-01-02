@@ -13,6 +13,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -52,15 +53,23 @@ type rowPlans struct {
 }
 
 type codeTextPlan struct {
-	active bool
-	db     string
-	table  string
-	column int
-	spans  func(alias, table string) (relation.TextSpan, bool)
+	active       bool
+	db           string
+	table        string
+	column       int
+	pathCol      int
+	lineCol      int
+	idCol        int
+	colCol       int
+	nameCol      int
+	qualifiedCol int
+	kindCol      int
+	versionCol   int
+	lookup       func(alias, table string, key graphsql.TextRowKey, text string) (relation.TextSpan, bool)
 }
 
 // planRows also records in statement, when there is one, what p reads.
-func planRows(p *admit.Plan, policy admit.Policy, cols []sqlite.ColumnInfo, servedBy func(name string) []string, spans func(alias, table string) (relation.TextSpan, bool), statement *api.CommandDatabaseStatement) rowPlans {
+func planRows(p *admit.Plan, policy admit.Policy, cols []sqlite.ColumnInfo, servedBy func(name string) []string, lookup func(alias, table string, key graphsql.TextRowKey, text string) (relation.TextSpan, bool), statement *api.CommandDatabaseStatement) rowPlans {
 	if p == nil || p.Explain != 0 {
 		return rowPlans{}
 	}
@@ -69,13 +78,13 @@ func planRows(p *admit.Plan, policy admit.Policy, cols []sqlite.ColumnInfo, serv
 	return rowPlans{
 		credit:     planRowCredit(p, shape, relations, cols, servedBy, evidenceColumns),
 		reads:      planRowCredit(p, shape, relations, cols, servedBy, readColumns),
-		codeText:   planCodeText(p, policy, shape, cols, spans),
+		codeText:   planCodeText(p, policy, shape, cols, lookup),
 		endColumns: planEnds(cols, servedBy),
 	}
 }
 
-func planCodeText(p *admit.Plan, policy admit.Policy, shape admit.SelectShape, cols []sqlite.ColumnInfo, spans func(alias, table string) (relation.TextSpan, bool)) codeTextPlan {
-	if spans == nil || !shape.PlainSelect {
+func planCodeText(p *admit.Plan, policy admit.Policy, shape admit.SelectShape, cols []sqlite.ColumnInfo, lookup func(alias, table string, key graphsql.TextRowKey, text string) (relation.TextSpan, bool)) codeTextPlan {
+	if lookup == nil || !shape.PlainSelect {
 		return codeTextPlan{}
 	}
 	var found codeTextPlan
@@ -101,7 +110,63 @@ func planCodeText(p *admit.Plan, policy admit.Policy, shape admit.SelectShape, c
 		if found.active {
 			return codeTextPlan{}
 		}
-		found = codeTextPlan{active: true, db: db, table: table, column: i, spans: spans}
+		found = codeTextPlan{
+			active:       true,
+			db:           db,
+			table:        table,
+			column:       i,
+			pathCol:      -1,
+			lineCol:      -1,
+			idCol:        -1,
+			colCol:       -1,
+			nameCol:      -1,
+			qualifiedCol: -1,
+			kindCol:      -1,
+			versionCol:   -1,
+			lookup:       lookup,
+		}
+	}
+	if !found.active {
+		return codeTextPlan{}
+	}
+	for i, col := range cols {
+		if schema.Fold(col.DatabaseName) != found.db || schema.Fold(col.TableName) != found.table {
+			continue
+		}
+		switch schema.Fold(col.OriginName) {
+		case "path":
+			if found.pathCol < 0 {
+				found.pathCol = i
+			}
+		case "line":
+			if found.lineCol < 0 {
+				found.lineCol = i
+			}
+		case "id":
+			if found.idCol < 0 {
+				found.idCol = i
+			}
+		case "col":
+			if found.colCol < 0 {
+				found.colCol = i
+			}
+		case "name":
+			if found.nameCol < 0 {
+				found.nameCol = i
+			}
+		case "qualified_name":
+			if found.qualifiedCol < 0 {
+				found.qualifiedCol = i
+			}
+		case "kind":
+			if found.kindCol < 0 {
+				found.kindCol = i
+			}
+		case "file_version":
+			if found.versionCol < 0 {
+				found.versionCol = i
+			}
+		}
 	}
 	return found
 }

@@ -499,7 +499,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	if s.reader != nil {
 		return returnsRows, s.reader.consume(ctx, rows, deps)
 	}
-	plans := planRows(p, s.store.policy, colInfo, s.records.BoundTableAliases, s.module.LastTextSpan, read)
+	plans := planRows(p, s.store.policy, colInfo, s.records.BoundTableAliases, s.module.LookupTextSpan, read)
 	credit := &plans.credit
 	root := s.leaseRoot(credit.servedBy)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {

@@ -28,7 +28,8 @@ type Module struct {
 	work         Work
 	failure      error
 	linesPartial bool
-	lastSpans    map[tableKey]relation.TextSpan
+	spans        *statementSpans
+	namedPaths   map[string]bool
 }
 type scope struct {
 	budget relation.Budget
@@ -46,7 +47,11 @@ type scan struct {
 	textSource         relation.TextSource
 	defSpans           map[string]relation.DefinitionSpan
 	streaming          bool
-	explicitPath       string
+	namedPaths         map[string]bool
+}
+
+func (s *scan) isNamedPath(path string) bool {
+	return s != nil && path != "" && s.namedPaths[path]
 }
 
 func Register(d *sqlite.Driver) (*Module, error) {
@@ -85,12 +90,14 @@ func (m *Module) Begin(ctx context.Context) {
 	m.work = Work{}
 	m.failure = nil
 	m.linesPartial = false
-	m.lastSpans = nil
+	m.spans = nil
+	m.namedPaths = nil
 }
 func (m *Module) End() {
 	m.statement = nil
 	m.scans = nil
-	m.lastSpans = nil
+	m.spans = nil
+	m.namedPaths = nil
 	for _, root := range m.aliases {
 		if root.cache.snapshot.Ephemeral {
 			root.clear()
@@ -98,21 +105,35 @@ func (m *Module) End() {
 	}
 }
 
+// SetNamedPaths records the literal path names stated in the current query
+// (WHERE path = '...' or WHERE path IN ('a', 'b')). Any path not in this set
+// is treated as a walk rather than an agent-named path.
+func (m *Module) SetNamedPaths(paths []string) {
+	if len(paths) == 0 {
+		m.namedPaths = nil
+		return
+	}
+	named := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			named[p] = true
+		}
+	}
+	m.namedPaths = named
+}
+
 // Failure returns the first typed error raised by a virtual table cursor
 // during the current statement (such as a path-rule approval refusal).
 func (m *Module) Failure() error { return m.failure }
 
-// LinesPartial reports whether a streaming lines scan omitted any files.
+// LinesPartial reports whether a streaming lines scan or lazy text read
+// omitted any files or bodies.
 func (m *Module) LinesPartial() bool { return m.linesPartial }
 
-// LastTextSpan returns the source span of the most recently read text cell
-// for (alias, table).
-func (m *Module) LastTextSpan(alias, name string) (relation.TextSpan, bool) {
-	if m.lastSpans == nil {
-		return relation.TextSpan{}, false
-	}
-	span, ok := m.lastSpans[tableKey{alias, name}]
-	return span, ok
+// LookupTextSpan binds one emitted row of lines, files, or definitions to the
+// exact source span recorded when that row's text cell was read.
+func (m *Module) LookupTextSpan(alias, name string, key TextRowKey, text string) (relation.TextSpan, bool) {
+	return m.spans.lookup(alias, name, key, text)
 }
 
 func (m *Module) recordFailure(err error) {
@@ -121,14 +142,37 @@ func (m *Module) recordFailure(err error) {
 	}
 }
 
-func (m *Module) setLastSpan(key tableKey, span relation.TextSpan) {
-	if span.Source.SourceID == "" {
-		return
+func (m *Module) ensureSpans() *statementSpans {
+	if m.spans == nil {
+		m.spans = newStatementSpans()
 	}
-	if m.lastSpans == nil {
-		m.lastSpans = make(map[tableKey]relation.TextSpan)
+	return m.spans
+}
+
+func (m *Module) recordLineSpan(alias, path string, pin relation.SourcePin, line, startByte, endByte int64, hasLF bool, text string) {
+	m.ensureSpans().recordLine(alias, path, pin, line, startByte, endByte, hasLF, text)
+}
+
+func (m *Module) recordFileSpan(alias, path string, pin relation.SourcePin, endByte int64, text string) {
+	m.ensureSpans().recordFile(alias, path, pin, endByte, text)
+}
+
+func (m *Module) recordDefSpan(alias string, rec defSpanRecord) {
+	m.ensureSpans().recordDef(alias, rec)
+}
+
+func (m *Module) effectiveNamedPaths(scope evidence.Scope) map[string]bool {
+	if len(m.namedPaths) == 0 && scope.Path == "" {
+		return nil
 	}
-	m.lastSpans[key] = span
+	named := make(map[string]bool, len(m.namedPaths)+1)
+	for p := range m.namedPaths {
+		named[p] = true
+	}
+	if scope.Path != "" {
+		named[scope.Path] = true
+	}
+	return named
 }
 
 // Load validates an entire relation before publishing even its first row.
@@ -184,16 +228,17 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 		asked = relation.Question{Path: scope.Path, Prefix: scope.Prefix, Callee: scope.Callee, Name: scope.Name, Qualified: scope.Qualified, Module: scope.Module}
 		key = fmt.Sprintf("%s\x00%q", key, asked)
 	}
+	named := m.effectiveNamedPaths(scope)
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
-			scan.explicitPath = scope.Path
+			scan.namedPaths = named
 			m.scans[tableKey{alias, name}] = scan
 		}
 		if wantLines {
 			m.scans[tableKey{alias, "lines"}] = &scan{
-				streaming:    true,
-				textSource:   ts,
-				explicitPath: scope.Path,
+				streaming:  true,
+				textSource: ts,
+				namedPaths: named,
 			}
 		}
 		m.work.Hits++
@@ -273,20 +318,20 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	root.cache = cached{names: key, lease: lease, scans: map[string]*scan{}, snapshot: snapshot}
 	for _, name := range names {
 		entry := &scan{
-			rows:         snapshot.Tables[name],
-			lease:        lease,
-			textSource:   ts,
-			defSpans:     snapshot.DefinitionSpans,
-			explicitPath: scope.Path,
+			rows:       snapshot.Tables[name],
+			lease:      lease,
+			textSource: ts,
+			defSpans:   snapshot.DefinitionSpans,
+			namedPaths: named,
 		}
 		m.scans[tableKey{alias, name}] = entry
 		root.cache.scans[name] = entry
 	}
 	if wantLines {
 		m.scans[tableKey{alias, "lines"}] = &scan{
-			streaming:    true,
-			textSource:   ts,
-			explicitPath: scope.Path,
+			streaming:  true,
+			textSource: ts,
+			namedPaths: named,
 		}
 	}
 	return snapshot, nil
@@ -299,9 +344,9 @@ func (m *Module) loadStreamingLines(alias string, root *scope, ts relation.TextS
 	}
 	root.id = snapID
 	m.scans[tableKey{alias, "lines"}] = &scan{
-		streaming:    true,
-		textSource:   ts,
-		explicitPath: scope.Path,
+		streaming:  true,
+		textSource: ts,
+		namedPaths: m.effectiveNamedPaths(scope),
 	}
 	return relation.Snapshot{ID: snapID, Tables: map[string][][]any{}}, nil
 }
