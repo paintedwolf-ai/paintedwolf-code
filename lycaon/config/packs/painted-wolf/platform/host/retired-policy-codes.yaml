@@ -30,6 +30,7 @@ retired_codes:
   COMMAND_ARGV_CONFLICT: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   COMMAND_OUTPUT_READ_UNAVAILABLE: {ui_visibility: benign, successors: [SESSION_OUTPUT_UNAVAILABLE]}
   COMMAND_PWD_NOT_CWD: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  COMPLETE_LEG_ADDRESSED_SESSION: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   COORDINATOR_BATCH_WRONG_PHASE: {ui_visibility: benign, successors: [COORDINATOR_BATCH_ALREADY_CLOSED]}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
@@ -42,10 +43,16 @@ retired_codes:
   DIFF_FILE_TOO_LARGE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.diff_file_too_large, version: 1}}
   EDIT_ARGS_CONFLICT: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   EDIT_TARGET_CHANGED_BY_OTHERS: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  FETCH_URL_DEST_DENIED: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  FETCH_URL_DEST_INVALID: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  FETCH_URL_DEST_REQUIRED: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  FETCH_URL_MODE_INVALID: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   FIND_INVALID_TYPE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   FIND_OVERFLOW_NARROW: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.find_overflow_narrow, version: 1}}
+  FIND_PATH_NOT_FOUND: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   GIT_OPERATION_FAILED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.git_operation_failed, version: 1}}
   GREP_DEADLINE_EXCEEDED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_deadline_exceeded, version: 1}}
+  GREP_PATH_NOT_FOUND: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   GREP_SCOPE_REQUIRED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_scope_required, version: 1}}
   HELD_CALL_CAP_REACHED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   HELD_CALL_DUPLICATE_RUNNING: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
@@ -73,6 +80,7 @@ retired_codes:
   PROCESS_UNSUPPORTED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [COMMAND_PLAN_INVALID]}
+  READ_ARGS_CONFLICT: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
   RECALL_HISTORY_INVALID: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
   RECALL_SCOPE_NOT_PERMITTED: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
@@ -82,7 +90,7 @@ retired_codes:
   REPLACE_LINES_INVALID_RANGE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   REPO_MAP_EMPTY: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_empty, version: 1}}
   REPO_MAP_NO_FILES: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_no_files, version: 1}}
-  REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
+  REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
   SCAN_INVENTORY_STALE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SCAN_LIST_EMPTY: {ui_visibility: normal, successors: [TOOL_NOT_OFFERED]}
@@ -152,5 +160,5 @@ retired_codes:
   WORKER_RESUME_MISMATCH: {ui_visibility: benign, successors: [INSTRUCT_WORKER_AGENT_CHANGES_OPEN]}
   WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_NOT_PENDING]}
   WORKFLOW_ADVANCE_INACTIVE: {ui_visibility: benign, successors: [WORKFLOW_TRANSITION_INACTIVE]}
-  WORKFLOW_START_REQUIRES_HUMAN_APPROVAL: {ui_visibility: benign, successors: [WORKFLOW_COMPOSITION_INVALID]}
   WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  WORKFLOW_START_REQUIRES_HUMAN_APPROVAL: {ui_visibility: benign, successors: [WORKFLOW_COMPOSITION_INVALID]}

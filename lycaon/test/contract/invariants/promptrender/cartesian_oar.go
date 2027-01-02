@@ -161,7 +161,7 @@ func EvaluateDeliveredRefusalForTest(
 		viols := checkClaimsOnce(s, label+"#actions", obs.HostActions, auth, mode, posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, false)
 		out = append(out, viols...)
 	}
-	return out
+	return append(out, remedyMissing(label, obs)...)
 }
 
 // remedyMissing is the violation of a refusal that says nothing to do about it.

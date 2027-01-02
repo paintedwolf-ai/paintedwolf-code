@@ -195,9 +195,6 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 					return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
 				}
 			}
-			if variant.kind == shell.Syntax || variant.kind == shell.UnknownObject {
-				sum.Violations = append(sum.Violations, remedyMissing(label, obs)...)
-			}
 			for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
 				if strings.Contains(obs.Body, forbidden) {
 					return fmt.Errorf("%s: private data in refusal", label)
