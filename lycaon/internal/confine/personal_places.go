@@ -3,24 +3,45 @@ package confine
 import (
 	"os"
 	"slices"
+	"sync"
 )
 
-// PersonalPlaces are the folders a person keeps their own files in.
+// PersonalPlaces are the folders a person keeps their own files in. They are
+// read when the boundary's file rules are first needed, and then stay as read.
+// Copies share one reading.
 type PersonalPlaces struct {
-	// Closed are the folders whose contents no program of the action reads,
-	// except in what the action has for its own work or was approved.
-	Closed []string
-	// Repositories are the Git data of attached folders. They stay readable
-	// where they lie in a closed folder.
-	Repositories []string
+	reading *personalPlacesReading
 }
 
-func (p PersonalPlaces) normalized() PersonalPlaces {
-	return PersonalPlaces{Closed: normalizePathList(p.Closed), Repositories: normalizePathList(p.Repositories)}
+type personalPlacesReading struct {
+	once                 sync.Once
+	read                 func() (closed, repositories []string)
+	closed, repositories []string
 }
 
-func (p PersonalPlaces) clone() PersonalPlaces {
-	return PersonalPlaces{Closed: slices.Clone(p.Closed), Repositories: slices.Clone(p.Repositories)}
+// ReadPersonalPlaces takes the closed folders and the Git data of attached
+// folders from read.
+func ReadPersonalPlaces(read func() (closed, repositories []string)) PersonalPlaces {
+	return PersonalPlaces{reading: &personalPlacesReading{read: read}}
+}
+
+func (p PersonalPlaces) places() (closed, repositories []string) {
+	r := p.reading
+	if r == nil {
+		return nil, nil
+	}
+	r.once.Do(func() {
+		closed, repositories := r.read()
+		r.closed, r.repositories = normalizePathList(closed), normalizePathList(repositories)
+	})
+	return slices.Clone(r.closed), slices.Clone(r.repositories)
+}
+
+// Closed are the folders whose contents no program of the action reads, except
+// in what the action has for its own work or was approved.
+func (p PersonalPlaces) Closed() []string {
+	closed, _ := p.places()
+	return closed
 }
 
 // closePersonalPlaces denies reading what the closed folders hold. Everything
@@ -29,11 +50,13 @@ func (p PersonalPlaces) clone() PersonalPlaces {
 // It is one rule with exceptions: a rule for file-read-data holds over any for
 // file-read*, whatever their order.
 func (r *FilesystemRules) closePersonalPlaces(c Confinement, writeRoots []string) {
-	if len(c.PersonalPlaces.Closed) == 0 {
+	// The Git data of attached folders stays readable in a closed folder.
+	places, repositories := c.PersonalPlaces.places()
+	if len(places) == 0 {
 		return
 	}
 	trees := slices.Concat(c.Roots, writeRoots, c.GrantedWriteRoots, c.ReadRoots, c.GrantedPaths.ReadRoots,
-		c.PersonalPlaces.Repositories, c.privateWorkRoots(), []string{c.Workspaces.SessionScratch, c.Workspaces.SessionOutput})
+		repositories, c.privateWorkRoots(), []string{c.Workspaces.SessionScratch, c.Workspaces.SessionOutput})
 	entries := slices.Concat(c.GrantedPaths.WriteFiles, c.GrantedPaths.ReadFiles)
 	for _, rule := range r.rules {
 		if rule.op != opRead || !rule.allow {
@@ -49,7 +72,7 @@ func (r *FilesystemRules) closePersonalPlaces(c Confinement, writeRoots []string
 	}
 	trees, entries = resolveEach(trees), resolveEach(entries)
 	closed := fsRule{op: opReadData}
-	for _, place := range resolveEach(c.PersonalPlaces.Closed) {
+	for _, place := range resolveEach(places) {
 		inPlace := func(path string) bool { return PathAtOrUnder(path, place) }
 		if slices.ContainsFunc(trees, func(tree string) bool { return PathEqual(tree, place) }) {
 			continue
