@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 

@@ -8,9 +8,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 // handlerErrorTree names the HTTP handler layer of a module the

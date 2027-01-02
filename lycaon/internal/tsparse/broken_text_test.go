@@ -3,8 +3,9 @@ package tsparse
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The parser once accepted each of these texts as clean. Tree-sitter reports
