@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,9 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -78,55 +82,17 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 		t.Fatalf("files.content did not produce citable handle for sample.go; got %+v", deliveredFile)
 	}
 
-	// 4. Path rule with Asks=true triggers FileReadReview on explicit lines query,
-	// identical to cat: refuses when declined, succeeds when approved.
+	// 4. Path rule with Asks=false configured via PathRules (honored by
+	// toolexecution) leaves guarded.txt out of both unscoped and explicit
+	// lines queries and records LeftOut, identical to cat.
 	baseConfigure := f.Configure
-	asked := 0
-	var seenReviewPaths []string
-	approved := false
-	f.Configure = func(tc *tools.ToolContext) {
-		baseConfigure(tc)
-		tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
-			Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: true,
-		}})
-		tc.Files.FileReadReview = func(_ context.Context, _ []pathgrant.Path, reads tools.FileReads) error {
-			seenReviewPaths = append(seenReviewPaths, reads.Paths...)
-			if slices.ContainsFunc(reads.Paths, func(p string) bool { return filepath.Base(p) == "guarded.txt" }) {
-				asked++
-				if !approved {
-					return &toolrejection.ToolReject{Code: policycode.ApprovalDenied, Data: map[string]any{"path": secretPath}}
-				}
-			}
-			return nil
-		}
-	}
-	// Declined -> refused with ApprovalDenied, no secret text leaked.
-	rawDeclined, errDeclined := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
-	if asked == 0 {
-		t.Fatalf("expected FileReadReview approval question for guarded.txt (seen=%v raw=%q err=%v)", seenReviewPaths, rawDeclined, errDeclined)
-	}
-	if strings.Contains(rawDeclined, "top-secret-line") {
-		t.Fatalf("declined path leaked text: %q", rawDeclined)
-	}
-	if reject := toolrejection.AsToolReject(errDeclined); reject == nil || reject.Code != policycode.ApprovalDenied {
-		t.Fatalf("declined err = %v (reject=%+v), want ApprovalDenied", errDeclined, reject)
-	}
-
-	// Approved -> succeeds and returns the line.
-	approved = true
-	outApproved, _ := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
-	if !strings.Contains(outApproved.Stdout, "top-secret-line") {
-		t.Fatalf("approved stdout = %q, want top-secret-line", outApproved.Stdout)
-	}
-
-	// 5. Path rule with Asks=false leaves guarded.txt out of unscoped scans and records LeftOut.
 	var lastOut *tools.ToolInvocationOut
 	f.Configure = func(tc *tools.ToolContext) {
 		baseConfigure(tc)
 		lastOut = tc.Effects.Out
-		tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
+		tc.Files.PathRules = []pathrule.Rule{{
 			Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: false,
-		}})
+		}}
 	}
 	rawDenied, errDenied := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT path, text FROM lines"`)
 	testutil.FailErr(t, "unscoped lines with closed path", errDenied)
@@ -137,5 +103,64 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 	}
 	if lastOut == nil || len(lastOut.Facts.LeftOut) == 0 {
 		t.Fatalf("expected LeftOut to record guarded.txt, got %+v", lastOut)
+	}
+
+	rawExplicitDenied, errExplicitDenied := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
+	testutil.FailErr(t, "explicit lines with closed path", errExplicitDenied)
+	var explicitOutcome command.ProgramOutcome
+	testutil.FailErr(t, "decode explicit outcome", json.Unmarshal([]byte(rawExplicitDenied), &explicitOutcome))
+	if strings.Contains(explicitOutcome.Stdout, "top-secret-line") {
+		t.Fatalf("closed path leaked in explicit query: %q", explicitOutcome.Stdout)
+	}
+
+	// 5. Path rule with Asks=true triggers FileReadReview on explicit reads
+	// through databaseOpenText (the ExecutionRevisions reader shared with cat):
+	// refuses when declined, succeeds when approved.
+	asked := 0
+	approved := false
+	tc := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: rootDir, IsPrimary: true}},
+			ActiveRootID: "r1",
+		},
+	}
+	tc.Effects.Out = &tools.ToolInvocationOut{}
+	tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
+		Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: true,
+	}})
+	tc.Files.FileReadReview = func(_ context.Context, _ []pathgrant.Path, reads tools.FileReads) error {
+		if slices.ContainsFunc(reads.Paths, func(p string) bool { return filepath.Base(p) == "guarded.txt" }) {
+			asked++
+			if !approved {
+				return &toolrejection.ToolReject{Code: policycode.ApprovalDenied, Data: map[string]any{"path": secretPath}}
+			}
+		}
+		return nil
+	}
+	revisions := native.ExecutionRevisions{Boundary: f.Runtime.Boundary, Memory: toolcontract.NewProgramMemory(0)}
+	openText := databaseOpenText(revisions, tc)
+
+	_, ok, _, err := openText(t.Context(), secretPath, "guarded.txt", true)
+	if asked == 0 {
+		t.Fatal("expected FileReadReview approval question for guarded.txt")
+	}
+	if ok {
+		t.Fatal("declined read must not return file content")
+	}
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ApprovalDenied {
+		t.Fatalf("declined err = %v, want ApprovalDenied", err)
+	}
+
+	approved = true
+	tf, ok, _, err := openText(t.Context(), secretPath, "guarded.txt", true)
+	testutil.FailErr(t, "approved openText", err)
+	if !ok || tf.Reader == nil {
+		t.Fatal("approved openText did not open file")
+	}
+	data, readErr := io.ReadAll(tf.Reader)
+	_ = tf.Reader.Close()
+	testutil.FailErr(t, "read approved file", readErr)
+	if string(data) != "top-secret-line\n" {
+		t.Fatalf("approved content = %q, want top-secret-line\\n", string(data))
 	}
 }
