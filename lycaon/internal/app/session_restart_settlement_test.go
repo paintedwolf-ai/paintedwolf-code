@@ -2,6 +2,8 @@ package app
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,6 +78,69 @@ func TestEngineStartsBesideAnUnreadableChatRecord(t *testing.T) {
 	}
 	if _, err := sessions.Get(t.Context(), "damaged"); err == nil {
 		t.Error("the damaged record was read")
+	}
+}
+
+// The engine starts when the record of a project with a queued save is damaged.
+// That project stays listed with its reason, its save says that it stopped, and
+// the save of a whole project goes on.
+func TestEngineStartsBesideASaveItCannotRead(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+	t.Setenv("LYCAON_TEST", "1")
+	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	damages := map[string]string{
+		"save's date":             `UPDATE project_promotions SET created_at = 'never' WHERE project_id = ?`,
+		"project's date":          `UPDATE projects SET created_at = 'never' WHERE id = ?`,
+		"trust":                   `UPDATE projects SET trust_enabled = '[1]' WHERE id = ?`,
+		"folder's label":          `UPDATE project_roots SET label = 'scratch' WHERE project_id = ?`,
+		"canceled save's folders": `UPDATE project_promotions SET stage_path = '/elsewhere', cancel_requested = 1 WHERE project_id = ?`,
+		"whole":                   "",
+	}
+	ids := map[string]string{}
+	if !t.Run("engine that ended", func(t *testing.T) {
+		seed := testdbfixture.OpenPath(t, cfg.DBPath)
+		projects := project.NewSQLRegistry(seed)
+		for name, damage := range damages {
+			draft, err := projects.Create(t.Context(), project.CreateParams{Draft: true})
+			testutil.FailErr(t, "create draft", err)
+			ids[name] = draft.ID
+			_, err = project.NewPromotionEngine(projects, nil).Create(t.Context(), draft.ID, t.TempDir(), false)
+			testutil.FailErr(t, "queue the save", err)
+			if damage != "" {
+				_, err = seed.ExecContext(t.Context(), damage, draft.ID)
+				testutil.FailErr(t, "damage "+name, err)
+			}
+		}
+	}) {
+		return
+	}
+	host, err := Build(t.Context(), cfg)
+	testutil.FailErr(t, "start", err)
+	closeApp(t, host)
+	testutil.FailErr(t, "serve", host.startRunners(t.Context()))
+	response := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects", http.NoBody)
+	request.Header.Set("Authorization", "Bearer test-token")
+	host.Server.ServeHTTP(response, request)
+	var listed api.ProjectListResponse
+	testutil.FailErr(t, "read the projects", json.Unmarshal(response.Body.Bytes(), &listed))
+	byID := map[string]api.Project{}
+	for _, p := range listed.Projects {
+		byID[p.ID] = p
+	}
+	for name, id := range ids {
+		p, ok := byID[id]
+		switch {
+		case !ok:
+			t.Errorf("%s: the project is not listed", name)
+		case name == "whole":
+			if p.IsDraft || p.Promotion != nil {
+				t.Errorf("the save of the whole project did not go on: %+v", p.Promotion)
+			}
+		case p.Promotion == nil || p.Promotion.RecoveryCode == "":
+			t.Errorf("%s: the save counts as running: %+v", name, p.Promotion)
+		}
 	}
 }
 
