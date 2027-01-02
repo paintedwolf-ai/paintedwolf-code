@@ -298,7 +298,7 @@ func (b *historyView) list(ctx context.Context) {
 		b.base.files[name] = item
 		files = append(files, item.file)
 		return nil
-	})
+	}, func(string) { partial = true })
 	_, _ = b.base.remember(ctx, files, partial || err != nil)
 }
 
