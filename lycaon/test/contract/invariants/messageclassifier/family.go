@@ -183,6 +183,7 @@ func inspectFunc(
 	}
 
 	readsKind := false
+	written := map[ast.Expr]bool{}
 	testedFields := map[string]bool{}
 	fieldAliases := collectPayloadAliases(pkg, body, payloadFields)
 
@@ -191,8 +192,13 @@ func inspectFunc(
 			return false
 		}
 		switch node := n.(type) {
+		case *ast.AssignStmt:
+			// Giving a message its kind decides nothing from it.
+			for _, target := range node.Lhs {
+				written[ast.Unparen(target)] = true
+			}
 		case *ast.SelectorExpr:
-			if isMessageFieldSelection(pkg, node, "Kind") {
+			if isMessageFieldSelection(pkg, node, "Kind") && !written[node] {
 				readsKind = true
 			}
 		case *ast.BinaryExpr:

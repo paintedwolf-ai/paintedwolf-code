@@ -149,7 +149,7 @@ func TestWorkerGuidanceAppearsOnceOnStartAndResume(t *testing.T) {
 		AgentsMD: AgentsMD{Policies: func(context.Context, *api.Session, []api.Message) (AgentsMDPolicyDelivery, error) {
 			return AgentsMDPolicyDelivery{Messages: []api.Message{policy}}, nil
 		}},
-		Workers: Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg", AgentsMDMessage: policy}}},
+		Workers: Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg", AgentsMDMessages: []api.Message{policy}}}},
 	}))
 	sess := &api.Session{ID: "policy-worker", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild, AgentType: "implementer", WorkspacePath: t.TempDir()}
 	for _, resume := range []bool{false, false, true} {

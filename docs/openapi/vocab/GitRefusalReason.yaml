@@ -9,6 +9,8 @@ tool_schemas:
 values:
   - id: branch_exists
   - id: branch_missing
+  - id: branch_required
+    comment: is a switch to a name that stands for a commit and no branch.
   - id: revision_required
     comment: is a request that names no branch, commit or stash entry.
   - id: single_upstream_required

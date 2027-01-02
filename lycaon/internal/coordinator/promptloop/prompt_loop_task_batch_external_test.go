@@ -47,7 +47,7 @@ func TestLoopContinuesAfterTaskEnqueue(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.CoordinatorFrame = investigateCoordinatorContext()
 	deps.Projection.UpdateMessage = func(_ context.Context, _, messageID string, msg api.Message) error {
-		_, err := store.Transcript.UpdateMessage(ctx, sess.ID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, messageID, msg)
 		return err
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
@@ -107,7 +107,7 @@ func TestLoopBatchThreeTaskOneTurn(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.CoordinatorFrame = investigateCoordinatorContext()
 	deps.Projection.UpdateMessage = func(_ context.Context, _, messageID string, msg api.Message) error {
-		_, err := store.Transcript.UpdateMessage(ctx, sess.ID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, messageID, msg)
 		return err
 	}
 
@@ -169,7 +169,7 @@ func TestLoopBatchTaskAndReadSameTurn(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.CoordinatorFrame = investigateCoordinatorContext()
 	deps.Projection.UpdateMessage = func(_ context.Context, _, messageID string, msg api.Message) error {
-		_, err := store.Transcript.UpdateMessage(ctx, sess.ID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, messageID, msg)
 		return err
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)

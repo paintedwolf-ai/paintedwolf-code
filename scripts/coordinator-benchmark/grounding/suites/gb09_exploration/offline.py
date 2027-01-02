@@ -105,7 +105,7 @@ def main() -> int:
             synthetic = review_fixture()
         else:
             synthetic = SyntheticFireworks(
-                tool=("inspect_source", {"operation": "read", "path": "shipping.go"})
+                tool=("command", {"command": "cat -n shipping.go"})
                 if scenario.selector == "answer-after-compaction" else None,
                 retry_once=scenario.selector == "explain-four-files",
             )

@@ -198,6 +198,48 @@ func (p *GuardPipeline) EvaluateAdditionalWarn(ctx context.Context, anchor strin
 	return res, nil
 }
 
+// RenderObservedRule renders a declared block rule matching gc.ObservedRejectCode
+// when that rule is bound to a different anchor than anchor (for example, a
+// pre-invoke rule such as SESSION_ASK_MODE_ACTIVE raised as a ToolReject during
+// execution). Rules bound to anchor itself are not bypassed: if they did not
+// match EvaluateBlock, their own selector or condition declined them.
+func (p *GuardPipeline) RenderObservedRule(ctx context.Context, anchor string, gc *GuardContext) (*PipelineResult, error) {
+	res := &PipelineResult{}
+	if p == nil || gc == nil || gc.ObservedRejectCode.IsZero() {
+		return res, nil
+	}
+	anchor = strings.TrimSpace(anchor)
+	if anchor == "" {
+		return res, fmt.Errorf("oar: empty block anchor")
+	}
+	res.Enforced = p.AnchorEnforced(anchor)
+	if !res.Enforced {
+		return res, nil
+	}
+	rules := p.effectiveRules(ctx, gc.Session.SessionID)
+	if rules == nil {
+		return res, nil
+	}
+	r, ok := rules.Get(gc.ObservedRejectCode.String())
+	if !ok || r == nil || r.Effect != oarcore.EffectBlock || r.Anchor == anchor || enforcementOff(r) {
+		return res, nil
+	}
+	p.registerFactProviders(gc)
+	p.observeActivity(gc)
+	gc.DeriveToolClassFacts()
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, anchor, decl)
+	p.counters.applyRunCounts(gc, anchor)
+
+	d, err := decisionFromRule(ctx, holder, r, gc, nil)
+	if err != nil {
+		return res, err
+	}
+	res.Decision = &d
+	return res, nil
+}
+
 func rejectDataFor(gc *GuardContext, code string) map[string]any {
 	if gc == nil {
 		return nil

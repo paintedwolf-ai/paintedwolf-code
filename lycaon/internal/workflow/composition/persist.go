@@ -242,9 +242,9 @@ var (
 	projectPublishLocks   = map[string]*projectPublishLock{}
 )
 
-// lockProjectPublish serializes workflow publication commits within one project
+// LockProject serializes workflow publication commits within one project
 // so concurrent publications cannot both pass trigger or catalog checks.
-func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) {
+func LockProject(ctx context.Context, projectDir string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -284,11 +284,10 @@ func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) 
 	}
 }
 
-// Publish puts a prepared workflow into the project. The file and the project's
-// other workflows are checked again under the project's publication lock.
-// Publishing the same workflow twice changes nothing.
+// Publish checks a prepared workflow and writes it under the project's
+// publication lock. Publishing the same workflow twice changes nothing.
 func (p *Persister) Publish(ctx context.Context, pub Publication) error {
-	unlock, err := lockProjectPublish(ctx, pub.ProjectDir)
+	unlock, err := LockProject(ctx, pub.ProjectDir)
 	if err != nil {
 		return err
 	}
@@ -296,23 +295,38 @@ func (p *Persister) Publish(ctx context.Context, pub Publication) error {
 	if err := p.Check(ctx, pub); err != nil {
 		return err
 	}
-	return replaceManifest(pub.target(), []byte(pub.YAML), func(fseffect.Target, fseffect.Result) error { return p.Check(ctx, pub) })
+	return pub.Write()
 }
 
-// Check reports what keeps a prepared workflow from being published now.
+// Check reports what keeps a prepared workflow from being published now. It
+// loads every workflow of the project. Its answer holds while the caller keeps
+// the project locked.
 func (p *Persister) Check(ctx context.Context, pub Publication) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	current, exists, err := readManifest(pub.target())
+	if err := pub.unmoved(); err != nil {
+		return err
+	}
+	return p.checkPublication(&pub)
+}
+
+// Write replaces the workflow file unless it changed after it was read. The
+// caller holds the project's lock and has checked the publication under it.
+func (p Publication) Write() error {
+	return replaceManifest(p.target(), []byte(p.YAML), func(fseffect.Target, fseffect.Result) error { return p.unmoved() })
+}
+
+func (p Publication) unmoved() error {
+	current, exists, err := readManifest(p.target())
 	if err != nil {
 		return err
 	}
-	published := exists && bytes.Equal(current, []byte(pub.YAML))
-	if !published && (exists != pub.Exists || !bytes.Equal(current, pub.Before)) {
+	published := exists && bytes.Equal(current, []byte(p.YAML))
+	if !published && (exists != p.Exists || !bytes.Equal(current, p.Before)) {
 		return ErrManifestMoved
 	}
-	return p.checkPublication(&pub)
+	return nil
 }
 
 // Beside refuses a publication that cannot be in the project together with

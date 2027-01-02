@@ -33,7 +33,7 @@ type NextRounds struct {
 
 // RoundQueue prepares a round's job and adds it in the caller's transaction.
 type RoundQueue interface {
-	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
+	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask, earlier ...api.WorkerTask) error
 	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
 	AnnounceTaskTx(ctx context.Context, tx *sql.Tx, jobID string) error
 }

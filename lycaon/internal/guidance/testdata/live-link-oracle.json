@@ -173,7 +173,7 @@
    "source": "[a, b]"
   },
   {
-   "present": "",
+   "present": "sic",
    "source": "[sic, read#9]"
   },
   {
@@ -181,7 +181,7 @@
    "source": "[a/b.go, read#9]"
   },
   {
-   "present": "[a.go:3](a.go#L3)",
+   "present": "Dockerfile [a.go:3](a.go#L3)",
    "source": "[Dockerfile, a.go:3]"
   },
   {
@@ -189,7 +189,7 @@
    "source": "[see read#9]"
   },
   {
-   "present": "[a.go:3](a.go#L3)",
+   "present": "[a.go:3](a.go#L3) Dockerfile",
    "source": "[a.go:3, Dockerfile]"
   },
   {
@@ -933,7 +933,7 @@
    "source": "[\"a\", read#9]"
   },
   {
-   "present": "",
+   "present": "x",
    "source": "[x, y.z:2]"
   },
   {
@@ -941,11 +941,11 @@
    "source": "[1, 2, a.go:3]"
   },
   {
-   "present": "",
+   "present": "a b",
    "source": "[a, b, c.go:1]"
   },
   {
-   "present": "[a.go:1](a.go#L1)",
+   "present": "see [a.go:1](a.go#L1)",
    "source": "[see, a.go:1]"
   },
   {
@@ -953,7 +953,7 @@
    "source": "[a.go:1, see below]"
   },
   {
-   "present": "[a.go](a.go)",
+   "present": "[a.go](a.go) see",
    "source": "[read#1, see]"
   },
   {

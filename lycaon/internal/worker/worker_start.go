@@ -52,6 +52,8 @@ type StartRequest struct {
 	// results it may deliver. Empty and nil leave both to the records.
 	workerID     string
 	resultsAhead *int64
+	// earlier are the starts that the same commit makes before this one.
+	earlier earlierStarts
 }
 
 func newStartRequest(args map[string]any, tctx tools.ToolContext) (StartRequest, error) {
@@ -84,6 +86,36 @@ type PreparedStart struct {
 // actor is the coordinator that starts the worker.
 func (p PreparedStart) actor() workerrecords.Actor {
 	return sessionCoordinator(p.Task.ParentSessionID)
+}
+
+// worker is the name that the started worker has, empty where the records give
+// it one.
+func (p PreparedStart) worker() string {
+	if p.Planned != nil {
+		return p.Planned.Name
+	}
+	return p.New.Name
+}
+
+// earlierStarts are the starts that one commit makes before another.
+type earlierStarts []PreparedStart
+
+// job returns the job of the worker that one of the starts gives this name.
+func (e earlierStarts) job(name string) (string, bool) {
+	for i := range e {
+		if e[i].worker() == name {
+			return e[i].Task.ID, true
+		}
+	}
+	return "", false
+}
+
+func (e earlierStarts) tasks() []api.WorkerTask {
+	tasks := make([]api.WorkerTask, len(e))
+	for i := range e {
+		tasks[i] = e[i].Task
+	}
+	return tasks
 }
 
 // PlannedWorker is a planned worker and what its start changes about it.
@@ -121,7 +153,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
+	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after, req.earlier); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := s.checkWorkspace(ctx, identity.AgentType, home); err != nil {
@@ -154,7 +186,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 		Subject: subject,
 		opID:    "workers:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call + ":" + req.row,
 	}
-	if err := s.completeTask(ctx, tctx, &identity, home, &p); err != nil {
+	if err := s.completeTask(ctx, req, &identity, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := s.completeWorker(ctx, req, name, identity.Charter, planned, &p); err != nil {
@@ -202,8 +234,8 @@ func (s *WorkerStarts) checkWorkspace(ctx context.Context, agentType string, hom
 
 // completeTask binds the job to its workflow, composes its prompt and applies
 // the queue's rules.
-func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity *workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
-	task := &p.Task
+func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, identity *workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
+	tctx, task := req.tctx, &p.Task
 	var review *reviewcoverage.Binding
 	if s.deps.Workflow != nil {
 		if p.Review, err = s.deps.Workflow.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, task); err != nil {
@@ -224,7 +256,7 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 	if err := ApplyEnqueueDefaults(task, home, s.deps.Workers); err != nil {
 		return err
 	}
-	return runstate.RefuseToolCall(toolcontract.ToolCommand, s.deps.Queue.PrepareEnqueue(ctx, "", task))
+	return runstate.RefuseToolCall(toolcontract.ToolCommand, s.deps.Queue.PrepareEnqueue(ctx, "", task, req.earlier.tasks()...))
 }
 
 // nameTaken refuses a start under the name of an existing worker and states

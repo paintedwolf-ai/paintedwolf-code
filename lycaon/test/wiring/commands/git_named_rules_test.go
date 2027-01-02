@@ -34,7 +34,7 @@ type gitChange struct {
 // gitChanges are forms of every Git command of the catalog that changes the
 // files of a repository. The branch theirs changes held.txt, and aside does not.
 var gitChanges = map[string][]gitChange{
-	"git restore":     {{command: "git restore held.txt", edited: true}, {command: "git restore --source theirs .", edited: true}},
+	"git restore":     {{command: "git restore held.txt", edited: true}, {command: "git restore .", edited: true}, {command: "git restore --source theirs .", edited: true}},
 	"git checkout":    {{command: "git checkout -- held.txt", edited: true}, {command: "git checkout theirs"}},
 	"git switch":      {{command: "git switch theirs"}, {command: "git switch aside"}},
 	"git merge":       {{command: "git merge theirs"}, {command: "git merge aside"}},
@@ -73,7 +73,7 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 	}
 	s.add(t, map[string]string{"beside.txt": "first\n"})
 	if link {
-		for _, version := range []string{"first", "second", "theirs", "edited"} {
+		for _, version := range []string{"first", "second", "theirs", "edited here"} {
 			s.add(t, map[string]string{version + ".txt": version + "\n"})
 		}
 	}
@@ -94,7 +94,9 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 		git("checkout", "-q", change.from)
 	}
 	if change.edited {
-		put("edited")
+		// Its length tells it from the committed text. Git compares no more when
+		// both were written in one second and the index is newer.
+		put("edited here")
 	}
 	if change.before != nil {
 		git(change.before...)

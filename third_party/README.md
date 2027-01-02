@@ -303,6 +303,10 @@ inside one. A generic finding yields to a more specific finding only when the
 specific finding covers that source occurrence and satisfies the filter's
 existing content and rule checks.
 
+`sources.Files` yields every file and folder it cannot read with its error,
+where upstream only logs it, and returns the error of a context that ended
+inside the last file. The secret scan names those files as gaps.
+
 Complete command-stream projection uses the bounded entry. Its invocation-local
 meter reserves storage before index enumeration, decoding, finding growth,
 required-rule joins and filter copies. A reserved sentinel distinguishes complete

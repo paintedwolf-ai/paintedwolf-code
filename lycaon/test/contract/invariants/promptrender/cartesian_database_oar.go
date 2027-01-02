@@ -129,6 +129,10 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			rejection.Data["database_relation"] = "hidden_table"
 			rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
 			rejection.Data["database_roots_more"] = 11
+			if variant.modeDenied {
+				rejection.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+				rejection.Data[commandsurface.RejectModeDenied] = true
+			}
 			discoverable := !committed || variant.kind.IsRecoverySafe()
 			canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
 			if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired || variant.refusal != nil) {
@@ -407,6 +411,8 @@ type databaseStopCase struct {
 	// coded is what a record relation refused the read with.
 	coded   recordrelations.CodedError
 	refusal error
+	// modeDenied has the call keep the Ask mode that it started in.
+	modeDenied bool
 	// progress is how far a read came, or the limit that ended it. No recovery
 	// follows from it.
 	progress error
@@ -555,6 +561,10 @@ func relationRefusals() ([]databaseStopCase, error) {
 			}
 			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid}
 			cases = append(cases, refused)
+			if reason == recordrelations.ReasonReadOnlyMode {
+				refused.modeDenied = true
+				cases = append(cases, refused)
+			}
 		}
 	}
 	// The plan refuses for reasons of its own.

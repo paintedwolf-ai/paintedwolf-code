@@ -99,7 +99,7 @@ func TestSQLStoreArtifactIDsRoundTrip(t *testing.T) {
 
 	msgs[0].Content = "patched"
 	msgs[0].ArtifactIDs = []string{wantID, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"}
-	_, err = store.Transcript.UpdateMessage(context.Background(), sess.ID, "msg-art", msgs[0])
+	_, err = replaceMessage(context.Background(), store.Transcript, sess.ID, "msg-art", msgs[0])
 	testutil.FailErr(t, "UpdateMessage", err)
 	msgs, err = store.Transcript.GetMessages(context.Background(), sess.ID)
 	testutil.FailErr(t, "GetMessages after update", err)

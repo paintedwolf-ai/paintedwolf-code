@@ -40,7 +40,7 @@ func RemoveChild(dir *os.Root, aside, name string, was Occupant) error {
 		if !fspath.DirectChild(aside) {
 			return ErrInvalidPath
 		}
-		err := renameNoReplace(parent.fd, name, parent.fd, aside)
+		err := moveAside(parent.fd, name, aside)
 		if errors.Is(err, unix.ENOENT) {
 			return nil
 		}
@@ -153,13 +153,7 @@ func exchangeExpected(parent *openedParent, staged string, was Occupant, buffer 
 	case errors.Is(err, unix.ENOENT):
 		return false, nil
 	case errors.Is(err, unix.EINVAL), errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EOPNOTSUPP), errors.Is(err, unix.ENOTSUP):
-		// This volume cannot exchange names, so the last look is as close to the
-		// rename as it can be.
-		now, err := occupantAt(parent, parent.name, buffer)
-		if err != nil || now != was {
-			return false, err
-		}
-		return renameOver(parent, staged)
+		return exchangeWithoutSwap(parent, staged, was, buffer)
 	default:
 		return false, fmt.Errorf("commit replacement: %w", err)
 	}
@@ -178,6 +172,73 @@ func renameOver(parent *openedParent, staged string) (bool, error) {
 		return false, fmt.Errorf("commit replacement: %w", err)
 	}
 	return true, nil
+}
+
+// onExchangeFallbackAside runs in tests immediately after exchangeWithoutSwap
+// moves the old entry aside and before it publishes the replacement.
+var onExchangeFallbackAside func()
+
+// moveAside atomically moves name to the unused staging name aside without
+// unlinking name if another program replaces it.
+func moveAside(fd int, name, aside string) error {
+	err := renameExclusive(fd, name, fd, aside)
+	if errors.Is(err, ErrUnsupported) {
+		return unix.Renameat(fd, name, fd, aside)
+	}
+	return err
+}
+
+// exchangeWithoutSwap replaces was with staged on volumes without atomic
+// exchange. Moving name aside first ensures a save made in the last moment is
+// never overwritten; publishing staged with renameNoReplace ensures a save
+// made during the brief free-name window is never overwritten either.
+func exchangeWithoutSwap(parent *openedParent, staged string, was Occupant, buffer []byte) (bool, error) {
+	aside, err := unusedRemoveName(parent)
+	if err != nil {
+		return false, err
+	}
+	directory, err := fspath.EntryIdentityAt(parent.fd, ".")
+	if err != nil {
+		return false, err
+	}
+	held := holdStaging(directory, aside)
+	defer held.retire()
+	if err := moveAside(parent.fd, parent.name, aside); errors.Is(err, unix.ENOENT) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("commit replacement: %w", err)
+	}
+	if onExchangeFallbackAside != nil {
+		onExchangeFallbackAside()
+	}
+	came, err := occupantAt(parent, aside, buffer)
+	if err != nil || came != was {
+		if back := renameNoReplace(parent.fd, aside, parent.fd, parent.name); errors.Is(back, unix.EEXIST) && err == nil {
+			// Saved once more meanwhile, which supersedes the one set aside.
+			return false, unix.Unlinkat(parent.fd, aside, 0)
+		} else if back != nil {
+			return false, errors.Join(err, keptAside(parent, aside, "", back))
+		}
+		return false, err
+	}
+	if err := renameNoReplace(parent.fd, staged, parent.fd, parent.name); err == nil {
+		if unlinkErr := unix.Unlinkat(parent.fd, aside, 0); unlinkErr != nil && !errors.Is(unlinkErr, unix.ENOENT) {
+			return true, fmt.Errorf("remove the replaced file: %w", unlinkErr)
+		}
+		return true, nil
+	} else if errors.Is(err, unix.EEXIST) {
+		// Another program saved at name while it was briefly free; keep that save
+		// and drop the superseded old version.
+		if unlinkErr := unix.Unlinkat(parent.fd, aside, 0); unlinkErr != nil && !errors.Is(unlinkErr, unix.ENOENT) {
+			return false, fmt.Errorf("remove the superseded file: %w", unlinkErr)
+		}
+		return false, nil
+	} else {
+		if back := renameNoReplace(parent.fd, aside, parent.fd, parent.name); back != nil && !errors.Is(back, unix.EEXIST) {
+			return false, errors.Join(err, keptAside(parent, aside, "", back))
+		}
+		return false, fmt.Errorf("commit replacement: %w", err)
+	}
 }
 
 // putBack returns another program's entry from staged to the name, where ours

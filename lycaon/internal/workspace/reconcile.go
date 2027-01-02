@@ -135,6 +135,9 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	metadata, err := sweepFolder(ctx, stateRoot, locks, dir.root, settle, eligible)
+	if errors.Is(err, ErrBranchInUse) {
+		return false, nil, nil
+	}
 	if err != nil {
 		return metadata == metadataGone, err, nil
 	}

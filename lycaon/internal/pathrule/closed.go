@@ -69,8 +69,18 @@ func (c *Closed) AsksWhole(folder string) bool {
 	})
 }
 
-// Open returns c after the person's approval of access to path.
+// Open returns c after the person's approval of access to path, with everything
+// below it.
 func (c *Closed) Open(path string, access Access) *Closed {
+	return c.opened(path, access, Rule.Open)
+}
+
+// OpenEntry is Open for the path alone.
+func (c *Closed) OpenEntry(path string, access Access) *Closed {
+	return c.opened(path, access, Rule.OpenEntry)
+}
+
+func (c *Closed) opened(path string, access Access, open func(Rule, string, Access) Rule) *Closed {
 	if c == nil {
 		return nil
 	}
@@ -79,7 +89,7 @@ func (c *Closed) Open(path string, access Access) *Closed {
 	for i, rule := range c.rules {
 		rules[i] = rule.Rule
 		for _, place := range places {
-			rules[i] = rules[i].Open(place, access)
+			rules[i] = open(rules[i], place, access)
 		}
 	}
 	return Close(rules)

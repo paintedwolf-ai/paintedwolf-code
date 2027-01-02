@@ -58,12 +58,7 @@ from .sidecar_runtime import (
     inspect_engine_binary as inspect_engine_binary,
     probe_free_port as probe_free_port,
 )
-from harness_requests import FindingReport, tool_call
-
-
-def complete_leg_calls(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
-    args = FindingReport(leg_status=leg_status, brief=brief, findings=findings)
-    return [tool_call(str(uuid.uuid4()), "complete_leg", args)]
+from harness_requests import tool_call
 
 
 def run_scripted_session(

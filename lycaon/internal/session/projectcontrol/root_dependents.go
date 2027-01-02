@@ -368,7 +368,7 @@ func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) 
 	if m.projects == nil {
 		return RootDependents{}, fmt.Errorf("project registry not configured")
 	}
-	p, err := m.projects.Get(ctx, projectID)
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
 	if err != nil {
 		return RootDependents{}, err
 	}
