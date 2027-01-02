@@ -48,8 +48,8 @@ func TestSkillVarsCoordinatorSurface(t *testing.T) {
 	if vars["profile_has_command"] != true {
 		t.Fatalf("profile_has_command = %v", vars["profile_has_command"])
 	}
-	if vars["profile_has_task"] != true {
-		t.Fatalf("coordinator floor must offer task: %v", vars["profile_has_task"])
+	if writes, _ := vars["can_write"].(map[string]bool); !writes["workers_insert"] {
+		t.Fatalf("a coordinator can start workers: can_write = %v", writes)
 	}
 	if _, ok := vars["on_worker_branch"]; !ok {
 		t.Fatal("on_worker_branch must be set")
@@ -79,8 +79,8 @@ func TestSkillVarsWorkerProfile(t *testing.T) {
 	if vars["profile_has_command"] != true {
 		t.Fatalf("profile_has_command = %v", vars["profile_has_command"])
 	}
-	if vars["profile_has_task"] != false {
-		t.Fatalf("worker must not hold task: %v", vars["profile_has_task"])
+	if writes, _ := vars["can_write"].(map[string]bool); writes["workers_insert"] {
+		t.Fatal("a worker cannot start workers")
 	}
 	if vars["surface_id"] != "" {
 		t.Fatalf("worker vars must not carry coordinator surface_id: %v", vars["surface_id"])
@@ -144,8 +144,5 @@ func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
 	}
 	if vars["profile_has_command_output"] != true {
 		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_command_output"])
-	}
-	if vars["profile_has_task"] != true {
-		t.Fatalf("offered tool must render as held: %v", vars["profile_has_task"])
 	}
 }
