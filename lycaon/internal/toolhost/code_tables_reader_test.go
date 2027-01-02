@@ -227,13 +227,13 @@ func TestCodeTablesPerRowHandleBinding(t *testing.T) {
 	requireAllLines(t, "ORDER BY line DESC LIMIT 3", d5, "dup.go", []int{7, 8, 9})
 
 	// 6. definitions.body: ORDER BY name DESC, ORDER BY body, JOIN + LIMIT
-	_, d6 := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT id, name, body FROM definitions WHERE path = 'dup.go' ORDER BY name DESC"`)
+	_, d6 := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT id, name, body FROM definitions WHERE path = 'dup.go' AND kind = 'function' ORDER BY name DESC"`)
 	requireAllLines(t, "definitions ORDER BY name DESC", d6, "dup.go", []int{3, 4, 5, 7, 8, 9})
 
-	_, d7 := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT path, line, name, body FROM definitions WHERE path = 'dup.go' ORDER BY body"`)
+	_, d7 := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT path, line, name, body FROM definitions WHERE path = 'dup.go' AND kind = 'function' ORDER BY body"`)
 	requireAllLines(t, "definitions ORDER BY body", d7, "dup.go", []int{3, 4, 5, 7, 8, 9})
 
-	_, d8 := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT d.id, d.name, d.body FROM files f JOIN definitions d ON d.path = f.path WHERE f.path IN ('dup.go', 'other.go') ORDER BY d.name DESC LIMIT 2"`)
+	_, d8 := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT d.id, d.name, d.body FROM files f JOIN definitions d ON d.path = f.path WHERE f.path IN ('dup.go', 'other.go') AND d.kind = 'function' ORDER BY d.name DESC LIMIT 2"`)
 	// Top 2 by name DESC: Third (other.go:3-5) and Second (dup.go:7-9)
 	requireAllLines(t, "definitions JOIN LIMIT other.go", d8, "other.go", []int{3, 4, 5})
 	requireAllLines(t, "definitions JOIN LIMIT dup.go", d8, "dup.go", []int{7, 8, 9})
@@ -307,22 +307,26 @@ func TestCodeTablesNamedPathsVsJoinWalk(t *testing.T) {
 
 	// 3. Literal path = 'guarded.go': MUST ask and refuse when declined.
 	asked = 0
-	_, err = f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT line, text FROM lines WHERE path = 'guarded.go'"`)
+	raw, err = f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT line, text FROM lines WHERE path = 'guarded.go'"`)
+	testutil.FailErr(t, "literal path call", err)
+	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
 	if asked == 0 {
 		t.Fatal("literal path = 'guarded.go' did not prompt approval gate")
 	}
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ApprovalDenied {
-		t.Fatalf("literal path = 'guarded.go' err = %v, want ApprovalDenied", err)
+	if out.Status == 0 || out.StopCode != string(policycode.ApprovalDenied) || strings.Contains(out.Stdout, "Guarded") {
+		t.Fatalf("literal path = 'guarded.go' outcome = (status=%d stop=%q stdout=%q), want ApprovalDenied", out.Status, out.StopCode, out.Stdout)
 	}
 
 	// 4. Literal path IN ('open.go', 'guarded.go'): MUST ask and refuse when declined, succeed when approved.
 	asked = 0
-	_, err = f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT path, line, text FROM lines WHERE path IN ('open.go', 'guarded.go')"`)
+	raw, err = f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT path, line, text FROM lines WHERE path IN ('open.go', 'guarded.go')"`)
+	testutil.FailErr(t, "literal path IN call", err)
+	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
 	if asked == 0 {
 		t.Fatal("literal path IN ('open.go', 'guarded.go') did not prompt approval gate")
 	}
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ApprovalDenied {
-		t.Fatalf("literal path IN (...) err = %v, want ApprovalDenied", err)
+	if out.Status == 0 || out.StopCode != string(policycode.ApprovalDenied) || strings.Contains(out.Stdout, "Guarded") {
+		t.Fatalf("literal path IN (...) outcome = (status=%d stop=%q stdout=%q), want ApprovalDenied", out.Status, out.StopCode, out.Stdout)
 	}
 
 	approved = true
