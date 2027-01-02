@@ -90,7 +90,7 @@ func requireWholeHistory(ctx context.Context, storeObjectsDir string, project []
 	}
 	defer check.close()
 	if err := check.run(ctx, []string{"rev-list", "--objects", "--no-object-names", "--missing=error", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, io.Discard); err != nil {
-		if errors.Is(err, CauseCheckFailed) {
+		if causeOf(err) == CauseCheckFailed {
 			return fmt.Errorf("%w: %s is a partial clone with missing objects: %w", ErrCorruptObjectStore, promisorDir, err)
 		}
 		return err
