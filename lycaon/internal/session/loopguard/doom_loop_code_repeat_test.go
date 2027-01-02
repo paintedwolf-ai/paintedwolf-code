@@ -112,7 +112,7 @@ func TestPerCodeTotalIsPerSessionAndIgnoresCodelessRejections(t *testing.T) {
 	args := map[string]any{"command": "x"}
 
 	testutil.FailErr(t, "RecordAttempt coded", g.RecordAttempt(ctx, "s1", uuid.NewString(), "command", args, &api.InvocationFailure{Code: "COMMAND_NOT_ARGV"}, false))
-	testutil.FailErr(t, "RecordAttempt codeless", g.RecordAttempt(ctx, "s1", uuid.NewString(), "command", map[string]any{"command": "y"}, nil, false))
+	testutil.FailErr(t, "RecordAttempt codeless", g.RecordAttempt(ctx, "s1", uuid.NewString(), "command", args, &api.InvocationFailure{}, false))
 
 	if got := g.CodeRejectResponses("s1", "command", "COMMAND_NOT_ARGV"); got != 1 {
 		t.Errorf("s1 total=%d want 1 — a codeless rejection must not accrue to a Code", got)

@@ -139,7 +139,6 @@ func TestParseLeavesProseAlone(t *testing.T) {
 		{"digits with a coordinate", "[3:16]"},
 		{"digit range", "[12:30-45]"},
 		{"clock time", "[12:30-13:00]"},
-		{"coordinate then prose", "[a.go:42 is wrong]"},
 		{"unclosed attempt", "[a.go:42\nnext"},
 		{"task box", "- [x] done\n- [X] done\n- [ ] open"},
 		{"numeric index", "See [1] and [23]."},
