@@ -202,7 +202,7 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 	if err != nil {
 		return evidence.Ledger{}, fmt.Errorf("load evidence ledger: %w", err)
 	}
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, s, q, sessionID)
 	if err != nil {
 		return evidence.Ledger{}, fmt.Errorf("load evidence ledger: %w", err)
 	}
@@ -231,12 +231,12 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 	maps.DeleteFunc(own, func(path string, _ []string) bool {
 		return evidence.ExternalCustody(ledger, []string{path}).Held
 	})
-	ledger.SetOwnWrites(own)
+	ledger.SetOwnWrites(own, roots.Areas)
 	return ledger, nil
 }
 
 // ownWrites are the contents that the session's own writes stored in attached
-// folders. A file it moved counts when the session wrote what it holds.
+// folders and in its own. A file it moved counts when the session wrote what it holds.
 func ownWrites(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots) (map[string][]string, error) {
 	if len(roots.Roots) == 0 {
 		return nil, nil
@@ -249,6 +249,10 @@ func ownWrites(ctx context.Context, q *db.Queries, sessionID string, roots evide
 	if err != nil {
 		return nil, fmt.Errorf("load the session's own writes: %w", err)
 	}
+	outsideID, err := q.GetProjectOutsideRootID(ctx, projectID)
+	if err != nil && !db.IsNoRows(err) {
+		return nil, fmt.Errorf("resolve where the session's writes outside its folders are recorded: %w", err)
+	}
 	attached := roots.VisibleRootIDs()
 	wrote := map[string]bool{}
 	out := map[string][]string{}
@@ -256,10 +260,18 @@ func ownWrites(ctx context.Context, q *db.Queries, sessionID string, roots evide
 		if row.Op != string(api.SourceChangeOpRename) {
 			wrote[row.ContentSha256] = true
 		}
-		if !wrote[row.ContentSha256] || !attached[row.RootID] {
+		if !wrote[row.ContentSha256] {
 			continue
 		}
-		key := evidence.NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, row.RootID, row.Path))
+		var key string
+		if attached[row.RootID] {
+			key = evidence.NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, row.RootID, row.Path))
+		} else if row.RootID == outsideID {
+			key, _ = roots.Areas.DisplayAbs(projectroot.OutsideAbs(row.Path), "@")
+		}
+		if key == "" {
+			continue
+		}
 		if !slices.Contains(out[key], row.ContentSha256) {
 			out[key] = append(out[key], row.ContentSha256)
 		}

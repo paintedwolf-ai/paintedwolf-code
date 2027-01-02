@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -313,5 +315,28 @@ func TestVerifyHandleUsesTheShapeVerifierForAnyKind(t *testing.T) {
 	}
 	if ok, _ := evidence.VerifyHandle(ev, "board_page#1", evidence.Claim{Line: 7, Excerpt: "invented text"}); ok {
 		t.Fatal("fabricated excerpt accepted")
+	}
+}
+
+// A chat and its worker both call their own folder @scratch. In the chat, a file the
+// worker read there goes by its absolute path, so the chat's file of that name is
+// another one.
+func TestAWorkersScratchIsNotTheChats(t *testing.T) {
+	read := evidencetest.NumberedDelivery(t, "read#1", "@scratch/notes.md", 1, "the worker's note")
+	saved := evidence.Record{Handle: "command#2", Kind: "command", Path: "@scratch/notes.md"}
+	leg := evidence.AssembleLedger([]evidence.Record{saved, read})
+	leg.SetOwnWrites(nil, projectroot.SessionAreas{Scratch: "/state/worker"})
+	ev := evidence.NamespaceLedger(leg, "worker")
+	for path, want := range map[string]string{"@scratch/notes.md": "", "$scratch/notes.md": "", "/state/worker/notes.md": "/state/worker/notes.md"} {
+		if got := evidence.LedgerPathKey(evidence.CitationRoots{}, path, ev.ByPath); got != want {
+			t.Errorf("%s names %q, want %q", path, got, want)
+		}
+	}
+	record, ok := evidence.ResolveHandle(ev, "worker:read#1")
+	if !ok || record.PrimaryLedgerPath() != "/state/worker/notes.md" || evidence.CoordinateSupport(record, "/state/worker/notes.md", 1, 1) != evidence.CoordinateObserved {
+		t.Errorf("the worker's reading is %q", record.PrimaryLedgerPath())
+	}
+	if held := ev.ByPath["/state/worker/notes.md"]; len(held) != 2 {
+		t.Errorf("the worker's file is held by %v, want both its records", held)
 	}
 }

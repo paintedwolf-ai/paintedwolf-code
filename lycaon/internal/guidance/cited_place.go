@@ -66,6 +66,7 @@ func linesOfOwnWrite(roots evidence.CitationRoots, finding WorkerFindingInput, e
 	if finding.Line <= 0 || strings.TrimSpace(finding.Path) == "" {
 		return evidence.Resolution{}, false
 	}
+	roots = ev.WithOwnFolders(roots)
 	key, stored, ok := evidence.OwnWrite(roots, ev, finding.Path)
 	if !ok || evidence.ExternalCustody(ev, []string{key}).Held {
 		return evidence.Resolution{}, false

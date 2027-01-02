@@ -1008,6 +1008,18 @@ host_facts:
  - name: paintedwolf.database_limit_filters
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.database_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_columns_more
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_table_in_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_table_in_records
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_bracket_column
    type: int
    diagnostic: true

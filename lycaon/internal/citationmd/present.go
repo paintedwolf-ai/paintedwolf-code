@@ -47,9 +47,7 @@ func planParts(doc Document, decide func(Occurrence) Rendition) []partPlan {
 				if text == "" && member.InlineCode {
 					text = doc.Source[member.Span.Start:member.Span.End]
 				}
-				if member.Words != "" {
-					text = strings.TrimSpace(text + " " + member.Words)
-				}
+				text = joinWords(member.Before, joinWords(text, member.Words))
 				if text != "" {
 					kept = append(kept, text)
 				}

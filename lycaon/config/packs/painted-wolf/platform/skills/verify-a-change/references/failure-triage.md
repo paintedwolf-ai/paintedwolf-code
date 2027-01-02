@@ -1,6 +1,6 @@
 # Verification failure triage
 
-Maintained sources of truth: the project's documented command wrapper and handoff policy. Host verification receipts and required gates remain authoritative.
+The project's documented commands and its rules for handing work over decide which checks count.
 
 ## Diagnose before editing
 
@@ -17,4 +17,4 @@ Maintained sources of truth: the project's documented command wrapper and handof
 - Treat a formatter, generator, or dependency command as part of the fix only when the repository declares it.
 - After a scoped check passes, run the repository's required handoff gate once.
 
-If a failure is environmental, distinguish hermetic flaws (unmocked dials) from test suites requiring live network or host access (`direct_ip` or `host_execution`). If it is unrelated foreign work, leave those files untouched and report the failure precisely.
+If a failure is environmental, distinguish hermetic flaws (unmocked dials) from test suites requiring live network or host access. If it is unrelated foreign work, leave those files untouched and report the failure precisely.

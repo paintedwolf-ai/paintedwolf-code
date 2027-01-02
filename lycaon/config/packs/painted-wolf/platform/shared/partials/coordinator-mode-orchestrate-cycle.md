@@ -8,6 +8,6 @@
 | Host wake | Act on open work, then wait again if workers still run |
 | Workers run and you have nothing to add | A wait, not text (`Code: COORDINATOR_HOST_TURN_REQUIRES_WAIT`) |
 
-A wait parks the turn without holding anything up; a message from the user ends it too. Deal with what ended it, such as an open question, before you wait again; otherwise the next wait ends at once. Put it last in its command. Text beside a wait reaches the user only when it cites what it states, so cite it or write none.
+A wait parks the turn without holding anything up; a message from the user ends it too. Deal with what ended it, such as an open question, before you wait again; otherwise the next wait ends at once. Put it last in its command. Once this request has a result to cite, text that cites nothing stays hidden, and a wait beside or after it is refused at first; so cite what it states, or write none.
 
 After dispatch, inspect receipts, repair rejected calls, and start remaining ready work within capacity. Resolve worker decisions and integrate available results.{% endif %}

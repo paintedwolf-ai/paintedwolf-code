@@ -64,26 +64,39 @@ func (s *Saves) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	}, nil
 }
 
-// Validate checks every file before the first is written, so that a commit
-// saves all of its workflows or none.
-func (s *Saves) Validate(ctx context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
-	for _, r := range requests {
-		p, err := decode[composition.Publication](r)
-		if err != nil {
-			return err
-		}
-		if err := s.Persister.Check(ctx, p); err != nil {
-			return refusal(r, err)
+// Enter checks every file before the first is written, so that a commit saves
+// all of its workflows or none. It keeps other workflows out of the project
+// until leave. All files of a commit belong to the project of its call.
+func (s *Saves) Enter(ctx context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) (leave func(), err error) {
+	publications := make([]composition.Publication, len(requests))
+	for i, r := range requests {
+		if publications[i], err = decode[composition.Publication](r); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	leave, err = composition.LockProject(ctx, publications[0].ProjectDir)
+	if err != nil {
+		return nil, err
+	}
+	for i, p := range publications {
+		if err := s.Persister.Check(ctx, p); err != nil {
+			leave()
+			return nil, refusal(requests[i], err)
+		}
+	}
+	return leave, nil
+}
+
+// Validate refuses a save that was never completed. Enter checks its file.
+func (s *Saves) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
+	return validate[composition.Publication](requests)
 }
 
 // Apply writes the files and consumes the drafts. A commit that is applied again
 // after a stop writes the same bytes, and the draft goes only with the commit.
 func (s *Saves) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
 	return applyEach(requests, func(p composition.Publication) (string, string, error) {
-		if err := s.Persister.Publish(ctx, p); err != nil {
+		if err := p.Write(); err != nil {
 			return "", "", err
 		}
 		return "saved", p.Path, s.Drafts.DeletePublishedTx(ctx, tx, p.Draft)

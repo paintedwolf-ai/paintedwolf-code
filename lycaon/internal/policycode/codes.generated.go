@@ -121,7 +121,6 @@ var (
 	CommandSyntaxInvalid                        = Code{"COMMAND_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandSyntaxUnsupported                    = Code{"COMMAND_SYNTAX_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandTlsVerificationRequired              = Code{"COMMAND_TLS_VERIFICATION_REQUIRED", api.ToolResultUiVisibilityBenign}
-	CompleteLegAddressedSession                 = Code{"COMPLETE_LEG_ADDRESSED_SESSION", api.ToolResultUiVisibilityBenign}
 	CompleteLegCoverageInvalid                  = Code{"COMPLETE_LEG_COVERAGE_INVALID", api.ToolResultUiVisibilityBenign}
 	CompleteLegResultNotEarlier                 = Code{"COMPLETE_LEG_RESULT_NOT_EARLIER", api.ToolResultUiVisibilityBenign}
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
@@ -190,18 +189,13 @@ var (
 	FetchUrlBlocked                             = Code{"FETCH_URL_BLOCKED", api.ToolResultUiVisibilityBenign}
 	FetchUrlBodyTooLarge                        = Code{"FETCH_URL_BODY_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	FetchUrlBudgetExceeded                      = Code{"FETCH_URL_BUDGET_EXCEEDED", api.ToolResultUiVisibilityBenign}
-	FetchUrlDestDenied                          = Code{"FETCH_URL_DEST_DENIED", api.ToolResultUiVisibilityBenign}
-	FetchUrlDestInvalid                         = Code{"FETCH_URL_DEST_INVALID", api.ToolResultUiVisibilityBenign}
-	FetchUrlDestRequired                        = Code{"FETCH_URL_DEST_REQUIRED", api.ToolResultUiVisibilityBenign}
 	FetchUrlInvalidUrl                          = Code{"FETCH_URL_INVALID_URL", api.ToolResultUiVisibilityBenign}
-	FetchUrlModeInvalid                         = Code{"FETCH_URL_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	FetchUrlSecretWithheld                      = Code{"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign}
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	FileChangeNotRead                           = Code{"FILE_CHANGE_NOT_READ", api.ToolResultUiVisibilityBenign}
 	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	FilesLeftOut                                = Code{"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
-	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	FzfHistoryRefused                           = Code{"FZF_HISTORY_REFUSED", api.ToolResultUiVisibilityBenign}
 	FzfTerminalRequired                         = Code{"FZF_TERMINAL_REQUIRED", api.ToolResultUiVisibilityBenign}
@@ -231,7 +225,6 @@ var (
 	GitSshTransportSetupFailed                  = Code{"GIT_SSH_TRANSPORT_SETUP_FAILED", api.ToolResultUiVisibilityBenign}
 	GitStashUnfinished                          = Code{"GIT_STASH_UNFINISHED", api.ToolResultUiVisibilityBenign}
 	GrepMatchBudget                             = Code{"GREP_MATCH_BUDGET", api.ToolResultUiVisibilityBenign}
-	GrepPathNotFound                            = Code{"GREP_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	GrepRegexInvalid                            = Code{"GREP_REGEX_INVALID", api.ToolResultUiVisibilityBenign}
 	GrepRegexUnsupported                        = Code{"GREP_REGEX_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	GrepStoppedFiles                            = Code{"GREP_STOPPED_FILES", api.ToolResultUiVisibilityBenign}
@@ -365,7 +358,6 @@ var (
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
 	PythonWorkLimitExceeded                     = Code{"PYTHON_WORK_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
-	ReadArgsConflict                            = Code{"READ_ARGS_CONFLICT", api.ToolResultUiVisibilityBenign}
 	ReadBinaryDenied                            = Code{"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadFileTooLarge                            = Code{"READ_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	ReadIsDirectory                             = Code{"READ_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
