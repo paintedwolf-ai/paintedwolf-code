@@ -172,6 +172,11 @@ type ToolInvocationOut struct {
 	Retrieval Retrieval
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// pendingLanding is true once this call has queued a landings row that will
+	// run after the command ends. readsAfterPendingLanding records relative
+	// project paths read by later stages of the same command.
+	pendingLanding           bool
+	readsAfterPendingLanding []string
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.

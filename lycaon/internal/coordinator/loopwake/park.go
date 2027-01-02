@@ -247,6 +247,10 @@ type parkedEvent struct {
 	interrupt bool
 	detach    bool
 	deliver   bool
+	// endedByAdvance ends a parked wait because the workflow advanced to the
+	// next phase, so an interrupted wait receipt is reported as satisfied rather
+	// than TOOL_OWNER_INTERRUPTED.
+	endedByAdvance bool
 	// resume stops the program for the agent it belongs to, which goes on with
 	// the program's partial result.
 	resume bool
@@ -365,6 +369,10 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 		}
 	case event.resume || (event.interrupt && ending.winner.Kind == ""):
 		ending.winner = receiptWinner(ctx, p.programID, p.interrupt(ctx))
+	}
+	if event.endedByAdvance && ending.winner.Outcome == awaitstore.OutcomeInterrupted {
+		ending.winner.Outcome = awaitstore.OutcomeSatisfied
+		ending.winner.Code = ""
 	}
 	if event.interrupt {
 		ending.status = "interrupted"
@@ -529,6 +537,20 @@ func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, 
 		return parkIgnored
 	}
 	return l.interruptParked(ctx, value.(*parkedProgram), true)
+}
+
+// endParkedProgramForAdvance ends the session's parked program because the
+// workflow advanced to the next phase, reporting the wait as satisfied rather
+// than interrupted by the tool owner.
+func (l *WaitSubscriptions) endParkedProgramForAdvance(ctx context.Context, sessionID string) parkAnswer {
+	if l == nil {
+		return parkIgnored
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return parkIgnored
+	}
+	return l.endParked(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, deliver: true, endedByAdvance: true})
 }
 
 func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedProgram, deliver bool) parkAnswer {

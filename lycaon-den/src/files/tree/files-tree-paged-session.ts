@@ -32,8 +32,11 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
     const projectRoots = new Set(state.roots.map(root => root.id));
     const disclosures = state.intent.disclosures?.filter(rule => !rule.address.workspace_key && projectRoots.has(rule.address.root_id)) ?? [];
     if (state.intent.chat_id) {
-      const workerDisclosures = state.intent.disclosures?.filter(rule => Boolean(rule.address.workspace_key)) ?? [];
-      saveWorkerTreeDisclosures(state.workspace_id, state.intent.chat_id, workerDisclosures);
+      const outsideLocations = new Set((state.outside_locations ?? []).map(location => location.id));
+      const chatDisclosures = state.intent.disclosures?.filter(
+        rule => Boolean(rule.address.workspace_key) || outsideLocations.has(rule.address.root_id),
+      ) ?? [];
+      saveWorkerTreeDisclosures(state.workspace_id, state.intent.chat_id, chatDisclosures);
     }
     return saveFilesTreeIntent(state.workspace_id, state.intent_revision, disclosures);
   }

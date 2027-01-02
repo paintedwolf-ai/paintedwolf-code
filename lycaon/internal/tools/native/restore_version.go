@@ -264,9 +264,15 @@ func restoreAbsentVersion(
 	if err != nil {
 		return "", err
 	}
-	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), fseffect.RemoveFile, beforeSHA, memory, nil); err != nil {
+	target := resolvedMutationTarget(resolved)
+	checked, err := checkTaken(ctx, tctx, memory, taking{removes: true, savesDrafts: true}, target)
+	if err != nil {
+		return "", err
+	}
+	if err := removeAgentPath(ctx, tctx, checked, target, fseffect.RemoveFile, beforeSHA, memory, nil); err != nil {
 		return "", fmt.Errorf("restore absent state for %s: %w", path, err)
 	}
+	checked.Report(ctx, tctx)
 	captureFileEdit(tctx, resolved, textEdit{before: before, deleted: true})
 	afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	return fmt.Sprintf("Restored %s to absent state (removed file to match version %s)", path, targetVersionID), nil
@@ -291,6 +297,11 @@ func (t *RestoreVersionTool) restoreContent(
 			return "", fmt.Errorf("read failed: %w", err)
 		}
 
+		checked, err := checkReplacedText(ctx, tctx, resolved, st, before != nil)
+		if err != nil {
+			return "", err
+		}
+
 		finalContent := targetContent
 		reportTextIntent(tctx, resolved, st, before != nil, finalContent)
 		if review != nil {
@@ -304,10 +315,11 @@ func (t *RestoreVersionTool) restoreContent(
 			}
 		}
 
-		landed, err := landEditedText(ctx, tctx, "restore_version", resolved, st, editorTextProposal{Authored: targetContent, Reviewed: finalContent, Replaces: true})
+		landed, err := landEditedText(ctx, tctx, checked, "restore_version", resolved, st, editorTextProposal{Authored: targetContent, Reviewed: finalContent, Replaces: true})
 		if err != nil {
 			return "", err
 		}
+		checked.Report(ctx, tctx)
 		captureFileEdit(tctx, resolved, textEdit{before: before, after: finalContent})
 		tctx.WroteText(ctx, resolved.Abs, syntaxhealth.BeforeText(before), finalContent)
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)

@@ -88,6 +88,19 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 	if err != nil {
 		return id, err
 	}
+	if len(id.Files) > 0 {
+		if canOpen, known := prompts.AgentCanOpenFiles(id.AgentType); known && !canOpen {
+			return id, &toolrejection.ToolReject{
+				Code: policycode.ToolArgsInvalid,
+				Data: map[string]any{
+					"field":                   "files",
+					"reason":                  "worker_cannot_open_files",
+					"agent_type":              id.AgentType,
+					"workflow_allowed_agents": fileOpeningAgents(ctx),
+				},
+			}
+		}
+	}
 	id.Name, err = workerNameArg(args)
 	if err != nil {
 		return id, err
@@ -117,6 +130,40 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		return id, reject
 	}
 	return id, nil
+}
+
+// fileOpeningAgents lists the workers on this turn whose commands can open
+// files. A reading worker excluded only for an empty project is still included
+// because handing over files admits it.
+func fileOpeningAgents(ctx context.Context) []string {
+	roster := toolpolicy.AgentRosterFromContext(ctx)
+	var candidates []string
+	if roster != nil {
+		excludedForAsk := make(map[string]bool, len(roster.Excluded))
+		for _, ex := range roster.Excluded {
+			if ex.Code == policycode.SessionAskModeActive {
+				excludedForAsk[strings.ToLower(strings.TrimSpace(ex.Name))] = true
+			}
+		}
+		for _, name := range roster.Declared {
+			if _, unavail := roster.Unavailable(name); unavail {
+				continue
+			}
+			if excludedForAsk[strings.ToLower(strings.TrimSpace(name))] {
+				continue
+			}
+			candidates = append(candidates, name)
+		}
+	} else {
+		candidates = spawn.AmbientAllowedAgents()
+	}
+	var out []string
+	for _, name := range candidates {
+		if canOpen, ok := prompts.AgentCanOpenFiles(name); ok && canOpen {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (id *TaskIdentity) workflowWork(ctx context.Context, r TaskIdentityResolver, sessionID string) (spawn.WorkflowWork, bool, error) {

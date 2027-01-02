@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -217,7 +216,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		mgr.Catalog.SetCatalogViewCache(deps.Catalog.ViewCache)
 	}
 
-	wireSessionToolSources(mgr, deps.Execution.Host, deps.Settings.HostResources)
+	WireSessionToolSources(mgr, deps.Execution.Host, deps.Settings.HostResources)
 
 	if err := deps.Security.BuildAuthorization(deps.Catalog.ModuleRoot, deps.Agents.ToolProfiles, deps.Settings.Service.Approvals, deps.Execution.Host.Authority.ApprovalGate, deps.Execution.Host.Registry.List, mgr.Profiles.ResolveToolAccess); err != nil {
 		return nil, err
@@ -238,7 +237,9 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	}, nil
 }
 
-func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
+// WireSessionToolSources binds profile, tool metadata, approval, and skill
+// sources between mgr and host.
+func WireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
 	if host != nil && host.Boundary != nil {
 		host.Boundary.SetProfileSource(func(ctx context.Context, sessionID string) []sandbox.ToolProfile {
 			view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
@@ -268,49 +269,56 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 				return hostResources.ResourcesForSockets(ctx, hostresources.ProjectContext{ID: projectID}, paths)
 			})
 		}
-		host.Skills.SetSkillsCatalog(func(ctx context.Context, tctx tools.ToolContext) []skills.Skill {
-			roots := make([]string, 0, len(tctx.Source.Roots))
-			for _, r := range tctx.Source.Roots {
-				if path := strings.TrimSpace(r.Path); path != "" {
-					roots = append(roots, path)
-				}
-			}
-			sess, err := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
-			if err != nil {
-				slog.WarnContext(ctx, "read session for skills catalog failed; returning no skills", "session_id", tctx.Identity.SessionID, "error", err)
-				return nil
-			}
-			loaded, _ := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
-			reader := tctx.Turn.Reader
-			if !reader.Valid() {
-				return nil
-			}
-			reachable := make([]skills.Skill, 0, len(loaded))
-			for _, skill := range loaded {
-				if toolvocab.SkillToolsOfferedForReader(skill, reader) {
-					reachable = append(reachable, skill)
-				}
-			}
-			return reachable
-		})
-		host.Skills.SetSkillTemplateVars(func(ctx context.Context, tctx tools.ToolContext) map[string]any {
-			reader := tctx.Turn.Reader
-			if !reader.Valid() {
-				return spawn.PolicyTemplateVars()
-			}
-			vars, err := prompts.SkillVars(reader)
-			if err != nil {
-				return spawn.PolicyTemplateVars()
-			}
-			return vars
-		})
-		host.Skills.SetSkillPackConfiguration(
-			func(ctx context.Context, tctx tools.ToolContext, packID string) map[string]any {
-				view := mgr.Catalog.ViewForSessionID(ctx, tctx.Identity.SessionID)
-				if view == nil {
-					return nil
-				}
-				return view.Contributions.SettingsForPack(packID)
-			})
+		WireSkillServices(mgr, host.Skills)
 	}
+}
+
+// WireSkillServices binds skill catalog filtering, reader-backed template
+// variables, and pack configuration onto skillsSvc for mgr.
+func WireSkillServices(mgr *session.Host, skillsSvc *toolhost.SkillServices) {
+	if mgr == nil || skillsSvc == nil {
+		return
+	}
+	skillsSvc.SetSkillsCatalog(func(ctx context.Context, tctx tools.ToolContext) ([]skills.Skill, error) {
+		roots := make([]string, 0, len(tctx.Source.Roots))
+		for _, r := range tctx.Source.Roots {
+			if path := strings.TrimSpace(r.Path); path != "" {
+				roots = append(roots, path)
+			}
+		}
+		sess, err := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("read session %q for skills catalog: %w", tctx.Identity.SessionID, err)
+		}
+		loaded, _, err := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
+		if err != nil {
+			return nil, fmt.Errorf("load skills catalog: %w", err)
+		}
+		reader := tctx.Turn.Reader
+		if !reader.Valid() {
+			return nil, fmt.Errorf("skills catalog requires a valid turn reader")
+		}
+		reachable := make([]skills.Skill, 0, len(loaded))
+		for _, skill := range loaded {
+			if toolvocab.SkillToolsOfferedForReader(skill, reader) {
+				reachable = append(reachable, skill)
+			}
+		}
+		return reachable, nil
+	})
+	skillsSvc.SetSkillTemplateVars(func(ctx context.Context, tctx tools.ToolContext) (map[string]any, error) {
+		reader := tctx.Turn.Reader
+		if !reader.Valid() {
+			return nil, fmt.Errorf("skill template variables require a valid turn reader")
+		}
+		return prompts.SkillVars(reader)
+	})
+	skillsSvc.SetSkillPackConfiguration(
+		func(ctx context.Context, tctx tools.ToolContext, packID string) map[string]any {
+			view := mgr.Catalog.ViewForSessionID(ctx, tctx.Identity.SessionID)
+			if view == nil {
+				return nil
+			}
+			return view.Contributions.SettingsForPack(packID)
+		})
 }

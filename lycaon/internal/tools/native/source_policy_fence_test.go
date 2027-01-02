@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 func TestStreamPolicyFreshnessIsIndependentOfJournalPreparation(t *testing.T) {
@@ -42,12 +43,12 @@ func TestStreamPolicyFreshnessIsIndependentOfJournalPreparation(t *testing.T) {
 				var err error
 				filePath := filepath.Join(tc.Source.Roots[0].Path, "file.txt")
 				if mode == "file" {
-					err = applyAgentFile(ctx, tc, testMutationTarget(filePath), []byte("reviewed bytes"), nil, "")
+					err = applyAgentFile(ctx, tc, nothingUnread(filePath), testMutationTarget(filePath), []byte("reviewed bytes"), nil, "")
 				}
 				for i := 0; mode != "file" && i < count; i++ {
 					path := filepath.Join(tc.Source.Roots[0].Path, string(rune('a'+i))+".txt")
-					stage, _, err := stageAgentStream(ctx, tc, agentStreamRequest{
-						Target: testMutationTarget(path), Source: strings.NewReader("reviewed bytes"), KnownAbsent: true,
+					stage, _, err := stageAgentStream(ctx, tc, sourceview.NewEntry(path), agentStreamRequest{
+						Target: testMutationTarget(path), Source: strings.NewReader("reviewed bytes"),
 					})
 					testutil.FailErr(t, "stageAgentStream failed", err)
 					t.Cleanup(stage.Close)
@@ -109,7 +110,7 @@ func TestRecoveryRemovalRechecksPolicyAfterEveryReview(t *testing.T) {
 				}
 				return nil
 			}
-			err := removeAgentPath(ctx, tc, testMutationTarget(path), fseffect.RemoveFile, "", nil, nil)
+			err := removeAgentPath(ctx, tc, nothingUnread(path), testMutationTarget(path), fseffect.RemoveFile, "", nil, nil)
 			if !errors.Is(err, stale) {
 				t.Fatalf("removal = %v, want stale policy", err)
 			}

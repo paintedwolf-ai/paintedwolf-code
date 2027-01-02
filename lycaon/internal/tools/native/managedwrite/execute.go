@@ -208,6 +208,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	writeRes, err := deps.Write.Apply(writeCtx, native.WriteInput{
 		Path:        bound.Resolved.Abs,
 		Content:     newText,
+		Edits:       true,
 		Admission:   native.WriteExecutionPinned,
 		Destination: destination,
 		Sources:     []toolcontract.ExecutionRevision{source.Revision},

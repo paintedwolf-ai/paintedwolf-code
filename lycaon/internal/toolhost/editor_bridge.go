@@ -33,7 +33,7 @@ type editorDocumentsBridge struct {
 	// startErr is why they could not be read.
 	startErr error
 	// taken reports what the reviewed changes take away once they are published.
-	taken *sourceview.PendingReports
+	taken *sourceview.Pending
 }
 
 type editorRootKey struct{ id, branch string }
@@ -192,13 +192,21 @@ func (b *editorDocumentsBridge) preview(ctx context.Context, at pythonruntime.Ca
 		return tools.FileChange{}, err
 	}
 	if ok && !open.Absent {
-		taken, err := sourceview.CheckReplaced(ctx, b.tc, sourceview.Replaced{Abs: target.Abs, SHA256: open.SHA256, Document: &open})
+		checked, err := b.check(ctx, target.Abs, &open)
 		if err != nil {
 			return tools.FileChange{}, err
 		}
-		b.taken.Hold(target.Abs, taken)
+		b.taken.Hold(target.Abs, checked)
 	}
 	return native.PreviewDocumentEdit(ctx, b.tc, b.docs, target, edit)
+}
+
+// check checks the text of a document that a change takes away.
+func (b *editorDocumentsBridge) check(ctx context.Context, path string, open *tools.EditorDocumentText) (sourceview.Checked, error) {
+	if open.Absent {
+		return sourceview.CheckReplaced(ctx, b.tc, path)
+	}
+	return sourceview.CheckReplaced(ctx, b.tc, path, sourceview.Replaced{Abs: path, SHA256: open.SHA256, Document: open})
 }
 
 func (b *editorDocumentsBridge) PublishDraft(
@@ -233,7 +241,14 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if err != nil {
 		return pythondocuments.DocumentRevision{}, false, err
 	}
-	res, err := native.PublishReviewedDocumentEdit(ctx, native.ReviewedPythonContext(b.tc, false), b.docs, target, edit, func() error {
+	checked, held := b.taken.At(target.Abs)
+	if !held {
+		if checked, err = b.check(ctx, target.Abs, &doc); err != nil {
+			return pythondocuments.DocumentRevision{}, true, err
+		}
+		b.taken.Hold(target.Abs, checked)
+	}
+	res, err := native.PublishReviewedDocumentEdit(ctx, native.ReviewedPythonContext(b.tc, false), checked, b.docs, target, edit, func() error {
 		begin()
 		return nil
 	})

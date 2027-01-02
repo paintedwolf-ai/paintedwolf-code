@@ -141,6 +141,12 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
+	for _, req := range record.EndRequests {
+		if req.Relation == recordrelations.Landings {
+			out.MarkPendingLanding()
+			break
+		}
+	}
 	countRows(out, record.Key, "commit", record.CommitOutcome)
 	if !record.Changed() {
 		return

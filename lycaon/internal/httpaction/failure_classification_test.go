@@ -1,6 +1,7 @@
 package httpaction
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -18,6 +19,8 @@ func TestHTTPFailureClassificationUsesTypedCauses(t *testing.T) {
 		retryable bool
 	}{
 		{"destination denied", &egress.DestinationDeniedError{Reason: "blocked fixture"}, "HTTP_REQUEST_HOST_DENIED", false},
+		{"lookup failed", &egress.DestinationLookupError{Host: "missing.invalid", Cause: errors.New("no such host")}, "HTTP_REQUEST_FAILED", true},
+		{"lookup canceled", &egress.DestinationLookupError{Host: "login.example.com", Cause: context.Canceled}, "HTTP_REQUEST_FAILED", false},
 		{"same prose without denial type", errors.New("blocked fixture"), "HTTP_REQUEST_FAILED", true},
 		{"invalid request", &outboundhttp.RequestInvalidError{Reason: "invalid fixture"}, "HTTP_REQUEST_FAILED", false},
 		{"body bound", &outboundhttp.BodyTooLargeError{Limit: 1024}, "HTTP_REQUEST_FAILED", false},
