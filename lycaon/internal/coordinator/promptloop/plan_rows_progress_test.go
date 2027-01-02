@@ -31,7 +31,7 @@ type executorRegistry struct {
 }
 
 func (r executorRegistry) Run(ctx context.Context, name string, args map[string]any, tctx tools.ToolContext) (string, error) {
-	return r.exec.Run(ctx, name, args, tctx)
+	return r.exec.Invoke(ctx, name, args, tctx)
 }
 
 func newPlanCommandRegistry(t *testing.T, handler tools.ToolHandler) tools.ToolRegistry {
