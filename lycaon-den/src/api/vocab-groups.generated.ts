@@ -1086,13 +1086,13 @@ export function isEventTopicPromptAffecting(value: string | undefined): boolean 
   return isEventTopic(value) && (EVENT_TOPIC_GROUPS[value] as readonly EventTopicGroup[]).includes("prompt_affecting");
 }
 
-export type FeedbackResponseTypeGroup = "artifact_compatible" | "choice";
+export type FeedbackResponseTypeGroup = "artifact_compatible" | "choice" | "visible";
 
 /** The groups each FeedbackResponseType value belongs to. */
 export const FEEDBACK_RESPONSE_TYPE_GROUPS = {
-  text: ["artifact_compatible"],
-  single_choice: ["choice", "artifact_compatible"],
-  multi_choice: ["choice"],
+  text: ["visible", "artifact_compatible"],
+  single_choice: ["visible", "choice", "artifact_compatible"],
+  multi_choice: ["visible", "choice"],
   secret: [],
 } as const satisfies Record<FeedbackResponseType, readonly FeedbackResponseTypeGroup[]>;
 
@@ -1113,6 +1113,13 @@ export function isFeedbackResponseTypeArtifactCompatible(value: string | undefin
  */
 export function isFeedbackResponseTypeChoice(value: string | undefined): boolean {
   return isFeedbackResponseType(value) && (FEEDBACK_RESPONSE_TYPE_GROUPS[value] as readonly FeedbackResponseTypeGroup[]).includes("choice");
+}
+
+/**
+ * visible: The answer is no secret, so it is kept with the question.
+ */
+export function isFeedbackResponseTypeVisible(value: string | undefined): boolean {
+  return isFeedbackResponseType(value) && (FEEDBACK_RESPONSE_TYPE_GROUPS[value] as readonly FeedbackResponseTypeGroup[]).includes("visible");
 }
 
 export type FindingLedgerStateGroup = "absent" | "open" | "present" | "recorded";

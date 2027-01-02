@@ -3,7 +3,7 @@ package vocabsets
 import (
 	"testing"
 
-	"go.yaml.in/yaml/v3"
+	"gopkg.in/yaml.v3"
 )
 
 // The generator rewrites the one list on a marked line, wherever that list sits

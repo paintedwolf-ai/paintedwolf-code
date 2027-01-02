@@ -761,6 +761,13 @@
         "recording"
       ]
     },
+    "AskPurpose": {
+      "values": [
+        "clarify",
+        "review",
+        "compare"
+      ]
+    },
     "AuthorityFormat": {
       "values": [
         "",
@@ -954,6 +961,14 @@
           "wait"
         ]
       }
+    },
+    "CandidateVerdictState": {
+      "values": [
+        "absent",
+        "draft",
+        "invalid",
+        "unavailable"
+      ]
     },
     "CapabilityGrantState": {
       "values": [
@@ -1702,6 +1717,11 @@
           "single_choice"
         ],
         "choice": [
+          "single_choice",
+          "multi_choice"
+        ],
+        "visible": [
+          "text",
           "single_choice",
           "multi_choice"
         ]
@@ -2741,6 +2761,13 @@
         "cancel_send"
       ]
     },
+    "RecordQuestionState": {
+      "values": [
+        "waiting",
+        "answered",
+        "withdrawn"
+      ]
+    },
     "RecoveryStorageState": {
       "values": [
         "compact",
@@ -2885,6 +2912,21 @@
         "running",
         "settled"
       ]
+    },
+    "ScanRequestState": {
+      "values": [
+        "requested",
+        "started",
+        "settled",
+        "failed"
+      ],
+      "groups": {
+        "stored": [
+          "requested",
+          "started",
+          "failed"
+        ]
+      }
     },
     "ScanSourceSnapshot": {
       "values": [
@@ -3233,6 +3275,32 @@
           "file_applied",
           "failed",
           "diverged"
+        ]
+      }
+    },
+    "SourceOperationCause": {
+      "values": [
+        "agent_tool",
+        "agent_replacement",
+        "agent_edit_held",
+        "human_edit",
+        "external_observation",
+        "open_observation",
+        "overlay_promote",
+        "version_restore",
+        "version_restore_base",
+        "git_commit_restore",
+        "session_rewind",
+        "session_rewind_rollback",
+        "filesystem_reconcile",
+        "unclaimed_command",
+        "command_window",
+        "git_operation"
+      ],
+      "groups": {
+        "agent_write": [
+          "agent_tool",
+          "agent_replacement"
         ]
       }
     },
@@ -4012,6 +4080,13 @@
         "terminal_failed",
         "interrupted",
         "canceled"
+      ]
+    },
+    "WorkerBlockerClass": {
+      "values": [
+        "decision",
+        "checkpoint",
+        "sandbox"
       ]
     },
     "WorkerDependencyState": {

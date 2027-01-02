@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 feb4c38aa29071af93150ebe7b0379ed319261d0f874ef2f5fb1ea21b11c921c
+DDL SHA-256 345a4b7e40fad731c1b3840394f4dc3943f609a0f81a691f293a0c0d19643bd4
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -508,7 +508,7 @@ CREATE TABLE notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, s
 ## records.instructions
 
 ```sql
-CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
+CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('queued', 'started')), round INTEGER, job_id TEXT, created_at TEXT);
 ```
 
 ## records.worker_reports

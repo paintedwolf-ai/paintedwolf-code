@@ -34,15 +34,6 @@ const (
 	SpawnReasonCloseout     SpawnReason = "closeout"
 )
 
-// WorkerBlockerClass identifies a structured decision boundary.
-type WorkerBlockerClass string
-
-const (
-	WorkerBlockerDecision   WorkerBlockerClass = "decision"
-	WorkerBlockerCheckpoint WorkerBlockerClass = "checkpoint"
-	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
-)
-
 // WorkerCarriesOn reports a settled round that the worker's next round follows.
 func WorkerCarriesOn(nextRound int, nextRefused WorkerRoundNextRefused) bool {
 	return nextRound > 0 && nextRefused == ""
