@@ -142,7 +142,7 @@ func TestKernelPrecedenceAndCheckProcessListenerLive(t *testing.T) {
 
 		target, _ := egress.ParseLocalTargetAddr("127.0.0.1")
 		got := hostprocess.CheckProcessListener(t.Context(), svc, "sess-prec", target, port, hostprocess.ProcessOwnership{
-			Lineages: []string{"command:exact-v4"},
+			Lineages: []string{string(line.ID())},
 		})
 		if got.Status != hostprocess.ListenerOwned {
 			t.Fatalf("exact ipv4 ours vs wildcard foreign: got %+v, want %q", got, hostprocess.ListenerOwned)
@@ -168,7 +168,7 @@ func TestKernelPrecedenceAndCheckProcessListenerLive(t *testing.T) {
 
 		target, _ := egress.ParseLocalTargetAddr("127.0.0.1")
 		got := hostprocess.CheckProcessListener(t.Context(), svc, "sess-prec", target, port, hostprocess.ProcessOwnership{
-			Lineages: []string{"command:wild-v4"},
+			Lineages: []string{string(line.ID())},
 		})
 		if got.Status != hostprocess.ListenerConflict || got.HolderKind != hostprocess.HolderForeignProcess {
 			t.Fatalf("wildcard ours vs exact foreign: got %+v, want foreign conflict", got)
@@ -197,7 +197,7 @@ func TestKernelPrecedenceAndCheckProcessListenerLive(t *testing.T) {
 		handoffListener(t, dual, nil, false)
 		handoffListener(t, exact, line, false)
 
-		own := hostprocess.ProcessOwnership{Lineages: []string{"command:exact-vs-dual"}}
+		own := hostprocess.ProcessOwnership{Lineages: []string{string(line.ID())}}
 		target4, _ := egress.ParseLocalTargetAddr("127.0.0.1")
 		got4 := hostprocess.CheckProcessListener(t.Context(), svc, "sess-prec", target4, port, own)
 		if got4.Status != hostprocess.ListenerOwned {
@@ -237,7 +237,7 @@ func TestKernelPrecedenceAndCheckProcessListenerLive(t *testing.T) {
 
 		target4, _ := egress.ParseLocalTargetAddr("127.0.0.1")
 		got := hostprocess.CheckProcessListener(t.Context(), svc, "sess-prec", target4, port, hostprocess.ProcessOwnership{
-			Lineages: []string{"command:wild-vs-dual"},
+			Lineages: []string{string(line.ID())},
 		})
 		if got.Status != hostprocess.ListenerOwned {
 			t.Fatalf("0.0.0.0 ours vs dual-stack foreign: got %+v, want %q", got, hostprocess.ListenerOwned)
@@ -268,7 +268,7 @@ func TestKernelPrecedenceAndCheckProcessListenerLive(t *testing.T) {
 
 		target6, _ := egress.ParseLocalTargetAddr("::1")
 		got := hostprocess.CheckProcessListener(t.Context(), svc, "sess-prec", target6, port, hostprocess.ProcessOwnership{
-			Lineages: []string{"command:exact-v6"},
+			Lineages: []string{string(line.ID())},
 		})
 		if got.Status != hostprocess.ListenerOwned {
 			t.Fatalf("exact ipv6 ours vs wildcard ipv6 foreign: got %+v, want %q", got, hostprocess.ListenerOwned)
@@ -294,7 +294,7 @@ func TestEquallyExactRealSocketsConflictLive(t *testing.T) {
 
 	target := netip.MustParseAddr("127.0.0.1")
 	got := hostprocess.CheckProcessListener(t.Context(), svc, "sess-tie", target, port, hostprocess.ProcessOwnership{
-		Lineages: []string{"command:reuseport-ours"},
+		Lineages: []string{string(line.ID())},
 	})
 	if got.Status != hostprocess.ListenerConflict || got.HolderKind != hostprocess.HolderForeignProcess {
 		t.Fatalf("SO_REUSEPORT tie: got %+v, want foreign conflict", got)
@@ -333,7 +333,7 @@ func TestSharedSocketHeldByMultipleProcessesIsOursLive(t *testing.T) {
 
 	target := netip.MustParseAddr("127.0.0.1")
 	got := hostprocess.CheckProcessListener(t.Context(), svc, "sess-shared", target, port, hostprocess.ProcessOwnership{
-		Lineages: []string{"command:shared-ours"},
+		Lineages: []string{string(line.ID())},
 	})
 	if got.Status != hostprocess.ListenerOwned {
 		t.Fatalf("shared socket with ours among holders: got %+v, want %q", got, hostprocess.ListenerOwned)
