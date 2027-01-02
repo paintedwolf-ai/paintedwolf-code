@@ -564,6 +564,16 @@ func lateJobFeedback(ctx context.Context, effects tools.ProgramEffectSink, run *
 	return recordDetachedEffects(ctx, effects, run, nil).Feedback
 }
 
+// recordLateObservation commits an observation gap when a detached job launches
+// an external process after foreground evaluation settled the window.
+func recordLateObservation(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) {
+	if obs := observationFact(run.window.lateFact()); obs != nil && effects != nil {
+		effects.AppendProgramEffects(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
+			Observation: obs,
+		})
+	}
+}
+
 // ReceiptResult is how a program ended as its durable receipts record it, for
 // a program whose live result the host no longer holds, such as one a restart
 // interrupted. A program without receipts returns tools.ErrProgramUnreported.
@@ -686,11 +696,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		checked(context.WithoutCancel(ctx))
-		if obs := observationFact(run.window.lateFact()); obs != nil && r.Effects != nil {
-			r.Effects.AppendProgramEffects(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
-				Observation: obs,
-			})
-		}
+		recordLateObservation(ctx, r.Effects, run)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		err = errors.Join(invocationErr, err)
 		settled <- err
