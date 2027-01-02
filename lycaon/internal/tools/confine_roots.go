@@ -76,8 +76,8 @@ func ValidateAttachedRootsForAction(roots []string) *toolrejection.ToolReject {
 
 // ValidateGrantedRootsForAction converts a granted-lane boundary refusal into
 // a structured tool reject.
-func ValidateGrantedRootsForAction(roots []string) *toolrejection.ToolReject {
-	return writeRootRefusalReject(confine.ValidateGrantedWriteRoots(roots))
+func ValidateGrantedRootsForAction(roots []string, sessionScratch string) *toolrejection.ToolReject {
+	return writeRootRefusalReject(confine.ValidateGrantedWriteRoots(roots, sessionScratch))
 }
 
 // writeRootRefusalReject publishes refusals under the registered guidance code;
