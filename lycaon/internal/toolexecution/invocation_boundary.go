@@ -136,7 +136,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
 	}
 	if request != nil && len(request.ReadPaths) > 0 {
-		tc.Files.SessionReadPaths = append(tc.Files.SessionReadPaths, request.ReadPaths...)
+		tc.Files.SessionReadPaths = appendUniqueReadPaths(tc.Files.SessionReadPaths, request.ReadPaths)
 	}
 	socketPreflight, err := e.Capabilities.preflightSocketCapability(ctx, tool, args, tc)
 	if err != nil {
@@ -262,7 +262,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 		tc.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
 	}
 	if request != nil && len(request.ReadPaths) > 0 {
-		tc.Files.SessionReadPaths = append(tc.Files.SessionReadPaths, request.ReadPaths...)
+		tc.Files.SessionReadPaths = appendUniqueReadPaths(tc.Files.SessionReadPaths, request.ReadPaths)
 	}
 	socketPreflight, err := e.Capabilities.preflightSocketCapability(ctx, tool, args, tc)
 	if err != nil {

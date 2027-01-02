@@ -316,3 +316,24 @@ func withReviewedNativeControlPlaneReads(ctx context.Context, tc tools.ToolConte
 	}
 	return settings.WithExactControlPlaneReads(ctx, paths)
 }
+
+func appendUniqueReadPaths(existing, requested []string) []string {
+	out := existing
+	for _, path := range requested {
+		canon := fspath.CanonicalPath(path)
+		if canon == "" {
+			canon = path
+		}
+		dup := slices.ContainsFunc(out, func(prev string) bool {
+			prevCanon := fspath.CanonicalPath(prev)
+			if prevCanon == "" {
+				prevCanon = prev
+			}
+			return confine.PathEqual(prevCanon, canon)
+		})
+		if !dup {
+			out = append(out, path)
+		}
+	}
+	return out
+}
