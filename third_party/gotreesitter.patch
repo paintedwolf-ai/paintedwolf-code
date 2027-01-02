@@ -3973,14 +3973,15 @@ index c18f728535dcc9c340f372985b3f92425c4cd667..076a30f9ebf53ff9fcf73bfb5030c552
  				t.Errorf("%s references missing path %q: %v", subpass.ID, path, err)
  			}
 diff --git a/conflict_policy.go b/conflict_policy.go
-index e4cbaf5a772d6f7976c0612e615e4fd4d1caa947..c915db46b94e940daa774433b433b61d59c1492d 100644
+index e4cbaf5a772d6f7976c0612e615e4fd4d1caa947..626da7bf99c2fddaf5052400af3686f716b0777c 100644
 --- a/conflict_policy.go
 +++ b/conflict_policy.go
-@@ -1,5 +1,11 @@
+@@ -1,5 +1,12 @@
  package gotreesitter
  
 +import (
 +	"bytes"
++	"strings"
 +	"unicode"
 +	"unicode/utf8"
 +)
@@ -3988,7 +3989,7 @@ index e4cbaf5a772d6f7976c0612e615e4fd4d1caa947..c915db46b94e940daa774433b433b61d
  func conflictPolicyChoice(lang *Language, tok Token, currentState StateID, actions []ParseAction) (ParseAction, bool) {
  	return conflictPolicyChoiceForContextAndCompactFrontier(lang, nil, false, tok, currentState, actions, 0, false)
  }
-@@ -337,6 +343,9 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
+@@ -337,6 +344,9 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
  	if reuse != nil {
  		return ParseAction{}, false
  	}
@@ -3998,7 +3999,7 @@ index e4cbaf5a772d6f7976c0612e615e4fd4d1caa947..c915db46b94e940daa774433b433b61d
  	if generatedRepeatBoundaryConflict(p.language, actions) {
  		return ParseAction{}, false
  	}
-@@ -375,10 +384,6 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
+@@ -375,10 +385,6 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
  		// block/declaration_list repetition shift that the designer-block
  		// boundedness tests were built around.
  		chosen, ok = csharpRepetitionShiftConflictChoice(p.language, tok, actions)
@@ -4009,7 +4010,7 @@ index e4cbaf5a772d6f7976c0612e615e4fd4d1caa947..c915db46b94e940daa774433b433b61d
  	case "kotlin":
  		// Non-repetition: suppresses the bundled table's spurious bodiless
  		// object_literal reduction (issue #93).
-@@ -391,6 +396,268 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
+@@ -391,6 +397,270 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
  	return chosen, ok
  }
  
@@ -4057,7 +4058,9 @@ index e4cbaf5a772d6f7976c0612e615e4fd4d1caa947..c915db46b94e940daa774433b433b61d
 +	rest := source[min(int(tok.StartByte), len(source)):]
 +	first, _ := utf8.DecodeRune(rest)
 +	if symbolHasName(lang, word, "unsafe") && tok.StartByte > s.byteOffset {
-+		operand := bytes.TrimLeft(rest, "/=-+!*%<>&|^~?")
++		operand := bytes.TrimLeftFunc(rest, func(r rune) bool {
++			return strings.ContainsRune("/-!*%&?.", r) || unicode.IsSymbol(r)
++		})
 +		if next, _ := utf8.DecodeRune(operand); !unicode.IsSpace(next) {
 +			return shift, true
 +		}
@@ -41621,7 +41624,7 @@ index 89678b938acc18901824ab0886d5699912676027..0d5af8320d6aec9bf1f36aa629799324
  	lang.LexStates = append(lang.LexStates,
  		// state 5: decoy path A start — dispatch 'i'
 diff --git a/parser_dfa_token_source_test.go b/parser_dfa_token_source_test.go
-index cf29f7b3880c4d3709ccfeedf9390efd8f536070..86ba8d3d14cd7ef71f9fe3d557de814d066578dd 100644
+index cf29f7b3880c4d3709ccfeedf9390efd8f536070..608a13e77fcad3807357aa1c29bfa44d9759c85b 100644
 --- a/parser_dfa_token_source_test.go
 +++ b/parser_dfa_token_source_test.go
 @@ -820,7 +820,9 @@ func TestNextTokenLetsSpecificGLRDFATokenBeatExternalSubset(t *testing.T) {
@@ -41635,7 +41638,7 @@ index cf29f7b3880c4d3709ccfeedf9390efd8f536070..86ba8d3d14cd7ef71f9fe3d557de814d
  	lang := &Language{
  		Name:            "external-dfa-overlap-arbitration-test",
  		SymbolNames:     []string{"EOF", "/", "raw_text"},
-@@ -858,12 +860,9 @@ func TestNextTokenLetsSpecificGLRDFATokenBeatHigherSupportExternalWhenStateAccep
+@@ -858,10 +860,10 @@ func TestNextTokenLetsSpecificGLRDFATokenBeatHigherSupportExternalWhenStateAccep
  	ts.SetGLRStates([]StateID{1, 2})
  
  	tok := ts.Next()
@@ -41644,11 +41647,10 @@ index cf29f7b3880c4d3709ccfeedf9390efd8f536070..86ba8d3d14cd7ef71f9fe3d557de814d
  		t.Fatalf("token symbol = %d (%q), want %d (%q)", got, lang.SymbolNames[got], want, lang.SymbolNames[want])
  	}
 -	if got, want := tok.EndByte, uint32(1); got != want {
--		t.Fatalf("token end = %d, want %d", got, want)
--	}
++	if got, want := tok.EndByte, uint32(3); got != want {
+ 		t.Fatalf("token end = %d, want %d", got, want)
+ 	}
  }
- 
- func TestBashGeneratedShellOperatorsDoNotRequireArithmeticContext(t *testing.T) {
 diff --git a/parser_normalization_stats.go b/parser_normalization_stats.go
 index 9d73f34dd9b28603b1e3ca563f23726a373c06c9..4466e35adb98cf9c1108993a5f2e6fef656899c8 100644
 --- a/parser_normalization_stats.go
