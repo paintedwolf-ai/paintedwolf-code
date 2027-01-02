@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/paintedwolf-ai/snib/snibtest"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -12,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 	"github.com/lycaon/lycaon/test/contract/invariants/refusalwrites"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
-	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
 var suiteEvidence *invariants.EvidenceRecorder
