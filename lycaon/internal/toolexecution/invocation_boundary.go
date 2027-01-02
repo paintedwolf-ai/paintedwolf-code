@@ -43,7 +43,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	} else if socks {
 		tc.Local.SocksProxyEnv = true
 	}
-	tc.Host.RecordRequests = e.Records.serve(tool, args, tc)
+	e.Records.bind(tool, args, &tc)
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
 	var hostResourceResolution *hostresources.ActionResolution
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
@@ -226,7 +226,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	} else if socks {
 		tc.Local.SocksProxyEnv = true
 	}
-	tc.Host.RecordRequests = e.Records.serve(tool, args, tc)
+	e.Records.bind(tool, args, &tc)
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
 	var hostResourceResolution *hostresources.ActionResolution
 	var err error

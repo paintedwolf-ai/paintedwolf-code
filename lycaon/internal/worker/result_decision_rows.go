@@ -400,16 +400,7 @@ func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolConte
 	if tc.Effects.Out == nil {
 		return
 	}
-	if promotion := out.OverlayPromotion; promotion != nil {
-		tc.Effects.Out.WithLock(func(all *tools.ToolInvocationOut) {
-			if all.OverlayPromotion == nil {
-				all.OverlayPromotion = promotion
-				return
-			}
-			all.OverlayPromotion.Files = append(all.OverlayPromotion.Files, promotion.Files...)
-			all.OverlayPromotion.FilesOmitted += promotion.FilesOmitted
-		})
-	}
+	tc.Effects.Out.AddOverlayPromotion(out.OverlayPromotion)
 	for _, path := range out.LandedPaths {
 		tc.RecordChangedFile(ctx, path)
 	}

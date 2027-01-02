@@ -503,11 +503,12 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	late := tools.ProgramEffects{
 		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), WorkerStarts: committed.WorkerStarts(), Notes: committed.Notes(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
 		SourceContext: committed.SourceContext, Observation: observed, WorkerReport: committed.WorkerReport,
+		TurnEffect: committed.TurnEffect, OverlayPromotion: committed.OverlayPromotion,
 	}
 	if effects != nil && !late.Empty() {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, late)
 	}
-	return raised
+	return raised.Merge(committed.Facts)
 }
 
 // storeLateEdits stores the edits of a program whose call has returned as soon as

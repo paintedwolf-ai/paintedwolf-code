@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
 )
 
 // RowWrites is what one write did in one relation. A repeated fact has the same
@@ -31,6 +32,17 @@ func (f ToolResultFacts) WithRowWrites(writes ...RowWrites) ToolResultFacts {
 	}
 	f.RowWrites = out
 	return f
+}
+
+// TakeRowFacts moves out what rows did and what the host says about them.
+func (f *ToolResultFacts) TakeRowFacts() ToolResultFacts {
+	taken := ToolResultFacts{
+		HostNote: f.HostNote, WorkflowAdvanced: f.WorkflowAdvanced, RowWrites: f.RowWrites, RowSecrets: f.RowSecrets,
+		RecordOutcomeNotices: f.RecordOutcomeNotices, RecordOutcomesUnknown: f.RecordOutcomesUnknown, RecordOutcomeUnknownRelations: f.RecordOutcomeUnknownRelations,
+	}
+	f.HostNote, f.WorkflowAdvanced, f.RowWrites, f.RowSecrets = "", nil, nil, rowsecrets.Found{}
+	f.RecordOutcomeNotices, f.RecordOutcomesUnknown, f.RecordOutcomeUnknownRelations = nil, false, nil
+	return taken
 }
 
 // RenderRowWrites says for each relation what the writes did there, and for each

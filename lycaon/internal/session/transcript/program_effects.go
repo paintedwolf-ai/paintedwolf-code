@@ -153,6 +153,10 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 	if late.WorkerReport != nil {
 		result.WorkerReport = late.WorkerReport
 	}
+	if result.TurnEffect == nil {
+		result.TurnEffect = late.TurnEffect.Wire()
+	}
+	result.OverlayPromotion = tools.JoinOverlayPromotions(result.OverlayPromotion, late.OverlayPromotion)
 	message.ToolResult = &result
 	if late.SourceContext != nil {
 		merged := sourceref.Merge(message.SourceContext, late.SourceContext)

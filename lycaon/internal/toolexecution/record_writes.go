@@ -57,6 +57,18 @@ type RecordWrites struct {
 // SetWrites makes record relations writable for the calls that run here.
 func (r *Records) SetWrites(writes RecordWrites) { r.writes = writes }
 
+// bind gives a call the host of its record writes. A command's program reports
+// them in a result of its own, because it can outlast the call.
+func (r *Records) bind(tool string, args map[string]any, tc *tools.ToolContext) {
+	call := *tc
+	tc.Host.RecordRequests = r.serve(tool, args, call)
+	tc.Host.RecordRequestsInto = func(out *tools.ToolInvocationOut) *shell.RecordRequestHost {
+		program := call
+		program.Effects.Out = out
+		return r.serve(tool, args, program)
+	}
+}
+
 // serve is the host of the record writes of a call. What a row still changes in
 // files after the command is reviewed as a change of that call.
 func (r *Records) serve(tool string, args map[string]any, tc tools.ToolContext) *shell.RecordRequestHost {
