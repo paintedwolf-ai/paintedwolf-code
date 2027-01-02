@@ -166,6 +166,17 @@ func TestStepRefusalUsesTrueWorkflowPhaseAndLaterSteps(t *testing.T) {
 				}
 			}
 		}
+		if mode == api.SessionModeAsk {
+			for _, posture := range []api.SessionPosture{api.SessionPostureOrchestrate, api.SessionPostureBuild} {
+				for _, c := range all {
+					if c.Role == "coordinator" && c.Mode == api.SessionModeAgent && c.Posture == posture && c.SurfaceID == surfaceID {
+						c.Mode = api.SessionModeAsk
+						c.Label += "/ask"
+						return c
+					}
+				}
+			}
+		}
 		t.Fatalf("no coordinator cell for surface=%s mode=%s in orchestrate/build posture", surfaceID, mode)
 		return oarproducers.AuthCell{}
 	}
