@@ -631,9 +631,6 @@ func (r *restoreReview) restoredContents(effect gitstate.Effect, top string, sco
 	return contents, nil
 }
 
-// readRestoreWorktree reads the file Git would find at path. Git does not
-// follow a linked parent folder, so nothing exists below one, or below a file;
-// blocker names it.
 // readWorktree reads one worktree file. A folder that the restore replaces
 // counts as no file; its own files are listed apart.
 func (r *restoreReview) readWorktree(root, path, repositoryPath string) (RestoreContent, string, error) {
@@ -643,6 +640,9 @@ func (r *restoreReview) readWorktree(root, path, repositoryPath string) (Restore
 	return readRestoreWorktree(root, path)
 }
 
+// readRestoreWorktree reads the file Git would find at path. Git does not
+// follow a linked parent folder, so nothing exists below one, or below a file;
+// blocker names it.
 func readRestoreWorktree(root, path string) (content RestoreContent, blocker string, err error) {
 	blocker, err = fspath.FolderBlocker(root, path)
 	if err != nil || blocker != "" {
