@@ -6,8 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // ReasonCauseFact and ReasonFixFact carry the words a policy gives the reason
