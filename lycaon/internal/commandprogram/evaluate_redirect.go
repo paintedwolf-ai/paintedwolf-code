@@ -109,7 +109,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Statement: s.statementID, Redirect: r, Target: field, Reader: s.reader, ReaderStreams: s.readerStreams})
 		if err != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, err); stop != nil {
-				return nil, true, stop
+				return nil, true, &descriptorStopFailure{Cause: stop, ExecutionID: child.inv.Identity.ExecutionID}
 			}
 			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: err, ExecutionID: child.inv.Identity.ExecutionID}
 		}
@@ -130,7 +130,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged, Marks: g.e.ports.SecretMarks})
 		if openErr != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, openErr); stop != nil {
-				return nil, true, stop
+				return nil, true, &descriptorStopFailure{Cause: stop, ExecutionID: child.inv.Identity.ExecutionID}
 			}
 			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: openErr, ExecutionID: child.inv.Identity.ExecutionID}
 		}

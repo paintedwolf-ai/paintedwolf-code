@@ -493,6 +493,23 @@ func (e *descriptorOpenFailure) ProducerResult() toolcontract.ProducerResult {
 	return res
 }
 
+// descriptorStopFailure wraps a redirect host stop so the unrun producer
+// records the redirect's execution ID while preserving the underlying stop error.
+type descriptorStopFailure struct {
+	Cause       error
+	ExecutionID string
+}
+
+func (e *descriptorStopFailure) Error() string { return e.Cause.Error() }
+func (e *descriptorStopFailure) Unwrap() error { return e.Cause }
+func (e *descriptorStopFailure) ProducerResult() toolcontract.ProducerResult {
+	res := ownerResult(e.Cause)
+	if e.ExecutionID != "" {
+		res.Evidence = toolcontract.OperationEvidence{Kind: toolcontract.RedirectOpenFailed, EvidenceRef: e.ExecutionID}
+	}
+	return res
+}
+
 // settle either defers an eligible redirect scope to an enclosing pipeline
 // fence or finishes it immediately with publication or abandonment.
 func (d *descriptorScope) settle(ctx context.Context, eligible bool, pipelineRedirects *[]*descriptorScope) error {
