@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/debugretention"
 )
 
 // LogRecord is one parsed line of the sidecar's slog (logfmt) output.
@@ -21,28 +23,41 @@ type LogRecord struct {
 // reLogfmt captures the fixed slog TextHandler prefix: time, level, msg, rest.
 var reLogfmt = regexp.MustCompile(`^time=(\S+) level=(\S+) msg=("(?:[^"\\]|\\.)*"|\S*)(.*)$`)
 
-// LogRecords parses the sidecar.log for a capture. A missing file yields nil.
+// LogRecords parses all parts of sidecar.log for a capture in order. A missing
+// file yields nil.
 func (c *Capture) LogRecords() ([]LogRecord, error) {
-	f, err := os.Open(c.LogPath) // #nosec G304 -- capture file path from the resolved debug session dir
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	parts, err := debugretention.Parts(c.LogPath)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-
+	if len(parts) == 0 {
+		return nil, nil
+	}
 	var out []LogRecord
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scan.Scan() {
-		line := scan.Text()
-		if line == "" {
+	for _, p := range parts {
+		f, err := os.Open(p) // #nosec G304 -- capture file path from the resolved debug session dir
+		if os.IsNotExist(err) {
 			continue
 		}
-		out = append(out, parseLogLine(line))
+		if err != nil {
+			return out, err
+		}
+		scan := bufio.NewScanner(f)
+		scan.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scan.Scan() {
+			line := scan.Text()
+			if line == "" {
+				continue
+			}
+			out = append(out, parseLogLine(line))
+		}
+		scanErr := scan.Err()
+		_ = f.Close()
+		if scanErr != nil {
+			return out, scanErr
+		}
 	}
-	return out, scan.Err()
+	return out, nil
 }
 
 func parseLogLine(line string) LogRecord {

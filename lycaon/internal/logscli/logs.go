@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention"
 	"github.com/lycaon/lycaon/internal/logview"
 	"github.com/lycaon/lycaon/internal/logview/tui"
 )
@@ -484,6 +485,11 @@ func runCaptures(out *bufio.Writer, d logview.Display) error {
 // loadStream returns records either from --file/stdin or from the resolved capture.
 func loadStream[T any](f flags, fromCapture func(*logview.Capture) ([]T, error)) ([]T, error) {
 	if f.file != "" {
+		if f.file != "-" {
+			if parts, err := debugretention.Parts(f.file); err == nil && len(parts) > 0 {
+				return logview.ReadJSONLFile[T](f.file)
+			}
+		}
 		rc, err := openInput(f.file)
 		if err != nil {
 			return nil, err
@@ -589,7 +595,13 @@ func followStream[T, Item any](
 	t := logview.NewTailer[T](path, true)
 
 	var initialExtent int64
-	if info, err := os.Stat(path); err == nil {
+	if parts, err := debugretention.Parts(path); err == nil && len(parts) > 0 {
+		for _, p := range parts {
+			if info, statErr := os.Stat(p); statErr == nil {
+				initialExtent += info.Size()
+			}
+		}
+	} else if info, err := os.Stat(path); err == nil {
 		initialExtent = info.Size()
 	}
 

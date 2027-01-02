@@ -22,6 +22,7 @@ func LogLLMPreparation(providerID, model, sessionID string, messages []api.Messa
 	log.writeWithBodyRefs(func(refs *stagedBodyRefs) any {
 		built := entry
 		built.Messages = dedupeMessageBodies(redactedMessages, refs)
+		built.Tools = dedupeToolCaptures(entry.Tools, refs)
 		return built
 	})
 }

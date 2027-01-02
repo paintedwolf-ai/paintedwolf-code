@@ -104,6 +104,50 @@ func TestPruneSessionsHonorsCountBytesAndActiveCapture(t *testing.T) {
 		testutil.FailErr(t, "prune with latest symlink on oldest session", err)
 		assertSessionsState(t, sessions, []string{"middle"}, []string{"latest-old", "newest"})
 	})
+	t.Run("prunes_oldest_parts_of_protected_session_never_newest", func(t *testing.T) {
+		root := t.TempDir()
+		sessions := filepath.Join(debugpaths.DebugRootUnder(root), "sessions")
+		activeDir := filepath.Join(sessions, "active")
+		testutil.FailErr(t, "mkdir", os.MkdirAll(activeDir, 0o700))
+
+		base := filepath.Join(activeDir, "llm-requests.jsonl")
+		part1 := PartPath(base, 1)
+		part2 := PartPath(base, 2)
+		part3 := PartPath(base, 3)
+		now := time.Now()
+		for i, p := range []string{part1, part2, part3} {
+			testutil.FailErr(t, "write part", os.WriteFile(p, bytes.Repeat([]byte("x"), 10), 0o600))
+			stamp := now.Add(-time.Duration(3-i) * time.Hour)
+			testutil.FailErr(t, "age part", os.Chtimes(p, stamp, stamp))
+		}
+		t.Setenv("LYCAON_LLM_DEBUG_FILE", base)
+
+		// Total is 30 bytes; cap is 15 bytes -> part1 and part2 are removed,
+		// leaving only part3 (the running session's newest part).
+		err := PruneSessions(t.Context(), root, Config{
+			MaxSessions: 10, MaxTotalBytes: 15, SweepInterval: time.Hour,
+		})
+		testutil.FailErr(t, "prune protected parts", err)
+		if _, err := os.Stat(part1); !os.IsNotExist(err) {
+			t.Fatalf("part1 survived: %v", err)
+		}
+		if _, err := os.Stat(part2); !os.IsNotExist(err) {
+			t.Fatalf("part2 survived: %v", err)
+		}
+		if _, err := os.Stat(part3); err != nil {
+			t.Fatalf("newest part3 was removed: %v", err)
+		}
+
+		// Even when MaxTotalBytes is smaller than the single newest part, the
+		// running session's newest part is never removed.
+		err = PruneSessions(t.Context(), root, Config{
+			MaxSessions: 10, MaxTotalBytes: 5, SweepInterval: time.Hour,
+		})
+		testutil.FailErr(t, "prune below newest part", err)
+		if _, err := os.Stat(part3); err != nil {
+			t.Fatalf("newest part3 removed below cap: %v", err)
+		}
+	})
 }
 
 func TestDefaultConfigIsBounded(t *testing.T) {

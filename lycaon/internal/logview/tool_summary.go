@@ -1,8 +1,10 @@
 package logview
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/ingestion"
@@ -90,10 +92,11 @@ func normalizeToolName(name string) string {
 }
 
 const (
-	captureBodyRefPrefix = "[capture-body "
-	captureBodyRefSuffix = " — identical to its first appearance in this file]"
-	captureBodyDigestLen = 16
-	maxCaptureBodyRefs   = 4096
+	captureBodyRefPrefix    = "[capture-body "
+	captureBodyRefSuffix    = " — identical to its first appearance in this file]"
+	captureBodyRefPartInfix = " — identical to its first appearance in part "
+	captureBodyDigestLen    = 16
+	maxCaptureBodyRefs      = 4096
 )
 
 func isCaptureBodyDigest(digest string) bool {
@@ -123,16 +126,35 @@ func parseCaptureBodyFirst(s string) (body, digest string, ok bool) {
 }
 
 func parseCaptureBodyRef(s string) (digest string, ok bool) {
+	digest, _, ok = parseCaptureBodyRefWithPart(s)
+	return digest, ok
+}
+
+func parseCaptureBodyRefWithPart(s string) (digest string, sourcePart int, ok bool) {
 	trimmed := strings.TrimSpace(s)
 	rest, hasPrefix := strings.CutPrefix(trimmed, captureBodyRefPrefix)
 	if !hasPrefix {
-		return "", false
+		return "", 0, false
 	}
-	digest, hasSuffix := strings.CutSuffix(rest, captureBodyRefSuffix)
-	if !hasSuffix || !isCaptureBodyDigest(digest) {
-		return "", false
+	if d, hasSuffix := strings.CutSuffix(rest, captureBodyRefSuffix); hasSuffix {
+		if !isCaptureBodyDigest(d) {
+			return "", 0, false
+		}
+		return d, 0, true
 	}
-	return digest, true
+	body, hasClose := strings.CutSuffix(rest, "]")
+	if !hasClose {
+		return "", 0, false
+	}
+	d, partStr, hasInfix := strings.Cut(body, captureBodyRefPartInfix)
+	if !hasInfix || !isCaptureBodyDigest(d) || partStr == "" {
+		return "", 0, false
+	}
+	part, err := strconv.Atoi(partStr)
+	if err != nil || part <= 0 {
+		return "", 0, false
+	}
+	return d, part, true
 }
 
 type captureBodyResolver struct {
@@ -160,12 +182,63 @@ func (r *captureBodyResolver) resolve(s string) string {
 		r.bodies[digest] = body
 		return body
 	}
-	if digest, ok := parseCaptureBodyRef(s); ok {
+	if digest, sourcePart, ok := parseCaptureBodyRefWithPart(s); ok {
 		if body, found := r.bodies[digest]; found {
 			return body
 		}
+		if sourcePart > 0 {
+			return fmt.Sprintf("[capture-body %s — missing: first appearance in part %d is not present]", digest, sourcePart)
+		}
+		return fmt.Sprintf("[capture-body %s — missing: first appearance is not present]", digest)
 	}
 	return s
+}
+
+func (r *captureBodyResolver) resolveJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || !bytes.Contains(raw, []byte(captureBodyRefPrefix)) {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return raw
+	}
+	resolved, changed := r.resolveJSONValue(v)
+	if !changed {
+		return raw
+	}
+	encoded, err := json.Marshal(resolved)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
+func (r *captureBodyResolver) resolveJSONValue(v any) (any, bool) {
+	switch val := v.(type) {
+	case string:
+		res := r.resolve(val)
+		return res, res != val
+	case []any:
+		changed := false
+		for i, item := range val {
+			if next, ok := r.resolveJSONValue(item); ok {
+				val[i] = next
+				changed = true
+			}
+		}
+		return val, changed
+	case map[string]any:
+		changed := false
+		for k, item := range val {
+			if next, ok := r.resolveJSONValue(item); ok {
+				val[k] = next
+				changed = true
+			}
+		}
+		return val, changed
+	default:
+		return v, false
+	}
 }
 
 func expandCaptureBodyRefs(recs []LLMRecord) []LLMRecord {
@@ -178,11 +251,14 @@ func expandCaptureBodyRefs(recs []LLMRecord) []LLMRecord {
 		if len(rec.Messages) > 0 {
 			msgs := make([]LLMMessage, len(rec.Messages))
 			for j, m := range rec.Messages {
-				text := messageText(m.Content)
-				if resolved := resolver.resolve(text); resolved != text {
-					if raw, err := json.Marshal(resolved); err == nil {
-						m.Content = raw
+				m.Content = resolver.resolveJSON(m.Content)
+				if len(m.ToolCalls) > 0 {
+					calls := make([]LLMToolCall, len(m.ToolCalls))
+					for k, tc := range m.ToolCalls {
+						tc.Args = resolver.resolveJSON(tc.Args)
+						calls[k] = tc
 					}
+					m.ToolCalls = calls
 				}
 				msgs[j] = m
 			}

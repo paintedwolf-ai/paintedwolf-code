@@ -10,17 +10,45 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCappedFileStartsFreshSegmentAtLimit(t *testing.T) {
+func TestCappedFileContinuesInNextPartAtLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "capture.jsonl")
 	file, err := OpenFile(path, 12)
 	testutil.FailErr(t, "open", err)
 	testutil.FailErr(t, "write first", writeAll(file, []byte("first\n")))
 	testutil.FailErr(t, "write second", writeAll(file, []byte("second\n")))
+	testutil.FailErr(t, "write third", writeAll(file, []byte("third\n")))
+	if file.Part() != 3 {
+		t.Fatalf("Part() = %d, want 3", file.Part())
+	}
 	testutil.FailErr(t, "close", file.Close())
-	raw, err := os.ReadFile(path)
-	testutil.FailErr(t, "read", err)
-	if string(raw) != "second\n" {
-		t.Fatalf("capture = %q, want fresh segment", raw)
+
+	parts, err := Parts(path)
+	testutil.FailErr(t, "parts", err)
+	if len(parts) != 3 {
+		t.Fatalf("parts = %v, want 3", parts)
+	}
+	want := []string{"first\n", "second\n", "third\n"}
+	for i, p := range parts {
+		raw, err := os.ReadFile(p)
+		testutil.FailErr(t, "read part", err)
+		if string(raw) != want[i] {
+			t.Fatalf("part %d (%s) = %q, want %q", i+1, p, raw, want[i])
+		}
+	}
+
+	// Reopening the base path appends to the latest existing part rather than
+	// overwriting or interleaving into part 1.
+	reopened, err := OpenFile(path, 12)
+	testutil.FailErr(t, "reopen", err)
+	if reopened.Part() != 3 {
+		t.Fatalf("reopened Part() = %d, want 3", reopened.Part())
+	}
+	testutil.FailErr(t, "write fourth", writeAll(reopened, []byte("four\n")))
+	testutil.FailErr(t, "close reopened", reopened.Close())
+	raw3, err := os.ReadFile(parts[2])
+	testutil.FailErr(t, "read part 3", err)
+	if string(raw3) != "third\nfour\n" {
+		t.Fatalf("part 3 after reopen = %q, want %q", raw3, "third\nfour\n")
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+
+	"github.com/lycaon/lycaon/internal/debugretention"
 )
 
 const (
@@ -42,7 +44,11 @@ type PollChunkStatus struct {
 // Note: an in-place truncate-and-regrow to size >= offset on the same inode
 // between polls cannot be distinguished by stat metadata alone.
 type Tailer[T any] struct {
+	basePath            string
 	path                string
+	activePart          int
+	partBaseOffset      int64
+	partOffset          int64
 	offset              int64
 	lastSize            int64
 	fileInfo            os.FileInfo
@@ -60,10 +66,73 @@ type Tailer[T any] struct {
 // first.
 func NewTailer[T any](path string, fromStart bool) *Tailer[T] {
 	if fromStart {
-		return &Tailer[T]{path: path, maxLineBytes: MaxJSONLLineBytes}
+		return &Tailer[T]{basePath: path, path: path, maxLineBytes: MaxJSONLLineBytes}
 	}
 	t, _, _, _ := newBoundedTailer[T](path, DefaultPrimeBytes, false)
 	return t
+}
+
+func (t *Tailer[T]) switchPart(p debugretention.PartFile) {
+	t.partBaseOffset = t.offset
+	t.partOffset = 0
+	t.activePart = p.Number
+	t.path = p.Path
+	t.lastSize = 0
+	t.fileInfo = nil
+	t.pendingLine = nil
+	t.discardingOversized = false
+	t.unfinishedMidRecord = false
+}
+
+func (t *Tailer[T]) ensureActivePart() {
+	if t.activePart > 0 {
+		return
+	}
+	base := t.basePath
+	if base == "" {
+		base = t.path
+	}
+	parts, err := debugretention.PartNumbers(base)
+	if err == nil && len(parts) > 0 {
+		t.activePart = parts[0].Number
+		t.path = parts[0].Path
+	}
+}
+
+func (t *Tailer[T]) nextPart() (next debugretention.PartFile, newerBytes int64, ok bool) {
+	base := t.basePath
+	if base == "" {
+		base = t.path
+	}
+	parts, err := debugretention.PartNumbers(base)
+	if err != nil || len(parts) == 0 {
+		return debugretention.PartFile{}, 0, false
+	}
+	for _, p := range parts {
+		if p.Number <= t.activePart {
+			continue
+		}
+		if !ok {
+			next = p
+			ok = true
+		}
+		if info, err := os.Stat(p.Path); err == nil {
+			newerBytes += info.Size()
+		}
+	}
+	return next, newerBytes, ok
+}
+
+func (t *Tailer[T]) openActivePart() (*os.File, error) {
+	t.ensureActivePart()
+	f, err := os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
+	if os.IsNotExist(err) {
+		if next, _, ok := t.nextPart(); ok {
+			t.switchPart(next)
+			return os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
+		}
+	}
+	return f, err
 }
 
 // SetMaxLineBytes overrides the per-line byte ceiling (primarily for unit tests).
@@ -90,8 +159,24 @@ func NewPrimedTailer[T any](path string, maxPrimeBytes int64) (*Tailer[T], []T, 
 }
 
 func newBoundedTailer[T any](path string, maxBytes int64, decodePrimed bool) (*Tailer[T], []T, bool, error) {
-	t := &Tailer[T]{path: path, maxLineBytes: MaxJSONLLineBytes}
-	f, err := os.Open(path) // #nosec G304 -- capture file path resolved from the debug session dir
+	t := &Tailer[T]{basePath: path, path: path, maxLineBytes: MaxJSONLLineBytes}
+	parts, err := debugretention.PartNumbers(path)
+	if err != nil {
+		return t, nil, false, err
+	}
+	if len(parts) == 0 {
+		return t, nil, true, nil
+	}
+	last := parts[len(parts)-1]
+	t.path = last.Path
+	t.activePart = last.Number
+	for _, p := range parts[:len(parts)-1] {
+		if info, statErr := os.Stat(p.Path); statErr == nil {
+			t.partBaseOffset += info.Size()
+		}
+	}
+
+	f, err := os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
 	if os.IsNotExist(err) {
 		return t, nil, true, nil
 	}
@@ -107,15 +192,124 @@ func newBoundedTailer[T any](path string, maxBytes int64, decodePrimed bool) (*T
 	fileSize := info.Size()
 	t.fileInfo = info
 	t.lastSize = fileSize
-	if fileSize == 0 {
-		return t, nil, true, nil
+
+	var lastRecs []T
+	completeLast := true
+	var readFromLast int64
+	if fileSize > 0 {
+		windowStart := int64(0)
+		if maxBytes > 0 && fileSize > maxBytes {
+			windowStart = fileSize - maxBytes
+		}
+		// Read one preceding byte when windowStart > 0 to detect an exact newline-aligned cap boundary.
+		readStart := windowStart
+		hasPrefixByte := windowStart > 0
+		if hasPrefixByte {
+			readStart = windowStart - 1
+		}
+		expectedLen := fileSize - readStart
+		buf := make([]byte, expectedLen)
+		n, err := io.ReadFull(io.NewSectionReader(f, readStart, expectedLen), buf)
+		t.bytesRead += int64(n)
+		readFromLast = int64(n)
+		if err != nil {
+			// Never mark an incomplete/short read as a complete scan.
+			return t, nil, false, err
+		}
+		completeLast = windowStart == 0
+		precededByNL := !hasPrefixByte || buf[0] == '\n'
+		window := buf
+		if hasPrefixByte {
+			window = buf[1:]
+		}
+
+		lastNL := bytes.LastIndexByte(window, '\n')
+		if lastNL < 0 {
+			// Unfinished line with no newline in the bounded window. Defer backward
+			// line-start discovery until a newline actually arrives if windowStart
+			// landed mid-record, keeping attach work bounded and idle polls zero-read.
+			t.partOffset = windowStart
+			t.offset = t.partBaseOffset + t.partOffset
+			t.unfinishedMidRecord = !precededByNL
+			return t, nil, completeLast && len(parts) == 1 && parts[0].Number == 1, nil
+		}
+		t.partOffset = windowStart + int64(lastNL) + 1
+		t.offset = t.partBaseOffset + t.partOffset
+		if decodePrimed {
+			completeSlice := window[:lastNL+1]
+			if !precededByNL {
+				// Started mid-line; drop the leading partial line.
+				firstNL := bytes.IndexByte(completeSlice, '\n')
+				if firstNL >= 0 && firstNL+1 < len(completeSlice) {
+					completeSlice = completeSlice[firstNL+1:]
+					lastRecs = decodeJSONLLines[T](completeSlice)
+				}
+			} else {
+				lastRecs = decodeJSONLLines[T](completeSlice)
+			}
+		}
+	} else {
+		t.offset = t.partBaseOffset
 	}
 
+	if !decodePrimed || len(parts) == 1 {
+		return t, lastRecs, completeLast && parts[0].Number == 1, nil
+	}
+	if !completeLast {
+		return t, lastRecs, false, nil
+	}
+
+	// Read earlier parts backwards within the remaining prime byte budget so
+	// cross-part body definitions and pre-attach message IDs are primed.
+	remBudget := maxBytes - readFromLast
+	completeAll := parts[0].Number == 1
+	var earlierChunks [][]T
+	for i := len(parts) - 2; i >= 0; i-- {
+		if maxBytes > 0 && remBudget <= 0 {
+			completeAll = false
+			break
+		}
+		recs, partComplete, readN, rErr := readTailWindow[T](parts[i].Path, remBudget)
+		t.bytesRead += readN
+		remBudget -= readN
+		if rErr != nil {
+			completeAll = false
+			break
+		}
+		if len(recs) > 0 {
+			earlierChunks = append(earlierChunks, recs)
+		}
+		if !partComplete {
+			completeAll = false
+			break
+		}
+	}
+	var all []T
+	for i := len(earlierChunks) - 1; i >= 0; i-- {
+		all = append(all, earlierChunks[i]...)
+	}
+	all = append(all, lastRecs...)
+	return t, all, completeAll, nil
+}
+
+func readTailWindow[T any](path string, maxBytes int64) ([]T, bool, int64, error) {
+	f, err := os.Open(path) // #nosec G304 -- capture file path resolved from the debug session dir
+	if err != nil {
+		return nil, false, 0, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, 0, err
+	}
+	fileSize := info.Size()
+	if fileSize == 0 {
+		return nil, true, 0, nil
+	}
 	windowStart := int64(0)
 	if maxBytes > 0 && fileSize > maxBytes {
 		windowStart = fileSize - maxBytes
 	}
-	// Read one preceding byte when windowStart > 0 to detect an exact newline-aligned cap boundary.
 	readStart := windowStart
 	hasPrefixByte := windowStart > 0
 	if hasPrefixByte {
@@ -124,41 +318,27 @@ func newBoundedTailer[T any](path string, maxBytes int64, decodePrimed bool) (*T
 	expectedLen := fileSize - readStart
 	buf := make([]byte, expectedLen)
 	n, err := io.ReadFull(io.NewSectionReader(f, readStart, expectedLen), buf)
-	t.bytesRead += int64(n)
 	if err != nil {
-		// Never mark an incomplete/short read as a complete scan.
-		return t, nil, false, err
+		return nil, false, int64(n), err
 	}
-	completeScan := windowStart == 0
 	precededByNL := !hasPrefixByte || buf[0] == '\n'
 	window := buf
 	if hasPrefixByte {
 		window = buf[1:]
 	}
-
 	lastNL := bytes.LastIndexByte(window, '\n')
 	if lastNL < 0 {
-		// Unfinished line with no newline in the bounded window. Defer backward
-		// line-start discovery until a newline actually arrives if windowStart
-		// landed mid-record, keeping attach work bounded and idle polls zero-read.
-		t.offset = windowStart
-		t.unfinishedMidRecord = !precededByNL
-		return t, nil, completeScan, nil
-	}
-	t.offset = windowStart + int64(lastNL) + 1
-	if !decodePrimed {
-		return t, nil, completeScan, nil
+		return nil, windowStart == 0, int64(n), nil
 	}
 	completeSlice := window[:lastNL+1]
 	if !precededByNL {
-		// Started mid-line; drop the leading partial line.
 		firstNL := bytes.IndexByte(completeSlice, '\n')
 		if firstNL < 0 || firstNL+1 >= len(completeSlice) {
-			return t, nil, false, nil
+			return nil, false, int64(n), nil
 		}
 		completeSlice = completeSlice[firstNL+1:]
 	}
-	return t, decodeJSONLLines[T](completeSlice), completeScan, nil
+	return decodeJSONLLines[T](completeSlice), windowStart == 0, int64(n), nil
 }
 
 // Prime reads up to maxBytes of complete JSONL lines immediately preceding the
@@ -166,7 +346,7 @@ func newBoundedTailer[T any](path string, maxBytes int64, decodePrimed bool) (*T
 // replaced or truncated since construction, Prime refuses to seed from the new
 // file and returns completeScan == false.
 func (t *Tailer[T]) Prime(maxBytes int64) ([]T, bool, error) {
-	if t.offset == 0 {
+	if t.partOffset == 0 {
 		return nil, t.fileInfo == nil || t.lastSize == 0, nil
 	}
 	f, err := os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
@@ -182,22 +362,22 @@ func (t *Tailer[T]) Prime(maxBytes int64) ([]T, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if (t.fileInfo != nil && !os.SameFile(t.fileInfo, info)) || info.Size() < t.offset {
+	if (t.fileInfo != nil && !os.SameFile(t.fileInfo, info)) || info.Size() < t.partOffset {
 		// File was replaced or truncated between construction and Prime; do not
 		// seed seenMsg from the replacement file.
 		return nil, false, nil
 	}
 
 	windowStart := int64(0)
-	if maxBytes > 0 && t.offset > maxBytes {
-		windowStart = t.offset - maxBytes
+	if maxBytes > 0 && t.partOffset > maxBytes {
+		windowStart = t.partOffset - maxBytes
 	}
 	readStart := windowStart
 	hasPrefixByte := windowStart > 0
 	if hasPrefixByte {
 		readStart = windowStart - 1
 	}
-	expectedLen := t.offset - readStart
+	expectedLen := t.partOffset - readStart
 	buf := make([]byte, expectedLen)
 	n, err := io.ReadFull(io.NewSectionReader(f, readStart, expectedLen), buf)
 	t.bytesRead += int64(n)
@@ -270,7 +450,7 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 		lineCap = MaxJSONLLineBytes
 	}
 
-	f, err := os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
+	f, err := t.openActivePart()
 	if os.IsNotExist(err) {
 		return nil, PollChunkStatus{Offset: t.offset}, nil
 	}
@@ -283,9 +463,11 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 	if err != nil {
 		return nil, PollChunkStatus{Offset: t.offset}, err
 	}
-	st := PollChunkStatus{FileSize: info.Size()}
-	if (t.fileInfo != nil && !os.SameFile(t.fileInfo, info)) || info.Size() < t.offset || info.Size() < t.lastSize {
-		t.offset = 0
+	newerNext, newerBytes, hasNewer := t.nextPart()
+	st := PollChunkStatus{FileSize: t.partBaseOffset + info.Size() + newerBytes}
+	if (t.fileInfo != nil && !os.SameFile(t.fileInfo, info)) || info.Size() < t.partOffset || info.Size() < t.lastSize {
+		t.partOffset = 0
+		t.offset = t.partBaseOffset
 		t.lastSize = 0
 		t.pendingLine = nil
 		t.discardingOversized = false
@@ -295,22 +477,34 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 	t.fileInfo = info
 	t.lastSize = info.Size()
 
-	targetEnd := info.Size()
-	if endOffset >= 0 && endOffset < targetEnd {
-		targetEnd = endOffset
+	partEnd := info.Size()
+	if endOffset >= 0 {
+		relEnd := endOffset - t.partBaseOffset
+		if relEnd < 0 {
+			relEnd = 0
+		}
+		if relEnd < partEnd {
+			partEnd = relEnd
+		}
 	}
-	if t.offset >= targetEnd {
+	if t.partOffset >= partEnd {
+		if t.partOffset >= info.Size() && hasNewer && (endOffset < 0 || t.offset < endOffset) {
+			t.switchPart(newerNext)
+			st.Offset = t.offset
+			st.More = true
+			return nil, st, nil
+		}
 		st.Offset = t.offset
 		return nil, st, nil
 	}
 
-	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
+	if _, err := f.Seek(t.partOffset, io.SeekStart); err != nil {
 		st.Offset = t.offset
 		return nil, st, err
 	}
 
 	budget := maxBytes
-	if rem := targetEnd - t.offset; rem < budget {
+	if rem := partEnd - t.partOffset; rem < budget {
 		budget = rem
 	}
 
@@ -339,12 +533,14 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 					nl := bytes.IndexByte(chunk, '\n')
 					if nl < 0 {
 						step := int64(len(chunk))
-						t.offset += step
+						t.partOffset += step
+						t.offset = t.partBaseOffset + t.partOffset
 						consumed += step
 						break
 					}
 					step := int64(nl + 1)
-					t.offset += step
+					t.partOffset += step
+					t.offset = t.partBaseOffset + t.partOffset
 					consumed += step
 					t.discardingOversized = false
 					chunk = chunk[nl+1:]
@@ -354,7 +550,8 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 				nl := bytes.IndexByte(chunk, '\n')
 				if nl < 0 {
 					step := int64(len(chunk))
-					t.offset += step
+					t.partOffset += step
+					t.offset = t.partBaseOffset + t.partOffset
 					consumed += step
 					if len(t.pendingLine)+len(chunk) > lineCap+1 ||
 						(len(t.pendingLine)+len(chunk) == lineCap+1 && chunk[len(chunk)-1] != '\r') {
@@ -368,7 +565,8 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 
 				part := chunk[:nl]
 				step := int64(nl + 1)
-				t.offset += step
+				t.partOffset += step
+				t.offset = t.partBaseOffset + t.partOffset
 				consumed += step
 				chunk = chunk[nl+1:]
 
@@ -393,9 +591,16 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 	}
 
 	t.bytesRead += consumed
+	if t.partOffset >= info.Size() && hasNewer && (endOffset < 0 || t.offset < endOffset) {
+		t.switchPart(newerNext)
+		st.Offset = t.offset
+		st.BytesRead = consumed
+		st.More = true
+		return out, st, nil
+	}
 	st.Offset = t.offset
 	st.BytesRead = consumed
-	st.More = !hitEOF && t.offset < targetEnd
+	st.More = !hitEOF && t.partOffset < partEnd
 	return out, st, nil
 }
 
@@ -438,35 +643,56 @@ func (t *Tailer[T]) appendCompletedLine(out []T, part []byte, lineCap int) []T {
 	return out
 }
 
-// PollWithStatus returns newly appended records and reports whether the underlying
-// file was truncated or replaced (by file identity or size shrink) since the last
-// observation.
+// PollWithStatus returns newly appended records (following part rollovers in
+// order) and reports whether the current part was truncated or replaced (by
+// file identity or size shrink) since the last observation.
 func (t *Tailer[T]) PollWithStatus() ([]T, bool, error) {
-	f, err := os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
+	var all []T
+	anyRotated := false
+	for {
+		recs, rotated, advanced, err := t.pollActivePartOnce()
+		if rotated {
+			anyRotated = true
+			all = nil
+		}
+		all = append(all, recs...)
+		if err != nil {
+			return all, anyRotated, err
+		}
+		if !advanced {
+			return all, anyRotated, nil
+		}
+	}
+}
+
+func (t *Tailer[T]) pollActivePartOnce() ([]T, bool, bool, error) {
+	f, err := t.openActivePart()
 	if os.IsNotExist(err) {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	rotated := false
 	if t.fileInfo != nil && !os.SameFile(t.fileInfo, info) {
 		rotated = true
-		t.offset = 0
+		t.partOffset = 0
+		t.offset = t.partBaseOffset
 		t.lastSize = 0
 		t.pendingLine = nil
 		t.discardingOversized = false
 		t.unfinishedMidRecord = false
 		t.fileInfo = info
-	} else if info.Size() < t.offset || info.Size() < t.lastSize {
+	} else if info.Size() < t.partOffset || info.Size() < t.lastSize {
 		rotated = true
-		t.offset = 0 // file was truncated in place
+		t.partOffset = 0 // file was truncated in place
+		t.offset = t.partBaseOffset
 		t.lastSize = 0
 		t.pendingLine = nil
 		t.discardingOversized = false
@@ -476,50 +702,64 @@ func (t *Tailer[T]) PollWithStatus() ([]T, bool, error) {
 		t.fileInfo = info
 	}
 	// Skip reading when no bytes have been appended since the last observation
-	// (including when an unchanged unfinished trailing line sits past t.offset).
-	if info.Size() == t.offset || (!rotated && info.Size() == t.lastSize) {
-		return nil, rotated, nil
+	// (including when an unchanged unfinished trailing line sits past t.partOffset).
+	if info.Size() == t.partOffset || (!rotated && info.Size() == t.lastSize) {
+		if info.Size() == t.partOffset {
+			if next, _, ok := t.nextPart(); ok {
+				t.switchPart(next)
+				return nil, rotated, true, nil
+			}
+		}
+		return nil, rotated, false, nil
 	}
 
-	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
-		return nil, rotated, err
+	if _, err := f.Seek(t.partOffset, io.SeekStart); err != nil {
+		return nil, rotated, false, err
 	}
 	chunk, err := io.ReadAll(f)
 	t.bytesRead += int64(len(chunk))
 	if err != nil {
-		return nil, rotated, err
+		return nil, rotated, false, err
 	}
 	// Only consume through the last newline; keep any partial tail for next poll.
 	lastNL := bytes.LastIndexByte(chunk, '\n')
 	if lastNL < 0 {
 		// Advance lastSize only after Seek/ReadAll succeeded so failures remain retryable.
 		t.lastSize = info.Size()
-		return nil, rotated, nil
+		return nil, rotated, false, nil
 	}
-	completeEnd := t.offset + int64(lastNL) + 1
+	completeEnd := t.partOffset + int64(lastNL) + 1
 	complete := chunk[:lastNL+1]
 	if t.unfinishedMidRecord {
 		// A newline finally completed the oversized record that started before the
 		// attach window. Locate its exact start without replaying earlier records.
-		lineStart, err := t.findPrecedingLineStart(f, t.offset)
+		lineStart, err := t.findPrecedingLineStart(f, t.partOffset)
 		if err != nil {
-			return nil, rotated, err
+			return nil, rotated, false, err
 		}
-		prefixLen := t.offset - lineStart
+		prefixLen := t.partOffset - lineStart
 		if prefixLen > 0 {
 			prefix := make([]byte, prefixLen)
 			n, err := io.ReadFull(io.NewSectionReader(f, lineStart, prefixLen), prefix)
 			t.bytesRead += int64(n)
 			if err != nil {
-				return nil, rotated, err
+				return nil, rotated, false, err
 			}
 			complete = append(prefix, complete...)
 		}
 		t.unfinishedMidRecord = false
 	}
 	t.lastSize = info.Size()
-	t.offset = completeEnd
-	return decodeJSONLLines[T](complete), rotated, nil
+	t.partOffset = completeEnd
+	t.offset = t.partBaseOffset + t.partOffset
+	recs := decodeJSONLLines[T](complete)
+	if t.partOffset >= info.Size() {
+		if next, _, ok := t.nextPart(); ok {
+			t.switchPart(next)
+			return recs, rotated, true, nil
+		}
+	}
+	return recs, rotated, false, nil
 }
 
 func (t *Tailer[T]) findPrecedingLineStart(f *os.File, beforeOffset int64) (int64, error) {

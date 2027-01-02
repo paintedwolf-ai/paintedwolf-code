@@ -156,7 +156,10 @@ func (e *FollowEngine) PrimeLLM(recs []LLMRecord, completeScan bool, attachTime 
 	for _, rec := range recs {
 		e.primed[rec.SessionID] = true
 		for _, m := range rec.Messages {
-			e.bodies.resolve(messageText(m.Content))
+			e.bodies.resolveJSON(m.Content)
+			for _, tc := range m.ToolCalls {
+				e.bodies.resolveJSON(tc.Args)
+			}
 			if m.ID != "" {
 				e.seenMsg[m.ID] = true
 			}
@@ -222,10 +225,13 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 				ts = rec.TS
 			}
 			suppress := baselineAll || (partialHistory && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
-			content := e.bodies.resolve(messageText(m.Content))
+			content := messageText(e.bodies.resolveJSON(m.Content))
 			switch m.Role {
 			case "assistant":
-				pending = append(pending, m.ToolCalls...)
+				for _, tc := range m.ToolCalls {
+					tc.Args = e.bodies.resolveJSON(tc.Args)
+					pending = append(pending, tc)
+				}
 				// The model's prose — its reasoning and conclusions — is a step too.
 				if text := strings.TrimSpace(content); text != "" {
 					if e.claim(m.ID) && !suppress {

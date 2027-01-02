@@ -248,6 +248,7 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 	log.writeWithBodyRefs(func(refs *stagedBodyRefs) any {
 		built := entry
 		built.Messages = dedupeMessageBodies(redactedMessages, refs)
+		built.Tools = dedupeToolCaptures(entry.Tools, refs)
 		return built
 	})
 	// The manifest reads its task from redacted history before reference substitution.

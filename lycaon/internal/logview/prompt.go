@@ -54,18 +54,21 @@ func ExportPromptPlain(d Display, r LLMRecord, opt PromptOptions) string {
 	return b.String()
 }
 
-// SelectCall resolves a 1-based index into recs. index <= 0 selects the last call.
+// SelectCall resolves a 1-based index into recs (expanding any capture-body
+// references from earlier calls). index <= 0 selects the last call.
 func SelectCall(recs []LLMRecord, index int) (LLMRecord, int, error) {
 	if len(recs) == 0 {
 		return LLMRecord{}, 0, fmt.Errorf("no LLM calls captured")
 	}
-	if index <= 0 {
-		return recs[len(recs)-1], len(recs), nil
+	selected := index
+	if selected <= 0 {
+		selected = len(recs)
 	}
-	if index > len(recs) {
+	if selected > len(recs) {
 		return LLMRecord{}, 0, fmt.Errorf("call #%d out of range (have %d)", index, len(recs))
 	}
-	return recs[index-1], index, nil
+	expanded := expandCaptureBodyRefs(recs[:selected])
+	return expanded[selected-1], selected, nil
 }
 
 // RenderPrompt prints a single call's full transcript: a header of call metadata

@@ -67,7 +67,8 @@ func (l *jsonlDebugLog) write(entry any) {
 }
 
 // writeWithBodyRefs builds and writes a record atomically under the log lock so
-// body references stay consistent across file truncation, cap refusals, and write errors.
+// body references stay consistent across part rollovers, single-stream
+// truncations, cap refusals, and write errors.
 func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 	if l == nil {
 		return
@@ -81,7 +82,8 @@ func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 		l.refs = newBodyRefs(maxBodyRefs)
 	}
 
-	staged := l.refs.stage()
+	currentPart := l.f.Part()
+	staged := l.refs.stage(currentPart)
 	data, err := marshalJSONLLine(build(staged))
 	if err != nil {
 		slog.Warn("debug log marshal failed", "path", l.path, "err", err)
@@ -102,10 +104,34 @@ func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 		return
 	}
 
-	// Writing data would truncate the file; rebuild against an empty reference set
-	// so the new segment begins with full bodies.
+	if l.f.ContinuesInNextPart() {
+		// Rolling over to the next part keeps all earlier parts on disk, so
+		// existing body references remain valid; re-stage against the next part
+		// number so references to earlier parts name their origin part.
+		nextStaged := l.refs.stage(currentPart + 1)
+		nextData, err := marshalJSONLLine(build(nextStaged))
+		if err != nil {
+			slog.Warn("debug log marshal failed", "path", l.path, "err", err)
+			return
+		}
+		if int64(len(nextData)) > l.f.MaxBytes() {
+			if _, err := l.f.Write(nextData); err != nil {
+				slog.Warn("debug log write failed", "path", l.path, "err", err)
+			}
+			return
+		}
+		if _, err := l.f.Write(nextData); err != nil {
+			slog.Warn("debug log write failed", "path", l.path, "err", err)
+			return
+		}
+		nextStaged.commit()
+		return
+	}
+
+	// Single-stream fallback: writing data would truncate the file; rebuild
+	// against an empty reference set so the new segment begins with full bodies.
 	fresh := newBodyRefs(l.refs.limit)
-	freshStaged := fresh.stage()
+	freshStaged := fresh.stage(currentPart)
 	fullData, err := marshalJSONLLine(build(freshStaged))
 	if err != nil {
 		slog.Warn("debug log marshal failed", "path", l.path, "err", err)

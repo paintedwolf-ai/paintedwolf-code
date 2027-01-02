@@ -45,17 +45,25 @@ func parseCaptureField(t *testing.T, field string) (isRef bool, digest string, f
 	return false, "", field
 }
 
-// assertCaptureReferencesResolve verifies that every reference in path names a
-// digest whose full body appeared earlier in the same file, and that the file
-// size does not exceed maxBytes (when maxBytes > 0).
+// assertCaptureReferencesResolve verifies that every reference across all parts
+// of path names a digest whose full body appeared earlier in the capture, and
+// that no part exceeds maxBytes (when maxBytes > 0).
 func assertCaptureReferencesResolve(t *testing.T, path string, maxBytes int64) (rows int, refs int, fullBodies int) {
 	t.Helper()
-	raw, err := os.ReadFile(path)
-	testutil.FailErr(t, "read capture file", err)
-	if maxBytes > 0 && int64(len(raw)) > maxBytes {
-		t.Fatalf("capture file size %d exceeds cap %d", len(raw), maxBytes)
+	parts, err := debugretention.Parts(path)
+	testutil.FailErr(t, "list capture parts", err)
+	if len(parts) == 0 {
+		parts = []string{path}
 	}
-	entries := readJSONL[llmCaptureEntry](t, path)
+	var entries []llmCaptureEntry
+	for _, p := range parts {
+		raw, err := os.ReadFile(p)
+		testutil.FailErr(t, "read capture file", err)
+		if maxBytes > 0 && int64(len(raw)) > maxBytes {
+			t.Fatalf("capture part %s size %d exceeds cap %d", filepath.Base(p), len(raw), maxBytes)
+		}
+		entries = append(entries, readJSONL[llmCaptureEntry](t, p)...)
+	}
 	seen := make(map[string]struct{})
 	checkField := func(rowIdx, msgIdx int, kind, content string) {
 		isRef, digest, _ := parseCaptureField(t, content)
@@ -120,8 +128,6 @@ func TestCaptureBodyReferencesResolveAcrossTruncations(t *testing.T) {
 			defer log.close()
 
 			rng := rand.New(rand.NewPCG(uint64(100+seedIdx), uint64(200+seedIdx)))
-			var prevSize int64
-			truncations := 0
 			totalRefsSeen := 0
 
 			for step := range 80 {
@@ -146,19 +152,14 @@ func TestCaptureBodyReferencesResolveAcrossTruncations(t *testing.T) {
 				}
 				writeEntryWithRefs(log, call, msgs)
 
-				info, err := os.Stat(path)
-				testutil.FailErr(t, "stat capture file", err)
-				if info.Size() < prevSize {
-					truncations++
-				}
-				prevSize = info.Size()
-
 				_, refs, _ := assertCaptureReferencesResolve(t, path, capBytes)
 				totalRefsSeen += refs
 			}
 
-			if truncations < 3 {
-				t.Fatalf("cap=%d: expected multiple truncations, got %d", capBytes, truncations)
+			parts, err := debugretention.Parts(path)
+			testutil.FailErr(t, "list parts", err)
+			if len(parts) < 3 {
+				t.Fatalf("cap=%d: expected multiple part files, got %d", capBytes, len(parts))
 			}
 			if totalRefsSeen == 0 {
 				t.Fatalf("cap=%d: expected at least one body reference across writes", capBytes)
@@ -199,20 +200,20 @@ func TestCaptureBodyReferencesResolveWithOversizedRecordsInterleaved(t *testing.
 		t.Fatalf("expected bodyB to be written in full after oversized refusal, fullBodies=%d", fullBodies)
 	}
 
-	// 4. Interleave a record that fits cap when deduped (ref bodyA + nearCapBody),
-	//    would truncate the current segment, and exceeds cap when rebuilt with full bodyA + nearCapBody.
-	//    The existing file segment must remain valid and nearCapBody must NOT be claimed.
+	// 4. Write a record that fits cap when deduped (ref bodyA + nearCapBody)
+	//    and rolls over into part 2; bodyA is referenced from part 1 and
+	//    nearCapBody is written in full once in part 2.
 	writeEntryWithRefs(log, "stream", []api.Message{
 		{Role: api.MessageRoleUser, Content: bodyA},
 		{Role: api.MessageRoleUser, Content: nearCapBody},
 	})
 	assertCaptureReferencesResolve(t, path, capBytes)
 
-	// 5. Now write nearCapBody alone (fits after truncation); it MUST be written in full, not referenced.
+	// 5. Now write nearCapBody alone; it is referenced from part 2 rather than repeated.
 	writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: nearCapBody}})
 	rows, refs, fullBodies := assertCaptureReferencesResolve(t, path, capBytes)
-	if rows != 1 || refs != 0 || fullBodies != 1 {
-		t.Fatalf("after nearCapBody write: rows=%d refs=%d fullBodies=%d, want 1/0/1", rows, refs, fullBodies)
+	if rows != 4 || refs != 2 || fullBodies != 3 {
+		t.Fatalf("after nearCapBody write: rows=%d refs=%d fullBodies=%d, want 4/2/3", rows, refs, fullBodies)
 	}
 
 	// 6. Generated interleaved sequence of normal and oversized records.

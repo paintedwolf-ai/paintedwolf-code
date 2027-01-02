@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention"
 )
 
 // Capture is a resolved debug capture and the standard files it exposes.
@@ -85,8 +86,11 @@ func preferCaptureFile(sessionDir string, kind debugpaths.Kind) string {
 }
 
 func fileExists(p string) bool {
-	info, err := os.Stat(p) // #nosec G703 -- local debug CLI path resolution
-	return err == nil && !info.IsDir()
+	if info, err := os.Stat(p); err == nil && !info.IsDir() { // #nosec G703 -- local debug CLI path resolution
+		return true
+	}
+	parts, err := debugretention.Parts(p)
+	return err == nil && len(parts) > 0
 }
 
 // redirectCaptureDir is the directory of a written LYCAON_*_FILE redirect

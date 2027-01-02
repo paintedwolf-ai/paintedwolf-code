@@ -15,6 +15,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/debugretention"
 )
 
 // LLMRecord is one provider call captured in llm-requests.jsonl.
@@ -198,17 +200,28 @@ func detailInt(detail map[string]any, key string) int {
 	}
 }
 
-// decodeJSONL streams a JSONL file, appending one decoded T per non-empty line.
+// decodeJSONL streams a JSONL capture (all existing parts in ascending part
+// order), appending one decoded T per non-empty line.
 func decodeJSONL[T any](path string) ([]T, error) {
-	f, err := os.Open(path)
+	parts, err := debugretention.Parts(path)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-
-	out, err := ReadJSONL[T](f)
-	if err != nil {
-		return out, fmt.Errorf("read %s: %w", path, err)
+	if len(parts) == 0 {
+		return nil, os.ErrNotExist
+	}
+	var out []T
+	for _, p := range parts {
+		f, err := os.Open(p) // #nosec G304 -- capture file path from the resolved debug session dir
+		if err != nil {
+			return out, err
+		}
+		recs, readErr := ReadJSONL[T](f)
+		_ = f.Close()
+		out = append(out, recs...)
+		if readErr != nil {
+			return out, fmt.Errorf("read %s: %w", p, readErr)
+		}
 	}
 	return out, nil
 }
