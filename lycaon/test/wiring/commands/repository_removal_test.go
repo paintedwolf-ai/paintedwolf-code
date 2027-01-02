@@ -36,7 +36,7 @@ var repositoryShapes = map[string]struct {
 func seedRepository(t *testing.T, dir string) {
 	t.Helper()
 	testutil.FailErr(t, "create folder", os.MkdirAll(dir, 0o755))
-	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("Guidance.\n"), 0o644))
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "main.txt"), []byte("text\n"), 0o644))
 	gittest.InitCommit(t, dir, "seed")
 }
 
@@ -44,14 +44,25 @@ func seedRepository(t *testing.T, dir string) {
 func submodule(t *testing.T, main, dir string) {
 	t.Helper()
 	store := filepath.Join(main, ".git", "modules", "part")
+	testutil.FailErr(t, "create modules folder", os.MkdirAll(filepath.Dir(store), 0o755))
 	gittest.Run(t, main, "clone", "-q", "--separate-git-dir", store, main, dir)
 }
 
-var removalWays = map[string]func(path, away string) string{
-	"rm":     func(path, _ string) string { return `rm -rf '` + path + `'` },
-	"find":   func(path, _ string) string { return `find '` + path + `' -delete` },
-	"python": func(path, _ string) string { return `python3 -c 'import shutil; shutil.rmtree("` + path + `")'` },
-	"mv":     func(path, away string) string { return `mv '` + path + `' '` + away + `'` },
+// removalWays are the ways by which the host itself removes files.
+var removalWays = map[string]func(path, away string) (tool string, args map[string]any){
+	"rm":   func(path, _ string) (string, map[string]any) { return shellCall(`rm -rf '` + path + `'`) },
+	"find": func(path, _ string) (string, map[string]any) { return shellCall(`find '` + path + `' -delete`) },
+	"mv":   func(path, away string) (string, map[string]any) { return shellCall(`mv '` + path + `' '` + away + `'`) },
+	"python": func(path, _ string) (string, map[string]any) {
+		return "python", map[string]any{"code": `import os, shutil
+path = "` + path + `"
+shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+`}
+	},
+}
+
+func shellCall(program string) (string, map[string]any) {
+	return "command", map[string]any{"command": program}
 }
 
 type removalChat struct {
@@ -81,12 +92,18 @@ func newRemovalChat(t *testing.T, host *programHost) removalChat {
 	return c
 }
 
-func (c removalChat) run(t *testing.T, id, program string) (cards int) {
+func (c removalChat) run(t *testing.T, id, tool string, args map[string]any) (cards int) {
 	t.Helper()
 	before := approvalCards(t, c.commandProgramSession)
-	c.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": program}}}
+	c.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: tool, Args: args}}
 	promptDeciding(t, c.commandProgramSession, approveCard)
-	t.Logf("%s: %+v", program, c.outcome(t, id))
+	msgs, err := c.h.Store.Transcript.GetMessages(t.Context(), c.session)
+	testutil.FailErr(t, "get messages", err)
+	for _, msg := range msgs {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == id {
+			t.Logf("%s %v: %s\nquestions: %s", tool, args, msg.ToolResult.Content, storedCards(t, c.commandProgramSession))
+		}
+	}
 	return approvalCards(t, c.commandProgramSession) - before
 }
 
@@ -115,7 +132,8 @@ func TestAWholeRepositoryIsRemovedAlikeEveryWay(t *testing.T) {
 						dir, away = filepath.Join(c.scratch, "clone"), filepath.Join(c.project, "away")
 					}
 					made.make(t, c.main, dir)
-					cards := c.run(t, "remove", program(dir, away))
+					tool, args := program(dir, away)
+					cards := c.run(t, "remove", tool, args)
 					if present(dir) {
 						t.Fatalf("%s is still there", dir)
 					}
@@ -141,9 +159,29 @@ func TestAMoveOverARepositoryAsks(t *testing.T) {
 	c := newRemovalChat(t, newProgramHost(t))
 	seedRepository(t, filepath.Join(c.project, "clone"))
 	testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(c.project, "next"), 0o755))
-	cards := c.run(t, "replace", `mv -T '`+filepath.Join(c.project, "next")+`' '`+filepath.Join(c.project, "clone")+`'`)
+	tool, args := shellCall(`mv -T '` + filepath.Join(c.project, "next") + `' '` + filepath.Join(c.project, "clone") + `'`)
+	cards := c.run(t, "replace", tool, args)
 	if gone := !present(filepath.Join(c.project, "clone", ".git")); gone != (cards == 1) || cards > 1 {
 		t.Errorf("repository gone %t after %d questions", gone, cards)
+	}
+}
+
+// The instruction file in a repository belongs to the one question about it.
+func TestARepositoryWithInstructionsAsksOnce(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	c := newRemovalChat(t, newProgramHost(t))
+	dir := filepath.Join(c.project, "clone")
+	seedRepository(t, dir)
+	testutil.FailErr(t, "write instructions", os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("Guidance.\n"), 0o644))
+	tool, args := shellCall(`rm -rf '` + dir + `'`)
+	// The first call only brings the folder's instructions to the model.
+	cards := c.run(t, "first", tool, args)
+	if present(dir) {
+		cards += c.run(t, "second", tool, args)
+	}
+	if present(dir) || cards != 1 {
+		t.Errorf("present %t, %d questions", present(dir), cards)
 	}
 }
 
@@ -197,7 +235,8 @@ func TestARepositoryInUseOrInPartStays(t *testing.T) {
 				if what == "metadata in scratch" {
 					away = filepath.Join(c.project, "away")
 				}
-				cards := c.run(t, "remove", program(path, away))
+				tool, args := program(path, away)
+				cards := c.run(t, "remove", tool, args)
 				if git == filepath.Join(path, ".git") {
 					git = filepath.Join(git, "HEAD")
 				}
