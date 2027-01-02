@@ -11,7 +11,7 @@ import (
 func TestRecordGrantsSurviveProfileChanges(t *testing.T) {
 	load := func(declaration string) ToolProfile {
 		t.Helper()
-		p, err := ParseToolProfile([]byte("id: reader\ntools: {command: true, wait: true}\nwait_conditions: [http_ready]\n"+declaration), nil)
+		p, err := ParseToolProfile([]byte("id: reader\ntools: {command: true, wait: true}\ncommand_effects: [read_only]\nwait_conditions: [http_ready]\n"+declaration), nil)
 		testutil.FailErr(t, "load reader", err)
 		return cloneToolProfiles([]ToolProfile{p})[0]
 	}

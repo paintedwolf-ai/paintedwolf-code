@@ -221,6 +221,9 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return commandprogram.Produced(toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err)
 	}
+	if words := externalFields(request.Argv); len(words) > 0 && words[0].Value == "" {
+		return d.runEmptyWord(ctx, request, streams)
+	}
 	result, err = d.invokeExternal(ctx, request, streams)
 	if err == nil && result.Producer.Status == 0 && result.HostStop.IsZero() {
 		d.run.tc.RecordCheckoutUsed(context.WithoutCancel(ctx), d.paths.Cwd().Abs, request.Invocation.Identity.ExecutionID)
@@ -490,7 +493,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
-					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window})
+					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, NotStarted: func() { d.noteNotStarted(request) }, window: d.run.window})
 				})
 			}}, nil
 		},

@@ -54,6 +54,12 @@ const (
 	// RefusedIgnoredFilesNotKept is an ignored file in the way that can hold
 	// credentials.
 	RefusedIgnoredFilesNotKept RefusalReason = "ignored_files_not_kept"
+	// RefusedFolderHoldsRepository is a folder in a file's place that holds a Git
+	// repository of its own.
+	RefusedFolderHoldsRepository RefusalReason = "folder_holds_repository"
+	// RefusedFolderHoldsManyFiles is a folder in a file's place that holds more
+	// files than one restore may remove.
+	RefusedFolderHoldsManyFiles RefusalReason = "folder_holds_many_files"
 	// RefusedRepositoryChanged is a repository that is not as it was reviewed.
 	RefusedRepositoryChanged RefusalReason = "repository_changed"
 	// RefusedIndexEntryInvalid is an index change whose entries are missing,
@@ -111,6 +117,8 @@ var allRefusalReasonValues = []RefusalReason{
 	RefusedIgnoredFilesUnreadable,
 	RefusedIgnoredFilesTooLarge,
 	RefusedIgnoredFilesNotKept,
+	RefusedFolderHoldsRepository,
+	RefusedFolderHoldsManyFiles,
 	RefusedRepositoryChanged,
 	RefusedIndexEntryInvalid,
 	RefusedStashMissing,

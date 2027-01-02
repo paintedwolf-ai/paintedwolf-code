@@ -190,3 +190,46 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 		t.Fatalf("other denials name the record writes %v", none)
 	}
 }
+
+// Every tool shipped in v1.0.2 must translate when denied without falling away
+// silently or failing with missing_permission_successor. Each named predecessor
+// must carry its exact semantic mapping in both directions (denial and grant);
+// tools whose feature is gone or that wrote nothing translate to nothing.
+func TestEveryReleasedV102ToolTranslatesWhenDenied(t *testing.T) {
+	for _, tool := range toolcontract.ReleasedV102ToolInventory() {
+		if _, err := TranslateReleasedSelectors([]string{tool}, nil, nil, nil); err != nil {
+			t.Errorf("released v1.0.2 tool %q failed denial translation: %v", tool, err)
+		}
+	}
+	wantByTool := map[string][]string{
+		"delegate_dispatch":           {"instructions.insert", "workers.insert"},
+		"delegate_decompose":          {"blueprint_plans.insert"},
+		"request_budget":              nil,
+		"extend_worker_budget":        nil,
+		"decline_worker_budget":       nil,
+		"plan_append_review_evidence": nil,
+		"parse_decomposition":         nil,
+		"parse_delegation_plan":       nil,
+		"delegate_init":               nil,
+	}
+	for tool, want := range wantByTool {
+		gotDenied, err := TranslateReleasedSelectors([]string{tool}, nil, nil, nil)
+		testutil.FailErr(t, "TranslateReleasedSelectors("+tool+")", err)
+		if !slices.Equal(gotDenied, want) {
+			t.Errorf("denied %q = %v, want %v", tool, gotDenied, want)
+		}
+
+		p, err := ParseToolProfile([]byte("id: custom\ntools:\n  "+tool+": sticky\n"), PathScopeRegistry{})
+		testutil.FailErr(t, "ParseToolProfile grant "+tool, err)
+		gotGranted := slices.Sorted(maps.Keys(ProfileReach(p, nil, recordrelations.Topology{}).WriteOperations))
+		if !slices.Equal(gotGranted, want) {
+			t.Errorf("granted %q = %v, want %v", tool, gotGranted, want)
+		}
+		if p.Tools[tool] {
+			t.Errorf("granted retired tool %q remained in profile.Tools", tool)
+		}
+		if len(want) == 0 && !recordrelations.RetiredNoEffect(tool) {
+			t.Errorf("tool %q translates to nothing but is not declared in retired_no_effect", tool)
+		}
+	}
+}

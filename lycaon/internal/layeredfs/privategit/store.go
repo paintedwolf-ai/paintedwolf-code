@@ -758,9 +758,6 @@ func storeLeaseBoundAndIntactOnDisk(s *RetainedObjectStore, holder, leaseID stri
 	if holder != "" && l.holder != holder {
 		return false
 	}
-	if len(l.oids) == 0 && len(l.packs) == 0 {
-		return false
-	}
 	for p := range l.packs {
 		if _, err := os.Stat(filepath.Join(s.objectsDir, "pack", p+".pack")); err != nil {
 			return false

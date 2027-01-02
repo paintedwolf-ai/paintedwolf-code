@@ -114,6 +114,12 @@ type Citation struct {
 	Line    int
 	EndLine int
 	Excerpt string
+	// ArtifactRef is true when a handle citation also names a product of that
+	// call, as in `[command#31 artifact:<id>]`, `[command#31 artifact <id>]`, or
+	// `[command#31 artifact]`. Artifact holds the explicit full or shortened id
+	// when written, and is empty for bare `artifact`.
+	Artifact    string
+	ArtifactRef bool
 }
 
 // LinkForm is the Markdown syntax that produced a link.

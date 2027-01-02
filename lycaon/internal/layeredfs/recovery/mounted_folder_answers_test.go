@@ -24,11 +24,18 @@ const folderAnswerBound = 4 * time.Minute
 
 func mountedFolder(t *testing.T, cfg privategit.ManagerConfig) (mountedWorkflowHost, *privategit.Manager, *adapter.PreparedView, func(id string) *adapter.PreparedView) {
 	t.Helper()
+	return mountedProject(t, cfg, func(string) {})
+}
+
+// mountedProject mounts folders of a project that change has worked on.
+func mountedProject(t *testing.T, cfg privategit.ManagerConfig, change func(trunk string)) (mountedWorkflowHost, *privategit.Manager, *adapter.PreparedView, func(id string) *adapter.PreparedView) {
+	t.Helper()
 	base := t.TempDir()
 	trunk := filepath.Join(base, "project")
 	testutil.FailErr(t, "project", os.Mkdir(trunk, 0o700))
 	writeFile(t, filepath.Join(trunk, "tracked"), "original\n")
 	gittest.InitCommit(t, trunk, "base")
+	change(trunk)
 	cfg.BackingDir = filepath.Join(base, "git")
 	mgr, err := privategit.NewManager(cfg)
 	testutil.FailErr(t, "manager", err)

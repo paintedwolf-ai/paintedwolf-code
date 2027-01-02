@@ -73,26 +73,32 @@ func EvaluateDraftCitations(draft CloseoutDraft, resolved DraftCitationResolutio
 // AcceptedDraftReferences keeps the references that passed validation, bounded
 // like the draft's own metadata.
 func AcceptedDraftReferences(draft CloseoutDraft, resolved DraftCitationResolution) ([]CoordinatorCitedEvidence, []string, []string) {
-	rejected := make(map[int]bool, len(resolved.Occurrences))
-	resolutions := make(map[int]evidence.Resolution, len(resolved.Occurrences))
+	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
-		rejected[outcome.OccurrenceIndex] = outcome.Rejected()
-		resolutions[outcome.OccurrenceIndex] = outcome.Resolution
+		outcomes[outcome.OccurrenceIndex] = outcome
 	}
 	var cited []CoordinatorCitedEvidence
 	var urls, artifacts []string
 	for _, occurrence := range draft.Occurrences {
-		if rejected[occurrence.Index] || occurrence.Owner != DraftFieldSynthesis {
+		outcome := outcomes[occurrence.Index]
+		if outcome.Rejected() || occurrence.Owner != DraftFieldSynthesis {
 			continue
 		}
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink:
 			cited = append(cited, citedEvidenceFrom(*occurrence.Citation))
+			if outcome.ArtifactID != "" {
+				artifacts = append(artifacts, outcome.ArtifactID)
+			}
 		case citationmd.KindWebLink:
 			urls = append(urls, occurrence.Link.Destination)
 		case citationmd.KindArtifact:
-			artifacts = append(artifacts, occurrence.Artifact)
-			if h := resolutions[occurrence.Index].Handle; h != "" {
+			id := occurrence.Artifact
+			if outcome.ArtifactID != "" {
+				id = outcome.ArtifactID
+			}
+			artifacts = append(artifacts, id)
+			if h := outcome.Resolution.Handle; h != "" {
 				cited = append(cited, CoordinatorCitedEvidence{Evidence: h})
 			}
 		case citationmd.KindRepair, citationmd.KindReaderAddress:

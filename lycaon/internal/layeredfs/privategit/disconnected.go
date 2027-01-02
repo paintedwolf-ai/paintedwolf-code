@@ -18,13 +18,13 @@ type disconnectedRepository struct {
 type DisconnectedRepository struct{ State, Made RepositoryState }
 
 // MadeState is a repository as a worker got it. Records name its HEAD only by commit, so the branch is
-// taken from the repository's state now.
+// taken from the repository's state now. If that branch has moved, only the refs are known.
 func MadeState(now RepositoryState, headOID string, refs map[string]string) RepositoryState {
 	if now.Head == "" {
 		return RepositoryState{Detached: headOID, Refs: refs}
 	}
 	if refs[now.Head] != headOID {
-		return RepositoryState{}
+		return RepositoryState{Refs: refs}
 	}
 	return RepositoryState{Head: now.Head, Refs: refs}
 }

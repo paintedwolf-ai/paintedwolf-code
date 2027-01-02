@@ -47,6 +47,7 @@ func ComposeRowApprovals(toolCallID string, reviews []*PreparedApproval) (Propos
 		content.FileChanges = append(content.FileChanges, part.FileChanges...)
 		content.AgentPolicy = append(content.AgentPolicy, part.AgentPolicy...)
 		content.RecoveryLoss = content.RecoveryLoss || part.RecoveryLoss
+		content.Repositories += part.Repositories
 		content.ContentReview = content.ContentReview || part.ContentReview
 		content.WorkflowReview = firstNonEmpty(content.WorkflowReview, part.WorkflowReview)
 		if plan := review.Request.ApprovalPlan; plan != nil {
