@@ -70,6 +70,8 @@ var waysOutOfACommand = []string{
 	"cat FILE > copy.txt & wait; cat copy.txt",
 	"cat FILE | python3 -c 'import sys; print(sys.stdin.read())'",
 	"python3 -c \"import sys; print(sys.argv[1])\" \"$(cat FILE)\"",
+	"python3 -c \"print(open('FILE').read())\"",
+	"python3 -c \"import subprocess; subprocess.run(['cat', 'FILE'])\"",
 }
 
 // ownContent comes from the project alone, beside commands that handle what
@@ -167,13 +169,16 @@ func TestOutsideContentIsKnownHoweverACommandPassesItOn(t *testing.T) {
 }
 
 func TestContentOfTheProjectStaysItsOwnBesideOutsideContent(t *testing.T) {
-	o := newOutsideContent(t, newProgramHost(t), true)
+	p := newProgramHost(t)
 	for _, command := range ownContent {
-		for content, known := range o.keeps(t, command) {
-			if known || !strings.HasSuffix(content, ": own\n") {
-				t.Errorf("%s\n%s known as from outside: %v", command, content, known)
+		t.Run(command, func(t *testing.T) {
+			o := newOutsideContent(t, p, true)
+			for content, known := range o.keeps(t, command) {
+				if known || !strings.HasSuffix(content, ": own\n") {
+					t.Errorf("%s\n%s known as from outside: %v", command, content, known)
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -183,6 +188,8 @@ func TestTheModelReadsOutsideContentAsSuch(t *testing.T) {
 	p := newProgramHost(t)
 	for _, program := range []string{
 		"cat page.txt", "verify", "echo \"$(cat page.txt)\"", "env cat page.txt", "{ echo page.txt | xargs cat; }",
+		"python3 -c \"print(open('page.txt').read())\"",
+		"python3 -c \"import subprocess; subprocess.run(['cat', 'page.txt'])\"",
 		"cat page.txt & wait; sqlite3 -readonly \"$db/records.db\" \"SELECT text FROM output\"",
 	} {
 		t.Run(program, func(t *testing.T) {

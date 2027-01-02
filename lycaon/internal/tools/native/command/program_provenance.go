@@ -345,7 +345,7 @@ func (t *opProvenanceTracker) followRequest(request commandprogram.OperationRequ
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
 	inPipe := pipeIdentityOf(streams.Input)
 	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
-	tracker.setInputPipe(originPipeFromReader(streams.Input))
+	streams.Input = trackOriginInput(streams.Input, tracker)
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output, outClass.pipe, tracker)
 	streams.Error, errCounter = countProducerStream(streams.Error, errClass.pipe, tracker)

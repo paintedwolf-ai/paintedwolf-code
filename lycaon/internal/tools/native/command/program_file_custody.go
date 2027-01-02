@@ -31,6 +31,50 @@ func (r *programRun) lookupCustody(ctx context.Context, files []evidence.OriginF
 	return r.provenance.origins.ofAll(files, stored), nil
 }
 
+// externalReadableOrigins returns the external origins of held files an
+// external process launched in cwd can read. The host does not observe
+// individual file opens inside an external process or its children, so any
+// held external content in its readable folders travels with what it writes.
+func (r *programRun) externalReadableOrigins(ctx context.Context, cwd string) evidence.ExternalContent {
+	if r == nil {
+		return evidence.ExternalContent{}
+	}
+	stored, _, err := r.storedCustody(ctx)
+	if err != nil {
+		return unreadOrigin
+	}
+	var folders []evidence.OriginFile
+	addFolder := func(f evidence.OriginFile) {
+		if f.Named() && !slices.Contains(folders, f) {
+			folders = append(folders, f)
+		}
+	}
+	for _, root := range r.tc.Source.Roots {
+		if root.ID != "" {
+			addFolder(evidence.FileInRoot(root.ID, "."))
+		}
+	}
+	if cwd != "" {
+		addFolder(r.originFile(cwd))
+	}
+	if r.tc.Host.SessionScratchDir != "" {
+		addFolder(r.sessionFile("@scratch"))
+	}
+	if r.tc.Host.SessionOutputDir != "" {
+		addFolder(r.sessionFile("@output"))
+	}
+	var content evidence.ExternalContent
+	for _, folder := range folders {
+		content.Add(r.provenance.origins.of(folder, stored))
+		for _, origin := range r.provenance.origins.within(folder, stored) {
+			if origin.IsExternal() {
+				content.Add(origin.Content())
+			}
+		}
+	}
+	return content
+}
+
 // loadedCustody is the record as it was last read, without asking for newer ones.
 func (r *programRun) loadedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
 	r.provenance.storedMu.Lock()

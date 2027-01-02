@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -247,6 +248,70 @@ func originPipeFromReader(r io.Reader) originPipeReader {
 		return pr
 	}
 	return nil
+}
+
+// trackOriginInput attaches an input stream's origins to tracker only when the
+// command actually reads from it (or hands its OS descriptor to a child).
+func trackOriginInput(r io.Reader, tracker *opProvenanceTracker) io.Reader {
+	origin := originPipeFromReader(r)
+	if origin == nil || tracker == nil {
+		return r
+	}
+	tracked := &originTrackingReader{r: r, origin: origin, tracker: tracker}
+	if osIn, ok := r.(commandprogram.OSFileInput); ok {
+		return &originTrackingOSFileReader{originTrackingReader: tracked, osIn: osIn}
+	}
+	return tracked
+}
+
+type originTrackingReader struct {
+	r       io.Reader
+	origin  originPipeReader
+	tracker *opProvenanceTracker
+	once    sync.Once
+}
+
+func (r *originTrackingReader) note() {
+	r.once.Do(func() {
+		r.tracker.setInputPipe(r.origin)
+	})
+}
+
+func (r *originTrackingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.note()
+	}
+	return n, err
+}
+
+func (r *originTrackingReader) PipeIdentity() any {
+	if p, ok := r.r.(commandprogram.StreamPipeIdentity); ok {
+		return p.PipeIdentity()
+	}
+	return nil
+}
+
+func (r *originTrackingReader) NegotiateTypedConsumer(ctx context.Context, spec commandprogram.TypedPipeConsumerSpec) (*commandprogram.TypedPipeReceiver, bool) {
+	cons, ok := r.r.(commandprogram.TypedPipeConsumer)
+	if !ok {
+		return nil, false
+	}
+	recv, accepted := cons.NegotiateTypedConsumer(ctx, spec)
+	if accepted {
+		r.note()
+	}
+	return recv, accepted
+}
+
+type originTrackingOSFileReader struct {
+	*originTrackingReader
+	osIn commandprogram.OSFileInput
+}
+
+func (r *originTrackingOSFileReader) MaterializeOSFile() (*os.File, error) {
+	r.note()
+	return r.osIn.MaterializeOSFile()
 }
 
 // countingStreamWriter records whether a producer wrote to its stream, which

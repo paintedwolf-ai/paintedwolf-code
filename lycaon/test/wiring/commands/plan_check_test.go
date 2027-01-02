@@ -69,7 +69,7 @@ func TestARecordChangeKeepsItsOwnStatusUnderVerify(t *testing.T) {
 	}{
 		{"an update", "UPDATE plan SET state='done' WHERE id = 1", false},
 		{"a failed update", "UPDATE plan SET state='no such state' WHERE id = 1", true},
-		{"a failed insert", "INSERT INTO plan (title, state) VALUES ('more', 'no such state')", true},
+		{"a failed insert", "INSERT INTO plan (label, state) VALUES ('more', 'no such state')", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			program := `sqlite3 "$db/records.db" "` + c.statement + `" | verify`
