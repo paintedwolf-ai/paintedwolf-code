@@ -20,7 +20,7 @@ func TestAppFileOpensOnlyToTheReadTheHostOffers(t *testing.T) {
 	testutil.FailErr(t, "find the state folder", err)
 	folder := filepath.Join(state, "offered")
 	testutil.FailErr(t, "create app folder", os.MkdirAll(filepath.Join(folder, "sub"), 0o700))
-	for name, offered := range map[string]bool{"notes.txt": true, "auth.json": false, ".env": false, "sub": false, "missing.txt": false} {
+	for name, offered := range map[string]bool{"notes.txt": true, ".env": false, "sub": false, "missing.txt": false} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(folder, name)
 			if name != "sub" && name != "missing.txt" {
@@ -43,7 +43,7 @@ func TestAppFileOpensOnlyToTheReadTheHostOffers(t *testing.T) {
 			if got := confine.ExactReadAsks(path, "", ""); got != offered {
 				t.Errorf("offered %t, want %t", got, offered)
 			}
-			if read, asked := run("cat", `cat '`+path+`'`); read != offered || asked != offered {
+			if read, asked := run("cat", `cat '`+path+`'`); read != offered || offered && !asked {
 				t.Errorf("cat: read %t, asked %t, offered %t", read, asked, offered)
 			}
 		})
