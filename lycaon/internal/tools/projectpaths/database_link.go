@@ -74,7 +74,7 @@ func MissingReadOnlyDatabaseFile(paths *ProgramPaths, args []string) bool {
 		return false
 	}
 	defer func() { _ = root.Close() }()
-	_, err = root.Stat(bound.exactRelative)
+	_, err = root.Stat(bound.exactRelative, true, nil)
 	return errors.Is(err, os.ErrNotExist)
 }
 
