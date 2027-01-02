@@ -2,16 +2,12 @@ package turnguards
 
 import (
 	"context"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,29 +32,6 @@ func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
 		},
 		RepoKnownEmpty: func(ctx context.Context, workspacePath string) bool {
 			return repoinfo.MeasuredEmpty(ctx, m.repoProvider, workspacePath)
-		},
-		RosterHasFileReader: func(ctx context.Context, sess *api.Session) bool {
-			var declared []string
-			if m.coordinatorFrame != nil && sess != nil {
-				if frame, err := m.coordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess); err == nil {
-					declared = frame.RunContext.AllowedAgents
-				}
-			}
-			if len(declared) == 0 {
-				declared = spawn.AmbientAllowedAgents()
-			}
-			rootCount := 0
-			repoEmpty := false
-			if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
-				rootCount = 1
-				repoEmpty = repoinfo.MeasuredEmpty(ctx, m.repoProvider, strings.TrimSpace(sess.WorkspacePath))
-			}
-			surfaceID := ""
-			if m.surface != nil && sess != nil {
-				surfaceID = m.surface.PromptTurnSurfaceID(sess.ID)
-			}
-			roster := inject.ResolveAgentRoster(surfaceID, declared, rootCount, repoEmpty, true)
-			return prompts.RosterHasFileReader(roster.Effective)
 		},
 	}
 }

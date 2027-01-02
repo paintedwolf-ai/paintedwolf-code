@@ -36,7 +36,6 @@ type WorkerSummaryFinalizeOpts struct {
 	ProjectRoots      []projectroot.RootRef
 	ActiveRootID      string
 	AgentType         string
-	WorkspaceCheck    workercompletion.WorkspaceChangeChecker
 	Ledger            guidance.EvidenceLedgerReader
 	// Pipeline is required for blocking worker.report_check Decisions.
 	Pipeline        *oar.GuardPipeline
@@ -247,7 +246,7 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 	evaluated, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{
 		AgentType: agentType, MissingReport: !opts.SpendLimitReached, SpendLimitReached: opts.SpendLimitReached,
 		ChildSessionID: childSessionID, ChildMessages: messages, ProjectDir: opts.ProjectDir, ProjectRoots: opts.ProjectRoots,
-		ActiveRootID: opts.ActiveRootID, WorkspaceCheck: opts.WorkspaceCheck, Hints: opts.WorkflowHints, Ledger: opts.Ledger,
+		ActiveRootID: opts.ActiveRootID, Hints: opts.WorkflowHints, Ledger: opts.Ledger,
 		Pipeline: opts.Pipeline, Reach: opts.Reach,
 	})
 	if err != nil {

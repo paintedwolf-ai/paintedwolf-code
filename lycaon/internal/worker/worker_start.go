@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -256,7 +257,7 @@ func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, ident
 	if err := s.selectHandover(ctx, tctx, &identity.Charter, p); err != nil {
 		return err
 	}
-	if err := checkStartFilesExist(ctx, s.deps, tctx, home, task, identity.ReviewOf); err != nil {
+	if err := checkStartFilesExist(tctx, home, task, identity.ReviewOf, identity.WorkflowWorkID); err != nil {
 		return err
 	}
 	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
@@ -416,29 +417,47 @@ func startOutcome(start PreparedStart, round StartedRound) StartOutcome {
 	}
 }
 
-// checkStartFilesExist refuses a worker start when a path named in files does
-// not exist in the project, naming other chat folders (such as $scratch or
-// another attached root) where a file of that name exists.
-func checkStartFilesExist(ctx context.Context, deps StartDeps, tctx tools.ToolContext, home project.ProjectScope, task *api.WorkerTask, reviewOf string) error {
-	if task == nil || len(task.Files) == 0 || !home.HasRoots || strings.TrimSpace(reviewOf) != "" {
+// checkStartFilesExist refuses a read-only worker start whose files come from
+// the row itself when a named project file does not exist, naming other chat
+// folders (such as $scratch or another attached root) where a file of that name
+// exists.
+func checkStartFilesExist(tctx tools.ToolContext, home project.ProjectScope, task *api.WorkerTask, reviewOf, workflowWorkID string) error {
+	if task == nil || len(task.Files) == 0 || !home.HasRoots {
 		return nil
 	}
-	if baseID, err := resolveTaskBaseResultID(ctx, deps, *task); err == nil && baseID != "" {
+	if task.EffectiveScope().IsWrite() || len(task.AfterWorkers) > 0 {
+		return nil
+	}
+	if strings.TrimSpace(reviewOf) != "" || strings.TrimSpace(task.EffectiveScope().BaseOverlayID) != "" {
+		return nil
+	}
+	if strings.TrimSpace(workflowWorkID) != "" || strings.TrimSpace(task.WorkflowWorkID) != "" {
+		return nil
+	}
+	roots := home.Roots
+	if len(roots) == 0 && strings.TrimSpace(home.WorkspacePath) != "" {
+		roots = []projectroot.RootRef{{ID: home.WorkspaceRootID, Path: home.WorkspacePath, IsPrimary: true}}
+	}
+	if len(roots) == 0 {
 		return nil
 	}
 	for _, raw := range task.Files {
 		name := strings.TrimSpace(raw)
-		if name == "" || strings.HasPrefix(name, workerScratchPrefix) {
+		if name == "" {
 			continue
 		}
-		target, rel, checkedRoot := resolveStartFile(home, name)
-		if target == "" {
+		if _, _, ok := projectroot.SessionAddress(name); ok {
 			continue
 		}
-		if _, err := os.Stat(target); err == nil {
+		target, chosen, err := projectroot.ResolveAbs(roots, home.WorkspaceRootID, name)
+		if err != nil {
 			continue
 		}
-		foundIn := findStartFileElsewhere(tctx.Host.SessionScratchDir, home, checkedRoot, rel)
+		if _, err := os.Stat(target); err == nil || !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		rel := projectroot.ScopeRel(chosen, target)
+		foundIn := findStartFileElsewhere(tctx.Host.SessionScratchDir, roots, chosen, rel)
 		reason := fmt.Sprintf("%s does not exist in the project", name)
 		if len(foundIn) > 0 {
 			reason = fmt.Sprintf("%s does not exist in the project; found in %s", name, strings.Join(foundIn, ", "))
@@ -455,43 +474,31 @@ func checkStartFilesExist(ctx context.Context, deps StartDeps, tctx tools.ToolCo
 	return nil
 }
 
-func resolveStartFile(home project.ProjectScope, name string) (target, rel, rootPath string) {
-	if strings.HasPrefix(name, "@") {
-		label, rest, ok := strings.Cut(name[1:], "/")
-		if !ok || label == "" || rest == "" {
-			return "", "", ""
-		}
-		for _, r := range home.Roots {
-			if strings.EqualFold(strings.TrimSpace(r.Label), label) && strings.TrimSpace(r.Path) != "" {
-				clean := filepath.Clean(filepath.FromSlash(rest))
-				return filepath.Join(r.Path, clean), clean, r.Path
+func findStartFileElsewhere(scratchDir string, roots []projectroot.RootRef, checked projectroot.RootRef, rel string) []string {
+	if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return nil
+	}
+	var found []string
+	if dir := strings.TrimSpace(scratchDir); dir != "" {
+		if cand, err := projectroot.SessionPath(dir, rel); err == nil {
+			if _, err := os.Stat(cand); err == nil {
+				found = append(found, "$scratch ("+workerScratchPrefix+rel+")")
 			}
 		}
-		return "", "", ""
 	}
-	if strings.TrimSpace(home.WorkspacePath) == "" {
-		return "", "", ""
-	}
-	clean := filepath.Clean(filepath.FromSlash(name))
-	return filepath.Join(home.WorkspacePath, clean), clean, home.WorkspacePath
-}
-
-func findStartFileElsewhere(scratchDir string, home project.ProjectScope, checkedRoot, rel string) []string {
-	var found []string
-	slash := filepath.ToSlash(rel)
-	if dir := strings.TrimSpace(scratchDir); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, rel)); err == nil {
-			found = append(found, "$scratch ("+workerScratchPrefix+slash+")")
-		}
-	}
-	for _, r := range home.Roots {
+	checkedPath := filepath.Clean(strings.TrimSpace(checked.Path))
+	for _, r := range roots {
 		rp := strings.TrimSpace(r.Path)
-		if rp == "" || rp == checkedRoot {
+		if rp == "" || (checked.ID != "" && r.ID == checked.ID) || filepath.Clean(rp) == checkedPath {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(rp, rel)); err == nil {
+		cand, _, err := projectroot.ResolveAbs([]projectroot.RootRef{{ID: r.ID, Label: r.Label, Path: rp, IsPrimary: true}}, r.ID, rel)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(cand); err == nil {
 			if label := strings.TrimSpace(r.Label); label != "" {
-				found = append(found, "@"+label+" (@"+label+"/"+slash+")")
+				found = append(found, "@"+label+" (@"+label+"/"+rel+")")
 			}
 		}
 	}

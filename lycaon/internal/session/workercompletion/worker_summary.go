@@ -2,6 +2,7 @@ package workercompletion
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -31,15 +32,12 @@ type WorkerSummaryEvalInput struct {
 	ChildSessionID    string
 	ChildMessages     []api.Message
 	ProjectDir        string
-	// BaseRevision is the worker leg's recorded Git base revision, if any.
-	BaseRevision string
 	// ProjectRoots are the session's folder roots for @label citation keys.
 	ProjectRoots []projectroot.RootRef
 	ActiveRootID string
 	// Checkout holds those folders in the worker's own copy, if it has one.
 	Checkout         []projectroot.RootRef
 	WorkspaceChanges *WorkspaceChangeObservation
-	WorkspaceCheck   WorkspaceChangeChecker
 	Ledger           guidance.EvidenceLedgerReader
 	// SessionLedger holds the observations of all rounds of the worker.
 	SessionLedger guidance.EvidenceLedgerReader
@@ -185,6 +183,12 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		audit.passVacuous("url_citations", "URL citations", "No URL citations in report")
 	}
 
+	if !api.CompletionLegStatus(report.LegStatus).IsUnfinished() &&
+		in.WorkspaceChanges != nil && in.WorkspaceChanges.Err != nil &&
+		!errors.Is(in.WorkspaceChanges.Err, ErrNoSettledObservation) {
+		return WorkerSummaryEvalResult{}, fmt.Errorf("inspect worker changes: %w", in.WorkspaceChanges.Err)
+	}
+
 	return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
 }
 
@@ -266,7 +270,6 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 		return
 	}
 	gc.Workers.AgentIsScout = prompts.AgentIsReadScout(agentType)
-	gc.Workers.AgentIsImplementer = isImplementerAgent(agentType)
 	gc.Grounding.WorkerSummaryPresent = !obs.NoProse && !obs.MissingReport && !obs.SpendLimitReached
 	if obs.MissingReport {
 		gc.Rejection.Missing = true

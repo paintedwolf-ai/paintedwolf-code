@@ -46,7 +46,6 @@ type Summaries struct {
 	cards           ParentCards
 	changed         *ChangedSummaries
 	grounding       GroundingReset
-	workspaceCheck  workercompletion.WorkspaceChangeChecker
 	workflowHints   *guidance.HintConfig
 	oarPipeline     *oar.GuardPipeline
 	inspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
@@ -93,8 +92,7 @@ func (m *Summaries) SetProgramsLeft(left func(task *api.WorkerTask) bool) { m.pr
 func (m *Summaries) SetTasks(p workerresults.TaskLookup) { m.tasks = p }
 func (m *Summaries) SetDecisions(p SummaryDecisions)     { m.decisions = p }
 func (m *Summaries) SetGrounding(p GroundingReset)       { m.grounding = p }
-func (m *Summaries) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
-	m.workspaceCheck = check
+func (m *Summaries) SetEvaluation(hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.workflowHints = hints
 	m.oarPipeline = pipeline
 }

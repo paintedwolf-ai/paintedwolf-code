@@ -77,3 +77,21 @@ func TestMiscountedValuePairsTruncateAndRedactSecrets(t *testing.T) {
 		t.Fatalf("Pairs = %q, want redacted secret, truncated long value, and missing column", got.Pairs)
 	}
 }
+
+func TestMiscountedValuePairsRedactSecretsWithDoubleSpacesAndNewlines(t *testing.T) {
+	secret := "line1  two-spaces\nline2"
+	tokens := []string{
+		"INSERT", "INTO", "deliveries", "(", "summary", ",", "findings", ",", "coverage_gaps", ")",
+		"VALUES", "(", "'" + secret + "'", ",", "'ok'", ")",
+	}
+	got, _ := miscounted(tokens, stubSecretText{secret: secret}.Shown)
+	if got == nil {
+		t.Fatal("miscounted returned nil")
+	}
+	if strings.Contains(got.Pairs, "line1") || strings.Contains(got.Pairs, "line2") {
+		t.Fatalf("Pairs leaked multi-space/newline secret: %q", got.Pairs)
+	}
+	if !strings.Contains(got.Pairs, "[secret]") {
+		t.Fatalf("Pairs = %q, want masked secret", got.Pairs)
+	}
+}

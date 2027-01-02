@@ -142,7 +142,6 @@ type WorkersFacts struct {
 	MaxReadWorkers          int64
 	MaxWriteWorkers         int64
 	AgentIsScout            bool
-	AgentIsImplementer      bool
 }
 
 type GroundingFacts struct {
@@ -152,8 +151,6 @@ type GroundingFacts struct {
 	ClaimsCompletion           bool
 	HasMatchingLedgerJob       bool
 	WorkerSummaryPresent       bool
-	WorkerArtifactPresent      bool
-	WorkerArtifactMeasured     bool
 	CitationUnverifiable       bool
 	ScoutSurveyEvidencePresent bool
 	SurfaceClaimUngrounded     bool

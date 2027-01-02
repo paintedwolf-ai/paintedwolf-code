@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -111,13 +110,11 @@ func TestEvaluateWorkerSummaryCommandWithDirtyWorkspaceIsComplete(t *testing.T) 
 		},
 		{Role: api.MessageRoleTool, Content: "generated 1 file"},
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
-		AgentType:      orchestration.ProfileImplementer,
-		Report:         workercompletion.WorkerCompletionReport{Brief: "Ran code generator; new file landed on disk."},
-		ChildMessages:  msgs,
-		ProjectDir:     dir,
-		WorkspaceCheck: checker,
+		AgentType:     orchestration.ProfileImplementer,
+		Report:        workercompletion.WorkerCompletionReport{Brief: "Ran code generator; new file landed on disk."},
+		ChildMessages: msgs,
+		ProjectDir:    dir,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 	if eval.Status != "complete" {

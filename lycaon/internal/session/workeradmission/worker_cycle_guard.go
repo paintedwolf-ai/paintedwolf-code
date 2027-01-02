@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,9 +23,6 @@ type WorkerCycleGuardDeps struct {
 	PendingObligations func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	// RepoKnownEmpty reports whether the session workspace is empty.
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
-	// RosterHasFileReader reports whether this chat's effective worker roster
-	// includes a read-only agent that can open project files.
-	RosterHasFileReader func(ctx context.Context, sess *api.Session) bool
 	// Starting are the workers that the same request starts before this one. One
 	// that waits for another worker takes no slot.
 	Starting []api.WorkerTask
@@ -65,11 +63,11 @@ func ObserveTaskDispatch(
 	}
 	publishTaskScopeFacts(gc, scope, caps, agentType)
 	gc.Workers.ProfileMutationCapable = identity.MutationCapable
-	if deps.RosterHasFileReader != nil {
-		gc.Workers.RosterHasFileReader = deps.RosterHasFileReader(ctx, sess)
-	}
 	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, identity, gc)
 	if code := ValidateTaskScopeForProfile(identity.MutationCapable, true, scope); code != "" {
+		if code == policycode.TaskScopeWriteRequired.String() {
+			gc.Workers.RosterHasFileReader = prompts.RosterHasFileReader(toolpolicy.StartableAgents(ctx))
+		}
 		observeCoordinatorTaskScope(gc, code, scope, nil, caps, agentType, "")
 		return nil
 	}

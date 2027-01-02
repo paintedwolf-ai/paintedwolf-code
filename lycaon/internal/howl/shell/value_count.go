@@ -174,10 +174,11 @@ func formatSQLTokens(tokens []string, redact func(string) string) string {
 		}
 		b.WriteString(tok)
 	}
-	s := strings.Join(strings.Fields(b.String()), " ")
+	raw := b.String()
 	if redact != nil {
-		s = redact(s)
+		raw = redact(raw)
 	}
+	s := strings.Join(strings.Fields(raw), " ")
 	if utf8.RuneCountInString(s) > maxFaultText {
 		runes := []rune(s)
 		return string(runes[:maxFaultText]) + "…"

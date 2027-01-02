@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -1118,4 +1119,137 @@ func TestWorkerStartRefusesMissingFileAndNamesScratch(t *testing.T) {
 	t.Run("scratch_handover_path_accepted", func(t *testing.T) {
 		testutil.FailErr(t, "prepare with $scratch path", prepareWithFiles([]any{"$scratch/seating.md"}))
 	})
+}
+
+func TestCheckStartFilesExistPolicyAndResolver(t *testing.T) {
+	parentDir := t.TempDir()
+	rootDir := filepath.Join(parentDir, "project")
+	otherRoot := filepath.Join(parentDir, "docs")
+	scratchDir := filepath.Join(parentDir, "scratch")
+	outsideExists := filepath.Join(parentDir, "outside-exists.txt")
+	outsideMissing := filepath.Join(parentDir, "outside-missing.txt")
+	for _, dir := range []string{rootDir, otherRoot, scratchDir} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o755))
+	}
+	testutil.FailErr(t, "write outside", os.WriteFile(outsideExists, []byte("secret"), 0o644))
+	testutil.FailErr(t, "write scratch", os.WriteFile(filepath.Join(scratchDir, "seating.md"), []byte("seats"), 0o644))
+	testutil.FailErr(t, "write docs", os.WriteFile(filepath.Join(otherRoot, "spec.md"), []byte("spec"), 0o644))
+	testutil.FailErr(t, "write present", os.WriteFile(filepath.Join(rootDir, "present.go"), []byte("package main"), 0o644))
+
+	home := project.ProjectScope{
+		ProjectID:       "p1",
+		WorkspaceRootID: "root-id",
+		WorkspacePath:   rootDir,
+		HasRoots:        true,
+		Roots: []projectroot.RootRef{
+			{ID: "root-id", Label: "project", Path: rootDir, IsPrimary: true},
+			{ID: "docs-id", Label: "docs", Path: otherRoot},
+		},
+	}
+	tctx := tools.ToolContext{Host: tools.HostContext{SessionScratchDir: scratchDir}}
+
+	for _, tc := range []struct {
+		name           string
+		task           api.WorkerTask
+		reviewOf       string
+		workflowWorkID string
+		wantRefused    bool
+	}{
+		{
+			name:        "write_worker_allows_missing_even_when_in_scratch",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, Files: []string{"seating.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "after_workers_allows_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AfterWorkers: []string{"job-1"}, Files: []string{"seating.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "base_result_allows_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead, BaseOverlayID: "job-base"}, Files: []string{"seating.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "review_of_allows_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"seating.md"}},
+			reviewOf:    "result-1",
+			wantRefused: false,
+		},
+		{
+			name:           "planned_leg_allows_missing",
+			task:           api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"seating.md"}},
+			workflowWorkID: "leg-1",
+			wantRefused:    false,
+		},
+		{
+			name:        "escaping_relative_existing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"../outside-exists.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "escaping_relative_missing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"../outside-missing.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "escaping_label_existing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/../outside-exists.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "escaping_label_missing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/../outside-missing.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_outside_existing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{outsideExists}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_outside_missing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{outsideMissing}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_inside_root_present_not_double_joined",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{filepath.Join(rootDir, "present.go")}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_inside_root_missing_refused",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{filepath.Join(rootDir, "missing.go")}},
+			wantRefused: true,
+		},
+		{
+			name:        "label_present_accepted",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/spec.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "label_missing_refused",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/absent.md"}},
+			wantRefused: true,
+		},
+		{
+			name:        "non_not_exist_stat_error_not_reported_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"present.go/child.txt"}},
+			wantRefused: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkStartFilesExist(tctx, home, &tc.task, tc.reviewOf, tc.workflowWorkID)
+			rej := toolrejection.AsToolReject(err)
+			if tc.wantRefused {
+				if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "files" {
+					t.Fatalf("got %v, want TOOL_ARGS_INVALID at files", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("got %v, want accepted", err)
+			}
+		})
+	}
 }

@@ -405,8 +405,6 @@ func workersDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) int64 { return gc.Workers.MaxWriteWorkers }),
 		bindScalar(KeyAgentIsScout, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Workers.AgentIsScout }),
-		bindScalar(KeyAgentIsImplementer, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Workers.AgentIsImplementer }),
 	}
 }
 
@@ -427,10 +425,6 @@ func groundingDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Grounding.HasMatchingLedgerJob }),
 		bindScalar(KeyWorkerSummaryPresent, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Grounding.WorkerSummaryPresent }),
-		bindScalar(KeyWorkerArtifactPresent, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Grounding.WorkerArtifactPresent }),
-		bindScalar(KeyWorkerArtifactMeasured, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Grounding.WorkerArtifactMeasured }),
 		bindScalar(KeyCitationUnverifiable, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Grounding.CitationUnverifiable }),
 		bindScalar(KeyScoutSurveyEvidencePresent, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
