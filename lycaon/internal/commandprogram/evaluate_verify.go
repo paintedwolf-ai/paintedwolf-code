@@ -183,16 +183,18 @@ func (r *CheckRun) output(w io.Writer) *checkOutput {
 
 // writer is the output for commands that write to it themselves. It keeps the
 // source lines they record when its reader does.
-func (o *checkOutput) writer() io.Writer {
-	if located, ok := o.w.(LocatedWriter); ok {
-		return locatedCheckOutput{checkOutput: o, target: located}
+func (o *checkOutput) writer(ctx context.Context, memory *toolcontract.ProgramMemory) io.Writer {
+	if lines, ok := o.w.(SourceMappingRecorder); ok {
+		return locatedCheckOutput{checkOutput: o, lines: lines, ctx: ctx, memory: memory}
 	}
 	return o
 }
 
 type locatedCheckOutput struct {
 	*checkOutput
-	target LocatedWriter
+	lines  SourceMappingRecorder
+	ctx    context.Context
+	memory *toolcontract.ProgramMemory
 }
 
 func (o locatedCheckOutput) WriteLocated(p []byte) (int, int64, error) {
@@ -204,11 +206,11 @@ func (o locatedCheckOutput) WriteLocated(p []byte) (int, int64, error) {
 }
 
 func (o locatedCheckOutput) RecordSourceMapping(mapping toolcontract.StreamSourceMapping) error {
-	return o.target.RecordSourceMapping(mapping)
+	return o.lines.RecordSourceMapping(mapping)
 }
 
 func (o locatedCheckOutput) MappingAdmission() (context.Context, *toolcontract.ProgramMemory) {
-	return o.target.MappingAdmission()
+	return o.ctx, o.memory
 }
 
 // verifyCommand runs one verify command on behalf of a frame.
@@ -383,7 +385,7 @@ func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *Check
 	g.judged, g.work = true, work
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
-	g.io.setWriter(1, judged.output(f.io.streams.Output).writer())
+	g.io.setWriter(1, judged.output(f.io.streams.Output).writer(ctx, f.e.ports.Memory))
 	ctx = judgedContext(ctx, judged.Reading)
 	_, err = g.sourceText(ctx, run, s, checkUnit(judged.Check.Text), judged.Check.Text, CheckCommand)
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
