@@ -9,9 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -126,5 +129,101 @@ func TestFolderTableDatabaseRefusalNamesSessionDatabases(t *testing.T) {
 		if !strings.Contains(obs.Body, want) {
 			t.Fatalf("folder-table refusal did not name session folder database %s:\n%s", want, obs.Body)
 		}
+	}
+}
+
+func TestStepRefusalUsesTrueWorkflowPhaseAndLaterSteps(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	ctx := t.Context()
+	stock, err := LoadStock(ctx)
+	contractcheck.FailErr(t, "load stock", err)
+	coordinators, err := hoststate.CoordinatorStates(ctx)
+	contractcheck.FailErr(t, "load coordinator states", err)
+	workers, err := hoststate.WorkerStates(ctx)
+	contractcheck.FailErr(t, "load worker states", err)
+	all, err := buildOARAuthorityCells(ctx, stock, coordinators, workers)
+	contractcheck.FailErr(t, "build authority cells", err)
+	h, err := oarproducers.NewHarness(stock.Catalog, stock.Schemas, stock.Engine())
+	contractcheck.FailErr(t, "build harness", err)
+	ops, err := loadSampleCommandOps()
+	contractcheck.FailErr(t, "load sample ops", err)
+	baseProfiles, err := sandbox.LoadToolProfilesWithCatalog(stock.Catalog)
+	contractcheck.FailErr(t, "load base profiles", err)
+	defs := make([]toolcontract.OperationDefinition, 0, len(ops))
+	for _, op := range ops {
+		defs = append(defs, op.def)
+	}
+	var mutationOp sampleCommandOp
+	for _, op := range ops {
+		if op.class == toolcontract.CommandMutation {
+			mutationOp = op
+			break
+		}
+	}
+	findCell := func(surfaceID string, mode api.SessionMode) oarproducers.AuthCell {
+		t.Helper()
+		for _, c := range all {
+			if c.Role == "coordinator" && c.Mode == mode && c.Posture == api.SessionPostureOrchestrate && c.SurfaceID == surfaceID {
+				return c
+			}
+		}
+		t.Fatalf("no coordinator cell for surface=%s mode=%s posture=orchestrate", surfaceID, mode)
+		return oarproducers.AuthCell{}
+	}
+
+	cases := []struct {
+		name           string
+		surfaceID      string
+		wantPhase      string
+		wantLaterClaim bool
+	}{
+		{
+			name:           "recon-pack middle step execute (implement_routing) has no later mutation step",
+			surfaceID:      "implement_routing",
+			wantPhase:      "execute",
+			wantLaterClaim: false,
+		},
+		{
+			name:           "recon-pack last step report (implement_synthesis) names phase not surface",
+			surfaceID:      "implement_synthesis",
+			wantPhase:      "report",
+			wantLaterClaim: false,
+		},
+		{
+			name:           "chat without workflow on implement_routing omits step name and later claim",
+			surfaceID:      "implement_routing",
+			wantPhase:      "",
+			wantLaterClaim: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cell := findCell(tc.surfaceID, api.SessionModeAgent)
+			exec, err := realExecutorForCell(baseProfiles, cell)
+			contractcheck.FailErr(t, "build executor", err)
+			surf, err := exec.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
+				ProfileID: cell.ProfileID,
+				SurfaceID: cell.SurfaceID,
+			}, defs)
+			contractcheck.FailErr(t, "freeze surface", err)
+			reject := toolrejection.AsToolReject(surf.ValidateOperation(mutationOp.bound))
+			if reject == nil || reject.Code != policycode.CommandEffectNotAllowed {
+				t.Fatalf("want COMMAND_EFFECT_NOT_ALLOWED, got %+v", reject)
+			}
+			obs := h.ObserveRejectedTool(ctx, cell, "command", nil, reject)
+			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Body == "" {
+				t.Fatalf("refusal lost text: %+v", obs)
+			}
+			if strings.Contains(obs.Body, tc.surfaceID) {
+				t.Errorf("refusal leaked surface ID %q instead of phase name:\n%s", tc.surfaceID, obs.Body)
+			}
+			if tc.wantPhase != "" && !strings.Contains(obs.Body, fmt.Sprintf("step **%s**", tc.wantPhase)) {
+				t.Errorf("refusal missing phase name %q:\n%s", tc.wantPhase, obs.Body)
+			}
+			hasLater := strings.Contains(obs.Body, "a later step of this workflow")
+			if hasLater != tc.wantLaterClaim {
+				t.Errorf("refusal later-step claim = %v, want %v:\n%s", hasLater, tc.wantLaterClaim, obs.Body)
+			}
+		})
 	}
 }
