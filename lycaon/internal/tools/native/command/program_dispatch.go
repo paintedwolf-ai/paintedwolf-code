@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // NativeOperation binds one catalog command to its existing typed owner under
@@ -391,17 +390,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		reject := tools.AskModeReject("command")
 		reject.Data["command"] = command
 		reject.Data["reason"] = "external_exec"
-		if d.run.sessions != nil {
-			sessionID := d.run.tc.ChatSessionID()
-			if sessionID == "" {
-				sessionID = d.run.tc.Identity.SessionID
-			}
-			if sess, err := d.run.sessions.Get(ctx, sessionID); err == nil && sess != nil && sess.Mode != "" {
-				reject.Data[commandsurface.RejectSessionMode] = string(sess.Mode)
-				if sess.Mode == api.SessionModeAgent {
-					reject.Data[commandsurface.RejectModeDenied] = true
-				}
-			}
+		if cause, err := tools.AskModeRefusalCause(ctx, d.run.tc, d.run.sessions); err == nil {
+			reject.Data[commandsurface.RejectRefusalCause] = string(cause)
 		}
 		if request.Gap != nil {
 			if forms := d.nativeForms(ctx, request.Gap); forms != "" {

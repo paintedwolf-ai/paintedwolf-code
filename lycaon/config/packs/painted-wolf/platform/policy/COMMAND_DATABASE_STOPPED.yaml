@@ -39,7 +39,7 @@ x-paintedwolf-reasons:
     unknown_object:
       cause: >-
         {% if paintedwolf.database_missing_column %}{{ paintedwolf.database_missing_table }} has no column {{ paintedwolf.database_missing_column }}.{% if paintedwolf.database_columns %} Available columns: {{ paintedwolf.database_columns }}{% if paintedwolf.database_columns_more %} and {{ paintedwolf.database_columns_more }} more{% endif %}.{% endif %}{% else %}{% if paintedwolf.database_missing_table %}{% if paintedwolf.database_table_in_folder %}This database has no table {{ paintedwolf.database_missing_table }}. It is in the database of each folder.{% else %}{% if paintedwolf.database_table_in_records %}This database has no table {{ paintedwolf.database_missing_table }}. It is in `records.db`.{% else %}SQLite does not find the table {{ paintedwolf.database_missing_table }}, or it is a view of a table that is gone.{% endif %}{% endif %}{% else %}{% if paintedwolf.database_fault_name %}SQLite cannot tell what {{ paintedwolf.database_fault_text }} at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }} names: no table that the statement reads there has it, or more than one has it.{% if paintedwolf.database_columns %} Available columns: {{ paintedwolf.database_columns }}{% if paintedwolf.database_columns_more %} and {{ paintedwolf.database_columns_more }} more{% endif %}.{% endif %}{% else %}{% if paintedwolf.database_fault_function %}SQLite cannot call {{ paintedwolf.database_fault_text }} at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}: it has no such function, or not with these arguments or in this place.{% else %}{% if paintedwolf.database_fault_line %}SQLite refuses what stands at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}, {{ paintedwolf.database_fault_text }}.{% else %}The command names a database, table or column that this view does not have, or uses a name in a way that SQLite refuses.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
-      fix: "{% if paintedwolf.database_table_in_folder %}Run the statement on a folder’s database.{% else %}{% if paintedwolf.database_table_in_records %}Run the statement on `records.db`.{% else %}{% if paintedwolf.database_fault_line %}Correct the statement at that place.{% else %}Correct the name or the statement.{% endif %}{% endif %}{% endif %}"
+      fix: "{% if paintedwolf.database_table_in_folder %}{% if paintedwolf.database_visible %}Run the statement on a folder’s database ({{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}).{% else %}This session has no folder database for that table.{% endif %}{% else %}{% if paintedwolf.database_table_in_records %}Run the statement on `records.db`.{% else %}{% if paintedwolf.database_fault_line %}Correct the statement at that place.{% else %}Correct the name or the statement.{% endif %}{% endif %}{% endif %}"
     value_count:
       cause: "The statement does not give one value for each column that it names. Columns named: {{ paintedwolf.database_columns_named }}. Values in the row: {{ paintedwolf.database_values_given }}."
       fix: Give one value for each named column.
@@ -297,9 +297,12 @@ x-paintedwolf-scenarios:
       database_line: 1
       database_missing_table: '`source_files`'
       database_table_in_folder: true
+      database_visible: ['"$db/coropa.db"']
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
+    expect_contains:
+      - '"$db/coropa.db"'
   - id: table-of-the-records
     vars:
       tool: command

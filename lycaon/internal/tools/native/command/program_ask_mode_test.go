@@ -50,8 +50,8 @@ func TestAskProgramEntryRejectsPrunedEnvelopeFields(t *testing.T) {
 			if reject == nil || reject.Code != policycode.SessionAskModeActive {
 				t.Fatalf("reject = %+v, want %s", reject, policycode.SessionAskModeActive)
 			}
-			if reject.Data["tool"] != "command" || reject.Data["field"] != c.field || len(reject.Data) != 2 {
-				t.Fatalf("reject.Data = %#v, want tool=command and field=%s only", reject.Data, c.field)
+			if reject.Data["tool"] != "command" || reject.Data["field"] != c.field || reject.Data["refusal_cause"] != string(toolrejection.RefusalCauseAskMode) || len(reject.Data) != 3 {
+				t.Fatalf("reject.Data = %#v, want tool=command, field=%s, refusal_cause=ask_mode only", reject.Data, c.field)
 			}
 		})
 	}

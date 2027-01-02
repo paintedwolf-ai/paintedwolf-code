@@ -23,7 +23,7 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	snapshot := func(offered []string) ([]string, map[string]any) {
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 2, WebSearch: true}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 2, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "implement_investigate",
 			Plan:      toolsurface.Compile(offered, []string{"edit", "jq"}),
@@ -115,7 +115,7 @@ func TestCommandGuidanceSnapshotConfinementFollowsAgentTemplate(t *testing.T) {
 	const partial = "partials/sandbox-confinement.md"
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
 		Plan:      toolsurface.Compile([]string{"web_search"}, nil),

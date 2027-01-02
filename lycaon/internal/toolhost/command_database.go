@@ -327,7 +327,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
+					fault, hasFault := shell.SQLFault(err)
+					wrongDatabase := hasFault && (fault.HeldBy == recordrelations.RootDatabase || fault.HeldBy == recordrelations.RecordsDatabase)
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || wrongDatabase || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
 						if targetEntry, known := recoveryEntryForError(frame, &entry, err); known {
 							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
 						}
