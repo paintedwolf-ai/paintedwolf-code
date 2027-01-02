@@ -568,12 +568,32 @@ func reopenForRead(ctx context.Context, stateRoot, branchRoot, manifest string, 
 	})
 }
 
+func heldMaterializedView(ctx context.Context, stateRoot string, held HeldFolder, storage *recovery.WorkingProof) (*branchRead, bool, error) {
+	if held.root == "" {
+		return nil, true, ErrBranchRetained
+	}
+	return materializedViewIn(ctx, stateRoot, held.root, storage, recordedFolder(held.root), func() {})
+}
+
 func materializedChanges(ctx context.Context, stateRoot, branchRoot string, use BranchUse, storage *recovery.WorkingProof) (_ []layeredfs.PathChange, _ bool, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, storage)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
 	defer view.close(ctx, &err)
+	return readMaterializedChanges(ctx, branchRoot, view, use)
+}
+
+func materializedChangesIn(ctx context.Context, stateRoot string, held HeldFolder, use BranchUse, storage *recovery.WorkingProof) (_ []layeredfs.PathChange, _ bool, err error) {
+	view, ok, err := heldMaterializedView(ctx, stateRoot, held, storage)
+	if !ok || err != nil {
+		return nil, ok, err
+	}
+	defer view.close(ctx, &err)
+	return readMaterializedChanges(ctx, held.root, view, use)
+}
+
+func readMaterializedChanges(ctx context.Context, branchRoot string, view *branchRead, use BranchUse) ([]layeredfs.PathChange, bool, error) {
 	// After settlement the adapter no longer owns Git. Disposal verifies
 	// the repositories on disk in the same walk as the other files.
 	if use != ReleaseEmptyBranch {
@@ -622,6 +642,22 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 		return nil, fmt.Errorf("branch %s has no materialized view", branchRoot)
 	}
 	defer view.close(ctx, &err)
+	return readMaterializedChangedWorkingFiles(ctx, view)
+}
+
+func materializedChangedWorkingFilesIn(ctx context.Context, stateRoot string, held HeldFolder) (_ []recovery.ChangedWorkingFile, err error) {
+	view, ok, err := heldMaterializedView(ctx, stateRoot, held, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("branch %s has no materialized view", held.root)
+	}
+	defer view.close(ctx, &err)
+	return readMaterializedChangedWorkingFiles(ctx, view)
+}
+
+func readMaterializedChangedWorkingFiles(ctx context.Context, view *branchRead) ([]recovery.ChangedWorkingFile, error) {
 	reader := adapter.NewEagerCopyAdapter()
 	changed, stats, err := reader.ChangedPaths(ctx, view.ViewID)
 	if err != nil {

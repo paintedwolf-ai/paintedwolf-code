@@ -151,18 +151,25 @@ type FolderRelease struct {
 	losses  releaseLosses
 }
 
+func (m *Manager) forgetSettledMaterialized(ctx context.Context, root string) error {
+	leave, err := holdFolder(ctx, root, soleUse)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	m.views.forget(root)
+	forgetSettledBranchClaim(root)
+	return nil
+}
+
 // PrepareFolderRelease ends access before reading the disconnected view.
 func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (FolderRelease, error) {
 	root := binding.Root
 	release := FolderRelease{manager: m}
 	if binding.SkipMaterializedSettle && RefuseMountedBranch(root) == nil {
-		leave, err := holdFolder(ctx, root, soleUse)
-		if err != nil {
+		if err := m.forgetSettledMaterialized(ctx, root); err != nil {
 			return release, &SettlementError{Err: err}
 		}
-		m.views.forget(root)
-		forgetSettledBranchClaim(root)
-		leave()
 	} else if err := m.settleBranchRuntime(ctx, root, binding, nil, &release.losses); err != nil {
 		return release, &SettlementError{Err: err}
 	}
@@ -204,7 +211,7 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 			return metadataKept, err
 		}
 	}
-	leave, err := tryHoldFolder(root, soleUse)
+	held, leave, err := tryHoldFolder(root, soleUse)
 	if err != nil {
 		return metadataKept, err
 	}
@@ -213,7 +220,7 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 		return metadataKept, &SettlementError{Err: err}
 	}
 	if binding.ReleaseReference != nil {
-		last, err := binding.ReleaseReference(release.proof)
+		last, err := binding.ReleaseReference(held, release.proof)
 		if err != nil || !last {
 			return metadataUnchanged, err
 		}
