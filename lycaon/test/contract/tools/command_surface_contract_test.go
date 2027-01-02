@@ -48,6 +48,7 @@ func TestCommandEnabledToolProfilesRenderCommandSurface(t *testing.T) {
 				RootCount:         1,
 				WebSearch:         true,
 				SessionScratchDir: filepath.Join(t.TempDir(), "session-scratch"),
+				SessionMode:       "agent",
 			}, prompts.TurnProjection{
 				ProfileID: profile.ID,
 				Declared:  true,
@@ -95,10 +96,11 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 		t.Run(profile.ID, func(t *testing.T) {
 			t.Parallel()
 			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  []sandbox.ToolProfile{profile},
-				Schemas:   schemas,
-				RootCount: 1,
-				WebSearch: true,
+				Profiles:    []sandbox.ToolProfile{profile},
+				Schemas:     schemas,
+				RootCount:   1,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: profile.ID,
 				Declared:  true,

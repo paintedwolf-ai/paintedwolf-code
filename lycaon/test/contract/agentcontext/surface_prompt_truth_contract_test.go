@@ -99,8 +99,9 @@ func TestCoordinatorPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 				plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
 				contractcheck.FailErr(t, "compile surface plan", err)
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:  profiles,
-					RootCount: 1,
+					Profiles:    profiles,
+					RootCount:   1,
+					SessionMode: "agent",
 				}, prompts.TurnProjection{
 					ProfileID: prompts.CoordinatorProfileID,
 					SurfaceID: surfaceID,
@@ -176,9 +177,10 @@ func TestWorkerPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 				}, nil)
 				contractcheck.FailErr(t, "freeze worker program surface", err)
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:  profiles,
-					RootCount: 1,
-					WebSearch: true,
+					Profiles:    profiles,
+					RootCount:   1,
+					WebSearch:   true,
+					SessionMode: "agent",
 				}, prompts.TurnProjection{
 					ProfileID: profile.ID,
 					Declared:  true,

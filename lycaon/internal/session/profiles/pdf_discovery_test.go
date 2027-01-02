@@ -70,9 +70,10 @@ func makeProfileReader(t *testing.T, eff *extpacks.EffectiveCatalog, id string, 
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{prof},
-		Schemas:   schemas,
-		RootCount: 1,
+		Profiles:    []sandbox.ToolProfile{prof},
+		Schemas:     schemas,
+		RootCount:   1,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: id,
 		Offered:   offered,

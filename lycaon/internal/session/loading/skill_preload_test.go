@@ -154,10 +154,11 @@ func preloadRenderService(t *testing.T) *Service {
 			plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
 			testutil.FailErr(t, "compile surface plan", err)
 			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  profiles,
-				RootCount: 1,
-				HasGit:    true,
-				WebSearch: true,
+				Profiles:    profiles,
+				RootCount:   1,
+				HasGit:      true,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: surfaceID,
@@ -257,5 +258,5 @@ func testHostFacts(context.Context, *api.Session, string) (prompts.HostFacts, er
 	if err != nil {
 		return prompts.HostFacts{}, err
 	}
-	return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, nil
+	return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, nil
 }

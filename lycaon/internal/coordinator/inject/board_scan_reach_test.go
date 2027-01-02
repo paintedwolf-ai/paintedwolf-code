@@ -42,6 +42,7 @@ func makeBoardScanReader(t *testing.T, mutate func(p *sandbox.ToolProfile), acti
 		RootCount:      len(refs),
 		FolderDatabase: len(refs) > 0,
 		HasGit:         true,
+		SessionMode:    "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

@@ -672,6 +672,7 @@ func renderUnreadableRecords(ctx context.Context, s *Stock, sum *CartesianSummar
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
 		RecordsUnreadable: true,
+		SessionMode:       "agent",
 	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
 	if err != nil {
 		return err

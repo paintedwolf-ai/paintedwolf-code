@@ -204,11 +204,12 @@ func TestW12PersonaTemplateIsolation(t *testing.T) {
 		t.Fatal("derived engines must keep distinct catalogs")
 	}
 	rA, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  v1.ToolProfiles,
-		Schemas:   v1.ToolSchemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    v1.ToolProfiles,
+		Schemas:     v1.ToolSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Declared:  true,
@@ -220,11 +221,12 @@ func TestW12PersonaTemplateIsolation(t *testing.T) {
 		t.Logf("render A: %v", err)
 	}
 	rB, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  v2.ToolProfiles,
-		Schemas:   v2.ToolSchemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    v2.ToolProfiles,
+		Schemas:     v2.ToolSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Declared:  true,

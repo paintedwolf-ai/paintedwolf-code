@@ -147,9 +147,10 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 		return prompts.Reader{}, err
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  sandbox.ProfilesFor(stock.Profiles, roots > 0),
-		RootCount: roots,
-		WebSearch: true,
+		Profiles:    sandbox.ProfilesFor(stock.Profiles, roots > 0),
+		RootCount:   roots,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,

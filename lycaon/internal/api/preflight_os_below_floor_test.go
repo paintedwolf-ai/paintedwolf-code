@@ -33,9 +33,10 @@ func TestPreflightProbeWireSelectsOSBelowFloorTierAndComponent(t *testing.T) {
 		responses: &httpio.Responder{Notices: loadPreflightNoticeCatalog(t)},
 	}
 	facts := preflight.HostFacts{
-		OSName:  runtime.GOOS,
-		OSFloor: platformfloor.HostOSMin(),
-		Arch:    runtime.GOARCH,
+		OSName:      runtime.GOOS,
+		OSFloor:     platformfloor.HostOSMin(),
+		Arch:        runtime.GOARCH,
+		SessionMode: "agent",
 	}
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
