@@ -208,6 +208,9 @@ func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[
 	if res.ControlPlanePermit != nil {
 		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
 	}
+	if len(res.FileAccess) > 0 {
+		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), res.FileAccess...)
+	}
 	return nil
 }
 

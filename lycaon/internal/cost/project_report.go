@@ -28,11 +28,17 @@ type reportCursor struct {
 	ID    string `json:"id"`
 }
 
-const reportAttributionSQL = `WITH attributed AS MATERIALIZED (
- SELECT t.*, COALESCE(s.id, p.id, '') AS root_id
+const reportAttributionSQL = `WITH RECURSIVE session_roots(id, root_id) AS (
+ SELECT id, id FROM sessions WHERE project_id = ?1 AND parent_session_id IS NULL
+ UNION
+ SELECT s.id, sr.root_id FROM sessions s JOIN session_roots sr ON s.parent_session_id = sr.id WHERE s.project_id = ?1
+ UNION
+ SELECT t.session_id, sr.root_id FROM llm_cost_totals t JOIN session_roots sr ON t.parent_session_id = sr.id WHERE t.project_id = ?1 AND t.session_id <> ''
+), attributed AS MATERIALIZED (
+ SELECT t.*, COALESCE(sr.root_id, psr.root_id, '') AS root_id
  FROM llm_cost_totals t
- LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id AND s.parent_session_id IS NULL
- LEFT JOIN sessions p ON p.id = t.parent_session_id AND p.project_id = t.project_id AND p.parent_session_id IS NULL
+ LEFT JOIN session_roots sr ON sr.id = t.session_id
+ LEFT JOIN session_roots psr ON psr.id = t.parent_session_id
  WHERE t.project_id = ?1
 )`
 

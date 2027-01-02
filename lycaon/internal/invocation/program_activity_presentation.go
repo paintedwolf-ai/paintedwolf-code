@@ -247,15 +247,9 @@ func activitySubjectForRule(input activityInput, rule activityRule) string {
 	return boundedActivityText(input.receipt.Command)
 }
 
-// pathSummary names one path, or the first of many.
+// pathSummary names the paths in order; callers bound the result with boundedActivityText.
 func pathSummary(paths []string) string {
-	if len(paths) == 0 {
-		return ""
-	}
-	if len(paths) == 1 {
-		return paths[0]
-	}
-	return fmt.Sprintf("%s · multiple paths", paths[0])
+	return strings.Join(paths, ", ")
 }
 
 func boundedActivityText(value string) string {

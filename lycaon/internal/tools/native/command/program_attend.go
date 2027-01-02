@@ -686,6 +686,11 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		checked(context.WithoutCancel(ctx))
+		if obs := observationFact(run.window.lateFact()); obs != nil && r.Effects != nil {
+			r.Effects.AppendProgramEffects(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
+				Observation: obs,
+			})
+		}
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		err = errors.Join(invocationErr, err)
 		settled <- err
