@@ -67,30 +67,14 @@ func TestRequireCaptureProcess_missingHandle(t *testing.T) {
 	}
 }
 
-func TestPageToolsVerifyLineageListeners(t *testing.T) {
-	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	t.Cleanup(func() { _ = reg.Lifecycle.Close(t.Context()) })
-	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
-	t.Cleanup(func() { pages.Close(t.Context()) })
-	handle := startStubRunningProgram(t, reg, "sess", "lin-ours")
+type pageListenerToolCase struct {
+	name    string
+	handler tools.ToolHandler
+	args    func(url string) map[string]any
+}
 
-	ours := &hostprocess.CapturedProcess{
-		Process: hostprocess.Process{PID: 1001, Owned: true},
-		Launch:  "lin-ours",
-	}
-	foreign := &hostprocess.CapturedProcess{
-		Process: hostprocess.Process{PID: 2002, Name: "secret-ssh-tunnel", Owned: false},
-	}
-
-	orig := defaultPortInventory
-	t.Cleanup(func() { defaultPortInventory = orig })
-
-	type toolCase struct {
-		name    string
-		handler tools.ToolHandler
-		args    func(url string) map[string]any
-	}
-	toolCases := []toolCase{
+func makePageListenerToolCases(reg *bgprocess.Registry, pages *pagesession.Registry, handle string) []pageListenerToolCase {
+	return []pageListenerToolCase{
 		{
 			name:    "capture_page",
 			handler: CaptureHandler(nil, reg, nil),
@@ -113,6 +97,26 @@ func TestPageToolsVerifyLineageListeners(t *testing.T) {
 			},
 		},
 	}
+}
+
+func TestPageToolsVerifyLineageListeners(t *testing.T) {
+	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(t.Context()) })
+	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
+	t.Cleanup(func() { pages.Close(t.Context()) })
+	handle := startStubRunningProgram(t, reg, "sess", "lin-ours")
+
+	ours := &hostprocess.CapturedProcess{
+		Process: hostprocess.Process{PID: 1001, Owned: true},
+		Launch:  "lin-ours",
+	}
+	foreign := &hostprocess.CapturedProcess{
+		Process: hostprocess.Process{PID: 2002, Name: "secret-ssh-tunnel", Owned: false},
+	}
+
+	orig := defaultPortInventory
+	t.Cleanup(func() { defaultPortInventory = orig })
+	toolCases := makePageListenerToolCases(reg, pages, handle)
 
 	t.Run("foreign on ipv4 ours on ipv6 refuses without leaking foreign details", func(t *testing.T) {
 		defaultPortInventory = func() hostprocess.PortInventory {
@@ -147,6 +151,50 @@ func TestPageToolsVerifyLineageListeners(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("unreadable listener notes warning and proceeds without refusal", func(t *testing.T) {
+		defaultPortInventory = func() hostprocess.PortInventory {
+			return stubPortInventory{err: errors.New("kernel table unreadable")}
+		}
+		for _, tool := range toolCases {
+			t.Run(tool.name, func(t *testing.T) {
+				out := &tools.ToolInvocationOut{}
+				tc := tools.ToolContext{
+					Identity: tools.InvocationIdentity{SessionID: "sess"},
+					Effects:  tools.InvocationEffects{Out: out},
+				}
+				tc.Local.LoopbackConnectGranted, tc.Local.LoopbackConnectPorts = true, []uint16{8090}
+				_, err := tool.handler(t.Context(), tool.args("http://127.0.0.1:8090/"), tc)
+				var rej *toolrejection.ToolReject
+				if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
+					t.Fatalf("got %v, want %s (proceeding past unreadable listener)", err, policycode.BrowserUnavailable)
+				}
+				if !out.Facts.HasCode(policycode.CaptureListenerUnreadable) {
+					t.Fatalf("expected %s feedback on ToolInvocationOut, got %+v", policycode.CaptureListenerUnreadable, out.Facts.Codes)
+				}
+			})
+		}
+	})
+}
+
+func TestPageToolsUnreadableAndExternalHolders(t *testing.T) {
+	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(t.Context()) })
+	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
+	t.Cleanup(func() { pages.Close(t.Context()) })
+	handle := startStubRunningProgram(t, reg, "sess", "lin-ours")
+
+	ours := &hostprocess.CapturedProcess{
+		Process: hostprocess.Process{PID: 1001, Owned: true},
+		Launch:  "lin-ours",
+	}
+	foreign := &hostprocess.CapturedProcess{
+		Process: hostprocess.Process{PID: 2002, Name: "secret-ssh-tunnel", Owned: false},
+	}
+
+	orig := defaultPortInventory
+	t.Cleanup(func() { defaultPortInventory = orig })
+	toolCases := makePageListenerToolCases(reg, pages, handle)
 
 	t.Run("external service holds port while ours listens nowhere omits owned_addresses", func(t *testing.T) {
 		defaultPortInventory = func() hostprocess.PortInventory {
@@ -227,31 +275,6 @@ func TestPageToolsVerifyLineageListeners(t *testing.T) {
 				}
 				if rej.Data["holder_unreadable"] != true {
 					t.Fatalf("expected holder_unreadable=true, got %+v", rej.Data)
-				}
-			})
-		}
-	})
-
-	t.Run("unreadable listener notes warning and proceeds without refusal", func(t *testing.T) {
-		defaultPortInventory = func() hostprocess.PortInventory {
-			return stubPortInventory{err: errors.New("kernel table unreadable")}
-		}
-		for _, tool := range toolCases {
-			t.Run(tool.name, func(t *testing.T) {
-				out := &tools.ToolInvocationOut{}
-				tc := tools.ToolContext{
-					Identity: tools.InvocationIdentity{SessionID: "sess"},
-					Effects:  tools.InvocationEffects{Out: out},
-				}
-				tc.Local.LoopbackConnectGranted, tc.Local.LoopbackConnectPorts = true, []uint16{8090}
-				_, err := tool.handler(t.Context(), tool.args("http://127.0.0.1:8090/"), tc)
-				// Without a browser pool the call must reach BrowserUnavailable, NOT a listener refusal.
-				var rej *toolrejection.ToolReject
-				if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
-					t.Fatalf("got %v, want %s (proceeding past unreadable listener)", err, policycode.BrowserUnavailable)
-				}
-				if !out.Facts.HasCode(policycode.CaptureListenerUnreadable) {
-					t.Fatalf("expected %s feedback on ToolInvocationOut, got %+v", policycode.CaptureListenerUnreadable, out.Facts.Codes)
 				}
 			})
 		}

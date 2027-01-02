@@ -254,6 +254,22 @@ func TestPageToolsVerifyRealLineageListenersLive(t *testing.T) {
 		// Explicit [::1] reaches only our IPv6 listener -> allowed!
 		assertPassesListenerCheck(t, fmt.Sprintf("http://[::1]:%d/", port), handle, port)
 	})
+}
+
+func TestPageToolsPrecedenceAndExternalServiceLive(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is required to open a real TCP listener")
+	}
+
+	f := programtest.New(t, programtest.Options{})
+	f.Runtime.SetDerivedWatches(unwatchedJobs{})
+	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
+	t.Cleanup(func() { pages.Close(t.Context()) })
+
+	captureHandler := page.CaptureHandler(nil, f.Background, nil)
+	openHandler := page.OpenHandler(nil, pages, f.Background, nil)
+	measureHandler := page.MeasureHandler(nil, pages, f.Background)
 
 	t.Run("exact ipv4 ours passes beside foreign wildcard ipv4 listener", func(t *testing.T) {
 		reusePort := runtime.GOOS == "linux"
@@ -318,7 +334,24 @@ func TestPageToolsVerifyRealLineageListenersLive(t *testing.T) {
 		}
 
 		// http://127.0.0.1:port reaches our exact listener over the foreign wildcard -> allowed!
-		assertPassesListenerCheck(t, fmt.Sprintf("http://127.0.0.1:%d/", port), handle, port)
+		urlStr := fmt.Sprintf("http://127.0.0.1:%d/", port)
+		tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.Session}}
+		tctx.Local.LoopbackConnectGranted, tctx.Local.LoopbackConnectPorts = true, []uint16{port}
+		for _, item := range []struct {
+			name    string
+			handler tools.ToolHandler
+			args    map[string]any
+		}{
+			{"capture_page", captureHandler, map[string]any{"url": urlStr, "process_handle": handle}},
+			{"page_open", openHandler, map[string]any{"url": urlStr, "process_handle": handle}},
+			{"measure_page", measureHandler, map[string]any{"url": urlStr, "process_handle": handle, "selectors": []string{"body"}}},
+		} {
+			_, err := item.handler(t.Context(), item.args, tctx)
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
+				t.Fatalf("%s(%s, %s) = %v, want %s (passing listener check)", item.name, urlStr, handle, err, policycode.BrowserUnavailable)
+			}
+		}
 	})
 
 	t.Run("external service holds port while ours listens nowhere", func(t *testing.T) {
