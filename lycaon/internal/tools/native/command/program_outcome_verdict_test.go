@@ -28,7 +28,7 @@ import (
 func newVerdictFixture(t *testing.T, declared string) *checkFixture {
 	t.Helper()
 	f := &checkFixture{
-		Fixture: programtest.New(t, programtest.Options{Tools: []string{"grep", "rg"}}),
+		Fixture: programtest.New(t, programtest.Options{Tools: []string{"grep"}}),
 		out:     &tools.ToolInvocationOut{},
 	}
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(f.Dir, "file.txt"), []byte("alpha\nbeta\n"), 0o644))
@@ -56,7 +56,7 @@ func newVerdictFixture(t *testing.T, declared string) *checkFixture {
 		}
 		return command.ProgramOwners{Natives: map[string]command.NativeOperation{
 			"grep": {Tool: "grep", Prepare: prepareSearch},
-			"rg":   {Tool: "rg", Prepare: prepareSearch},
+			"rg":   {Tool: "grep", Prepare: prepareSearch},
 			"head": {Tool: "read", Prepare: prepareLit},
 			"cat":  {Tool: "read", Prepare: prepareLit},
 		}}, nil
