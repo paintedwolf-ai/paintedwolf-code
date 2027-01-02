@@ -6,8 +6,9 @@ import (
 	"errors"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/fssync"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fssync"
 )
 
 // syncParentFD is for directory mutations without a durability result.

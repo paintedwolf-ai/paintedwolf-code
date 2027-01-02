@@ -10,8 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // stagedTogether stages files and records when each text is stable and when

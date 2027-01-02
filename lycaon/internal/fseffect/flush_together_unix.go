@@ -5,8 +5,9 @@ package fseffect
 import (
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fssync"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fssync"
 )
 
 func syncFolderNow(fd int) (bool, error) { return fsyncFD(fd) }
