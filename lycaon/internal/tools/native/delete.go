@@ -56,7 +56,7 @@ type DeleteInput struct {
 	Recursive             bool
 	Force                 bool
 	SaveDraftsAfterReview bool
-	// Matched is set when the caller compared the content with what it removes.
+	// Matched is set when the caller states all content that it removes, as a patch does.
 	Matched bool
 	// movedTo is where the one selected entry was copied before its removal.
 	movedTo string
@@ -207,9 +207,17 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if in.DirectoriesOnly && (info == nil || !info.IsDir()) {
 		return syscall.ENOTDIR
 	}
-	var taken []sourceview.UnseenChange
-	if in.movedTo == "" && !in.Matched && (info == nil || !info.IsDir() || in.Recursive && !in.FilesOnly) {
-		if taken, err = checkTaken(ctx, tctx, in.Memory, taking{removes: true, savesDrafts: true}, target); err != nil {
+	var checked sourceview.Checked
+	switch {
+	case in.movedTo != "":
+		checked = sourceview.MovedAway(target.Abs, in.movedTo)
+	case info != nil && info.IsDir() && !in.Recursive:
+		checked = sourceview.EmptyFolder(target.Abs)
+	case in.Matched:
+		checked = sourceview.Edited(target.Abs)
+	case info != nil && info.IsDir() && in.FilesOnly:
+	default:
+		if checked, err = checkTaken(ctx, tctx, in.Memory, taking{removes: true, savesDrafts: true}, target); err != nil {
 			return err
 		}
 	}
@@ -246,12 +254,12 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 					return SaveResolvedDrafts(ctx, tctx, resolved, true)
 				}
 			}
-			err := removeAgentTreeWithDrafts(ctx, tctx, target, displayPath, summary, in.Memory, afterReview)
+			err := removeAgentTreeWithDrafts(ctx, tctx, checked, target, displayPath, summary, in.Memory, afterReview)
 			recordRemoval(err)
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
-			sourceview.ReportReplaced(ctx, tctx, taken...)
+			checked.Report(ctx, tctx)
 			result.Deleted = append(result.Deleted, summary.deleted...)
 			result.Deleted = append(result.Deleted, relSlash)
 			afterSuccessfulMutationResolved(ctx, tctx, resolved)
@@ -280,7 +288,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	} else if info != nil && info.Mode()&os.ModeSymlink != 0 {
 		kind = fseffect.RemoveLink
 	}
-	err = removeAgentPathDraft(ctx, tctx, target, kind, in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove)
+	err = removeAgentPathDraft(ctx, tctx, checked, target, kind, in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove)
 	recordRemoval(err)
 	if err != nil {
 		var conflict *ExecutionRevisionConflict
@@ -289,7 +297,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 		}
 		return fmt.Errorf("delete %s: %w", relSlash, err)
 	}
-	sourceview.ReportReplaced(ctx, tctx, taken...)
+	checked.Report(ctx, tctx)
 	if removed != nil {
 		captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
 	}

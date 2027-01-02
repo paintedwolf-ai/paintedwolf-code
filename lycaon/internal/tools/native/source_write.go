@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,13 +66,13 @@ func ensureIgnoreOverlayFormat(loc fseffect.Location) error {
 	return nil
 }
 
-func applyAgentFile(ctx context.Context, tctx tools.ToolContext, target mutationTarget, after, before []byte, baseSHA256 string) error {
-	return applyAgentFileAdmitted(ctx, tctx, target, after, before, baseSHA256, nil)
+func applyAgentFile(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, after, before []byte, baseSHA256 string) error {
+	return applyAgentFileAdmitted(ctx, tctx, checked, target, after, before, baseSHA256, nil)
 }
 
 // applyAgentFileAdmitted runs admit after review and the base check, just
 // before the reviewed bytes commit, so pinned inputs cannot move during review.
-func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target mutationTarget, after, before []byte, baseSHA256 string, admit func() error) error {
+func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, after, before []byte, baseSHA256 string, admit func() error) error {
 	if before == nil && baseSHA256 != "" {
 		before = []byte{}
 	}
@@ -80,7 +81,10 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		op = api.SourceChangeOpCreate
 	}
 	mutation := agentMutation{Op: op, AbsPath: target.Abs, After: after, Before: before,
-		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after)}
+		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after), Replaces: !checked.Edits()}
+	if err := mutation.admit(checked, false); err != nil {
+		return err
+	}
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
 	request := fseffect.ReplaceRequest{
@@ -114,7 +118,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 				}
 			}
 			var err error
-			journal, err = prepareAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, false)
+			journal, err = prepareAgentMutation(ctx, tctx, checked, mutation, target.Location, fseffect.Location{}, false)
 			if err != nil {
 				return err
 			}
@@ -142,7 +146,8 @@ func WriteFzfHistory(ctx context.Context, tctx tools.ToolContext, w fzfhost.Hist
 	if err := assertResolvedProfileWriteScope(ctx, w.Boundary, tctx, target, target.DisplayPath, w.Tool); err != nil {
 		return ProgramWriteScopeReject(ctx, w.Boundary, tctx, tctx.ProfileID(), w.Tool, err)
 	}
-	_, err := applyAgentStream(ctx, tctx, agentStreamRequest{
+	// The new history holds the earlier lines and one more.
+	_, err := applyAgentStream(ctx, tctx, sourceview.Edited(target.Abs), agentStreamRequest{
 		Target: resolvedMutationTarget(target),
 		Source: bytes.NewReader(w.Content),
 		Mode:   newEntryMode(w.Mode),
@@ -177,21 +182,17 @@ type agentStreamRequest struct {
 	// CopyBuffer is caller-admitted scratch retained until the stage closes.
 	CopyBuffer []byte
 	// Mode applies to a new file; nil uses the ordinary write mode.
-	Mode        *os.FileMode
-	Target      mutationTarget
-	Source      io.Reader
-	KnownAbsent bool
-	// Replaces is set when Source is no edit of what the file holds.
-	Replaces     bool
+	Mode         *os.FileMode
+	Target       mutationTarget
+	Source       io.Reader
 	BeforeCommit func(fseffect.Target, fseffect.Result) error
 	// ReviewContent holds the staged content for the content rules; nil when the
 	// caller already reviewed it as text.
 	ReviewContent contentReviewer
 }
 
-func applyAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStreamRequest) (fseffect.Result, error) {
-
-	stage, result, err := stageAgentStream(ctx, tctx, req)
+func applyAgentStream(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, req agentStreamRequest) (fseffect.Result, error) {
+	stage, result, err := stageAgentStream(ctx, tctx, checked, req)
 	if err != nil {
 		return result, err
 	}
@@ -199,7 +200,7 @@ func applyAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	return stage.Commit(ctx, tctx)
 }
 
-func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStreamRequest) (*agentStreamStage, fseffect.Result, error) {
+func stageAgentStream(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, req agentStreamRequest) (*agentStreamStage, fseffect.Result, error) {
 	workingBytes := int64(40 << 10) // fixed metadata and overlapping verification scratch
 	if len(req.CopyBuffer) == 0 {
 		workingBytes += 32 << 10
@@ -225,7 +226,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	}()
 
 	var before agentFileEvidence
-	if !req.KnownAbsent {
+	if !checked.Makes() {
 		var err error
 		before, err = captureAgentFileAt(req.Target.Location, ctx, req.Memory, true)
 		if err != nil {
@@ -238,8 +239,11 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	}
 	stage.releaseBefore = before.release
 	stage.mutation = agentMutation{Memory: req.Memory, Op: op, AbsPath: req.Target.Abs,
-		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, Replaces: req.Replaces}
+		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, Replaces: !checked.Edits()}
 	mutation := &stage.mutation
+	if err := mutation.admit(checked, false); err != nil {
+		return nil, fseffect.Result{}, err
+	}
 	stage.captured = revisionCapture{ctx: ctx, memory: req.Memory}
 	captured := &stage.captured
 	mode := os.FileMode(0o644)
@@ -247,7 +251,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, NoReplace: req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !checked.Makes(), NoReplace: checked.Makes(), CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -296,12 +300,12 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 			if err := verifyHeldMutationSnapshot(ctx, req.Target.Location, target, mutation.BeforeSHA256); err != nil {
 				return err
 			}
-			if err := setAsideUnversionedFile(ctx, tctx, req.Target, mutation); err != nil {
+			if err := setAsideUnversionedFile(ctx, tctx, checked, req.Target, mutation); err != nil {
 				return err
 			}
 			var prepareErr error
 			if !stage.batchPrepared {
-				stage.journal, prepareErr = prepareAgentMutation(ctx, tctx, *mutation, req.Target.Location, fseffect.Location{}, false)
+				stage.journal, prepareErr = prepareAgentMutation(ctx, tctx, checked, *mutation, req.Target.Location, fseffect.Location{}, false)
 				if prepareErr != nil {
 					return prepareErr
 				}
@@ -324,7 +328,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 // setAsideUnversionedFile keeps a replaced file that is too large for source
 // history in recovery before the write lands, so an overwrite never destroys
 // the only copy. The write then records as a create.
-func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mutation *agentMutation) error {
+func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, mutation *agentMutation) error {
 	replaced, needed, err := unversionedReplacement(ctx, tctx, target, *mutation)
 	if err != nil || !needed {
 		return err
@@ -334,22 +338,22 @@ func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target
 			return err
 		}
 	}
-	if err := discardAgentEntry(ctx, tctx, target, replaced); err != nil {
+	if err := discardAgentEntry(ctx, tctx, checked, target, replaced); err != nil {
 		return fmt.Errorf("set aside replaced file: %w", err)
 	}
 	mutation.Op, mutation.Before, mutation.BeforeSHA256, mutation.BeforeSize = api.SourceChangeOpCreate, nil, "", 0
 	return nil
 }
 
-func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
-	return removeAgentPathWithExpected(ctx, tctx, target, kind, base, memory, nil, false, nil, nil, onRemoved)
+func removeAgentPath(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
+	return removeAgentPathWithExpected(ctx, tctx, checked, target, kind, base, memory, nil, false, nil, nil, onRemoved)
 }
 
-func removeAgentPathDraft(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool, draft *agentFileEvidence, beforeRemove func() (agentFileEvidence, error)) error {
-	return removeAgentPathWithExpected(ctx, tctx, target, kind, "", memory, expected, expectedLink, draft, beforeRemove, nil)
+func removeAgentPathDraft(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, kind fseffect.RemovalKind, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool, draft *agentFileEvidence, beforeRemove func() (agentFileEvidence, error)) error {
+	return removeAgentPathWithExpected(ctx, tctx, checked, target, kind, "", memory, expected, expectedLink, draft, beforeRemove, nil)
 }
 
-func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool, draft *agentFileEvidence, beforeRemove func() (agentFileEvidence, error), onRemoved func(agentFileEvidence)) error {
+func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool, draft *agentFileEvidence, beforeRemove func() (agentFileEvidence, error), onRemoved func(agentFileEvidence)) error {
 	display := ""
 	if expected != nil {
 		display = expected.Path
@@ -423,7 +427,7 @@ func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, ta
 			}
 		}
 	}
-	if err := discardAgentEntry(ctx, tctx, target, mutation); err != nil {
+	if err := discardAgentEntry(ctx, tctx, checked, target, mutation); err != nil {
 		return err
 	}
 	tctx.RemovedPath(target.Abs)
@@ -450,7 +454,10 @@ func prepareRemoval(ctx context.Context, tctx tools.ToolContext, target mutation
 
 // discardAgentEntry uses the attached root's reviewed recovery plan;
 // outside attached roots it removes the entry through the scoped effect door.
-func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mutation agentMutation) error {
+func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, target mutationTarget, mutation agentMutation) error {
+	if err := mutation.admit(checked, false); err != nil {
+		return err
+	}
 	if (mutation.IsDir && mutation.RemovalIdentity == "") || (!mutation.IsDir && mutation.BeforeSHA256 == "") {
 		return errMutationSnapshotMoved
 	}
@@ -482,7 +489,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 		}
 		return err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, false)
+	journal, err := prepareAgentMutation(ctx, tctx, checked, mutation, target.Location, fseffect.Location{}, false)
 	if err != nil {
 		return err
 	}
@@ -566,7 +573,7 @@ func mkdirAgentPathMode(ctx context.Context, tctx tools.ToolContext, target muta
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, false); err != nil {
 		return 0, err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, false)
+	journal, err := prepareAgentMutation(ctx, tctx, sourceview.NewEntry(target.Abs), mutation, target.Location, fseffect.Location{}, false)
 	if err != nil {
 		return 0, err
 	}
@@ -674,7 +681,8 @@ func captureRenameInputs(ctx context.Context, tctx tools.ToolContext, from, to m
 	return st, nil
 }
 
-func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) (entryRename, error) {
+// renameAgentEntryWithDrafts moves from over to. checked covers what to holds.
+func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) (entryRename, error) {
 	var done entryRename
 	st, err := captureRenameInputs(ctx, tctx, from, to, memory, revisions, srcResolved, dstResolved)
 	if err != nil {
@@ -697,6 +705,9 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 	mutation := agentMutation{Memory: memory, Begin: to.Begin, Inside: to.Inside, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, BeforeFromDraft: hasToDraft,
 		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, AfterFromDraft: hasFromDraft, IsDir: after.isDir}
+	if err := mutation.admit(checked, false); err != nil {
+		return done, err
+	}
 	reportMutationIntent(tctx, mutation, to.Location, from.Location, api.AgentIntentOperationMove)
 	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false); err != nil {
 		return done, err
@@ -755,8 +766,9 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 			return done, err
 		}
 	}
-	replace := false
-	if before.exists && before.isDir == after.isDir {
+	// On a disk that ignores case, the entry at to can be from itself.
+	replace := before.exists && strings.EqualFold(from.Abs, to.Abs) && sameEntry(from.Abs, to.Abs)
+	if before.exists && before.isDir == after.isDir && !replace {
 		// Preserve the replaced entry when native recovery is available.
 		displaced := agentMutation{Memory: memory, Begin: to.Begin, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
 			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, IsLink: before.isLink, RemovalIdentity: summary.identity, Recursive: before.isDir}
@@ -774,7 +786,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 					return done, err
 				}
 			}
-			err := discardAgentEntry(ctx, tctx, to, displaced)
+			err := discardAgentEntry(ctx, tctx, checked, to, displaced)
 			done.displaced = fseffect.OutcomeOf(err)
 			if err != nil {
 				return done, fmt.Errorf("set aside replaced destination: %w", err)
@@ -796,7 +808,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 			}
 		}
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false)
+	journal, err := prepareAgentMutation(ctx, tctx, checked, mutation, to.Location, from.Location, false)
 	if err != nil {
 		return done, err
 	}
@@ -931,7 +943,7 @@ func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, targe
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true); err != nil {
 		return err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true)
+	journal, err := prepareAgentMutation(ctx, tctx, sourceview.Kept(target.Abs), mutation, target.Location, fseffect.Location{}, true)
 	if err != nil {
 		return err
 	}

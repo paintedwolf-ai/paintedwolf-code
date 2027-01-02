@@ -729,9 +729,9 @@ func packed(t *testing.T, format, name, text string) string {
 // documents and a restored version take its content away as a redirect does.
 func TestEveryWayToReplaceAFileStopsAtAnUnreadChange(t *testing.T) {
 	restore := func(t *testing.T, u *unreadChange) *toolrejection.ToolReject {
-		head, err := u.ledger.ResolveHead(t.Context(), testdbseed.DefaultProjectID, sourcebranch.Trunk, "r1", "notes.txt")
+		head, err := u.ledger.History.ResolveHead(t.Context(), testdbseed.DefaultProjectID, sourcebranch.Trunk, "r1", "notes.txt")
 		testutil.FailErr(t, "find the file", err)
-		recorded, err := u.ledger.QueryFileVersions(t.Context(), testdbseed.DefaultProjectID, head.FileID, 10, 0)
+		recorded, err := u.ledger.History.QueryFileVersions(t.Context(), testdbseed.DefaultProjectID, head.FileID, 10, 0)
 		testutil.FailErr(t, "find its versions", err)
 		first := recorded.Versions[len(recorded.Versions)-1]
 		_, err = u.Invoke(t, t.Context(), "restore_version", map[string]any{"path": "notes.txt", "version_id": first.ID}, (&native.RestoreVersionTool{Boundary: u.Boundary}).Run)

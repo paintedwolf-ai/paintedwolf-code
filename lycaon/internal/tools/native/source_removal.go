@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -106,7 +107,7 @@ func reviewUnavailableRemoval(ctx context.Context, tc tools.ToolContext, target 
 	return reviewAgentMutation(ctx, tc, *mutation, target.Location, fseffect.Location{}, true)
 }
 
-func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
+func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, checked sourceview.Checked, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
 	mutation := agentMutation{Memory: memory, Inside: target.Inside, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo, BeforeSize: summary.bytes, IsDir: true, Recursive: true, RemovalIdentity: summary.identity}
 	if summary.identity == "" {
 		return errMutationSnapshotMoved
@@ -129,7 +130,7 @@ func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target
 		}
 	}
 	mutation.ReviewedFiles = reviewed
-	if err := discardAgentEntry(ctx, tc, target, mutation); err != nil {
+	if err := discardAgentEntry(ctx, tc, checked, target, mutation); err != nil {
 		return err
 	}
 	tc.RemovedPath(target.Abs)

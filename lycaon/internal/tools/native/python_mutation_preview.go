@@ -35,11 +35,11 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 				break
 			}
 		}
-		taken, err := checkTaken(ctx, d.tctx, nil, taking{removes: change.Operation == pythonruntime.WorkspaceDelete}, target)
+		checked, err := checkTaken(ctx, d.tctx, nil, taking{removes: change.Operation == pythonruntime.WorkspaceDelete}, target)
 		if err != nil {
 			return nil, err
 		}
-		d.taken.Hold(target.Abs, taken)
+		d.taken.Hold(target.Abs, checked)
 	}
 	switch change.Operation {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
@@ -73,15 +73,15 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 // checkMovedAway checks the file that a move with new content leaves behind: what
 // it held goes to no other place. A plain rename takes its content along.
 func (d *PythonMutationDoor) checkMovedAway(ctx context.Context, source, target mutationTarget, same bool) error {
-	taken, err := checkTaken(ctx, d.tctx, nil, taking{removes: !same}, source)
-	if err != nil {
-		return err
-	}
 	published := source.Abs
 	if same {
 		published = target.Abs
 	}
-	d.taken.Hold(published, taken)
+	checked, err := checkTakenFrom(ctx, d.tctx, nil, taking{removes: !same}, published, source)
+	if err != nil {
+		return err
+	}
+	d.taken.Hold(published, checked)
 	return nil
 }
 

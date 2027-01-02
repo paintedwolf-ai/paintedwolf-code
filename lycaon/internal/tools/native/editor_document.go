@@ -119,14 +119,14 @@ func (l landing) publicationNote() string {
 
 type editorTextProposal struct {
 	Authored, Reviewed string
-	// Replaces means that the text becomes the whole file, never a merge.
+	// Replaces means that the text becomes the whole document, never a merge.
 	Replaces bool
 }
 
 // landEditedText updates the source document or file. It is the final
 // content guard: review gates can change the text a tool proposed.
 // A changed document returns ErrEditorDocumentMoved before writing.
-func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, resolved projectpaths.Resolved, st sourceview.Text, proposal editorTextProposal) (landing, error) {
+func landEditedText(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, tool string, resolved projectpaths.Resolved, st sourceview.Text, proposal editorTextProposal) (landing, error) {
 	newContent := proposal.Reviewed
 	if err := guardMutationContent(tool, resolved.DisplayPath, newContent); err != nil {
 		return landing{}, err
@@ -142,7 +142,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 			beforeRaw = st.Disk.RawBytes()
 			baseSHA = st.Disk.RawSHA256()
 		}
-		if err := applyAgentFile(ctx, tctx, resolvedMutationTarget(resolved), after, beforeRaw, baseSHA); err != nil {
+		if err := applyAgentFile(ctx, tctx, checked, resolvedMutationTarget(resolved), after, beforeRaw, baseSHA); err != nil {
 			return landing{}, err
 		}
 		reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
@@ -162,6 +162,9 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 
+	if err := admitDocumentEdit(checked, resolved.Abs); err != nil {
+		return landing{}, err
+	}
 	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: st.Editor.Revision, Content: newContent,
 		OperationID: uuid.NewString(), SessionID: tctx.Identity.SessionID, Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID, ToolName: tool}
 	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
@@ -230,11 +233,18 @@ func documentEditTarget(resolved projectpaths.Resolved) DocumentEditTarget {
 	return DocumentEditTarget{RootID: resolved.Root.ID, Path: resolved.DisplayPath, Abs: resolved.Abs}
 }
 
+func admitDocumentEdit(checked sourceview.Checked, path string) error {
+	return checked.Admit(sourceview.Effect{Path: path, Op: api.SourceChangeOpWrite})
+}
+
 // ApplyReviewedDocumentEdit reviews a program's edit of an open document and
 // applies exactly what was reviewed. admit runs after the review, immediately
 // before the edit reaches the document. An edit the document already holds under
 // its operation ID was reviewed when it was accepted, and returns that result.
-func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentPreview, tools.EditorDocumentApplied, error) {
+func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentPreview, tools.EditorDocumentApplied, error) {
+	if err := admitDocumentEdit(checked, target.Abs); err != nil {
+		return tools.EditorDocumentPreview{}, tools.EditorDocumentApplied{}, err
+	}
 	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
 	if err != nil {
 		return tools.EditorDocumentPreview{}, tools.EditorDocumentApplied{}, err
@@ -263,8 +273,8 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, docu
 
 // PublishReviewedDocumentEdit is ApplyReviewedDocumentEdit for a caller whose
 // edit succeeds only on disk. An UnpublishedWrite comes with the applied edit.
-func PublishReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentApplied, error) {
-	_, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, documents, target, edit, admit)
+func PublishReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentApplied, error) {
+	_, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, checked, documents, target, edit, admit)
 	if err != nil {
 		return applied, err
 	}

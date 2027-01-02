@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -486,10 +487,12 @@ type extractSink struct {
 	archiveAbs string
 	strip      int
 	overwrite  bool
-	selected   func(string) bool
-	flatten    bool
-	folder     *extractFolder
-	survey     *extractSurvey
+	// checked covers the files that an extraction with overwrite replaces.
+	checked  sourceview.Checked
+	selected func(string) bool
+	flatten  bool
+	folder   *extractFolder
+	survey   *extractSurvey
 }
 
 // extractFolder is the destination folder. A missing one is made for the first
@@ -662,8 +665,12 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 
 func writeExtractFile(sink extractSink, rel string, target mutationTarget, r io.Reader, budget *extractBudget) (int64, error) {
 	remaining := budget.byteLimit() - budget.bytes
-	result, err := applyAgentStream(sink.ctx, sink.tctx, agentStreamRequest{
-		Target: target, Source: io.LimitReader(r, remaining+1), KnownAbsent: !sink.overwrite,
+	checked := sourceview.NewEntry(target.Abs)
+	if sink.overwrite {
+		checked = sink.checked.At(target.Abs)
+	}
+	result, err := applyAgentStream(sink.ctx, sink.tctx, checked, agentStreamRequest{
+		Target: target, Source: io.LimitReader(r, remaining+1),
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= remaining {
 				return nil
@@ -679,6 +686,7 @@ func writeExtractFile(sink extractSink, rel string, target mutationTarget, r io.
 	})
 	if result.Publication.Committed() {
 		budget.addMade(rel, target.Abs, result.Bytes, false)
+		checked.Report(sink.ctx, sink.tctx)
 	}
 	if err != nil {
 		return 0, err

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -78,14 +79,14 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 		return ExtractResult{}, err
 	}
 	folder := &extractFolder{missing: missing}
-	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), folder: folder, archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if sink.tctx, err = reviewRuledEntries(sink, spec, archive, size, in.Memory); err != nil {
+	sink := &extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), folder: folder, archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
+	if err = reviewEntries(sink, spec, archive, size, in.Memory); err != nil {
 		return ExtractResult{}, err
 	}
 	tctx = sink.tctx
 	relDest := filepath.ToSlash(in.Dest)
 	folder.make = func() error { return makeDest(ctx, tctx, dest, relDest, budget) }
-	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+	err = spec.extract(*sink, archive.EffectLocation(), budget, protectedEntryGuard)
 	if err == nil {
 		err = folder.ensure() // for an archive that wrote no entry
 	}
@@ -227,26 +228,44 @@ func makeDest(ctx context.Context, tctx tools.ToolContext, dest projectpaths.Res
 	return nil
 }
 
-// reviewRuledEntries settles the path rules for every entry before the first is
-// written. It reads the archive once more, within the same limits; what ends
-// that reading also ends the extraction, which reports it.
-func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive projectpaths.Resolved, size int64, memory *toolcontract.ProgramMemory) (tools.ToolContext, error) {
+// reviewEntries settles the path rules for every entry before the first is
+// written, and checks the files that the entries replace. It reads the archive
+// once more, within the same limits; what ends that reading also ends the
+// extraction, which reports it.
+func reviewEntries(sink *extractSink, spec archiveFormatEntry, archive projectpaths.Resolved, size int64, memory *toolcontract.ProgramMemory) error {
 	closed := pathrule.Close(sink.tctx.Files.PathRules)
-	if _, held := closed.At(sink.dest.Abs, pathrule.Write); !held && !closed.Below(sink.dest.Abs) {
-		return sink.tctx, nil
+	_, held := closed.At(sink.dest.Abs, pathrule.Write)
+	ruled := held || closed.Below(sink.dest.Abs)
+	replaces := sink.overwrite && len(sourceview.KnownFilesUnder(sink.ctx, sink.tctx, sink.dest.Abs)) > 0
+	survey := &extractSurvey{seen: map[string]bool{}}
+	if ruled || replaces {
+		budget, err := newExtractBudget(size)
+		if err != nil {
+			return err
+		}
+		if sink.folder.missing {
+			survey.add(sink.dest)
+		}
+		sink.survey = survey
+		err = spec.extract(*sink, archive.EffectLocation(), budget, protectedEntryGuard)
+		sink.survey = nil
+		if err != nil && sink.ctx.Err() != nil {
+			return err
+		}
 	}
-	budget, err := newExtractBudget(size)
-	if err != nil {
-		return sink.tctx, err
+	if ruled {
+		tctx, err := ReviewRuledChanges(sink.ctx, sink.tctx, memory, survey.changes)
+		if err != nil {
+			return err
+		}
+		sink.tctx = tctx
 	}
-	sink.survey = &extractSurvey{seen: map[string]bool{}}
-	if sink.folder.missing {
-		sink.survey.add(sink.dest)
+	if !sink.overwrite {
+		return nil
 	}
-	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil && sink.ctx.Err() != nil {
-		return sink.tctx, err
-	}
-	return ReviewRuledChanges(sink.ctx, sink.tctx, memory, sink.survey.changes)
+	var err error
+	sink.checked, err = checkTaken(sink.ctx, sink.tctx, memory, taking{only: survey.seen}, sink.dest)
+	return err
 }
 
 // protectedEntryGuard rejects governed archive destinations.

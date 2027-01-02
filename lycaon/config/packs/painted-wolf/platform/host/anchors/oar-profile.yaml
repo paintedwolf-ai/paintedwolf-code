@@ -2959,6 +2959,10 @@ host_facts:
    type: list<string>
    observation: Files whose staged text the call took out of the index although nothing else held it and the session may not have read it.
    diagnostic: true
+ - name: paintedwolf.unread_staged_unknown
+   type: list<string>
+   observation: Files whose unread staged text the call may have taken out of the index, which could not be read afterward.
+   diagnostic: true
  - name: paintedwolf.staged_by_unknown
    type: list<string>
    observation: Files of the event with staged text whose author the history does not show.

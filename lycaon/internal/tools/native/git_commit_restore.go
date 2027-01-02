@@ -156,6 +156,11 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 	if err != nil {
 		return "", git.CommitStaging{}, err
 	}
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: "git_commit", root: cwd, restages: true, stagedHere: m.stagedHere(tc, cwd)}
+	if err := review.check(ctx, nil, staged); err != nil {
+		return "", git.CommitStaging{}, err
+	}
+	defer func() { review.settle(ctx, git.OperationResult{}) }()
 	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, FromIndex: fromIndex, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	return hash, staging, err

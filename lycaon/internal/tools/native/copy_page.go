@@ -84,7 +84,7 @@ func (p *copyPage) AddResolved(pair FilePair, from, to projectpaths.Resolved, ma
 	if err != nil {
 		return err
 	}
-	staged, result, err := p.operation.stageCopyFileWithinLimit(p.ctx, p.tc, from, resolvedMutationTarget(to), maximum, buffer, true)
+	staged, result, err := p.operation.stageCopyFileWithinLimit(p.ctx, p.tc, sourceview.NewEntry(to.Abs), from, resolvedMutationTarget(to), maximum, buffer)
 	if err != nil {
 		return err
 	}
