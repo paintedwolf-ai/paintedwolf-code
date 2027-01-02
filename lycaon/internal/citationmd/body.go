@@ -15,7 +15,7 @@ var (
 	// handleWithPath is a handle joined to the path it observed, as in `read#3/a.go:42`.
 	handleWithPath = regexp.MustCompile(`^(` + hostmarker.EvidenceHandlePattern + `)/`)
 	// linesInWords spells a coordinate in words, so that it is checked as one.
-	linesInWords = regexp.MustCompile(`^(?i:lines?)[ \t]+([0-9]+)(?:-([0-9]+))?(?:[ \t]+|$)`)
+	linesInWords = regexp.MustCompile(`^(?i:line(s?))[ \t]+([0-9]+)(?:-([0-9]+))?(?:[ \t]+|$)`)
 	// linesAmongWords is a coordinate that cannot be read for certain.
 	linesAmongWords = regexp.MustCompile(`(?i)\blines?[ \t]+[0-9]|(?:^|[ \t]):[0-9]`)
 	linesOnly       = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
@@ -437,10 +437,13 @@ func (r *memberReader) remark(c *Citation) IssueCode {
 	text := strings.TrimRight(rest, " \t\r")
 	inWords := linesInWords.FindStringSubmatch(text)
 	if inWords != nil && c.Line == 0 {
-		if text = text[len(inWords[0]):]; strings.ContainsFunc(text, unicode.IsNumber) {
+		// `lines 3 and 9` and `line 3 9` name more lines than were read.
+		text = text[len(inWords[0]):]
+		unended := inWords[1] != "" && inWords[3] == ""
+		if more := strings.IndexFunc(text, unicode.IsNumber); more == 0 || more > 0 && unended {
 			return IssueMalformedCitation
 		}
-		if code := setLines(c, inWords[1], inWords[2]); code != "" {
+		if code := setLines(c, inWords[2], inWords[3]); code != "" {
 			return code
 		}
 		r.at += len(inWords[0])
