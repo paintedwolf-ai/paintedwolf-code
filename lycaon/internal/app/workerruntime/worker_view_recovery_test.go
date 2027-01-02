@@ -804,9 +804,9 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)
-	_, recorded, ok := workspace.BranchCheckpoint(root)
-	if publishedID == "" || publishedID != recorded || !ok || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
-		t.Fatalf("published=%q recorded=%q journal=%q", publishedID, recorded, journal.LastPublishedCheckpointID)
+	_, recorded, err := workspace.ReadBranchCheckpoint(root)
+	if err != nil || publishedID == "" || publishedID != recorded || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
+		t.Fatalf("published=%q recorded=%q journal=%q err=%v", publishedID, recorded, journal.LastPublishedCheckpointID, err)
 	}
 
 	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: root}))

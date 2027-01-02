@@ -55,9 +55,9 @@ func TestTheRoundAfterAStopDeliversFromTheKeptWorkspace(t *testing.T) {
 	_, err := w.engine.Queue.Complete(t.Context(), next, api.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "finish the next round", err)
 
-	dir, id, ok := workspace.BranchCheckpoint(next.WorkspaceRoot)
-	if !ok {
-		t.Fatal("the next round delivered no checkpoint")
+	dir, id, err := workspace.ReadBranchCheckpoint(next.WorkspaceRoot)
+	if err != nil || id == "" {
+		t.Fatalf("the next round delivered no checkpoint: %v", err)
 	}
 	store, err := checkpoint.NewStore(dir)
 	testutil.FailErr(t, "open the checkpoints", err)
@@ -200,9 +200,9 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
 	_, err := w.engine.Queue.Complete(t.Context(), first, api.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "complete producer", err)
-	_, cpID, ok := workspace.BranchCheckpoint(first.WorkspaceRoot)
-	if !ok || cpID == "" {
-		t.Fatal("producer did not publish a checkpoint")
+	_, cpID, err := workspace.ReadBranchCheckpoint(first.WorkspaceRoot)
+	if err != nil || cpID == "" {
+		t.Fatalf("producer did not publish a checkpoint: %v", err)
 	}
 	var resultID string
 	err = w.database.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = ?`, first.ID).Scan(&resultID)

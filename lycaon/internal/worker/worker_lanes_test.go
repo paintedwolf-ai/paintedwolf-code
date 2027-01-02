@@ -644,9 +644,9 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 		t.Fatalf("complete r1: won=%v err=%v", won, err)
 	}
 	testutil.FailErr(t, "deliver r1", q.MarkOutcomeDelivered(t.Context(), r1.ID))
-	_, cp1, ok := workspace.BranchCheckpoint(r1.WorkspaceRoot)
-	if !ok || cp1 == "" {
-		t.Fatal("round 1 did not publish a checkpoint")
+	_, cp1, err := workspace.ReadBranchCheckpoint(r1.WorkspaceRoot)
+	if err != nil || cp1 == "" {
+		t.Fatalf("round 1 did not publish a checkpoint: %v", err)
 	}
 	svc := &MergeService{
 		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
@@ -701,9 +701,9 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 		t.Fatalf("complete r2: won=%v err=%v", won, err)
 	}
 	testutil.FailErr(t, "deliver r2", q.MarkOutcomeDelivered(t.Context(), r2.ID))
-	_, cp2, ok := workspace.BranchCheckpoint(r2.WorkspaceRoot)
-	if !ok || cp2 == "" || cp2 == cp1 {
-		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
+	_, cp2, err := workspace.ReadBranchCheckpoint(r2.WorkspaceRoot)
+	if err != nil || cp2 == "" || cp2 == cp1 {
+		t.Fatalf("round 2 checkpoint = %q (cp1=%q, err=%v)", cp2, cp1, err)
 	}
 	_, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), r2, cp2)
 	testutil.FailErr(t, "open round 2's result", err)

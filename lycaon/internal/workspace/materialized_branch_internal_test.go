@@ -113,9 +113,9 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 	if publishedID == "" {
 		t.Fatal("a materialized branch must publish its own checkpoint")
 	}
-	storeDir, checkpointID, ok := BranchCheckpoint(binding.Root)
-	if !ok {
-		t.Fatal("the branch names no checkpoint")
+	storeDir, checkpointID, err := ReadBranchCheckpoint(binding.Root)
+	if err != nil || checkpointID == "" {
+		t.Fatalf("the branch names no checkpoint: %v", err)
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)
@@ -262,9 +262,9 @@ func requireRestartReDerives(t *testing.T, rebuilt bool) {
 	if publishedID == "" {
 		t.Fatal("recovery did not offer the branch")
 	}
-	storeDir, checkpointID, ok := BranchCheckpoint(root)
-	if !ok {
-		t.Fatal("no checkpoint after restart")
+	storeDir, checkpointID, err := ReadBranchCheckpoint(root)
+	if err != nil || checkpointID == "" {
+		t.Fatalf("no checkpoint after restart: %v", err)
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)
@@ -356,9 +356,9 @@ func TestRestartKeepsTheFolderAsTheWorkerLeftIt(t *testing.T) {
 		testutil.FailErr(t, "finish Git operation", finish())
 		requireFolder(when)
 	}
-	storeDir, checkpointID, ok := BranchCheckpoint(root)
-	if !ok {
-		t.Fatal("no checkpoint after restart")
+	storeDir, checkpointID, err := ReadBranchCheckpoint(root)
+	if err != nil || checkpointID == "" {
+		t.Fatalf("no checkpoint after restart: %v", err)
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)
@@ -427,9 +427,9 @@ func TestAWorkerReopensWhereDotGitIsAFile(t *testing.T) {
 			testutil.FailErr(t, "reopen the worker", err)
 			handled, err := PublishBranchCheckpoint(t.Context(), next.placement.stateRoot, root)
 			testutil.FailErr(t, "publish after reopening", err)
-			storeDir, checkpointID, ok := BranchCheckpoint(root)
-			if handled == "" || !ok {
-				t.Fatalf("the reopened worker published nothing: handled %q, checkpoint %t", handled, ok)
+			storeDir, checkpointID, err := ReadBranchCheckpoint(root)
+			if handled == "" || err != nil || checkpointID == "" {
+				t.Fatalf("the reopened worker published nothing: handled %q, checkpoint %q err=%v", handled, checkpointID, err)
 			}
 			store, err := checkpoint.NewStore(storeDir)
 			testutil.FailErr(t, "open store", err)
@@ -479,9 +479,9 @@ func TestALostCheckpointComesBackOnlyWithItsOwnContent(t *testing.T) {
 			if sealed, err := PublishBranchCheckpoint(t.Context(), first.placement.stateRoot, root); err != nil || sealed == "" {
 				t.Fatalf("finish the round: sealed=%q err=%v", sealed, err)
 			}
-			storeDir, stored, ok := BranchCheckpoint(root)
-			if !ok {
-				t.Fatal("the round published no checkpoint")
+			storeDir, stored, err := ReadBranchCheckpoint(root)
+			if err != nil || stored == "" {
+				t.Fatalf("the round published no checkpoint: %v", err)
 			}
 			before := checkpointContent(t, storeDir, stored)
 
@@ -493,9 +493,9 @@ func TestALostCheckpointComesBackOnlyWithItsOwnContent(t *testing.T) {
 			_, err = next.RecoverWorkerViews(t.Context())
 			testutil.FailErr(t, "start again", err)
 
-			_, named, ok := BranchCheckpoint(root)
-			if !ok || (named == stored) != tc.back {
-				t.Fatalf("the folder names checkpoint %q after the start, want the round's %q back: %t", named, stored, tc.back)
+			_, named, err := ReadBranchCheckpoint(root)
+			if err != nil || named == "" || (named == stored) != tc.back {
+				t.Fatalf("the folder names checkpoint %q (err=%v) after the start, want the round's %q back: %t", named, err, stored, tc.back)
 			}
 			store, err := checkpoint.NewStore(storeDir)
 			testutil.FailErr(t, "open store", err)
@@ -628,7 +628,8 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	if publishedID == "" {
 		t.Fatal("not handled")
 	}
-	storeDir, checkpointID, _ := BranchCheckpoint(binding.Root)
+	storeDir, checkpointID, err := ReadBranchCheckpoint(binding.Root)
+	testutil.FailErr(t, "read checkpoint", err)
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)
 	manifest, err := store.LoadManifest(checkpointID)
@@ -705,7 +706,8 @@ func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
 				metaDir := enginepaths.MetaDirForBranchRoot(binding.Root)
 				meta, err := LoadJobMeta(metaDir)
 				testutil.FailErr(t, "load meta", err)
-				meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, t.TempDir()
+				meta.LastPublishedCheckpointID = checkpointID
+				meta.CheckpointStoreDir = filepath.Join(branches, adapterRuntimeDirName, "recovery", "checkpoints")
 				if job == "job-2-damaged" {
 					damage(t, binding.Root, &meta)
 				}
@@ -718,15 +720,15 @@ func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
 			_, err := next.RecoverWorkerViews(t.Context())
 			testutil.FailErr(t, "startup recovery", err)
 			for _, job := range jobs {
-				storeDir, id, ok := BranchCheckpoint(roots[job])
+				storeDir, id, err := ReadBranchCheckpoint(roots[job])
 				if job == "job-2-damaged" {
-					if id != checkpointID {
-						t.Errorf("the damaged worker names checkpoint %q, want %q as before", id, checkpointID)
+					if err != nil || id != checkpointID {
+						t.Errorf("the damaged worker names checkpoint %q (err=%v), want %q as before", id, err, checkpointID)
 					}
 					continue
 				}
-				if _, _, err := checkpoint.OpenStoredManifest(storeDir, id); !ok || id == checkpointID || err != nil {
-					t.Errorf("%s has no checkpoint after the start: %q", job, id)
+				if _, _, openErr := checkpoint.OpenStoredManifest(storeDir, id); err != nil || id == "" || id == checkpointID || openErr != nil {
+					t.Errorf("%s has no checkpoint after the start: %q (err=%v openErr=%v)", job, id, err, openErr)
 				}
 			}
 			got, err := os.ReadFile(filepath.Join(roots["job-2-damaged"], "main.go"))

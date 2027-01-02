@@ -73,9 +73,9 @@ func (w *workerFolder) snapshot() map[string]folderEntry {
 // captured rebuilds the folder's content from its newest checkpoint and the source it started from.
 func (w *workerFolder) captured() map[string]folderEntry {
 	w.t.Helper()
-	dir, id, ok := workspace.BranchCheckpoint(w.root)
-	if !ok {
-		w.t.Fatal("no checkpoint")
+	dir, id, err := workspace.ReadBranchCheckpoint(w.root)
+	if err != nil || id == "" {
+		w.t.Fatalf("no checkpoint: %v", err)
 	}
 	store, err := checkpoint.NewStore(dir)
 	testutil.FailErr(w.t, "open checkpoint store", err)

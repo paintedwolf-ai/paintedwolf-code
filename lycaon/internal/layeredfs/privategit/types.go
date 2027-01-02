@@ -202,22 +202,32 @@ type StashEntry struct {
 	Message string `json:"message"`
 }
 
+// IndexEntry captures one staged entry in a repository's Git index.
+type IndexEntry struct {
+	Mode  string `json:"mode"`
+	OID   string `json:"oid"`
+	Stage int    `json:"stage,omitempty"`
+	Path  string `json:"path"`
+}
+
 // CheckpointGitState holds the immutable checkpointed Git state of one of a worker view's repositories.
 type CheckpointGitState struct {
-	ViewID       string                 `json:"view_id"`
-	RepoRel      string                 `json:"repo_rel"`
-	WorkerID     string                 `json:"worker_id"`
-	CheckpointID string                 `json:"checkpoint_id"`
-	HeadSymbolic string                 `json:"head_symbolic"`
-	HeadOID      string                 `json:"head_oid"`
-	DetachedHead bool                   `json:"detached_head"`
-	Refs         map[string]string      `json:"refs"`
-	InitialRefs  map[string]string      `json:"initial_refs"`
-	DeletedRefs  []string               `json:"deleted_refs"`
-	Tags         map[string]string      `json:"tags"`
-	Stashes      []StashEntry           `json:"stashes"`
-	IndexDigest  string                 `json:"index_digest"`
-	Artifact     CheckpointGitArtifacts `json:"artifact"`
+	ViewID         string                 `json:"view_id"`
+	RepoRel        string                 `json:"repo_rel"`
+	WorkerID       string                 `json:"worker_id"`
+	CheckpointID   string                 `json:"checkpoint_id"`
+	HeadSymbolic   string                 `json:"head_symbolic"`
+	HeadOID        string                 `json:"head_oid"`
+	DetachedHead   bool                   `json:"detached_head"`
+	Refs           map[string]string      `json:"refs"`
+	InitialRefs    map[string]string      `json:"initial_refs"`
+	DeletedRefs    []string               `json:"deleted_refs"`
+	Tags           map[string]string      `json:"tags"`
+	Stashes        []StashEntry           `json:"stashes"`
+	IndexDigest    string                 `json:"index_digest"`
+	StagedIndex    []IndexEntry           `json:"staged_index,omitempty"`
+	StagedIndexSet bool                   `json:"staged_index_set,omitempty"`
+	Artifact       CheckpointGitArtifacts `json:"artifact"`
 }
 
 // CheckpointGitArtifacts holds the object lease of a checkpoint.

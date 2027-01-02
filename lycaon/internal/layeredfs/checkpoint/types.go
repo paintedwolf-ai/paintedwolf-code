@@ -69,10 +69,27 @@ type SourceObservation struct {
 	ObservedAt time.Time               `json:"observed_at"`
 }
 
-// PrivateGitSnapshot records private Git refs, index digest, and retained objects.
+// GitStashEntry records one worker stash entry, newest first.
+type GitStashEntry struct {
+	OID     string `json:"oid"`
+	Message string `json:"message,omitempty"`
+}
+
+// GitIndexEntry records one staged entry in a worker's Git index.
+type GitIndexEntry struct {
+	Mode  string `json:"mode"`
+	OID   string `json:"oid"`
+	Stage int    `json:"stage,omitempty"`
+	Path  string `json:"path"`
+}
+
+// PrivateGitSnapshot records private Git refs, stashes, staged index, and retained objects.
 type PrivateGitSnapshot struct {
 	HeadRef             string            `json:"head_ref,omitempty"`
 	Refs                map[string]string `json:"refs,omitempty"`
+	Stashes             []GitStashEntry   `json:"stashes,omitempty"`
+	StagedIndex         []GitIndexEntry   `json:"staged_index,omitempty"`
+	StagedIndexSet      bool              `json:"staged_index_set,omitempty"`
 	IndexDigest         string            `json:"index_digest,omitempty"`
 	RetainedObjects     []string          `json:"retained_objects,omitempty"`
 	RetainedObjectBytes int64             `json:"retained_object_bytes,omitempty"`
@@ -95,12 +112,15 @@ type UnsavedRepository struct {
 	Reason string                  `json:"reason"`
 }
 
-// RootGitRefs records the private refs of one repository.
+// RootGitRefs records the private refs, stashes, and staged index of one repository.
 type RootGitRefs struct {
 	// Made is a repository the worker made. The project has none there, so its commits never land in one.
 	Made            bool              `json:"made,omitempty"`
 	HeadRef         string            `json:"head_ref,omitempty"`
 	Refs            map[string]string `json:"refs,omitempty"`
+	Stashes         []GitStashEntry   `json:"stashes,omitempty"`
+	StagedIndex     []GitIndexEntry   `json:"staged_index,omitempty"`
+	StagedIndexSet  bool              `json:"staged_index_set,omitempty"`
 	IndexDigest     string            `json:"index_digest,omitempty"`
 	PriorLandedRefs map[string]string `json:"-"`
 }

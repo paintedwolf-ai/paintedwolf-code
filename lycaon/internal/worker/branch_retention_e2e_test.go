@@ -365,9 +365,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if len(jobs) != 1 || jobs[0].ID != id || !jobs[0].Sealed {
 		t.Fatalf("completed checkpoint worker not sealed: %+v", jobs)
 	}
-	_, origCheckpointID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok || origCheckpointID == "" {
-		t.Fatal("expected published checkpoint before backup")
+	_, origCheckpointID, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	if err != nil || origCheckpointID == "" {
+		t.Fatalf("expected published checkpoint before backup: %v", err)
 	}
 	if evictBeforeBackup {
 		testbaseline.StageCopyEviction(t, initialManager, task.WorkspaceRoot)
@@ -440,9 +440,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if !ok {
 		t.Fatal("restored worker missing")
 	}
-	_, restoredCheckpointID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok || restoredCheckpointID != origCheckpointID {
-		t.Fatalf("restored checkpoint id = %q (ok=%v), want %q", restoredCheckpointID, ok, origCheckpointID)
+	_, restoredCheckpointID, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	if err != nil || restoredCheckpointID != origCheckpointID {
+		t.Fatalf("restored checkpoint id = %q (err=%v), want %q", restoredCheckpointID, err, origCheckpointID)
 	}
 	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open task checkpoint", err)

@@ -63,9 +63,9 @@ func TestEveryUserOfARestartedFolderGetsOneView(t *testing.T) {
 			t.Fatalf("user %d has a view of its own", i)
 		}
 	}
-	storeDir, checkpointID, ok := BranchCheckpoint(root)
-	if !ok {
-		t.Fatal("no checkpoint after restart")
+	storeDir, checkpointID, err := ReadBranchCheckpoint(root)
+	if err != nil || checkpointID == "" {
+		t.Fatalf("no checkpoint after restart: %v", err)
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)

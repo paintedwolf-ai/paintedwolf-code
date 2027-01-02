@@ -404,9 +404,9 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
-	_, cpID, hasCP := workspace.BranchCheckpoint(b.Root)
-	if !hasCP || cpID == "" {
-		t.Fatal("expected published checkpoint ID")
+	_, cpID, err := workspace.ReadBranchCheckpoint(b.Root)
+	if err != nil || cpID == "" {
+		t.Fatalf("expected published checkpoint ID: %v", err)
 	}
 
 	// 2. Stacked create advances incarnation with a distinct token from parent.

@@ -411,12 +411,19 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 	return view.publisher.Publish(ctx, req)
 }
 
-// Only a missing publication permits looking in the store the host now owns.
-func locatePublication(meta JobMeta, defaultDir, id string) (*checkpoint.Store, checkpoint.Manifest, error) {
-	for _, dir := range []string{meta.CheckpointStoreDir, defaultDir} {
-		if dir == "" {
+// locatePublication opens id from the host's current store directories. It falls back to the
+// recorded absolute CheckpointStoreDir only when no current store directory was supplied.
+func locatePublication(meta JobMeta, storeDirs []string, id string) (*checkpoint.Store, checkpoint.Manifest, error) {
+	dirs := storeDirs
+	if len(dirs) == 0 && meta.CheckpointStoreDir != "" {
+		dirs = []string{meta.CheckpointStoreDir}
+	}
+	seen := make(map[string]bool, len(dirs))
+	for _, dir := range dirs {
+		if dir == "" || seen[dir] {
 			continue
 		}
+		seen[dir] = true
 		store, manifest, err := checkpoint.OpenStoredManifest(dir, id)
 		if err == nil {
 			if id == meta.LastPublishedCheckpointID && meta.LastPublishedCheckpointDigest != "" {
@@ -433,20 +440,20 @@ func locatePublication(meta JobMeta, defaultDir, id string) (*checkpoint.Store, 
 		if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 			return nil, checkpoint.Manifest{}, err
 		}
-		if dir == defaultDir {
-			break
-		}
 	}
 	return nil, checkpoint.Manifest{}, fmt.Errorf("%w: %q", checkpoint.ErrCheckpointNotFound, id)
 }
 
 // OpenPublication looks up the selected round, which may predate this folder's latest result.
 func (meta JobMeta) OpenPublication(stateRoot, id string) (*checkpoint.Store, checkpoint.Manifest, error) {
-	var defaultDir string
+	var dirs []string
 	if stateRoot != "" {
-		defaultDir = filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints")
+		dirs = []string{
+			filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints"),
+			filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), adapterRuntimeDirName, "recovery", "checkpoints"),
+		}
 	}
-	return locatePublication(meta, defaultDir, id)
+	return locatePublication(meta, dirs, id)
 }
 
 // ReadBranchCheckpoint reads the folder's publication pointer. The caller
@@ -460,12 +467,6 @@ func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, err
 		return "", "", err
 	}
 	return meta.CheckpointStoreDir, meta.LastPublishedCheckpointID, nil
-}
-
-// BranchCheckpoint reports whether the branch records a published checkpoint.
-func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
-	dir, id, err := ReadBranchCheckpoint(branchRoot)
-	return dir, id, err == nil && id != ""
 }
 
 // PathInvalidator drops what a mounted view's kernel cache holds for one path.

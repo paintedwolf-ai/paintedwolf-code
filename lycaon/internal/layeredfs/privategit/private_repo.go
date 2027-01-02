@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -383,6 +384,61 @@ func indexOIDs(ctx context.Context, objectsDir string, files map[string][]byte) 
 	}
 	sink.flush()
 	return sink.oids, nil
+}
+
+// readIndexEntries parses every staged entry of files using Git in an isolated check repository.
+func readIndexEntries(ctx context.Context, objectsDir string, files map[string][]byte) ([]IndexEntry, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	check, err := newCheckRepo(objectsDir)
+	if err != nil {
+		return nil, err
+	}
+	defer check.close()
+	for name, raw := range files {
+		if err := check.addFile(name, raw); err != nil {
+			return nil, err
+		}
+	}
+	var out bytes.Buffer
+	if err := check.run(ctx, []string{"ls-files", "--sparse", "--stage", "-z"}, gitexec.Opts{}, &out); err != nil {
+		return nil, fmt.Errorf("%w: invalid git index: %w", ErrCorruptObjectStore, err)
+	}
+	var entries []IndexEntry
+	for _, rec := range bytes.Split(out.Bytes(), []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		meta, filePath, ok := bytes.Cut(rec, []byte{'\t'})
+		if !ok {
+			return nil, fmt.Errorf("%w: malformed git index entry", ErrCorruptObjectStore)
+		}
+		fields := strings.Fields(string(meta))
+		if len(fields) < 3 || len(fields[1]) != 40 || !isHexString(fields[1]) {
+			return nil, fmt.Errorf("%w: malformed git index metadata", ErrCorruptObjectStore)
+		}
+		stage := 0
+		switch fields[2] {
+		case "0":
+			stage = 0
+		case "1":
+			stage = 1
+		case "2":
+			stage = 2
+		case "3":
+			stage = 3
+		default:
+			return nil, fmt.Errorf("%w: invalid git index stage %q", ErrCorruptObjectStore, fields[2])
+		}
+		entries = append(entries, IndexEntry{
+			Mode:  fields[0],
+			OID:   strings.ToLower(fields[1]),
+			Stage: stage,
+			Path:  string(filePath),
+		})
+	}
+	return entries, nil
 }
 
 // retainRequest names what to keep of a repository.

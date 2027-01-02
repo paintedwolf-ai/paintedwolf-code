@@ -84,12 +84,8 @@ func checkRecoveredStore(t *testing.T, project string, placed bool, recorded, cu
 	testutil.FailErr(t, "restore address", WriteJobMeta(metaDir, meta))
 	setManifestState(t, previous, id, recorded)
 	setManifestState(t, currentStore, id, current)
-	want := previous
-	if recorded == "absent" && (current == "whole" || current == "absent") {
-		want = currentStore
-	}
-	unavailable := recorded == "damaged" || recorded == "unreadable" ||
-		recorded == "absent" && (current == "damaged" || current == "unreadable")
+	want := currentStore
+	unavailable := current == "damaged" || current == "unreadable"
 	for restart := range 2 {
 		releaseBranchClaimState(root)
 		sharedBranchViews.Delete(filepath.Clean(root))
@@ -98,8 +94,12 @@ func checkRecoveredStore(t *testing.T, project string, placed bool, recorded, cu
 		testutil.FailErr(t, "recover", err)
 		got, err := LoadJobMeta(metaDir)
 		testutil.FailErr(t, "reopen address", err)
-		if got.CheckpointStoreDir != want || got.LastPublishedCheckpointID != id {
-			t.Fatalf("restart %d recorded (%q, %q), want (%q, %q)", restart, got.CheckpointStoreDir, got.LastPublishedCheckpointID, want, id)
+		wantDir := want
+		if unavailable {
+			wantDir = previous
+		}
+		if got.CheckpointStoreDir != wantDir || got.LastPublishedCheckpointID != id {
+			t.Fatalf("restart %d recorded (%q, %q), want (%q, %q)", restart, got.CheckpointStoreDir, got.LastPublishedCheckpointID, wantDir, id)
 		}
 		err = next.republishLostCheckpoint(t.Context(), root)
 		if (err != nil) != unavailable {

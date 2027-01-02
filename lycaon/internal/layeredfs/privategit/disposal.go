@@ -23,6 +23,9 @@ import (
 type RepositoryState struct {
 	Head, Detached, Index, Stash string
 	Refs                         map[string]string
+	Stashes                      []StashEntry
+	StagedIndex                  []IndexEntry
+	StagedIndexSet               bool
 }
 
 func (s RepositoryState) Digest() string {
@@ -45,6 +48,15 @@ func SavedState(head string, refs map[string]string) RepositoryState {
 			state.Detached = oid
 		}
 	}
+	return state
+}
+
+// SavedStateWithExtras is the repository that a checkpoint restores, including stashes and staged index.
+func SavedStateWithExtras(head string, refs map[string]string, stashes []StashEntry, staged []IndexEntry, stagedSet bool) RepositoryState {
+	state := SavedState(head, refs)
+	state.Stashes = stashes
+	state.StagedIndex = staged
+	state.StagedIndexSet = stagedSet
 	return state
 }
 
@@ -95,6 +107,9 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	if err == nil {
 		state.Stash = sha256HexBytes(raw)
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return RepositoryState{}, err
+	}
+	if state.Stashes, err = repo.stashEntries(refs); err != nil {
 		return RepositoryState{}, err
 	}
 	if requireObjects {
@@ -185,11 +200,22 @@ func indexState(ctx context.Context, dir string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// RebuildsFrom requires the exact state the current checkpoint restorer
-// creates: HEAD, branch refs and the index read from HEAD's tree. given are the refs that the project gave
-// the repository, which saved leaves out while they are unchanged.
+// RebuildsFrom requires the exact state the checkpoint restorer creates:
+// HEAD, branch/tag refs, stashes, and staged index (or HEAD's tree for legacy checkpoints).
+// given are the refs that the project gave the repository, which saved leaves out while they are unchanged.
 func (s RepositoryState) RebuildsFrom(ctx context.Context, saved RepositoryState, given map[string]string, stores []string) (bool, error) {
-	if saved.Head != s.Head || saved.Detached != s.Detached || s.Stash != "" || !sameBeyond(s.Refs, saved.Refs, given) {
+	if saved.Head != s.Head || saved.Detached != s.Detached {
+		return false, nil
+	}
+	if !sameStashes(s.Stashes, saved.Stashes) || (s.Stash != "" && len(s.Stashes) == 0) {
+		return false, nil
+	}
+	currentRefs := s.Refs
+	if len(saved.Stashes) > 0 && currentRefs["refs/stash"] == saved.Stashes[0].OID {
+		currentRefs = maps.Clone(currentRefs)
+		delete(currentRefs, "refs/stash")
+	}
+	if !sameBeyond(currentRefs, saved.Refs, given) {
 		return false, nil
 	}
 	refs, oid := saved.Refs, saved.Detached
@@ -221,17 +247,34 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, saved RepositoryState
 	if err := gitrepo.CreateBorrowing(tmp, paths...); err != nil {
 		return false, err
 	}
-	// The checkpoint restores the index from HEAD. Verify every saved
-	// history against the retained objects before comparing that index.
-	tips := make([]string, 0, len(refs)+1)
+	// Verify every saved history, stash, and staged object against the retained stores.
+	tips := make([]string, 0, len(refs)+len(saved.Stashes)+len(saved.StagedIndex)+1)
 	for _, tip := range append(slices.Collect(maps.Values(refs)), oid) {
 		if len(tip) != 40 || !isHexString(tip) {
 			return false, ErrCorruptObjectStore
 		}
 		tips = append(tips, tip)
 	}
+	for _, st := range saved.Stashes {
+		if len(st.OID) != 40 || !isHexString(st.OID) {
+			return false, ErrCorruptObjectStore
+		}
+		tips = append(tips, st.OID)
+	}
+	for _, entry := range saved.StagedIndex {
+		if entry.Mode == "160000" {
+			continue
+		}
+		if len(entry.OID) != 40 || !isHexString(entry.OID) {
+			return false, ErrCorruptObjectStore
+		}
+		tips = append(tips, entry.OID)
+	}
 	if _, err := verifyStoreConnectivity(ctx, filepath.Join(tmp, "objects"), tips); err != nil {
 		return false, err
+	}
+	if saved.StagedIndexSet {
+		return indexStateFromEntries(saved.StagedIndex) == s.Index, nil
 	}
 	_, code, err := gitexec.Run(ctx, tmp, []string{"--git-dir=" + tmp, "read-tree", oid}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true})
 	if err != nil || code != 0 {
@@ -239,4 +282,24 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, saved RepositoryState
 	}
 	index, err := indexState(ctx, tmp)
 	return err == nil && index == s.Index, err
+}
+
+func sameStashes(a, b []StashEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].OID != b[i].OID || a[i].Message != b[i].Message {
+			return false
+		}
+	}
+	return true
+}
+
+func indexStateFromEntries(entries []IndexEntry) string {
+	hash := sha256.New()
+	for _, e := range entries {
+		fmt.Fprintf(hash, "%s %s %d\t%s\x00", e.Mode, e.OID, e.Stage, e.Path)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }

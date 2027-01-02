@@ -25,7 +25,10 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return ""
 	}
-	dir, _, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
+	dir, id, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	if err != nil || id == "" {
+		return ""
+	}
 	return dir
 }
 

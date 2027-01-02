@@ -290,7 +290,35 @@ func (idx *connectionInventory) identify(coord *recovery.Coordinator, stateRoot,
 	if meta.folderState() == folderUnfinished {
 		return recovery.RecordedView{WorkerID: job}, true, nil
 	}
+	if released, relErr := releasedWithoutRebuildMarker(coord, job, meta); relErr != nil {
+		return view, false, relErr
+	} else if released {
+		return recovery.RecordedView{WorkerID: job}, true, nil
+	}
 	return view, false, errMissingIdentity
+}
+
+// releasedWithoutRebuildMarker reports whether the worker's lifecycle journal already
+// committed the release or recovery of meta's view, leaving only markBranchNeedsRebuild undone.
+func releasedWithoutRebuildMarker(coord *recovery.Coordinator, jobID string, meta JobMeta) (bool, error) {
+	if coord == nil || meta.folderState() != folderMounted {
+		return false, nil
+	}
+	j, err := coord.LoadWorkerJournal(jobID)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	viewID := meta.ViewID
+	if viewID == "" {
+		viewID = jobID
+	}
+	if j.WorkerID != jobID || j.ViewID != viewID || j.State != recovery.StateCommitted {
+		return false, nil
+	}
+	return j.Phase == recovery.PhaseRelease || j.Phase == recovery.PhaseRecover, nil
 }
 
 func (c *startupConnections) discover(ctx context.Context, branchRoot string, coord *recovery.Coordinator, journals []string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {

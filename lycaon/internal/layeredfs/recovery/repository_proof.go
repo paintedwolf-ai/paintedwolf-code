@@ -17,10 +17,14 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 	if m != nil {
 		held, found := m.PrivateGit.Roots[checkpoint.RepositoryKey(source.ID, rel)]
 		if source.IsPrimary && rel == "." {
-			held, found = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}, true
+			held, found = checkpoint.RootGitRefs{
+				HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs,
+				Stashes: m.PrivateGit.Stashes, StagedIndex: m.PrivateGit.StagedIndex, StagedIndexSet: m.PrivateGit.StagedIndexSet,
+			}, true
 		}
 		if found {
-			if ok, err := state.RebuildsFrom(ctx, privategit.SavedState(held.HeadRef, held.Refs), made.Refs, stores); err != nil || ok {
+			saved := privategit.SavedStateWithExtras(held.HeadRef, held.Refs, toPrivateStashes(held.Stashes), toPrivateIndex(held.StagedIndex), held.StagedIndexSet)
+			if ok, err := state.RebuildsFrom(ctx, saved, made.Refs, stores); err != nil || ok {
 				return err
 			}
 		}
@@ -84,4 +88,26 @@ func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m ch
 		}
 	}
 	return changes, nil
+}
+
+func toPrivateStashes(in []checkpoint.GitStashEntry) []privategit.StashEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]privategit.StashEntry, len(in))
+	for i, s := range in {
+		out[i] = privategit.StashEntry{OID: s.OID, Message: s.Message}
+	}
+	return out
+}
+
+func toPrivateIndex(in []checkpoint.GitIndexEntry) []privategit.IndexEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]privategit.IndexEntry, len(in))
+	for i, e := range in {
+		out[i] = privategit.IndexEntry{Mode: e.Mode, OID: e.OID, Stage: e.Stage, Path: e.Path}
+	}
+	return out
 }

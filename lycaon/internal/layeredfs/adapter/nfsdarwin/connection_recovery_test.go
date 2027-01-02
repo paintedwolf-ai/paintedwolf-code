@@ -138,6 +138,13 @@ func TestRecordedConnectionSettlesOnlyByItsIdentity(t *testing.T) {
 	if got, err := later.SettleRecordedConnection(ctx, rec); err != nil || got.Disposition != adapter.ConnectionAbsent || !got.Settled() {
 		t.Fatalf("settling again: %+v err=%v", got, err)
 	}
+	liveServer, err := adapter.CurrentProcessIdentity(os.Getpid())
+	testutil.FailErr(t, "current process identity", err)
+	absentAlive := rec
+	absentAlive.Server = liveServer
+	if got, err := later.SettleRecordedConnection(ctx, absentAlive); err != nil || got.Disposition != adapter.ConnectionServerAlive || got.Settled() {
+		t.Fatalf("absent mount with live server: %+v err=%v", got, err)
+	}
 }
 
 func TestReleaseForgetsTheRecordAndAFailedPrepareLeavesNone(t *testing.T) {

@@ -395,9 +395,9 @@ func verifyPublishedChanges(t *testing.T, recovery *recovery.Coordinator, got *a
 			t.Fatal("lost the canceled worker's receipts")
 		}
 	}
-	storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
-	if !ok || storeDir == "" || id == "" {
-		t.Fatalf("pending job has no checkpoint: %+v", got)
+	storeDir, id, err := workspace.ReadBranchCheckpoint(got.WorkspaceRoot)
+	if err != nil || storeDir == "" || id == "" {
+		t.Fatalf("pending job has no checkpoint: %+v err=%v", got, err)
 	}
 	manifest, err := recovery.CheckpointStore().LoadManifest(id)
 	testutil.FailErr(t, "open committed checkpoint", err)
@@ -681,9 +681,9 @@ func (f *layeredWorkerFixture) settleEditedRound(t *testing.T, task *api.WorkerT
 		t.Fatalf("missing settlement: %+v", got)
 	}
 	if fault == "" {
-		_, id, ok := workspace.BranchCheckpoint(root)
-		if !ok || id == "" {
-			t.Fatal("worker did not publish its changes")
+		_, id, err := workspace.ReadBranchCheckpoint(root)
+		if err != nil || id == "" {
+			t.Fatalf("worker did not publish its changes: %v", err)
 		}
 		verifyInspectedKinds(t, got, id)
 	}

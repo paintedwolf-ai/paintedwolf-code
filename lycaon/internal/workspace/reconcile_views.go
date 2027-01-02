@@ -374,10 +374,18 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		coord = services.recovery
 	}
 	view, recorded, err := recordedViewForBranch(coord, m.placement.stateRoot, jobID, root, adapter.LoadRecordedConnections)
-	if errors.Is(err, errMissingIdentity) && removal != nil && removal.preparing != "" {
-		// The provision lock and the recorded directory identity tie
-		// this unfinished view to the preparation being discarded.
-		err = nil
+	needsRebuild := recorded || (removal != nil && removal.preparing != "")
+	if errors.Is(err, errMissingIdentity) {
+		if removal != nil && removal.preparing != "" {
+			// The provision lock and the recorded directory identity tie
+			// this unfinished view to the preparation being discarded.
+			err = nil
+		} else if meta, mErr := ReadBranchMeta(m.placement.stateRoot, root); mErr == nil {
+			if released, relErr := releasedWithoutRebuildMarker(coord, jobID, meta); relErr == nil && released {
+				err = nil
+				needsRebuild = true
+			}
+		}
 	}
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
@@ -402,7 +410,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
 	}
-	if recorded || removal != nil && removal.preparing != "" {
+	if needsRebuild {
 		return markBranchNeedsRebuild(m.placement.stateRoot, root)
 	}
 	return nil

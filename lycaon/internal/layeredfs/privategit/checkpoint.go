@@ -99,6 +99,14 @@ func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) 
 	if err != nil {
 		return nil, err
 	}
+	if len(h.named.index) > 0 {
+		entries, err := readIndexEntries(ctx, h.m.store.ObjectsDir(), h.named.index)
+		if err != nil {
+			return nil, err
+		}
+		h.state.StagedIndex = entries
+		h.state.StagedIndexSet = true
+	}
 	h.state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachable}
 	return &h.state.CheckpointGitState, nil
 }

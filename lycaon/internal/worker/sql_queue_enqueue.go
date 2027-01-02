@@ -548,8 +548,12 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 // the difference from that start, and a checkpoint read failure is reported in
 // kept.changes.Err rather than as an empty change list.
 func (q *SQLQueue) uninspectedRoundCheckpoint(ctx context.Context, task *api.WorkerTask, kept *keptChanges) bool {
-	_, cpID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok || cpID == "" {
+	_, cpID, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	if err != nil {
+		kept.changes.Err = err
+		return true
+	}
+	if cpID == "" {
 		return false
 	}
 	round, found, err := workerrecords.New(q.store.db).RoundByJob(ctx, task.ID)

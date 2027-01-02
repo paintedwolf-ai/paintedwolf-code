@@ -30,6 +30,9 @@ func (a *Adapter) SettleRecordedConnection(ctx context.Context, rec adapter.Reco
 	}
 	switch state {
 	case recordedMountAbsent:
+		if !servingProcessEnded(rec.Server) {
+			return adapter.ConnectionSettlement{Disposition: adapter.ConnectionServerAlive, Diagnostic: fmt.Sprintf("server %d of %s is not proven dead", rec.Server.PID, rec.MountPath)}, nil
+		}
 		return adapter.ConnectionSettlement{Disposition: adapter.ConnectionAbsent}, nil
 	case recordedMountForeign:
 		return adapter.ConnectionSettlement{

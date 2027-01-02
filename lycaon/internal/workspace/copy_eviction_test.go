@@ -207,15 +207,15 @@ func preparePreviouslyEvictedCopy(t *testing.T, mgr *Manager, root string) {
 
 func assertPublishedCopyKept(t *testing.T, mgr *Manager, binding *Binding) {
 	t.Helper()
-	_, before, ok := BranchCheckpoint(binding.Root)
-	if !ok || before == "" {
-		t.Fatal("missing publication before release")
+	_, before, err := ReadBranchCheckpoint(binding.Root)
+	if err != nil || before == "" {
+		t.Fatalf("missing publication before release: %v", err)
 	}
 	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, errPublishedCopy) {
 		t.Fatalf("release published copy: %v", err)
 	}
-	_, after, ok := BranchCheckpoint(binding.Root)
-	if present, readErr := BranchTreePresent(binding.Root); readErr != nil || !ok || after != before || !present {
-		t.Fatalf("lost copy or checkpoint %q after release: %q", before, after)
+	_, after, err := ReadBranchCheckpoint(binding.Root)
+	if present, readErr := BranchTreePresent(binding.Root); readErr != nil || err != nil || after != before || !present {
+		t.Fatalf("lost copy or checkpoint %q after release: %q err=%v", before, after, err)
 	}
 }

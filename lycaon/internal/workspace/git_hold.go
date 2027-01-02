@@ -168,10 +168,16 @@ func (h *gitHold) Finish(ctx context.Context, keep bool) (checkpoint.PrivateGitS
 			return checkpoint.PrivateGitSnapshot{}, err
 		}
 		maps.Copy(state.Refs, state.Tags)
+		stashes := checkpointStashes(state.Stashes)
+		staged := checkpointIndex(state.StagedIndex)
 		if repository.key == "" {
 			snapshot.HeadRef, snapshot.Refs = state.HeadSymbolic, state.Refs
+			snapshot.Stashes, snapshot.StagedIndex, snapshot.StagedIndexSet = stashes, staged, state.StagedIndexSet
 		} else {
-			roots[repository.key] = checkpoint.RootGitRefs{HeadRef: state.HeadSymbolic, Refs: state.Refs}
+			roots[repository.key] = checkpoint.RootGitRefs{
+				HeadRef: state.HeadSymbolic, Refs: state.Refs,
+				Stashes: stashes, StagedIndex: staged, StagedIndexSet: state.StagedIndexSet,
+			}
 		}
 		if state.DetachedHead && state.HeadOID != "" {
 			state.Refs[checkpoint.DetachedHeadRef] = state.HeadOID
@@ -194,4 +200,26 @@ func (h *gitHold) Finish(ctx context.Context, keep bool) (checkpoint.PrivateGitS
 		snapshot.Roots = roots
 	}
 	return snapshot, nil
+}
+
+func checkpointStashes(in []privategit.StashEntry) []checkpoint.GitStashEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]checkpoint.GitStashEntry, len(in))
+	for i, s := range in {
+		out[i] = checkpoint.GitStashEntry{OID: s.OID, Message: s.Message}
+	}
+	return out
+}
+
+func checkpointIndex(in []privategit.IndexEntry) []checkpoint.GitIndexEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]checkpoint.GitIndexEntry, len(in))
+	for i, e := range in {
+		out[i] = checkpoint.GitIndexEntry{Mode: e.Mode, OID: e.OID, Stage: e.Stage, Path: e.Path}
+	}
+	return out
 }

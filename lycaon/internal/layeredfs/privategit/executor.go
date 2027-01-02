@@ -26,13 +26,19 @@ func NewGitExecutor(mgr *Manager, viewID string) *GitExecutor {
 
 // Run executes a Git command in repoRel ("." for primary repo or submodule path) within the view.
 func (e *GitExecutor) Run(ctx context.Context, repoRel string, args ...string) (string, error) {
-	return executeViewGitCommand(ctx, e, repoRel, args)
+	return executeViewGitCommand(ctx, e, repoRel, nil, args)
+}
+
+// RunWithInput executes a Git command with stdin data in repoRel within the view.
+func (e *GitExecutor) RunWithInput(ctx context.Context, repoRel string, input []byte, args ...string) (string, error) {
+	return executeViewGitCommand(ctx, e, repoRel, input, args)
 }
 
 func executeViewGitCommand(
 	ctx context.Context,
 	e *GitExecutor,
 	repoRel string,
+	input []byte,
 	args []string,
 ) (string, error) {
 	if len(args) == 0 {
@@ -77,6 +83,7 @@ func executeViewGitCommand(
 	out, code, runErr := gitexec.Run(ctx, execDir, execArgs, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
 		Offline: true,
+		Input:   input,
 		Identity: &gitexec.Identity{
 			Name:      "Painted Wolf Worker",
 			Email:     "worker@paintedwolf.dev",

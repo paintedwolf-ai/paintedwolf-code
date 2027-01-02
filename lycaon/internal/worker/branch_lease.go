@@ -62,8 +62,8 @@ func BranchRecoverable(task *api.WorkerTask) bool {
 	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return true
 	}
-	_, _, ok := workspace.BranchCheckpoint(root)
-	return ok
+	_, id, err := workspace.ReadBranchCheckpoint(root)
+	return err == nil && id != ""
 }
 
 // BranchLease is a held worker branch. While it is held the tree stays on
@@ -366,8 +366,8 @@ type BranchJob struct {
 }
 
 func branchHasPublishedCheckpoint(branchRoot string) bool {
-	_, _, ok := workspace.BranchCheckpoint(branchRoot)
-	return ok
+	_, id, err := workspace.ReadBranchCheckpoint(branchRoot)
+	return err == nil && id != ""
 }
 
 func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus, overlayPath, branchRoot string) bool {

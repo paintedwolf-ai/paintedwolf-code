@@ -353,10 +353,10 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 		return err
 	}
 	storeDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(m.placement.stateRoot), "checkpoints")
-	if m.recovery != nil && m.recovery.CheckpointStore() != nil {
-		storeDir = m.recovery.CheckpointStore().RootDir()
+	if coord := m.recoveryCoordinator(); coord != nil && coord.CheckpointStore() != nil {
+		storeDir = coord.CheckpointStore().RootDir()
 	}
-	store, _, err := locatePublication(meta, storeDir, meta.LastPublishedCheckpointID)
+	store, _, err := locatePublication(meta, []string{storeDir}, meta.LastPublishedCheckpointID)
 	if err != nil && !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 		return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 	}

@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ func restorePrivateGitToView(
 	return applyPrivateGitSnapshotToView(ctx, c, view, m.WorkerID, m.PrivateGit)
 }
 
-// applyPrivateGitSnapshotToView restores the refs of each repository into the view's private one.
+// applyPrivateGitSnapshotToView restores the refs, tags, stashes, and staged index of each repository into the view's private one.
 func applyPrivateGitSnapshotToView(
 	ctx context.Context,
 	c *Coordinator,
@@ -42,7 +43,7 @@ func applyPrivateGitSnapshotToView(
 			secondaries[r.RootID] = true
 		}
 	}
-	if err := restoreGitRefs(ctx, c, view.ViewID, ".", pg.HeadRef, pg.Refs); err != nil {
+	if err := restoreGitRefs(ctx, c, view.ViewID, ".", pg.HeadRef, pg.Refs, pg.Stashes, pg.StagedIndex, pg.StagedIndexSet); err != nil {
 		return err
 	}
 	for key, saved := range pg.Roots {
@@ -62,7 +63,7 @@ func applyPrivateGitSnapshotToView(
 			}
 			continue
 		}
-		if err := restoreGitRefs(ctx, c, viewID, rel, saved.HeadRef, saved.Refs); err != nil {
+		if err := restoreGitRefs(ctx, c, viewID, rel, saved.HeadRef, saved.Refs, saved.Stashes, saved.StagedIndex, saved.StagedIndexSet); err != nil {
 			return err
 		}
 	}
@@ -99,8 +100,16 @@ func restoreMadeRepository(ctx context.Context, c *Coordinator, view *adapter.Pr
 	return errors.Join(err, w.finish())
 }
 
-func restoreGitRefs(ctx context.Context, c *Coordinator, viewID, rel, headRef string, refs map[string]string) error {
-	if len(refs) == 0 && headRef == "" {
+func restoreGitRefs(
+	ctx context.Context,
+	c *Coordinator,
+	viewID, rel, headRef string,
+	refs map[string]string,
+	stashes []checkpoint.GitStashEntry,
+	stagedIndex []checkpoint.GitIndexEntry,
+	stagedIndexSet bool,
+) error {
+	if len(refs) == 0 && headRef == "" && len(stashes) == 0 && !stagedIndexSet {
 		return nil
 	}
 	if _, err := c.cfg.GitManager.InitRepo(ctx, viewID, rel); err != nil {
@@ -140,7 +149,39 @@ func restoreGitRefs(ctx context.Context, c *Coordinator, viewID, rel, headRef st
 			return fmt.Errorf("recovery: update-ref HEAD on %s: %w", viewID, err)
 		}
 	}
-	if headOID != "" {
+	if len(stashes) > 0 {
+		if _, err := gitExec.Run(ctx, rel, "stash", "clear"); err != nil {
+			return fmt.Errorf("recovery: clear stashes on %s: %w", viewID, err)
+		}
+		// Restore oldest-first so stash@{0} is the newest entry, matching the saved stack.
+		for i := len(stashes) - 1; i >= 0; i-- {
+			st := stashes[i]
+			if st.OID == "" {
+				continue
+			}
+			msg := st.Message
+			if msg == "" {
+				msg = "stash"
+			}
+			if _, err := gitExec.Run(ctx, rel, "stash", "store", "-m", msg, st.OID); err != nil {
+				return fmt.Errorf("recovery: stash store %s on %s: %w", st.OID, viewID, err)
+			}
+		}
+	}
+	if stagedIndexSet {
+		if _, err := gitExec.Run(ctx, rel, "read-tree", "--empty"); err != nil {
+			return fmt.Errorf("recovery: clear index on %s: %w", viewID, err)
+		}
+		if len(stagedIndex) > 0 {
+			var info bytes.Buffer
+			for _, entry := range stagedIndex {
+				fmt.Fprintf(&info, "%s %s %d\t%s\x00", entry.Mode, entry.OID, entry.Stage, entry.Path)
+			}
+			if _, err := gitExec.RunWithInput(ctx, rel, info.Bytes(), "update-index", "-z", "--index-info"); err != nil {
+				return fmt.Errorf("recovery: restore staged index on %s: %w", viewID, err)
+			}
+		}
+	} else if headOID != "" {
 		if _, err := gitExec.Run(ctx, rel, "read-tree", headOID); err != nil {
 			return fmt.Errorf("recovery: read-tree %s on %s: %w", headOID, viewID, err)
 		}
