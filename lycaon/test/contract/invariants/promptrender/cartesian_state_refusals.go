@@ -41,6 +41,12 @@ func stateRefusals() []stateRefusal {
 		{code: policycode.ToolResultTooLarge, state: "pages left out", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "unpaginated_survey", "unpaginated_survey": true, "missing_args": "offset"}, names: []string{"900", "100", "offset"}},
 		{code: policycode.ToolResultTooLarge, state: "structured", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "structured_spill_cap"}, names: []string{"900", "100"}},
 		{code: policycode.ToolResultTooLarge, state: "text", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "opaque_overflow", "opaque_overflow": true}, names: []string{"900", "100"}},
+		{code: policycode.AskUserCompareArity, state: "no artifacts", tool: "command", role: "coordinator", data: map[string]any{"reason": "no_artifacts", "ask_artifact_count": 0, "ask_artifact_limit": 4}, names: []string{"0", "4", "leave `purpose` out"}},
+		{code: policycode.AskUserCompareArity, state: "one artifact", tool: "command", role: "coordinator", data: map[string]any{"reason": "one_artifact", "ask_artifact_count": 1, "ask_artifact_limit": 4}, names: []string{"1", "4", "leave `purpose` out for review"}},
+		{code: policycode.AskUserCompareArity, state: "too many artifacts", tool: "command", role: "coordinator", data: map[string]any{"reason": "too_many_artifacts", "ask_artifact_count": 5, "ask_artifact_limit": 4}, names: []string{"5", "4"}},
+		{code: policycode.AskUserPurposeInvalid, state: "no artifacts", tool: "command", role: "coordinator", data: map[string]any{"reason": "no_artifacts", "ask_purpose": "default", "ask_purposes": []string{"clarify", "review", "compare"}, "ask_artifact_count": 0}, names: []string{"default", "0", "leave `purpose` out"}},
+		{code: policycode.AskUserPurposeInvalid, state: "one artifact", tool: "command", role: "coordinator", data: map[string]any{"reason": "one_artifact", "ask_purpose": "clarify", "ask_purposes": []string{"clarify", "review", "compare"}, "ask_artifact_count": 1}, names: []string{"clarify", "1", "leave `purpose` out for review"}},
+		{code: policycode.AskUserPurposeInvalid, state: "several artifacts", tool: "command", role: "coordinator", data: map[string]any{"reason": "several_artifacts", "ask_purpose": "clarify", "ask_purposes": []string{"clarify", "review", "compare"}, "ask_artifact_count": 2}, names: []string{"clarify", "2", "compare"}},
 	}
 }
 

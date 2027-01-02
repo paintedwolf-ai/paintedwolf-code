@@ -16,4 +16,6 @@ For a scoped diff or code review, follow [review a change](references/review_a_c
    - `hardening` — real improvement; not exploitable under the stated model; omit `severity`
    - `accepted_residual` — only if this repo documented the residual; omit `severity`
 6. Adjudicate scan warnings from source without pre-classifying them as noise. Record only claims you grounded. Unreviewed areas and incomplete bound scans {% if can_write.deliveries_insert %}go in `remaining_risk`{% else %}are remaining risk{% endif %}, not issues. An empty vulnerability set is a successful closeout.
-7. {% if can_write.deliveries_insert %}Finish with citation triples plus the optional `claim` / `adversary` / `precondition` / `severity` fields. Findings shared with other workers are not the result; deliver it.{% else %}Report each issue with its file, line and excerpt, its class, and for a vulnerability the adversary, the precondition and the severity.{% endif %}
+7. {% if can_write.deliveries_insert %}Finish with citation triples plus the optional `claim` / `adversary` / `precondition` / `severity` fields. Findings shared with other workers are not the result; deliver it:
+
+{% include "partials/act-deliver.md" %}{% else %}Report each issue with its file, line and excerpt, its class, and for a vulnerability the adversary, the precondition and the severity.{% endif %}

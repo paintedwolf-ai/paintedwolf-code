@@ -40,7 +40,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	refs := runstate.CleanAskOptions(req.Artifacts)
 	n := len(refs)
 	if n > askUserCompareMax {
-		return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": n, "ask_artifact_count": n, "ask_artifact_limit": askUserCompareMax})
+		return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": n, "ask_artifact_count": n, "ask_artifact_limit": askUserCompareMax, "reason": askArtifactReason(n)})
 	}
 
 	rawRT := req.ResponseType
@@ -66,7 +66,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	case 0:
 		rt = workflowdef.ResolveFeedbackResponseType(rawRT)
 		if reqPurpose == runstate.AskPurposeCompare {
-			return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": 0, "ask_artifact_count": 0, "ask_artifact_limit": askUserCompareMax})
+			return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": 0, "ask_artifact_count": 0, "ask_artifact_limit": askUserCompareMax, "reason": askArtifactReason(0)})
 		}
 		if rt == api.FeedbackResponseSecret {
 			if len(options) > 0 {
@@ -120,7 +120,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 		// Artifacts default to review; compare is an explicit purpose.
 		if reqPurpose == runstate.AskPurposeCompare {
 			if n < askUserCompareMin {
-				return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": n, "ask_artifact_count": n, "ask_artifact_limit": askUserCompareMax})
+				return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": n, "ask_artifact_count": n, "ask_artifact_limit": askUserCompareMax, "reason": askArtifactReason(n)})
 			}
 			purpose = string(runstate.AskPurposeCompare)
 			if len(options) > 0 {
@@ -206,7 +206,22 @@ func validateAskPurpose(raw string, purpose runstate.AskPurpose, artifacts int) 
 		"ask_purpose":        strings.TrimSpace(raw),
 		"ask_purposes":       askPurposes(),
 		"ask_artifact_count": artifacts,
+		"reason":             askArtifactReason(artifacts),
 	})
+}
+
+// askArtifactReason classifies the attached artifact count for refusal copy.
+func askArtifactReason(n int) string {
+	switch {
+	case n == 0:
+		return "no_artifacts"
+	case n == 1:
+		return "one_artifact"
+	case n > askUserCompareMax:
+		return "too_many_artifacts"
+	default:
+		return "several_artifacts"
+	}
 }
 func pendingAskRejectData(vars map[string]any) map[string]any {
 	if ask, ok := runstate.CoordinatorAskPendingFromVars(vars); ok {

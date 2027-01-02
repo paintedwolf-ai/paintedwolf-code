@@ -6,13 +6,13 @@ The host keeps an open question, enforces its limits and adds the choices for im
 
 | Need | Columns of `user_questions` | Do not send |
 |---|---|---|
-| Open clarification | `question`, default `response_type: text` | Unrelated questions in one |
-| One choice | `question`, `response_type: single_choice`, 2–6 `options` | Fewer than two options; an Other option |
-| Several choices | `question`, `response_type: multi_choice`, 2–6 `options` | An Other option |
-| Review visual(s) | `question`, `artifacts: [refs]` (1–4), optional `response_type: text` | Confusing review with comparison |
-| Compare variants | `question`, `purpose: compare`, `artifacts: [refA, refB, …]` (2–4) | More than four variants |
+| Open clarification | `question` (leave `response_type`, `options`, and `purpose` out) | Unrelated questions in one |
+| One choice | `question`, `response_type` `'single_choice'`, `options` `json_array('A', 'B')` (2–6) | `purpose`; fewer than two options; an Other option |
+| Several choices | `question`, `response_type` `'multi_choice'`, `options` `json_array('A', 'B')` (2–6) | `purpose`; an Other option |
+| Review visual(s) | `question`, `artifacts` `json_array('REF', ...)` (1–4); optional `response_type` `'text'` | `purpose` (host derives review); `options` |
+| Compare variants | `question`, `purpose` `'compare'`, `artifacts` `json_array('REF A', 'REF B')` (2–4) | `options`; more than four variants |
 
-Do not include Other on clarify choice cards — the composer accepts off-menu answers (`off_menu: true`). An image is named by its artifact id{% if mints.render %}, or by the handle of a render such as `render#N`{% endif %}{% if mints.page %}, or by the handle of a page such as `page#N`{% endif %}. Review synthesizes Approve / Request changes / Reject (or accepts open text when `response_type: text`). Comparison synthesizes variant choices A/B/C/D. Human approval is preference evidence, not proof that console, geometry, or runtime behavior is correct.{% endif %}
+Do not include Other on clarify choice cards — the composer accepts off-menu answers (`off_menu: true`). An image is named by its artifact id{% if mints.render %}, or by the handle of a render such as `render#N`{% endif %}{% if mints.page %}, or by the handle of a page such as `page#N`{% endif %}. Review synthesizes Approve / Request changes / Reject (or accepts open text when `response_type` is `'text'`). Comparison synthesizes variant choices A/B/C/D. Human approval is preference evidence, not proof that console, geometry, or runtime behavior is correct.{% endif %}
 
 ## Timing and blockers
 

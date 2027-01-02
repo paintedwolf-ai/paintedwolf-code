@@ -13,10 +13,15 @@ metadata:
 
 1. **Investigate until you can name** the deliverables, stable interfaces, constraints, likely paths, and open decisions.
 2. **Classify each open fact as blocking or supplemental.** Finish blocking research before dependent builders start.
-3. **Write down the deliverables**{% if can_write.plan_insert %} as rows of the plan{% endif %} before the first worker starts, one for each outcome.
+3. **Write down the deliverables**{% if can_write.plan_insert %} as rows of the plan{% endif %} before the first worker starts, one for each outcome.{% if can_write.plan_insert %}
+
+{% include "partials/act-keep-plan.md" %}
+{% endif %}
 4. **Choose topology from the work's shape**, not capacity; the host runs at most **{{ max_in_flight }}** workers at once.
 5. **Pick `agent_type` from the prompt's spawn roster**, matching effect (read, edit, test, review, run). Unlisted ids fail.
 6. **Give each worker one focus and a self-contained `brief`**: goal, facts, constraints, concrete `done_when`. Workers share neither this chat nor sibling files.
+
+{% include "partials/act-start-worker.md" %}
 7. **Keep dependent stages sequential.** Workers can share findings with one another, but a finding releases no one who waits.
 8. **Wait for every worker, read each result's report and change summary, open what needs a closer look{% if can_read.result_changes %} in `result_changes` of the session records{% endif %}, integrate write overlays explicitly, and verify the combined result once no worker is running.**
 

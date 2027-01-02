@@ -3,32 +3,50 @@ id: ASK_USER_COMPARE_ARITY
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.ask_artifact_count, paintedwolf.ask_artifact_limit, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.ask_artifact_count, paintedwolf.ask_artifact_limit, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "ASK_USER_COMPARE_ARITY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 x-paintedwolf-decided-by: host
-message: compare requires 2 to 4 artifacts
-what: The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}.
-cause: The cleaned artifact list is outside the decision card’s 2-to-{{ paintedwolf.ask_artifact_limit }} comparison range.
-why: Each compared variant needs a visible, selectable preview.
-fix: Adjust this comparison to between two and {{ paintedwolf.ask_artifact_limit }} distinct relevant variants. One artifact requests review; no artifacts requests clarification. Preserve alternatives material to the user’s decision.
-instead: Adjust the artifact count to between 2 and the comparison limit
+message: Artifact count does not fit this question.
+what: The question attaches {{ paintedwolf.ask_artifact_count }} distinct artifacts.
+cause: "{{ paintedwolf.reason_cause }}"
+why: Comparing variants requires 2 to {{ paintedwolf.ask_artifact_limit }} visible previews, and any question attaches at most {{ paintedwolf.ask_artifact_limit }}.
+fix: "{{ paintedwolf.reason_fix }}"
+instead: Adjust purpose or the attached artifacts
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [no_artifacts, one_artifact, too_many_artifacts]
+  words:
+    no_artifacts:
+      cause: Purpose `compare` requires 2 to {{ paintedwolf.ask_artifact_limit }} attached artifacts, and this question attaches none.
+      fix: With no artifacts, leave `purpose` out. For text choices, set `response_type` to `'single_choice'` or `'multi_choice'` and pass `options` as `json_array(...)`.
+    one_artifact:
+      cause: Purpose `compare` requires 2 to {{ paintedwolf.ask_artifact_limit }} attached artifacts, and this question attaches 1.
+      fix: With 1 artifact, leave `purpose` out for review, or attach 2 to {{ paintedwolf.ask_artifact_limit }} artifacts to compare.
+    too_many_artifacts:
+      cause: A question attaches at most {{ paintedwolf.ask_artifact_limit }} artifacts, and this question attaches {{ paintedwolf.ask_artifact_count }}.
+      fix: Attach at most {{ paintedwolf.ask_artifact_limit }} artifacts (leave `purpose` out for review, or set `purpose` to `'compare'` for 2 to {{ paintedwolf.ask_artifact_limit }}).
 x-paintedwolf-scenarios:
-  - id: default
+  - id: no_artifacts
     vars:
-      ask_artifact_count: 5
+      reason: no_artifacts
+      ask_artifact_count: 0
       ask_artifact_limit: 4
-      detail: stub
-      path: src/main.go
       profile: coordinator
       tool: command
-  - id: too_few
+  - id: one_artifact
     vars:
+      reason: one_artifact
       ask_artifact_count: 1
       ask_artifact_limit: 4
-      detail: stub
-      path: src/main.go
+      profile: coordinator
+      tool: command
+  - id: too_many_artifacts
+    vars:
+      reason: too_many_artifacts
+      ask_artifact_count: 5
+      ask_artifact_limit: 4
       profile: coordinator
       tool: command

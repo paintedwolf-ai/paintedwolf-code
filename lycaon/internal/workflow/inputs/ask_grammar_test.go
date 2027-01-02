@@ -189,3 +189,34 @@ func TestAskUserReviewMode(t *testing.T) {
 		t.Fatalf("norm = %+v", norm)
 	}
 }
+
+// Purpose and compare-arity refusals classify the attached artifact count so
+// refusal copy tells the caller which purpose fits what was sent.
+func TestAskUserPurposeAndArityReasons(t *testing.T) {
+	cases := []struct {
+		name   string
+		req    UserInputRequest
+		code   policycode.Code
+		reason string
+	}{
+		{"compare no artifacts", UserInputRequest{Prompt: "Pick", Purpose: "compare"}, policycode.AskUserCompareArity, "no_artifacts"},
+		{"compare one artifact", UserInputRequest{Prompt: "Pick", Purpose: "compare", Artifacts: []string{"a"}}, policycode.AskUserCompareArity, "one_artifact"},
+		{"too many artifacts", UserInputRequest{Prompt: "Pick", Artifacts: []string{"a", "b", "c", "d", "e"}}, policycode.AskUserCompareArity, "too_many_artifacts"},
+		{"invalid purpose no artifacts", UserInputRequest{Prompt: "Pick", Purpose: "default"}, policycode.AskUserPurposeInvalid, "no_artifacts"},
+		{"review no artifacts", UserInputRequest{Prompt: "Pick", Purpose: "review"}, policycode.AskUserPurposeInvalid, "no_artifacts"},
+		{"clarify one artifact", UserInputRequest{Prompt: "Pick", Purpose: "clarify", Artifacts: []string{"a"}}, policycode.AskUserPurposeInvalid, "one_artifact"},
+		{"clarify several artifacts", UserInputRequest{Prompt: "Pick", Purpose: "clarify", Artifacts: []string{"a", "b"}}, policycode.AskUserPurposeInvalid, "several_artifacts"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := normalizeAskUserRequest(tc.req)
+			reject := &AskUserReject{}
+			if !errors.As(err, &reject) || reject.Code != tc.code {
+				t.Fatalf("err = %v, want %s", err, tc.code)
+			}
+			if got := reject.Data["reason"]; got != tc.reason {
+				t.Fatalf("reason = %v, want %q (data=%+v)", got, tc.reason, reject.Data)
+			}
+		})
+	}
+}

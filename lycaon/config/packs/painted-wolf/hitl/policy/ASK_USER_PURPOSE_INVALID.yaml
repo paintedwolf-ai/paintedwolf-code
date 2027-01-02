@@ -3,7 +3,7 @@ id: ASK_USER_PURPOSE_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.ask_artifact_count, paintedwolf.ask_purpose, paintedwolf.ask_purposes, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.ask_artifact_count, paintedwolf.ask_purpose, paintedwolf.ask_purposes, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "ASK_USER_PURPOSE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
@@ -11,10 +11,27 @@ x-paintedwolf-emit: guard:tool
 x-paintedwolf-decided-by: host
 message: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit its artifacts."
 what: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit an ask with {{ paintedwolf.ask_artifact_count }} artifacts."
-cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}: clarify carries no artifacts, review carries one to four, and compare carries two to four."
-why: The purpose selects the card the user answers, so it has to match what the ask attaches.
-fix: "Omit purpose to let artifacts select review, or pass the purpose that matches the attached artifacts."
+cause: "{{ paintedwolf.reason_cause }}"
+why: The host derives the card kind from artifacts and response_type; purpose is only needed to pick compare over review for two to four artifacts.
+fix: "{{ paintedwolf.reason_fix }}"
 instead: Correct purpose or artifacts
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [no_artifacts, one_artifact, several_artifacts]
+  words:
+    no_artifacts:
+      cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}, and with no artifacts `purpose` is not needed (only `clarify` fits no artifacts)."
+      fix: "With no artifacts, leave `purpose` out (or attach 1 to 4 artifacts to review, or 2 to 4 to compare)."
+    one_artifact:
+      cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}, and with 1 artifact only `review` fits."
+      fix: "With 1 artifact, leave `purpose` out for review (or attach 2 to 4 artifacts and set `purpose` to `'compare'`)."
+    several_artifacts:
+      cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}, and with {{ paintedwolf.ask_artifact_count }} artifacts only `review` or `compare` fits."
+      fix: "With {{ paintedwolf.ask_artifact_count }} artifacts, leave `purpose` out for review or set `purpose` to `'compare'`."
 x-paintedwolf-scenarios:
-  - id: default
-    vars: {"ask_purpose": "clarify", "ask_purposes": [clarify, review, compare], "ask_artifact_count": 2, "session_role": "coordinator", "tool": "command"}  # codegen:AskPurpose
+  - id: no_artifacts
+    vars: {"reason": "no_artifacts", "ask_purpose": "default", "ask_purposes": [clarify, review, compare], "ask_artifact_count": 0, "session_role": "coordinator", "tool": "command"}  # codegen:AskPurpose
+  - id: one_artifact
+    vars: {"reason": "one_artifact", "ask_purpose": "clarify", "ask_purposes": [clarify, review, compare], "ask_artifact_count": 1, "session_role": "coordinator", "tool": "command"}
+  - id: several_artifacts
+    vars: {"reason": "several_artifacts", "ask_purpose": "clarify", "ask_purposes": [clarify, review, compare], "ask_artifact_count": 2, "session_role": "coordinator", "tool": "command"}
