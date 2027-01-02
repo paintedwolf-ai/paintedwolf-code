@@ -42,6 +42,14 @@ func (s *detachSessions) ReassignSessionsWorkspaceRoot(_ context.Context, p, r, 
 	s.reassign = []string{p, r, replacement}
 	return nil
 }
+func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*api.Session)) error {
+	for _, sess := range s.sessions {
+		if sess != nil && sess.ID == id {
+			fn(sess)
+		}
+	}
+	return nil
+}
 
 type detachActions struct {
 	sessions      *detachSessions
