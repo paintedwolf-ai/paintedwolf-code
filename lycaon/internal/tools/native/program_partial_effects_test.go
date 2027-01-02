@@ -281,7 +281,7 @@ func partialEffectsWriteEffect(boundary *sandbox.Boundary, database db.Handle, w
 			if err != nil {
 				return toolcontract.ProducerResult{}, err
 			}
-			if err := applyAgentFile(ctx, actual, resolvedMutationTarget(target), content, nil, ""); err != nil {
+			if err := applyAgentFile(ctx, actual, nothingUnread(target.Abs), resolvedMutationTarget(target), content, nil, ""); err != nil {
 				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, err
 			}
 			var journal string

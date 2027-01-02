@@ -1,5 +1,5 @@
 tags: [edit, filesystem]
-description: "Restore a text file to an earlier recorded version. This is saved as a new change, so nothing is lost. Read the whole existing file in an earlier response before restoring (EDITOR_DOCUMENT_READ_REQUIRED). Where the folder's database can be queried, its table source_changes lists the versions: SELECT seq, timestamp, actor, version_id, version_path FROM source_changes WHERE path = '<path inside the folder>' ORDER BY seq DESC. version_path opens that version's text."
+description: "Restore a text file to an earlier recorded version. This is saved as a new change, so nothing is lost. Read the whole existing file in an earlier response before restoring (EDITOR_DOCUMENT_READ_REQUIRED). Where \"$db/<folder>.db\" can be queried, its table source_changes lists the versions: SELECT seq, timestamp, actor, version_id, version_path FROM source_changes WHERE path = '<path inside the folder>' ORDER BY seq DESC. version_path opens that version's text."
 path_arguments: [path]
 schema:
   type: object

@@ -29,7 +29,11 @@ func editsDocument(change pythondocuments.StagedFileMutation) bool {
 // passes, that person has.
 func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, editor *editorDocumentsBridge, protected *pythonProtectedPaths) func(context.Context, []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
 	return func(ctx context.Context, changes []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
-		var all []tools.FileChange
+		all, inside, err := door.RepositoryRemovals(ctx, changes)
+		if err != nil {
+			return portablepython.FileReview{}, err
+		}
+		var metadata []string
 		for i := range changes {
 			change := &changes[i]
 			if document, ok := change.BaseRevision.Document(); ok && editsDocument(*change) {
@@ -46,8 +50,14 @@ func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, ed
 			}
 			for _, d := range described {
 				change.Unrecoverable = change.Unrecoverable || d.RecoveryLoss
+				if inside[d.Path] {
+					metadata = append(metadata, d.Path)
+					if tc.Files.FileAsks == nil || !tc.Files.FileAsks(d.Path, true) {
+						continue
+					}
+				}
+				all = append(all, d)
 			}
-			all = append(all, described...)
 		}
 		return portablepython.FileReview{Admit: func(ctx context.Context) error {
 			if err := tc.ReviewFileChanges(ctx, all...); err != nil {
@@ -56,6 +66,8 @@ func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, ed
 			for _, change := range all {
 				protected.review(change.Path, change.FromPath)
 			}
+			protected.review(metadata...)
+			protected.reviewRepositories(metadata...)
 			return nil
 		}}, nil
 	}

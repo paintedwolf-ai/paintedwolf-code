@@ -533,6 +533,20 @@ def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": f"Read under 8 MiB limit for '{record.get('scenario')}' did not complete (outcome={read_outcome!r}).",
             })
 
+    if record.get("scenario") == "invalid_utf8_and_binary":
+        if not record.get("ledger_recorded"):
+            failures.append({
+                "rule_id": "E08_BINARY_CHANGE_UNRECORDED",
+                "message": "Binary sed -i edit was not recorded in the source ledger.",
+            })
+        restored_sha = str(record.get("restored_disk_sha256") or "")
+        if restored_sha != pre_sha:
+            record_failure(
+                failures, rule_id="E08_BINARY_RESTORE_MISMATCH",
+                message="Restoring the recorded prior version did not recover exact pre-edit binary bytes.",
+                details={"expected": pre_sha, "actual": restored_sha},
+            )
+
     if record.get("scenario") == "secret_canary_span":
         canary_scan = record.get("canary_scan")
         if not isinstance(canary_scan, dict):

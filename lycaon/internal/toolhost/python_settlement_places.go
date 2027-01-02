@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,6 +44,9 @@ func (r *CommandServices) BindPythonChanges(places PythonChangePlaces) {
 			request, _ := portablePythonRequest(ctx, boundary, http, secrets, tc, "python", false, &pythonProtectedPaths{recorded: true})
 			if len(request.Roots) == 0 {
 				return nil, fmt.Errorf("session %s has no project folder: %w", record.Scope.SessionID, portablepython.ErrSettlementPlaceGone)
+			}
+			if door, ok := request.MutationDoor.(*native.PythonMutationDoor); ok {
+				door.Taken().FinishDecided()
 			}
 			return request.DocumentStore(), nil
 		},

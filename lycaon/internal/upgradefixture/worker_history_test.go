@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,7 +50,7 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	testutil.FailErr(t, "open worker recovery", err)
 	manager := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(dataDir), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	queue.Branches.SetWorkerWorkspaceManager(manager.WithRecovery(coordinator))
-	prepared, err := harnessfixture.Prepare(t.Context(), queue, services.Tasks, queue.Branches, sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
+	prepared, err := harnessfixture.Prepare(t.Context(), queue, services.Tasks, queue.Branches, workerrecords.New(database), sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
 		Overlays: []harnessfixture.Overlay{{Label: "Retained history", Files: map[string]string{"README.md": "changed\n", "new.txt": "new\n"}}},
 	}, nil)
 	testutil.FailErr(t, "complete fixture worker", err)
@@ -172,7 +173,7 @@ func TestWorkerFixtureReconstructsWithoutPublication(t *testing.T) {
 	queue.Branches.SetProjectStore(projects)
 	manager := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(dataDir), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{manager})
-	prepared, err := harnessfixture.Prepare(t.Context(), queue, services.Tasks, queue.Branches, sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
+	prepared, err := harnessfixture.Prepare(t.Context(), queue, services.Tasks, queue.Branches, workerrecords.New(database), sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
 		Overlays: []harnessfixture.Overlay{{Label: "Retained legacy history", Files: map[string]string{"README.md": "changed\n", "new.txt": "new\n"}}},
 	}, nil)
 	testutil.FailErr(t, "complete legacy fixture worker", err)

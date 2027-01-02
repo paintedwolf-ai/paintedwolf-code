@@ -106,6 +106,8 @@ type NativePathTarget struct {
 	Result string
 	// RecoveryLoss marks a prepared removal the host cannot undo.
 	RecoveryLoss bool
+	// Repositories counts the Git repositories that go with a removed folder.
+	Repositories int
 	// FoundName marks a file whose name neither the call nor a person chose, such
 	// as one that a page suggests.
 	FoundName bool
@@ -134,6 +136,7 @@ func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
 	}
 	t.Result += "\n" + next.Result
 	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	t.Repositories = max(t.Repositories, next.Repositories)
 	t.FoundName = t.FoundName || next.FoundName
 	return t
 }
@@ -234,6 +237,8 @@ type ActionResources struct {
 type ActionMutations struct {
 	// RecoveryLoss marks host-observed loss of undo for a prepared removal.
 	RecoveryLoss bool `json:"recovery_loss,omitempty"`
+	// Repositories counts the Git repositories that go with removed folders.
+	Repositories int `json:"repositories,omitempty"`
 	// ContentReview marks a prepared file change that a workflow or review rule
 	// requires a person to approve.
 	ContentReview  bool   `json:"content_review,omitempty"`
@@ -375,6 +380,7 @@ type ActionFile struct {
 	// shown command produces the content.
 	Result       string
 	RecoveryLoss bool
+	Repositories int
 	FoundName    bool
 }
 
@@ -433,7 +439,7 @@ func (a ProposedAction) ActionFiles() []ActionFile {
 	targets, inv := a.FileTargets(), a.Invocation
 	files := make([]ActionFile, 0, len(targets))
 	for i, target := range targets {
-		file := ActionFile{Named: target.Path, Path: inv.shownPath(i, target), Change: target.Change, Result: target.Result, RecoveryLoss: target.RecoveryLoss, FoundName: target.FoundName}
+		file := ActionFile{Named: target.Path, Path: inv.shownPath(i, target), Change: target.Change, Result: target.Result, RecoveryLoss: target.RecoveryLoss, Repositories: target.Repositories, FoundName: target.FoundName}
 		if file.Change == "" {
 			file.Change = FileRead
 			if target.Write {
@@ -558,7 +564,7 @@ func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
 	if onlyReads {
 		return s.Path == file.Path && (s.Change == FileRead || s.Change == FileNamed)
 	}
-	if s.Path != file.Path || s.Revision != file.Revision || !inFolder && s.Revision == fspath.FolderRevision && !s.stillThere() || file.RecoveryLoss && !s.RecoveryLoss {
+	if s.Path != file.Path || s.Revision != file.Revision || !inFolder && s.Revision == fspath.FolderRevision && !s.stillThere() || file.RecoveryLoss && !s.RecoveryLoss || file.Repositories > s.Repositories {
 		return false
 	}
 	switch {

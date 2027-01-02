@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,7 +85,7 @@ func (p *copyPage) AddResolved(pair FilePair, from, to projectpaths.Resolved, ma
 	if err != nil {
 		return err
 	}
-	staged, result, err := p.operation.stageCopyFileWithinLimit(p.ctx, p.tc, from, resolvedMutationTarget(to), maximum, buffer, true)
+	staged, result, err := p.operation.stageCopyFileWithinLimit(p.ctx, p.tc, sourceview.NewEntry(to.Abs), from, resolvedMutationTarget(to), maximum, buffer)
 	if err != nil {
 		return err
 	}

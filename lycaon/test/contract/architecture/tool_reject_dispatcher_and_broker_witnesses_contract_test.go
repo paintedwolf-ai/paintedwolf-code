@@ -255,6 +255,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		{isolation.PathDenialApprovalRule, policycode.ApprovalRuleDenied.String(), "approvalRuleDeniedReject"},
 		{isolation.PathDenialControlPlanePolicy, policycode.SandboxControlPlaneDenied.String(), "pathPreflightReject"},
 		{isolation.PathDenialPathTooLong, policycode.SandboxPathTooLong.String(), "pathPreflightReject"},
+		{isolation.PathDenialOneUseTempPath, policycode.SandboxOneUseTempPath.String(), "pathPreflightReject"},
 		{"", policycode.SandboxApprovalUnavailable.String(), "pathPreflightReject"},
 	} {
 		exec := toolexecution.NewExecutor(nil, nil, "implement")

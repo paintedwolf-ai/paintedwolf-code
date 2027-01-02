@@ -251,6 +251,11 @@ func pathPreflightReject(
 			Code: policycode.SandboxPathTooLong,
 			Data: map[string]any{"path": path, "capability": capability},
 		}
+	case isolation.PathDenialOneUseTempPath:
+		return &toolrejection.ToolReject{
+			Code: policycode.SandboxOneUseTempPath,
+			Data: map[string]any{"path": path, "capability": capability},
+		}
 	case isolation.PathDenialUserDeclined, isolation.PathDenialPriorUserDeclined, isolation.PathDenialNonHumanRejected:
 		reject := approvalRefusalReject(deniedCode, res.DenialCause, res.ApprovalResolvedBy, res.UserGuidance)
 		reject.Data["path"] = path

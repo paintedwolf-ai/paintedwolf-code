@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -61,7 +59,7 @@ func newWiredSkillHost(t *testing.T) (*toolhost.Runtime, string) {
 	mgr.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create probe session", err)
-	wireSessionToolSources(mgr, rt, nil)
+	WireSessionToolSources(mgr, rt, nil)
 	return rt, sess.ID
 }
 
@@ -87,9 +85,9 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 
 	// This skill requires web_search or fetch_url.
 	restricted := coordinator
-	restricted.Identity.Agent = "mystery-agent"
+	restricted.Identity.Agent = "implementer"
 	restricted.Turn.TurnSurfaceID = ""
-	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "recall"}
+	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "command"}
 	restricted = withRequestReader(t, restricted)
 	out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, restricted)
 	if err != nil {
@@ -129,12 +127,12 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 		t.Fatalf("coordinator surface render = %q, want %q", out, want)
 	}
 
-	// Unregistered readers use spawn policy caps.
+	// Unregistered readers fail instead of falling back to bare policy caps.
 	unknown := withRequestReader(t, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "mystery-agent", SessionID: sessionID}})
-	out, err = rt.Skills.RenderSkillBody(t.Context(), unknown, skills.Skill{Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"})
-	testutil.FailErr(t, "render fallback skill body", err)
-	if want := fmt.Sprintf("in_flight:%d", spawn.MaxInFlightTaskWorkers); out != want {
-		t.Fatalf("fallback render = %q, want %q", out, want)
+	_, err = rt.Skills.RenderSkillBody(t.Context(), unknown, skills.Skill{Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"})
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.SkillTemplateInvalid {
+		t.Fatalf("invalid reader render err = %v, want SKILL_TEMPLATE_INVALID", err)
 	}
 }
 
@@ -194,7 +192,7 @@ resources:
 			mgr.Profiles.SetHostResources(hr)
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
-			wireSessionToolSources(mgr, rt, hr)
+			WireSessionToolSources(mgr, rt, hr)
 
 			repoDir := gitRepoDir(t)
 			makeRunnerCtx := func(commandSchema map[string]any) tools.ToolContext {

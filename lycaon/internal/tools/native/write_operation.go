@@ -35,10 +35,10 @@ type WriteInput struct {
 	// Exact publishes Bytes verbatim instead of encoding Content: a program's
 	// redirect output, text or not. It requires the execution-pinned admission.
 	Exact bool
-	// Replaces marks exact bytes that take the place of what the file holds,
-	// rather than an edit of it.
-	Replaces bool
-	Bytes    []byte
+	// Edits is set when the content was made from what the file holds. Any other
+	// write is checked for changes that the session has not read.
+	Edits bool
+	Bytes []byte
 	// Source borrows an exact raw stream for this call; SourceBytes is its length.
 	Source      io.Reader
 	SourceBytes int64
@@ -150,20 +150,37 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 			}
 			return WriteResult{}, fmt.Errorf("read failed: %w", err)
 		}
+		checked, err := input.check(ctx, tctx, resolved, st, before != nil)
+		if err != nil {
+			return WriteResult{}, err
+		}
 		if input.RecordBase != nil {
 			revision := textDestinationRevision(resolved, st, before != nil)
 			if err := input.RecordBase(revision); err != nil {
 				return WriteResult{}, err
 			}
 		}
-		return t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
+		written, err := t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
 			authored := input.Content
 			if input.Append && before != nil {
 				authored = *before + input.Content
 			}
-			return landEditedText(ctx, tctx, toolcontract.ToolWrite, resolved, st, editorTextProposal{Authored: authored, Reviewed: final})
+			return landEditedText(ctx, tctx, checked, toolcontract.ToolWrite, resolved, st, editorTextProposal{Authored: authored, Reviewed: final})
 		})
+		if err == nil {
+			checked.Report(ctx, tctx)
+		}
+		return written, err
 	})
+}
+
+// check checks what the file holds before the write takes it away. st is that
+// content, and exists says whether the file is there.
+func (input WriteInput) check(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, exists bool) (sourceview.Checked, error) {
+	if exists && (input.Append || input.Edits) {
+		return sourceview.Edited(resolved.Abs), nil
+	}
+	return checkReplacedText(ctx, tctx, resolved, st, exists)
 }
 
 // writeText runs the gates both admissions share, then lands the final text.

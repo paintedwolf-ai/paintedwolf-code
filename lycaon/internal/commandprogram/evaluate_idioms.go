@@ -24,6 +24,8 @@ func (w procSubstPipeWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (w procSubstPipeWriter) AddOrigins(held bool, urls []string) { w.pipe.AddOrigins(held, urls) }
+
 func (w procSubstPipeWriter) WithActivity(activity *ExecutionWait) io.Writer {
 	w.wait = activity
 	return w
@@ -41,6 +43,10 @@ type procSubstStagedOutput struct {
 	mu     sync.Mutex
 	writer io.WriteCloser
 	closed bool
+}
+
+func (o *procSubstStagedOutput) AddOrigins(held bool, urls []string) {
+	addStreamOrigins(o.writer, held, urls)
 }
 
 // NewProcessSubstitutionStagedOutput adapts a process-substitution writer
@@ -155,7 +161,9 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	g.parent, g.loops, g.returnable = run.inv, 0, false
 	g.state.options.errexit = false
 	g.io.streams = f.io.streams
-	g.io.setWriter(2, &syncWriter{w: f.io.streams.Error})
+	if !f.io.redirected(2) {
+		g.io.setWriter(2, &syncWriter{w: f.io.streams.Error})
+	}
 	var subst *ProcessSubstitution
 	var procInput *sharedInput
 	if op == "<(" {
@@ -168,11 +176,14 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	} else {
 		procInput = newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
 		g.io.setStdin(procInput)
-		g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
+		if !f.io.redirected(1) {
+			g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
+		}
 		subst = NewProcessSubstitution(path, op, nil, func() (ProcessSubstitutionWriter, bool) {
 			return procSubstPipeWriter{pipe: pipe}, true
 		})
 	}
+	subst.pipe = pipe
 	entry := &procSubstEntry{
 		part:   part,
 		fd:     fd,

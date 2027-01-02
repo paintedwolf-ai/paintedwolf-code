@@ -169,7 +169,8 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 					}
 				}
 				input := pending.actionableInput(sessionID)
-				if phaseAdvancedWake(input) {
+				isAdvance := phaseAdvancedWake(input)
+				if isAdvance {
 					if reason, err := l.Nudges.Policy.hostWakeSkipReason(ctx, input); reason != "" {
 						if reason == api.WakeReasonLookupFailed {
 							l.Nudges.holdUnread(ctx, sessionID, pending, l.Nudges.actionabilityUnread(ctx, sessionID, err))
@@ -179,7 +180,13 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						return true, true
 					}
 				}
-				switch l.interruptParkedProgram(ctx, sessionID, true) {
+				var answer parkAnswer
+				if isAdvance {
+					answer = l.endParkedProgramForAdvance(ctx, sessionID)
+				} else {
+					answer = l.interruptParkedProgram(ctx, sessionID, true)
+				}
+				switch answer {
 				case parkEnded:
 					// The wake proceeds; its turn receives the interrupted program's result.
 					return false, false

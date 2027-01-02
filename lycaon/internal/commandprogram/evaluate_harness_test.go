@@ -266,6 +266,10 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 			kept.Bookkeeping = true
 			return kept, nil
 		}
+		if len(argv) > 1 && argv[1] == "records-fail" {
+			failed := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone, Bookkeeping: true}
+			return failed, errors.New("record change failed")
+		}
 		decided := completed(0)
 		decided.DecidesTurn = true
 		return decided, nil

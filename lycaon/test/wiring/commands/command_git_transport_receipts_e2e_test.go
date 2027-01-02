@@ -328,9 +328,11 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		})
 		clock.Advance(toolcontract.ProgramInlineWait)
 		testutil.WaitFor(t, "the wait for the running program can park", func() bool {
-			return contClient.observedHandle.Load() != nil && slices.Contains(clock.TimersDue(), toolcontract.ProgramParkThreshold)
+			return len(promptDone) > 0 || (contClient.observedHandle.Load() != nil && slices.Contains(clock.TimersDue(), toolcontract.ProgramParkThreshold))
 		})
-		clock.Advance(toolcontract.ProgramParkThreshold)
+		if len(promptDone) == 0 {
+			clock.Advance(toolcontract.ProgramParkThreshold)
+		}
 		select {
 		case err := <-promptDone:
 			testutil.FailErr(t, "continued turn parks on wait", err)
@@ -392,7 +394,13 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 				t.Fatalf("%s ended with %d, want the exit of the program it waited for: %+v", callID, got.Status, got)
 			}
 		}
-		assertRenderedTransportDenied(t, "output", rawToolResult(t, h, cont.session, "output-after"), wantDest)
+		outputAfter := rawToolResult(t, h, cont.session, "output-after")
+		if !strings.Contains(outputAfter, "egress to SSH host is not allowed") {
+			t.Fatalf("output missing SSH proxy denial message in:\n%s", outputAfter)
+		}
+		if strings.Contains(outputAfter, "SSH_AUTH_SOCK") {
+			t.Fatalf("output speculated about SSH_AUTH_SOCK on pre-auth transport refusal:\n%s", outputAfter)
+		}
 
 		// Assert exactly one terminal wake delivery for the continued handle.
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), cont.session)

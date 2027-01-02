@@ -36,6 +36,8 @@ func pathRefusals() []pathRefusal {
 		{code: policycode.SandboxControlPlaneDenied, state: "app file, write", tools: []string{"command"}, data: map[string]any{"path": appFile, "mode": "write", "exact_read_asks": false}},
 		{code: policycode.SandboxControlPlaneDenied, state: "app file, read requested", tools: []string{"command"}, data: map[string]any{"path": appFile, "capability": "read_path"}},
 		{code: policycode.SandboxControlPlaneDenied, state: "app file, write requested", tools: []string{"command"}, data: map[string]any{"path": appFile, "capability": "write_root"}},
+		{code: policycode.GitRepositoryInUse, state: "attached folder", tools: []string{"command", "python"}, data: map[string]any{"path": "/work/app", "repository_user": "/work/app", "repository_user_attached": true}},
+		{code: policycode.GitRepositoryInUse, state: "worktree elsewhere", tools: []string{"command", "python"}, data: map[string]any{"path": "/work/library", "repository_user": "/work/library-fix", "repository_user_attached": false}},
 		{code: policycode.SandboxSocketPathChanged, state: "socket replaced", tools: []string{"command"}, data: map[string]any{"path": socket}},
 		{code: policycode.SandboxSocketPathNotFound, state: "socket missing", tools: []string{"command"}, data: map[string]any{"path": socket}},
 	}

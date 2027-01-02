@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,7 +48,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if before.exists && !in.Force {
 		return os.ErrExist
 	}
-	taken, err := checkTaken(ctx, tc, in.Memory, taking{}, resolvedMutationTarget(resolved))
+	checked, err := checkTaken(ctx, tc, in.Memory, taking{}, resolvedMutationTarget(resolved))
 	if err != nil {
 		return err
 	}
@@ -74,12 +73,12 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if before.exists && !before.isLink {
 		removed := agentMutation{Memory: in.Memory, Op: api.SourceChangeOpDelete, AbsPath: resolved.Abs,
 			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size}
-		if err := discardAgentEntry(ctx, tc, resolvedMutationTarget(resolved), removed); err != nil {
+		if err := discardAgentEntry(ctx, tc, checked, resolvedMutationTarget(resolved), removed); err != nil {
 			return err
 		}
 		change.Op, change.Before, change.BeforeSHA256, change.BeforeSize = api.SourceChangeOpCreate, nil, "", 0
 	}
-	journal, err := prepareAgentMutation(ctx, tc, change, loc, fseffect.Location{}, false)
+	journal, err := prepareAgentMutation(ctx, tc, checked, change, loc, fseffect.Location{}, false)
 	if err != nil {
 		return err
 	}
@@ -114,7 +113,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err != nil {
 		return err
 	}
-	sourceview.ReportReplaced(ctx, tc, taken...)
+	checked.Report(ctx, tc)
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return nil
 }
