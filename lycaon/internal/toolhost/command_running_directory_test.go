@@ -133,14 +133,15 @@ func TestRunningProgramDirectoryMatrix(t *testing.T) {
 
 				runOK := func(t *testing.T, args map[string]any) string {
 					t.Helper()
-					res, err := fixture.Run(args)
+					out, err := fixture.CallArgs(t, t.Context(), args)
 					if err != nil {
 						t.Fatalf("command %v failed: %v", args, err)
 					}
-					if res.ExitCode != 0 {
-						t.Fatalf("command %v exit=%d stdout=%q stderr=%q", args, res.ExitCode, res.Stdout, res.Stderr)
+					outcome := decodeProgramOutcome(t, out)
+					if outcome.Status != 0 || outcome.Refusal != nil {
+						t.Fatalf("command %v status=%d refusal=%+v stdout=%q stderr=%q", args, outcome.Status, outcome.Refusal, outcome.Stdout, outcome.Stderr)
 					}
-					return res.Stdout
+					return outcome.Stdout
 				}
 
 				for _, state := range cdStates {
