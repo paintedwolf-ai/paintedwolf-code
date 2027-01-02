@@ -14,7 +14,9 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -190,6 +192,10 @@ func restartOn(t *testing.T, store *awaitstore.Store, host *restoredHost, sessio
 // Every wait a released build could leave behind is restored after an upgrade,
 // ends on its own condition, and resumes its session once.
 func TestReleasedWaitsResumeOnceAfterUpgrade(t *testing.T) {
+	confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
+		return true
+	})
+	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(server.Close)
 	httpPort := server.Listener.Addr().(*net.TCPAddr).Port

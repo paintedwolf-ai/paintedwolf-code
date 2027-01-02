@@ -118,8 +118,8 @@ func TestReleasedWaitBudgetRequest(t *testing.T) {
 	takeUpWait(t, loop, waitStoreFor(t, "s06"), "s06", waitOn("next_worker_done"))
 	workerIdle = true
 	loop.Nudges.Nudge(ctx, "s06", anchor.FeedbackPending, anchor.FeedbackPending, "job-budget", anchor.Envelope{})
-	if loop.Waits.IsSleeping("s06") {
-		t.Fatal("expected s06 sleep to end on budget request")
+	if !loop.Waits.IsSleeping("s06") {
+		t.Fatal("expected s06 stored wait to stay armed while unrelated budget request wakes")
 	}
 	assertExactWake(t, "budget_request", rec, anchor.FeedbackPending)
 }
@@ -209,6 +209,7 @@ func TestReleasedWaitRefusalWhileProcessRunning(t *testing.T) {
 	if loop.Waits.IsSleeping("s13") {
 		t.Fatal("expected s13 to wake on ProcessRefused while process keeps running")
 	}
+	loop.Turns.WaitForAsyncTurns(ctx)
 	assertExactWake(t, "refusal_while_process_running", rec, anchor.ID(WaitTriggerProcessDone))
 }
 
