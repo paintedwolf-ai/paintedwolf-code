@@ -37,7 +37,6 @@ type callRecord struct {
 	recordNotices   []string
 	externalAccess  *api.ExternalAccess
 	process         *api.ToolProcessHandle
-	verdict         *api.VerdictOutcome
 	commandProgram  *api.CommandProgramReceipt
 	pythonReceiptID string
 	commandStarted  bool
@@ -90,7 +89,6 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		filesChanged:             out.FilesChanged(),
 		externalAccess:           out.ExternalAccess,
 		process:                  out.Process,
-		verdict:                  out.Verdict,
 		commandProgram:           out.CommandProgram,
 		pythonReceiptID:          out.PythonReceiptID,
 		commandStarted:           out.Command.Started,
@@ -179,7 +177,7 @@ func (r callRecord) textFacts() (map[string]any, bool) {
 		"changed_unnamed": r.filesChanged && len(shown) == 0,
 		"records":         r.recordsWritten, "notices": r.recordNotices,
 		"step_done": r.planItemCompleted, "report_accepted": r.workerReport != nil,
-		"running": "", "ended": "", "verdict": "", "operation": "", "state": "",
+		"running": "", "ended": "", "operation": "", "state": "",
 		"exited": false, "exit_status": 0,
 	}
 	stated := len(shown) > 0 || r.filesChanged || len(r.recordsWritten) > 0 || len(r.recordNotices) > 0 || r.planItemCompleted || r.workerReport != nil
@@ -205,9 +203,6 @@ func (r callRecord) textFacts() (map[string]any, bool) {
 		}
 	}
 	facts["jobs"] = jobs
-	if r.verdict != nil {
-		state("verdict", r.verdict.Verdict)
-	}
 	if r.completion != nil && r.completion.State != "" {
 		state("operation", r.completion.Operation)
 		state("state", r.completion.State)

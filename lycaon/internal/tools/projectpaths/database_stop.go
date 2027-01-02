@@ -177,6 +177,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandPlanInvalid
+		if data["change_in_ask_mode"] == true {
+			code = policycode.SessionAskModeActive
+		}
 	case shell.RecordsCoded:
 		if coded, ok := shell.RecordsCodedReject(err); ok {
 			code = coded.RejectCode()
