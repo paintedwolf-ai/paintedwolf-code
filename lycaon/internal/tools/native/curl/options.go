@@ -42,45 +42,56 @@ type tlsOptions struct {
 }
 
 type options struct {
-	url             string
-	method          string
-	headers         [][2]string
-	data            []dataPart
-	forms           []formPart
-	user            string
-	output          *fileOperand
-	dumpHeader      *fileOperand
-	cookieJar       *fileOperand
+	url        string
+	method     string
+	headers    [][2]string
+	data       []dataPart
+	forms      []formPart
+	user       string
+	output     *fileOperand
+	dumpHeader *fileOperand
+	cookieJar  *fileOperand
+	managedOptions
+	cookies []inlineOrFile
+	reportOptions
+	head           bool
+	location       bool
+	pathAsIs       bool
+	redirectLimit  int
+	referer        string
+	fail           failMode
+	maxTime        time.Duration
+	connectTimeout time.Duration
+	unixSocket     string
+	compressed     bool
+	userAgent      string
+	get            bool
+	json           []inlineOrFile
+	upload         *fileOperand
+	byteRange      string
+	tls            tlsOptions
+	dial           []outboundhttp.ResolveMapping
+	// files holds every fileOperand above in argv order.
+	files []*fileOperand
+}
+
+// reportOptions decide what the program prints beside the body it fetched.
+type reportOptions struct {
+	writeOut    []writeToken
+	hasWriteOut bool
+	silent      bool
+	showError   bool
+	include     bool
+	verbose     bool
+}
+
+// managedOptions are the forms that stock curl does not have. They name secrets
+// and redactions that the host holds.
+type managedOptions struct {
 	managedCookies  string
 	managedTokens   string
 	reviewRedaction string
 	captures        []any
-	cookies         []inlineOrFile
-	writeOut        []writeToken
-	hasWriteOut     bool
-	silent          bool
-	showError       bool
-	include         bool
-	head            bool
-	location        bool
-	pathAsIs        bool
-	redirectLimit   int
-	referer         string
-	fail            failMode
-	verbose         bool
-	maxTime         time.Duration
-	connectTimeout  time.Duration
-	unixSocket      string
-	compressed      bool
-	userAgent       string
-	get             bool
-	json            []inlineOrFile
-	upload          *fileOperand
-	byteRange       string
-	tls             tlsOptions
-	dial            []outboundhttp.ResolveMapping
-	// files holds every fileOperand above in argv order.
-	files []*fileOperand
 }
 
 func usage(word, expected string) error {
