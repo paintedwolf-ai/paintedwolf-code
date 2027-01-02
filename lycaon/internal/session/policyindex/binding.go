@@ -93,7 +93,7 @@ func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, message
 			}
 			var limit *scopeLimitError
 			if errors.As(err, &limit) {
-				return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged, Data: map[string]any{"reason": "scope_limit", "scope_count": limit.Count, "scope_limit": limit.Limit, "path": mutations[0].Path}}
+				return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged, Data: map[string]any{"reason": "scope_limit", "count": limit.Count, "limit": limit.Limit, "path": mutations[0].Path}}
 			}
 			for _, scope := range mutations {
 				if status != StatusDisabled && !policyScopeMatches(delivered, current, scope) {

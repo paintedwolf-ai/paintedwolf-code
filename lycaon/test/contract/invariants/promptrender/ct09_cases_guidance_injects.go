@@ -820,7 +820,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
-		indexKnob("mode", []string{"scope_mode", "scope_has_git", "linked_checkout", "view_kind"}, []string{"read", "write", "write-mounted"}),
+		indexKnob("mode", []string{"scope_mode", "linked_checkout", "view_kind"}, []string{"read", "write", "write-mounted"}),
 		indexKnob("coverage", []string{"coverage_assignment", "coverage_required"}, []string{"none", "required", "optional"}),
 		indexKnob("inventory", []string{"scan_inventory"}, []string{"none", "bound"}),
 		indexKnob("paths", []string{"file_orientations", "file.symbols_elided"}, []string{"none", "file"}),

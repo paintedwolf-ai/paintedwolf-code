@@ -28,7 +28,6 @@ const (
 	StatusNoPolicy    Status = "no_policy"
 	StatusLoaded      Status = "loaded"
 	StatusUnavailable Status = "unavailable"
-	StatusScopeLimit  Status = "scope_limit"
 )
 
 // Delivery is assembled from current sources for one model request.

@@ -117,6 +117,9 @@ func runOARNextStepsMatrix(
 	if err := runGitRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runStateRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
