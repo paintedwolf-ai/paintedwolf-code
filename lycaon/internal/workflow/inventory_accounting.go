@@ -27,21 +27,6 @@ type InventoryAccounting struct {
 	Verdicts        *workflowreview.Verdicts
 }
 
-// CandidateState says what the run holds of a verdict that was submitted and not
-// accepted.
-type CandidateState string
-
-const (
-	// CandidateAbsent: no verdict waits for a repair.
-	CandidateAbsent CandidateState = "absent"
-	// CandidateDraft: the verdict is readable, and the rows mark its groups.
-	CandidateDraft CandidateState = "draft"
-	// CandidateInvalid: the verdict has a defect, so no row is marked for it.
-	CandidateInvalid CandidateState = "invalid"
-	// CandidateUnavailable: the chat no longer holds the verdict.
-	CandidateUnavailable CandidateState = "unavailable"
-)
-
 // reviewTranscript holds the refused verdicts of runs that an earlier version left.
 type reviewTranscript interface {
 	GetMessages(context.Context, string) ([]api.Message, error)

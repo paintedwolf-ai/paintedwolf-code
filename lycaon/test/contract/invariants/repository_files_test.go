@@ -146,11 +146,11 @@ type GitReader interface{ Hold() }
 
 type Publisher struct{}
 
-func (p *Publisher) heldChanges() {}
+func (p *Publisher) changes() {}
 
 func (p *Publisher) captureView() {}
 
-var _ = []func(*Publisher){(*Publisher).heldChanges, (*Publisher).captureView}
+var _ = []func(*Publisher){(*Publisher).changes, (*Publisher).captureView}
 `,
 				"lycaon/internal/workspace/hold.go": `package workspace
 

@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -153,9 +152,11 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, name := range child.recordsWritten {
 		o.recordsWritten = appendNew(o.recordsWritten, name)
 	}
-	o.operations = append(o.operations, child.operations...)
-	o.workerStarts = api.AddWorkerStarts(o.workerStarts, child.workerStarts...)
-	o.notes = append(o.notes, child.notes...)
+	o.operations, child.operations = append(o.operations, child.operations...), nil
+	o.workerStarts, child.workerStarts = api.AddWorkerStarts(o.workerStarts, child.workerStarts...), nil
+	o.notes, child.notes = append(o.notes, child.notes...), nil
+	o.addOverlayPromotion(child.OverlayPromotion)
+	child.OverlayPromotion = nil
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -202,6 +203,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
 		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
+		o.Facts = o.Facts.WithResultWorkers(child.Facts.ResultWorkers...).WithScratchWorkers(child.Facts.ScratchWorkers...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
@@ -243,6 +245,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
+	taken.OverlayPromotion, o.OverlayPromotion = o.OverlayPromotion, nil
+	taken.Facts = o.Facts.TakeRowFacts()
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
@@ -587,7 +591,7 @@ func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
 
 // TurnEffect is the applied record row that ends the turn of its call or parks it.
 type TurnEffect struct {
-	Kind recordrelations.TurnRule
+	Kind api.TurnEffectKind
 	// Operation is the declared write, RowID the row, and JobID the worker's job.
 	Operation, RowID, JobID string
 }
@@ -600,6 +604,34 @@ func (o *ToolInvocationOut) SetTurnEffect(effect TurnEffect) {
 			o.TurnEffect = &effect
 		}
 	})
+}
+
+// Wire is the effect as a stored result states it.
+func (e *TurnEffect) Wire() *api.TurnEffect {
+	if e == nil {
+		return nil
+	}
+	return &api.TurnEffect{Kind: e.Kind, Operation: e.Operation, RowID: e.RowID, WorkerID: e.JobID}
+}
+
+// AddOverlayPromotion adds the files that one landed result changed.
+func (o *ToolInvocationOut) AddOverlayPromotion(landed *api.OverlayPromotion) {
+	o.WithLock(func(o *ToolInvocationOut) { o.addOverlayPromotion(landed) })
+}
+
+func (o *ToolInvocationOut) addOverlayPromotion(landed *api.OverlayPromotion) {
+	o.OverlayPromotion = JoinOverlayPromotions(o.OverlayPromotion, landed)
+}
+
+// JoinOverlayPromotions is what both landings changed.
+func JoinOverlayPromotions(earlier, later *api.OverlayPromotion) *api.OverlayPromotion {
+	if earlier == nil {
+		return later
+	}
+	if later == nil {
+		return earlier
+	}
+	return &api.OverlayPromotion{Files: slices.Concat(earlier.Files, later.Files), FilesOmitted: earlier.FilesOmitted + later.FilesOmitted}
 }
 
 // RecordOperation notes a row operation that the call carried out, once for each row.

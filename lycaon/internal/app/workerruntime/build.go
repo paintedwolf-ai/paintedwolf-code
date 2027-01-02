@@ -34,7 +34,7 @@ type Dependencies struct {
 	Git                       *git.Manager
 	Workflows                 *workflows.Runtime
 	Sessions                  *sessions.Runtime
-	Storage                   persistence.Runtime
+	Storage                   *persistence.Runtime
 	Execution                 execution.Runtime
 	Scanning                  *scanning.Runtime
 	Catalog                   configuration.Catalog

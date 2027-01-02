@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RequestOp is the row operation a request asks for.
@@ -39,7 +40,7 @@ type WriteRequest struct {
 	ID      any
 	Settles SettlePoint
 	// Turn is what the row does to the turn of its call once it is applied.
-	Turn   TurnRule
+	Turn   api.TurnEffectKind
 	Effect EffectClass
 	// Position is the request's place among the requests of its commit, from 1.
 	Position int
@@ -102,20 +103,20 @@ func CloneRow(in map[string]any) map[string]any {
 }
 
 type storedRequest struct {
-	Relation  Name              `json:"relation"`
-	Service   string            `json:"service"`
-	Operation string            `json:"operation"`
-	Op        RequestOp         `json:"op"`
-	Columns   []string          `json:"columns,omitempty"`
-	Values    map[string]Scalar `json:"values,omitempty"`
-	Before    map[string]Scalar `json:"before,omitempty"`
-	ID        *Scalar           `json:"id,omitempty"`
-	Settles   SettlePoint       `json:"settles"`
-	Turn      TurnRule          `json:"turn,omitempty"`
-	Effect    EffectClass       `json:"effect,omitempty"`
-	Position  int               `json:"position"`
-	Copied    bool              `json:"copied,omitempty"`
-	Prepared  json.RawMessage   `json:"prepared,omitempty"`
+	Relation  Name               `json:"relation"`
+	Service   string             `json:"service"`
+	Operation string             `json:"operation"`
+	Op        RequestOp          `json:"op"`
+	Columns   []string           `json:"columns,omitempty"`
+	Values    map[string]Scalar  `json:"values,omitempty"`
+	Before    map[string]Scalar  `json:"before,omitempty"`
+	ID        *Scalar            `json:"id,omitempty"`
+	Settles   SettlePoint        `json:"settles"`
+	Turn      api.TurnEffectKind `json:"turn,omitempty"`
+	Effect    EffectClass        `json:"effect,omitempty"`
+	Position  int                `json:"position"`
+	Copied    bool               `json:"copied,omitempty"`
+	Prepared  json.RawMessage    `json:"prepared,omitempty"`
 }
 
 // EncodeRequests stores requests in the order the statements ran.

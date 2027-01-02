@@ -141,3 +141,54 @@ func lockCreationRoots(ctx context.Context, id string, params CreateParams) (fun
 	}
 	return LockAttachmentPaths(ctx, paths...)
 }
+
+// RootHolder reads every stored root while none is added, moved or detached.
+type RootHolder interface {
+	HoldRoots(ctx context.Context, fn func(paths []string) error) error
+}
+
+// TreeAttached reports whether any project has a root at path or inside it, also a
+// project whose deletion is incomplete. Asked after the folder was moved away, it
+// stays right: no project can find the folder there any more. An error means that
+// this is unknown.
+func TreeAttached(ctx context.Context, projects RootHolder, path string) (bool, error) {
+	var stored []string
+	if err := projects.HoldRoots(ctx, func(paths []string) error {
+		stored = paths
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return treeHoldsRoot(path, stored)
+}
+
+// TreeHasRoot reports whether one of roots is at path or inside it, however links
+// spell it.
+func TreeHasRoot(path string, roots []Root) (bool, error) {
+	paths := make([]string, 0, len(roots))
+	for _, root := range roots {
+		paths = append(paths, root.Path)
+	}
+	return treeHoldsRoot(path, paths)
+}
+
+func treeHoldsRoot(path string, roots []string) (bool, error) {
+	tree := fspath.NewRootMatcher(path)
+	var unknown string
+	for _, root := range roots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		folder, ok := fspath.CanonicalPathOrMissing(root)
+		if tree.Contains(root, folder) {
+			return true, nil
+		}
+		if !ok {
+			unknown = root
+		}
+	}
+	if unknown != "" {
+		return false, fmt.Errorf("a project root cannot be resolved: %s", unknown)
+	}
+	return false, nil
+}

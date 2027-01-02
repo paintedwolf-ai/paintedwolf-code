@@ -153,7 +153,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 		syntax := pkg.Syntax()
 		for i, file := range pkg.Files {
 			rel := file.Rel
-			if isOutboxTestSupport(rel) {
+			if isOutboxTestSupport(rel) || importsTesting(pkg.Types) {
 				continue
 			}
 			for _, decl := range syntax[i].Decls {
@@ -463,6 +463,12 @@ func (prog *outboxProgram) implementations(iface *types.Interface, method string
 	}
 	prog.impls[key] = out
 	return out
+}
+
+// importsTesting reports a package that only tests use: the product never
+// imports testing.
+func importsTesting(pkg *types.Package) bool {
+	return slices.ContainsFunc(pkg.Imports(), func(imported *types.Package) bool { return imported.Path() == "testing" })
 }
 
 // isOutboxTestSupport drops fixture seeding, which writes the same tables to

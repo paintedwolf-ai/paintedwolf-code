@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/people/personactions"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -93,6 +94,7 @@ type Server struct {
 	restorePending atomic.Bool
 	Search         searchadmin.Handler
 	sessionStore   sessionstore.SessionRepository
+	mutationGate   *project.MutationGate
 	peopleStore    *peoplestore.Store
 	personActions  *personactions.Store
 	sessions       *session.Host

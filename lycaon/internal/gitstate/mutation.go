@@ -6,14 +6,41 @@ import (
 	"time"
 )
 
+// MutationPaths names the worktree files a Git effect may change.
+type MutationPaths struct {
+	// Known files are recorded only when the history already follows them, so a
+	// branch switch does not take in the whole tree.
+	Known []string
+	// Exact lists each file the effect writes or removes; all are recorded.
+	Exact []string
+}
+
 // MutationObserver brackets a live Git effect while its repository lease is held.
 // Finishing records observations even when the effect failed.
-type MutationObserver func(context.Context, string, []string) (func(context.Context) error, error)
+type MutationObserver func(context.Context, string, MutationPaths) (func(context.Context) error, error)
 
 type (
 	mutationObserverKey struct{}
+	contentKeeperKey    struct{}
 	unrecordedKey       struct{}
 )
+
+// ContentKeeper reports whether the history stores the content of the file at
+// path, relative to dir, when a Git effect names it.
+type ContentKeeper func(ctx context.Context, dir, path string) (bool, error)
+
+func WithContentKeeper(ctx context.Context, keeper ContentKeeper) context.Context {
+	return context.WithValue(ctx, contentKeeperKey{}, keeper)
+}
+
+// KeepsContent asks the keeper in ctx. Without one, nothing is kept.
+func KeepsContent(ctx context.Context, dir, path string) (bool, error) {
+	keeper, ok := ctx.Value(contentKeeperKey{}).(ContentKeeper)
+	if !ok {
+		return false, nil
+	}
+	return keeper(ctx, dir, path)
+}
 
 func WithMutationObserver(ctx context.Context, observer MutationObserver) context.Context {
 	return context.WithValue(ctx, mutationObserverKey{}, observer)
@@ -50,7 +77,7 @@ func Rehearse(ctx context.Context) Effect { return Effect{ctx} }
 // its own time limit.
 //
 // Defer finish; it records the change in the history.
-func BeginMutation(ctx context.Context, dir string, paths []string) (effect Effect, finish func(), err error) {
+func BeginMutation(ctx context.Context, dir string, paths MutationPaths) (effect Effect, finish func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return Effect{}, nil, err
 	}

@@ -8,7 +8,7 @@ import type { AppState } from "./app-state-model.ts";
  * - chat: the open chat; opening another chat replaces it
  * - project: the open chat's project; entering another project empties it
  */
-const APP_STATE_SCOPE = {
+export const APP_STATE_SCOPE = {
   currentSession: "chat",
   sessionViewEpoch: "window",
   messages: "chat",

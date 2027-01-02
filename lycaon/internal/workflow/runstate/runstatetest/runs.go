@@ -34,6 +34,13 @@ func SaveVars(ctx context.Context, runs *runstate.Repository, run *api.WorkflowR
 	return runs.Commands.CommitCommand(ctx, run, mutation)
 }
 
+// Propose stores a workflow as the one proposed in the chat.
+func Propose(ctx context.Context, scaffold runstate.ScaffoldRepository, sessionID, workflowID, version string) error {
+	return scaffold.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
+		return runstate.SetWorkflowStartProposal(vars, workflowID, version, "")
+	})
+}
+
 func command() runstate.CommandMutation {
 	// A shared digest would make a second write a replay of the first.
 	operation := uuid.NewString()

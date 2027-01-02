@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -85,7 +86,6 @@ func (s *Roots) HandleUpdateProjectRoot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.sourceViews.InvalidateProjectSourceViews(id)
-	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
 	if change.RootContextChanged {
 		s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), change.After.SourceRoots())
 	}

@@ -13,8 +13,10 @@ components:
           description: Declared record operation that wrote the row.
         row_id:
           type: string
+          format: uuid
           description: ID of the row.
-        job_id:
+        worker_id:
           type: string
-          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+          format: uuid
+          description: Worker whose round the row ended or parked. Absent for the coordinator's own turn.
       description: What an applied record row did to the turn of the call that wrote it.

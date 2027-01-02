@@ -278,9 +278,10 @@ type Catalog struct {
 	Owners []string `yaml:"owners"`
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
-	OutcomeNoticesUnknown string        `yaml:"outcome_notices_unknown"`
-	RowCounts             RowCountText  `yaml:"row_counts"`
-	Unmatched             UnmatchedText `yaml:"unmatched"`
+	OutcomeNoticesUnknown string           `yaml:"outcome_notices_unknown"`
+	RowCounts             RowCountText     `yaml:"row_counts"`
+	Unmatched             UnmatchedText    `yaml:"unmatched"`
+	ResultWorker          ResultWorkerText `yaml:"result_worker"`
 	// DatabaseLabels name the steps that no single relation can name.
 	DatabaseLabels map[Database]DatabaseLabels `yaml:"database_labels"`
 	Relations      map[Name]Entry              `yaml:"relations"`
@@ -296,9 +297,9 @@ func Load() (Catalog, error) {
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
 	}
-	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows} {
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows, c.ResultWorker.Stopped, c.ResultWorker.Unread, c.ResultWorker.Scratch} {
 		if err == nil && strings.TrimSpace(text) == "" {
-			err = errors.New("record relations: row_counts or unmatched has no words")
+			err = errors.New("record relations: row_counts, unmatched or result_worker has no words")
 		}
 	}
 	return c, err

@@ -198,7 +198,7 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			rt := New(database, nil, worker.WorkersConfig{})
 			rt.Topology.Coordination = admissiontest.Allow()
 			rt.SetDependencies(Dependencies{
-				Storage: persistence.Runtime{
+				Storage: &persistence.Runtime{
 					Database: database,
 					Sessions: repos,
 				},

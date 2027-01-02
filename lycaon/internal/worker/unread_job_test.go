@@ -460,9 +460,8 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 			database := &testdbfixture.FailOnce{Handle: f.db}
 			defer func() { fired = database.Fired() }()
 			queue := NewSQLServices(database, 1).Queue
-			ops := *f.ops
-			ops.Reader.Jobs = queue.reads
-			f.rowHost.Rounds.Ops, f.rowHost.Rounds.Queue, f.rowHost.Rounds.Tasks, f.rowHost.Queue = &ops, queue, queue.reads, queue
+			f.ops.Reader.Jobs = queue.reads
+			f.rowHost.Rounds.Ops, f.rowHost.Rounds.Queue, f.rowHost.Rounds.Tasks, f.rowHost.Queue = f.ops, queue, queue.reads, queue
 
 			args := map[string]any{"worker_id": "surveyor", "text": "go on"}
 			database.During(jobRead, nth, func() { _, err = f.instruct(t, "call-1", args) })

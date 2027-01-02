@@ -31,7 +31,7 @@ import (
 
 // owners are the parts of the application that a recipient's rights come from.
 type owners struct {
-	storage   persistence.Runtime
+	storage   *persistence.Runtime
 	sessions  *appsessions.Runtime
 	execution execution.Runtime
 	security  *security.Runtime
@@ -79,11 +79,11 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	})
 
 	recipients := func(b *owners) *Recipients {
-		return NewRecipients(&b.storage, b.sessions, b.execution, b.security, nil)
+		return NewRecipients(b.storage, b.sessions, b.execution, b.security, nil)
 	}
 	b := &owners{
 		sessions:  &appsessions.Runtime{},
-		storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
+		storage:   &persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
 		security:  &security.Runtime{Matcher: nil},
 		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
@@ -180,7 +180,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	}
 
 	bNoSessions := *b
-	bNoSessions.storage.Sessions = nil
+	bNoSessions.storage = &persistence.Runtime{Database: store, Projects: projects}
 	if _, err := recipients(&bNoSessions).route(ctx, live1); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("expected ErrAuthorityOutage when session owner is nil, got %v", err)
 	}

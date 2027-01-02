@@ -23,6 +23,8 @@ type PreambleData struct {
 	ScopePaths     []string
 	ScopeAbsent    bool
 	LinkedCheckout bool
+	// OnlyScratch means every suggested path lies in the worker's own scratch.
+	OnlyScratch bool
 }
 
 func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskScope) PreambleData {
@@ -40,6 +42,7 @@ func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskSc
 	if norm.Mode == api.TaskScopeModeWrite {
 		data.ScopeAbsent = scopeAbsentOnDisk(projectDir, norm.Paths)
 		data.LinkedCheckout = gitrepo.ScopeIncludesLinkedCheckout(projectDir, norm.Paths)
+		data.OnlyScratch = projectroot.OnlyScratch(norm.Paths)
 	}
 	return data
 }
@@ -54,6 +57,9 @@ func scopeAbsentOnDisk(projectDir string, paths []string) bool {
 	folder := []projectroot.RootRef{{Path: projectDir, IsPrimary: true}}
 	for _, p := range paths {
 		if projectroot.IsFolderAddress(p) {
+			return false
+		}
+		if _, _, session := projectroot.SessionAddress(p); session {
 			return false
 		}
 		abs, _, err := projectroot.ResolveAbs(folder, "", fspath.LiteralPrefix(p))
@@ -78,6 +84,7 @@ func PreambleToMap(data PreambleData) map[string]any {
 		"scope_paths":     data.ScopePaths,
 		"scope_absent":    data.ScopeAbsent,
 		"linked_checkout": data.LinkedCheckout,
+		"only_scratch":    data.OnlyScratch,
 	}
 }
 

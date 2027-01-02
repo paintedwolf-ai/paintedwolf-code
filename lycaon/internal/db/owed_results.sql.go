@@ -116,8 +116,8 @@ func (q *Queries) DeleteSessionScanBindingsCutByRewind(ctx context.Context, arg 
 
 const listChecklistResults = `-- name: ListChecklistResults :many
 SELECT job.id AS job_id, res.id AS result_id, worker.name AS worker_name, job.agent_type, job.brief,
-       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.status'), '') AS TEXT) AS status,
-       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.summary'), '') AS TEXT) AS summary,
+       CAST(COALESCE(CASE WHEN json_valid(job.result_json) THEN json_extract(job.result_json, '$.status') END, '') AS TEXT) AS status,
+       CAST(COALESCE(CASE WHEN json_valid(job.result_json) THEN json_extract(job.result_json, '$.summary') END, '') AS TEXT) AS summary,
        CAST(owed.closed_ref IS NOT NULL AS INTEGER) AS shown
 FROM owed_results owed
 JOIN worker_jobs job ON job.id = owed.source_id AND job.attempt = owed.attempt

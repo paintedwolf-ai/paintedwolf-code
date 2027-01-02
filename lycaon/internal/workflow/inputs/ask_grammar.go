@@ -53,19 +53,19 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	if rawRT != api.FeedbackResponseSecret && req.Secret != nil {
 		return normalizedAskUser{}, askUserReject(policycode.AskUserSecretMetadataForbidden, map[string]any{"response_type": string(rawRT)})
 	}
-	reqPurpose := strings.ToLower(strings.TrimSpace(req.Purpose))
+	reqPurpose := runstate.AskPurpose(strings.ToLower(strings.TrimSpace(req.Purpose)))
 	if err := validateAskPurpose(req.Purpose, reqPurpose, n); err != nil {
 		return normalizedAskUser{}, err
 	}
 
 	options := runstate.CleanAskOptions(req.Options)
-	purpose := "clarify"
+	purpose := string(runstate.AskPurposeClarify)
 	var rt api.FeedbackResponseType
 
 	switch n {
 	case 0:
 		rt = workflowdef.ResolveFeedbackResponseType(rawRT)
-		if reqPurpose == "compare" {
+		if reqPurpose == runstate.AskPurposeCompare {
 			return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": 0, "ask_artifact_count": 0, "ask_artifact_limit": askUserCompareMax})
 		}
 		if rt == api.FeedbackResponseSecret {
@@ -118,11 +118,11 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 		}
 	default:
 		// Artifacts default to review; compare is an explicit purpose.
-		if reqPurpose == "compare" {
+		if reqPurpose == runstate.AskPurposeCompare {
 			if n < askUserCompareMin {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": n, "ask_artifact_count": n, "ask_artifact_limit": askUserCompareMax})
 			}
-			purpose = "compare"
+			purpose = string(runstate.AskPurposeCompare)
 			if len(options) > 0 {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserCompareOptions, map[string]any{
 					"detail": "host synthesizes compare options",
@@ -138,7 +138,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 			rt = api.FeedbackResponseSingleChoice
 			options = synthesizeCompareOptions(n)
 		} else {
-			purpose = "review"
+			purpose = string(runstate.AskPurposeReview)
 			if rawRT != "" && !rawRT.IsArtifactCompatible() {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserReviewOptions, map[string]any{
 					"detail": "review does not support " + string(rawRT),
@@ -174,17 +174,26 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	}, nil
 }
 
+// askPurposes are the purposes as the refusal names them.
+func askPurposes() []string {
+	var out []string
+	for _, purpose := range runstate.AllAskPurposeValues() {
+		out = append(out, string(purpose))
+	}
+	return out
+}
+
 // validateAskPurpose checks that an explicit purpose names a mode and fits the
 // artifact count: clarify carries none, review and compare carry some.
-func validateAskPurpose(raw, purpose string, artifacts int) error {
+func validateAskPurpose(raw string, purpose runstate.AskPurpose, artifacts int) error {
 	fits := true
 	switch purpose {
 	case "":
-	case "clarify":
+	case runstate.AskPurposeClarify:
 		fits = artifacts == 0
-	case "review":
+	case runstate.AskPurposeReview:
 		fits = artifacts > 0
-	case "compare":
+	case runstate.AskPurposeCompare:
 		// Arity is reported by ASK_USER_COMPARE_ARITY.
 	default:
 		fits = false
@@ -195,7 +204,7 @@ func validateAskPurpose(raw, purpose string, artifacts int) error {
 	return askUserReject(policycode.AskUserPurposeInvalid, map[string]any{
 		"purpose":            raw,
 		"ask_purpose":        strings.TrimSpace(raw),
-		"ask_purposes":       append([]string(nil), askUserPurposes...),
+		"ask_purposes":       askPurposes(),
 		"ask_artifact_count": artifacts,
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -208,6 +209,7 @@ func TestPythonSchemaImmediateDeferredActivationAndExclusion(t *testing.T) {
 	tctxUnavail := ToolContext{
 		Identity: InvocationIdentity{SessionID: "s2", Agent: "coordinator"},
 		Turn:     InvocationTurn{TurnToolPlan: unavailablePlan, TurnSurfaceID: "test"},
+		Source:   InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir()}}},
 	}
 	resUnavail, err := regUnavail.Run(t.Context(), "request_tools", map[string]any{"need": "python"}, tctxUnavail)
 	if err == nil || !strings.Contains(err.Error(), "TOOL_REQUEST_UNMATCHED") {

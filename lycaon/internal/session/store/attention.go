@@ -14,8 +14,6 @@ import (
 
 func (s *sqlSessions) MarkSessionSeen(ctx context.Context, id string, seenAt time.Time) error {
 	core := s.core
-	unlock := core.lockMutation(id)
-	defer unlock()
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

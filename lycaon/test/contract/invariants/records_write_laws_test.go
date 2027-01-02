@@ -241,6 +241,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
     subject: none
     reader: none
     write:
+      label: Save notes
       columns:
         body: agent
       operations:
@@ -252,6 +253,9 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           effect: host_state
           facts: []
           approval: { unjudged: a fixture }
+          label: Save a note
+          several: Save notes
+          chat: { step: true }
         - id: bad_rel.b
           owner: [{ role: worker_leg }]
           forms: [insert]
@@ -260,6 +264,9 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           effect: host_state
           facts: []
           approval: { unjudged: a fixture }
+          label: Save a note
+          several: Save notes
+          chat: { step: true }
 `)
 		if _, err := recordrelations.Parse(raw); err == nil || !strings.Contains(err.Error(), "overlap") {
 			t.Fatalf("Parse overlapping operations err = %v, want overlap error", err)

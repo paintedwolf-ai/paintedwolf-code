@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -29,9 +28,9 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 		parks      bool
 		toolOutput string
 	}{
-		{name: "worker decision", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"}, toolOutput: "asked"},
-		{name: "worker delivery", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"}, toolOutput: "delivered"},
-		{name: "question to the person", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnParks, Operation: "user_questions.insert"}, toolOutput: "asked"},
+		{name: "worker decision", tool: "command", turn: &tools.TurnEffect{Kind: api.TurnEffectKindEnds, Operation: "decision_requests.insert"}, toolOutput: "asked"},
+		{name: "worker delivery", tool: "command", turn: &tools.TurnEffect{Kind: api.TurnEffectKindEnds, Operation: "deliveries.insert"}, toolOutput: "delivered"},
+		{name: "question to the person", tool: "command", turn: &tools.TurnEffect{Kind: api.TurnEffectKindParks, Operation: "user_questions.insert"}, toolOutput: "asked"},
 		{name: "wait", tool: "command", parks: true, toolOutput: `{"status":"sleeping"}`},
 	}
 	for _, tt := range tests {
@@ -367,7 +366,7 @@ func TestExecuteToolCallsInTurnWriteContinuesWhenNotAwaiting(t *testing.T) {
 func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	testutil.FailErr(t, "register decision", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"})
+		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: api.TurnEffectKindEnds, Operation: "decision_requests.insert"})
 		return "asked", nil
 	}))
 	completed := false

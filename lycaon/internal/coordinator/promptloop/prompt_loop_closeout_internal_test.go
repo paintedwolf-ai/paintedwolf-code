@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -118,7 +117,7 @@ func TestEarlyWorkerCloseoutExecutesTheDelivery(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		completeCalls++
-		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"})
+		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: api.TurnEffectKindEnds, Operation: "deliveries.insert"})
 		return "delivered", nil
 	}))
 	client := llm.NewMockProvider(&llm.MockConfig{

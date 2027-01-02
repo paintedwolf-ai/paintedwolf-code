@@ -44,6 +44,16 @@ const (
 	// RefusedIgnoredFilesInTheWay is a change that would replace files only this
 	// folder holds.
 	RefusedIgnoredFilesInTheWay RefusalReason = "ignored_files_in_the_way"
+	// RefusedIgnoredFilesNotShown is an ignored folder or special file in the way
+	// of a reviewed change.
+	RefusedIgnoredFilesNotShown   RefusalReason = "ignored_files_not_shown"
+	RefusedIgnoredFilesUnreadable RefusalReason = "ignored_files_unreadable"
+	// RefusedIgnoredFilesTooLarge is an ignored file in the way that the history
+	// cannot keep.
+	RefusedIgnoredFilesTooLarge RefusalReason = "ignored_files_too_large"
+	// RefusedIgnoredFilesNotKept is an ignored file in the way that can hold
+	// credentials.
+	RefusedIgnoredFilesNotKept RefusalReason = "ignored_files_not_kept"
 	// RefusedRepositoryChanged is a repository that is not as it was reviewed.
 	RefusedRepositoryChanged RefusalReason = "repository_changed"
 	// RefusedIndexEntryInvalid is an index change whose entries are missing,
@@ -58,8 +68,10 @@ const (
 	// RefusedRepositoryTooLarge is more files or data than a rehearsal reads.
 	RefusedRepositoryTooLarge RefusalReason = "repository_too_large"
 	// RefusedCopyLimit is a change to more data than a rehearsal copies.
-	RefusedCopyLimit                   RefusalReason = "copy_limit"
-	RefusedLFSChangeUnsupported        RefusalReason = "lfs_change_unsupported"
+	RefusedCopyLimit            RefusalReason = "copy_limit"
+	RefusedLFSChangeUnsupported RefusalReason = "lfs_change_unsupported"
+	// RefusedLFSContentMissing is a restore that Git LFS would have to download.
+	RefusedLFSContentMissing           RefusalReason = "lfs_content_missing"
 	RefusedSubmoduleChangeUnsupported  RefusalReason = "submodule_change_unsupported"
 	RefusedNestedRepositoryUnavailable RefusalReason = "nested_repository_unavailable"
 	RefusedSparseCheckoutUnsupported   RefusalReason = "sparse_checkout_unsupported"
@@ -95,6 +107,10 @@ var allRefusalReasonValues = []RefusalReason{
 	RefusedUnresolvedConflicts,
 	RefusedMarksOfAnotherBisect,
 	RefusedIgnoredFilesInTheWay,
+	RefusedIgnoredFilesNotShown,
+	RefusedIgnoredFilesUnreadable,
+	RefusedIgnoredFilesTooLarge,
+	RefusedIgnoredFilesNotKept,
 	RefusedRepositoryChanged,
 	RefusedIndexEntryInvalid,
 	RefusedStashMissing,
@@ -103,6 +119,7 @@ var allRefusalReasonValues = []RefusalReason{
 	RefusedRepositoryTooLarge,
 	RefusedCopyLimit,
 	RefusedLFSChangeUnsupported,
+	RefusedLFSContentMissing,
 	RefusedSubmoduleChangeUnsupported,
 	RefusedNestedRepositoryUnavailable,
 	RefusedSparseCheckoutUnsupported,

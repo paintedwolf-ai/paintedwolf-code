@@ -120,7 +120,7 @@ func TestReviewedEntryStaysInTheWriteRoot(t *testing.T) {
 		var checked []string
 		got, err := projectpaths.ResolveWriteRootRelative(t.Context(), boundary, tools.ToolContext{Source: tools.InvocationSource{
 			Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}, ActiveRootID: "root", MutationRecorder: recorder,
-		}}, tc.path, tc.blocked, func(r projectpaths.Resolved) error { checked = append(checked, r.ScopeRel); return nil })
+		}}, tc.path, projectpaths.BlockedParent{Allow: tc.blocked}, func(r projectpaths.Resolved) error { checked = append(checked, r.ScopeRel); return nil })
 		if tc.subject == "" {
 			var reject *toolrejection.ToolReject
 			if err == nil || errors.As(err, &reject) && reject.Code != tc.code || len(checked)+len(recorder.paths) != 0 {

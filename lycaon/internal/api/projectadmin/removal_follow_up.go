@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,12 +22,6 @@ func (s *Removal) cleanUp(ctx context.Context, result wire.ProjectRemovalResult,
 	for _, path := range paths {
 		if err := s.Roots.removeRootCheckpoints(ctx, result.ProjectID, path); err != nil {
 			errs = append(errs, fmt.Errorf("remove checkpoints of %s: %w", path, err))
-		}
-	}
-	if result.RootID == "" {
-		// Project deletion removes only engine-managed storage.
-		if err := project.RemoveDraftScratch(s.DataDir, result.ProjectID); err != nil {
-			errs = append(errs, fmt.Errorf("remove draft scratch: %w", err))
 		}
 	}
 	return errors.Join(errs...)

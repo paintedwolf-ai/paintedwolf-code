@@ -363,95 +363,144 @@ type preparedRecording struct {
 
 // Prepare publishes content before the caller acquires a database writer.
 func (s *Store) Prepare(ctx context.Context, inputs []RecordInput) (PreparedRecording, error) {
-	return s.prepareWithCache(ctx, inputs, nil)
+	return s.prepare(ctx, inputs)
 }
 
-// PrepareMany publishes content for multiple batches while deduplicating
-// identical blob payloads across the batch set.
-func (s *Store) PrepareMany(ctx context.Context, batches [][]RecordInput) ([]PreparedRecording, error) {
-	if s == nil || s.sqlDB == nil {
-		return nil, errors.New("ledger not configured")
+func (s *Store) prepare(ctx context.Context, inputs []RecordInput) (*preparedRecording, error) {
+	prepared, err := s.prepareBatches(ctx, [][]RecordInput{inputs})
+	if err != nil {
+		return nil, err
 	}
-	out := make([]PreparedRecording, 0, len(batches))
-	sharedObjects := make(map[string]*db.UpsertSourceBlobObjectParams)
-	for _, inputs := range batches {
-		rec, err := s.prepareWithCache(ctx, inputs, sharedObjects)
-		if err != nil {
-			for _, item := range out {
-				item.Close()
-			}
-			return nil, err
-		}
-		out = append(out, rec)
+	return prepared[0], nil
+}
+
+// PrepareMany publishes the content of several batches together, each distinct
+// body once.
+func (s *Store) PrepareMany(ctx context.Context, batches [][]RecordInput) ([]PreparedRecording, error) {
+	prepared, err := s.prepareBatches(ctx, batches)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PreparedRecording, len(prepared))
+	for i, recording := range prepared {
+		out[i] = recording
 	}
 	return out, nil
 }
 
-func (s *Store) prepare(ctx context.Context, inputs []RecordInput) (*preparedRecording, error) {
-	return s.prepareWithCache(ctx, inputs, nil)
-}
-
-func (s *Store) prepareWithCache(ctx context.Context, inputs []RecordInput, sharedObjects map[string]*db.UpsertSourceBlobObjectParams) (*preparedRecording, error) {
+func (s *Store) prepareBatches(ctx context.Context, batches [][]RecordInput) (out []*preparedRecording, result error) {
 	if s == nil || s.sqlDB == nil {
 		return nil, errors.New("ledger not configured")
 	}
-	if len(inputs) > 0 {
-		if err := validateBatch(inputs); err != nil {
-			return nil, err
-		}
-	}
-	p := &preparedRecording{store: s, release: s.Content.AcquireReferenceLease()}
-	for _, raw := range inputs {
-		norm, err := normalizedInput(raw)
-		if err != nil {
-			p.Close()
-			return nil, err
-		}
-		in := preparedRecord{RecordInput: norm}
-		in.Before, in.After = bytes.Clone(in.Before), bytes.Clone(in.After)
-		withheld, err := s.contentWithheld(ctx, in.ProjectID, in.RootID, in.Path)
-		if err == nil && !withheld {
-			withheld, err = s.contentWithheld(ctx, in.ProjectID, in.FromRootID, in.FromPath)
-		}
-		if err != nil {
-			p.Close()
-			return nil, err
-		}
-		if withheld {
-			in.Before, in.After = nil, nil
-		}
-		in.TextBefore, in.TextAfter = cloneTextState(in.TextBefore), cloneTextState(in.TextAfter)
-		in.objects = make(map[string]*db.UpsertSourceBlobObjectParams, 2)
-		for _, content := range []struct {
-			sha   string
-			bytes []byte
-		}{{in.BeforeSHA256, in.Before}, {in.AfterSHA256, in.After}} {
-			if sharedObjects != nil && content.sha != "" && content.bytes != nil && in.EntryKind != EntryKindDirectory && len(content.bytes) <= sourceblob.MaxRevisionContentBytes {
-				if cached, ok := sharedObjects[content.sha]; ok && cached.Size == int64(len(content.bytes)) && sourceblob.ContentSHA(content.bytes) == strings.ToLower(strings.TrimSpace(content.sha)) {
-					in.objects[content.sha] = cached
-					continue
-				}
+	prepared := make([]*preparedRecording, 0, len(batches))
+	defer func() {
+		if result != nil {
+			for _, recording := range prepared {
+				recording.Close()
 			}
-			object, err := prepareContent(ctx, s.Content, content.sha, content.bytes, in.EntryKind)
-			if err != nil {
-				p.Close()
+		}
+	}()
+	for _, inputs := range batches {
+		if len(inputs) > 0 {
+			if err := validateBatch(inputs); err != nil {
 				return nil, err
 			}
-			if object != nil {
-				in.objects[content.sha] = object
-				if sharedObjects != nil {
-					sharedObjects[content.sha] = object
+		}
+		recording := &preparedRecording{store: s, release: s.Content.AcquireReferenceLease()}
+		prepared = append(prepared, recording)
+		for _, raw := range inputs {
+			record, err := s.prepareRecord(ctx, raw)
+			if err != nil {
+				return nil, err
+			}
+			recording.inputs = append(recording.inputs, record)
+		}
+	}
+	return prepared, s.storeContent(ctx, prepared)
+}
+
+func (s *Store) prepareRecord(ctx context.Context, raw RecordInput) (preparedRecord, error) {
+	norm, err := normalizedInput(raw)
+	if err != nil {
+		return preparedRecord{}, err
+	}
+	in := preparedRecord{RecordInput: norm}
+	in.Before, in.After = bytes.Clone(in.Before), bytes.Clone(in.After)
+	withheld, err := s.contentWithheld(ctx, in.ProjectID, in.RootID, in.Path)
+	if err == nil && !withheld {
+		withheld, err = s.contentWithheld(ctx, in.ProjectID, in.FromRootID, in.FromPath)
+	}
+	if err != nil {
+		return preparedRecord{}, err
+	}
+	if withheld {
+		in.Before, in.After = nil, nil
+	}
+	in.TextBefore, in.TextAfter = cloneTextState(in.TextBefore), cloneTextState(in.TextAfter)
+	if in.Op == api.SourceChangeOpRename && in.AfterSHA256 == "" && in.FromPath != "" && in.EntryKind == EntryKindFile && in.FromRootPath != "" {
+		if sha, gitOID, size, ok := s.lookupRenameSnapshotIdentity(ctx, in.ProjectID, in.BranchID.String(), in.FromRootPath, in.FromPath); ok {
+			in.snapshotSHA256, in.snapshotGitOID, in.snapshotSize = sha, gitOID, size
+		}
+	}
+	return in, nil
+}
+
+// storeContent stores every retained body and names its object in each record.
+func (s *Store) storeContent(ctx context.Context, prepared []*preparedRecording) error {
+	var bodies []sourceblob.Body
+	index := map[string]int{}
+	for _, recording := range prepared {
+		for i := range recording.inputs {
+			for _, body := range recording.inputs[i].retained() {
+				at, seen := index[body.SHA256]
+				if !seen {
+					index[body.SHA256] = len(bodies)
+					bodies = append(bodies, body)
+				} else if !bytes.Equal(bodies[at].Plain, body.Plain) {
+					return errors.New("content sha mismatch")
 				}
 			}
 		}
-		if in.Op == api.SourceChangeOpRename && in.AfterSHA256 == "" && in.FromPath != "" && in.EntryKind == EntryKindFile && in.FromRootPath != "" {
-			if sha, gitOID, size, ok := s.lookupRenameSnapshotIdentity(ctx, in.ProjectID, in.BranchID.String(), in.FromRootPath, in.FromPath); ok {
-				in.snapshotSHA256, in.snapshotGitOID, in.snapshotSize = sha, gitOID, size
+	}
+	if len(bodies) == 0 {
+		return ctx.Err()
+	}
+	stored, err := s.Content.PutMany(ctx, bodies)
+	if err != nil {
+		return err
+	}
+	for _, recording := range prepared {
+		for i := range recording.inputs {
+			in := &recording.inputs[i]
+			in.objects = make(map[string]*db.UpsertSourceBlobObjectParams, 2)
+			for _, body := range in.retained() {
+				in.objects[body.SHA256] = objectParams(body, stored[index[body.SHA256]])
 			}
 		}
-		p.inputs = append(p.inputs, in)
 	}
-	return p, nil
+	return ctx.Err()
+}
+
+// retained returns the bodies kept for this record.
+func (r preparedRecord) retained() []sourceblob.Body {
+	var out []sourceblob.Body
+	if body, ok := retainedBody(r.EntryKind, r.BeforeSHA256, r.Before); ok {
+		out = append(out, body)
+	}
+	if body, ok := retainedBody(r.EntryKind, r.AfterSHA256, r.After); ok {
+		out = append(out, body)
+	}
+	return out
+}
+
+func retainedBody(kind, sha string, content []byte) (sourceblob.Body, bool) {
+	return sourceblob.Body{SHA256: sha, Plain: content},
+		kind != EntryKindDirectory && content != nil && len(content) <= sourceblob.MaxRevisionContentBytes
+}
+
+func objectParams(body sourceblob.Body, object sourceblob.Object) *db.UpsertSourceBlobObjectParams {
+	return &db.UpsertSourceBlobObjectParams{Sha256: body.SHA256, Size: int64(len(body.Plain)), StoredSize: object.Stored,
+		StorageRelpath: object.Rel, GitOidSha1: object.SHA1, GitOidSha256: object.GitOIDs.SHA256}
 }
 
 func (s *Store) lookupRenameSnapshotIdentity(ctx context.Context, projectID, branchID, rootPath, rel string) (sha, gitOID string, size int64, ok bool) {
@@ -481,23 +530,6 @@ func cloneTextState(in *TextState) *TextState {
 	out := *in
 	out.Spans = append([]TextSpan(nil), in.Spans...)
 	return &out
-}
-
-func prepareContent(ctx context.Context, objects *sourceblob.Store, sha string, content []byte, kind string) (*db.UpsertSourceBlobObjectParams, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if kind == EntryKindDirectory || content == nil || len(content) > sourceblob.MaxRevisionContentBytes {
-		return nil, nil
-	}
-	rel, stored, oids, err := objects.Put(ctx, sha, content)
-	if err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return &db.UpsertSourceBlobObjectParams{Sha256: sha, Size: int64(len(content)), StoredSize: stored, StorageRelpath: rel, GitOidSha1: oids.SHA1, GitOidSha256: oids.SHA256}, nil
 }
 
 func (p *preparedRecording) CommitTx(ctx context.Context, tx *sql.Tx) (TrackedFile, error) {
@@ -583,11 +615,11 @@ func normalizedInput(in RecordInput) (RecordInput, error) {
 	var defaultCause, defaultCapture string
 	switch in.Origin {
 	case api.SourceChangeOriginAgent:
-		defaultCause, defaultCapture = "agent_tool", "exact"
+		defaultCause, defaultCapture = CauseAgentTool, "exact"
 	case api.SourceChangeOriginUser:
-		defaultCause, defaultCapture = "human_edit", "exact"
+		defaultCause, defaultCapture = CauseHumanEdit, "exact"
 	case api.SourceChangeOriginExternal:
-		defaultCause, defaultCapture = "external_observation", "observed"
+		defaultCause, defaultCapture = CauseExternalObservation, "observed"
 	default:
 		return RecordInput{}, fmt.Errorf("source history: unknown origin %q", in.Origin)
 	}
