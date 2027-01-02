@@ -74,11 +74,15 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 	if reach.Status(toolreach.ProgramTool) == toolreach.Absent {
 		return false, fmt.Sprintf("command invocation %q is uncertified or command tool is not offered", seg)
 	}
-	cleaned := anglePlaceholderRe.ReplaceAllString(seg, "PLACEHOLDER")
+	header, body, hasHeredoc := toolvocab.SplitHeredoc(seg)
+	cleaned := anglePlaceholderRe.ReplaceAllString(header, "PLACEHOLDER")
 	if hasUnquotedOutputRedirect(cleaned) && !allowMut {
 		return false, fmt.Sprintf("output redirect in %q requires command mutation", seg)
 	}
 	words := normalizeProseCommandWords(commandmode.Words(strings.TrimSpace(cleaned)))
+	if hasHeredoc && len(words) > 0 && words[0] == "sqlite3" && strings.TrimSpace(body) != "" {
+		words = append(words, strings.TrimSpace(body))
+	}
 	if len(words) == 0 {
 		return true, ""
 	}
