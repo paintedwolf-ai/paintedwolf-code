@@ -433,8 +433,10 @@ func (r *memberReader) remark(c *Citation) IssueCode {
 	}
 	r.skipSpace()
 	rest := r.restOfMember()
-	end := r.at + len(rest)
-	text := strings.TrimRight(rest, " \t\r")
+	start, end := r.at, r.at+len(rest)
+	text := strings.TrimLeft(rest, sentenceMarks+" \t")
+	r.at += len(rest) - len(text)
+	text = strings.TrimRight(text, " \t\r")
 	inWords := linesInWords.FindStringSubmatch(text)
 	if inWords != nil && c.Line == 0 {
 		// `lines 3 and 9` and `line 3 9` name more lines than were read.
@@ -447,17 +449,16 @@ func (r *memberReader) remark(c *Citation) IssueCode {
 			return code
 		}
 		r.at += len(inWords[0])
-	}
-	if text == "" {
-		r.at = end
-		return ""
+		start = r.at
 	}
 	// A number right after a source may be its line; after an event it cannot.
 	first, _, _ := strings.Cut(text, " ")
 	if linesOnly.MatchString(first) && !r.gate.opts.namesNoFile(terminalKind(c.Handle)) || linesAmongWords.MatchString(text) {
 		return IssueMalformedCitation
 	}
-	r.words = Span{r.at, r.at + len(text)}
+	if stop := r.at + len(text); start < stop {
+		r.words = Span{start, stop}
+	}
 	for r.skipSpace(); r.at < r.words.End; r.skipSpace() {
 		if !r.atQuote() && (r.names(r.peek()) || r.spellsLines()) {
 			return IssueMalformedCitation
