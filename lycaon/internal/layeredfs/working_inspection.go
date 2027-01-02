@@ -36,10 +36,10 @@ func ReadWorkingChanges(root string) (WorkingChanges, error) {
 			return WorkingChanges{}, errors.Join(ErrWorkingStateUnusable, err)
 		}
 	}
-	c := &Core{backing: b, state: newViewState(nil), wal: &workingLog{}}
+	storage := workingStorage{backing: b, state: newViewState(nil), wal: &workingLog{}}
 	snapshot, log, readErr := b.workingRecords()
 	touched := make(workingPaths)
-	report, err := c.replayWorkingState(snapshot, log, touched)
+	report, err := storage.replay(snapshot, log, touched)
 	paths := make([]QualifiedPath, 0, len(touched))
 	for path := range touched {
 		paths = append(paths, path)
@@ -51,16 +51,17 @@ func ReadWorkingChanges(root string) (WorkingChanges, error) {
 		}
 		return WorkingChanges{Touched: paths}, errors.Join(ErrWorkingStateUnusable, readErr, err)
 	}
-	if err := c.checkWorkingFiles(); err != nil {
+	if err := storage.checkFiles(); err != nil {
 		return WorkingChanges{Touched: paths}, err
 	}
 	var specials []QualifiedPath
-	for path, id := range c.state.pathIndex {
-		if c.state.nodesByID[id].kind.IsSpecial() && !IsGitMetadataPath(path.Rel) {
+	for path, id := range storage.state.pathIndex {
+		if storage.state.nodesByID[id].kind.IsSpecial() && !IsGitMetadataPath(path.Rel) {
 			specials = append(specials, path)
 		}
 	}
 	sortPaths(specials)
+	c := &Core{backing: b, state: storage.state, wal: storage.wal}
 	changes, err := c.EnumerateChanges(true)
 	if err != nil {
 		return WorkingChanges{}, err
@@ -85,8 +86,8 @@ func (seen workingPaths) add(paths []workingPath, nodes []workingNode) {
 	}
 }
 
-func (c *Core) checkWorkingFiles() error {
-	entries, err := c.backing.workDirFile.ReadDir(-1)
+func (w workingStorage) checkFiles() error {
+	entries, err := w.backing.workDirFile.ReadDir(-1)
 	if err != nil {
 		return err
 	}
@@ -102,8 +103,8 @@ func (c *Core) checkWorkingFiles() error {
 		files[entry.Name()] = info
 	}
 	seen := make(map[NodeID]bool)
-	for path, id := range c.state.pathIndex {
-		node := c.state.nodesByID[id]
+	for path, id := range w.state.pathIndex {
+		node := w.state.nodesByID[id]
 		if node == nil || node.flags.unlinked {
 			return fmt.Errorf("%w: missing node for %s", ErrWorkingStateUnusable, path.Rel)
 		}
@@ -126,10 +127,10 @@ func (c *Core) checkWorkingFiles() error {
 			return fmt.Errorf("%w: missing working file %q", ErrWorkingStateUnusable, name)
 		}
 		delete(files, name)
-		node.flags.backingPath = filepath.Join(c.backing.workDir, name)
+		node.flags.backingPath = filepath.Join(w.backing.workDir, name)
 		node.size = info.Size()
 	}
-	for _, node := range c.state.nodesByID {
+	for _, node := range w.state.nodesByID {
 		if node.heldUnlink() {
 			delete(files, node.flags.backingName)
 		}

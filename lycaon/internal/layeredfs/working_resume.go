@@ -34,7 +34,7 @@ func Resume(cfg Config) (*Core, ResumeReport, error) {
 	if err != nil {
 		return nil, ResumeReport{}, err
 	}
-	report, err := c.loadWorkingState()
+	report, err := workingStorage{backing: c.backing, state: c.state, wal: c.wal}.load()
 	if err != nil {
 		c.roots.close()
 		c.backing.close()
@@ -43,23 +43,30 @@ func Resume(cfg Config) (*Core, ResumeReport, error) {
 	return c, report, nil
 }
 
-func (c *Core) loadWorkingState() (ResumeReport, error) {
+// workingStorage is the log and the files on disk that a view's state is read back from.
+type workingStorage struct {
+	backing *backingWorkspace
+	state   *viewState
+	wal     *workingLog
+}
+
+func (w workingStorage) load() (ResumeReport, error) {
 	var report ResumeReport
-	snapRaw, logRaw, err := c.backing.workingRecords()
+	snapRaw, logRaw, err := w.backing.workingRecords()
 	if err != nil {
 		return report, err
 	}
-	report, err = c.replayWorkingState(snapRaw, logRaw, nil)
+	report, err = w.replay(snapRaw, logRaw, nil)
 	if err != nil {
 		return report, err
 	}
-	if err := c.state.settleResumed(c.backing.workDir); err != nil {
+	if err := w.state.settleResumed(w.backing.workDir); err != nil {
 		return report, err
 	}
 	if report.TruncatedBytes > 0 {
 		// New records follow the last complete one, not the torn bytes after it.
-		err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
-			return truncateBackingFile(dirFD, workingLogName, c.wal.size)
+		err := w.backing.withJournalDirFD(func(dirFD int, _ string) error {
+			return truncateBackingFile(dirFD, workingLogName, w.wal.size)
 		})
 		if err != nil {
 			return report, err
@@ -82,7 +89,7 @@ func (b *backingWorkspace) workingRecords() ([]byte, []byte, error) {
 	return snapRaw, logRaw, err
 }
 
-func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) (ResumeReport, error) {
+func (w workingStorage) replay(snapRaw, logRaw []byte, touched workingPaths) (ResumeReport, error) {
 	var report ResumeReport
 	var applied uint64
 	var broken error
@@ -94,10 +101,10 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 			broken = fmt.Errorf("snapshot format %d", snap.Format)
 		} else {
 			touched.add(snap.Paths, snap.Nodes)
-			c.state.applyAlloc(snap.Alloc)
-			c.state.applyPaths(snap.Paths, c.backing.baseDir)
-			c.state.applyNodes(snap.Nodes)
-			c.state.journal = append(c.state.journal, snap.Ops...)
+			w.state.applyAlloc(snap.Alloc)
+			w.state.applyPaths(snap.Paths, w.backing.baseDir)
+			w.state.applyNodes(snap.Nodes)
+			w.state.journal = append(w.state.journal, snap.Ops...)
 			applied, report.FromSnapshot = snap.Seq, true
 		}
 	}
@@ -121,10 +128,10 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 		switch {
 		case broken != nil || rec.Seq <= applied:
 		case rec.Seq == applied+1:
-			c.state.applyAlloc(rec.Alloc)
-			c.state.applyPaths(rec.Paths, c.backing.baseDir)
-			c.state.applyNodes(rec.Nodes)
-			c.state.journal = append(c.state.journal, rec.Ops...)
+			w.state.applyAlloc(rec.Alloc)
+			w.state.applyPaths(rec.Paths, w.backing.baseDir)
+			w.state.applyNodes(rec.Nodes)
+			w.state.journal = append(w.state.journal, rec.Ops...)
 			applied = rec.Seq
 			report.Records++
 		default:
@@ -137,7 +144,7 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 		return report, broken
 	}
 	report.TruncatedBytes = int64(len(logRaw)) - valid
-	c.wal.seq, c.wal.size, c.wal.snapshotN = applied, valid, int64(len(snapRaw))
+	w.wal.seq, w.wal.size, w.wal.snapshotN = applied, valid, int64(len(snapRaw))
 	return report, nil
 }
 
