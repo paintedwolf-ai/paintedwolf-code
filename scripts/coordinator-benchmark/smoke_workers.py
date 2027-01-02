@@ -249,7 +249,7 @@ def unaccounted_handles(application, session):
             "JOIN worker_rounds r ON r.job_id = res.worker_job_id "
             "JOIN worker_jobs wj ON wj.id = res.worker_job_id "
             "LEFT JOIN worker_result_dispositions d ON d.result_id = res.id "
-            "WHERE wj.parent_session_id = ? AND COALESCE(d.change_state, '') = '' AND COALESCE(d.accounted_at, '') = '' "
+            "WHERE wj.parent_session_id = ? AND COALESCE(d.accounted_at, '') = '' "
             "ORDER BY res.created_at, res.id",
             (session,),
         ).fetchall()
