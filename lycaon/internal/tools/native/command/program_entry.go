@@ -165,6 +165,7 @@ type programRun struct {
 	memory        *toolcontract.ProgramMemory
 	capture       invocation.ProgramInputCapture
 	tc            tools.ToolContext
+	programOut    *tools.ToolInvocationOut
 	root          toolcontract.OperationInvocation
 	parentReceipt string
 	source        string
@@ -264,7 +265,7 @@ func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]a
 	if into := tc.Host.RecordRequestsInto; into != nil {
 		tc.Host.RecordRequests = into(programOut)
 	}
-	run := &programRun{tool: tool, marks: marks, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, marks: marks, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, programOut: programOut, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err

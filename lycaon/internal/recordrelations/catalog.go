@@ -282,6 +282,7 @@ type Catalog struct {
 	RowCounts             RowCountText     `yaml:"row_counts"`
 	Unmatched             UnmatchedText    `yaml:"unmatched"`
 	ResultWorker          ResultWorkerText `yaml:"result_worker"`
+	AfterCommand          AfterCommandText `yaml:"after_command"`
 	// DatabaseLabels name the steps that no single relation can name.
 	DatabaseLabels map[Database]DatabaseLabels `yaml:"database_labels"`
 	// RetiredNoEffect names released tools whose feature is gone or that
@@ -309,9 +310,9 @@ func Load() (Catalog, error) {
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
 	}
-	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows, c.ResultWorker.Stopped, c.ResultWorker.Unread, c.ResultWorker.Scratch} {
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows, c.ResultWorker.Stopped, c.ResultWorker.Unread, c.ResultWorker.Scratch, c.AfterCommand.Outcome, c.AfterCommand.ReadBeforeLanding} {
 		if err == nil && strings.TrimSpace(text) == "" {
-			err = errors.New("record relations: row_counts, unmatched or result_worker has no words")
+			err = errors.New("record relations: row_counts, unmatched, result_worker or after_command has no words")
 		}
 	}
 	return c, err
