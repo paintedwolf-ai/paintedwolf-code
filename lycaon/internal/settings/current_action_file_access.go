@@ -3,16 +3,21 @@ package settings
 import (
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
-func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) []pathgrant.Path {
+func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction, durable []ApprovalGrant, answered bool) []pathgrant.Path {
 	var access []pathgrant.Path
 	for _, target := range g.declaredFileTargets(action) {
 		// Relative escapes remain invalid tool arguments, not grant subjects.
 		if !target.OutsideRoots || !filepath.IsAbs(target.Path) {
+			continue
+		}
+		if target.ProtectedSubject && !answered && !confine.BypassEnabled() &&
+			!currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, durable, action, target) {
 			continue
 		}
 		mode := pathgrant.AccessRead

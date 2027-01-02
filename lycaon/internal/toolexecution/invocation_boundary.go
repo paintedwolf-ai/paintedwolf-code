@@ -148,10 +148,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	if permission, ok := ctx.Value(capabilityReviewSecretKey{}).(*hitl.SecretPermission); ok {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 	}
-	// Policy, native path resolution, and execution share one request.
+	// Policy, native path resolution, and execution share one live grant source.
 	if e.Boundary.pathGrantsSource != nil {
 		tc.Files.PathGrantsSource = e.Boundary.pathGrantsSource
-		tc.Files.PathGrants = e.Boundary.pathGrants(tc)
+		tc.Files.PathGrants = nil
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
@@ -220,6 +220,10 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
 	if err != nil {
 		return ctx, nil, tc, err
+	}
+	if e.Boundary.pathGrantsSource != nil {
+		tc.Files.PathGrantsSource = e.Boundary.pathGrantsSource
+		tc.Files.PathGrants = nil
 	}
 	if request == nil {
 		return ctx, args, tc, nil
@@ -333,11 +337,18 @@ func (e *Executor) applyPreInvokePolicy(
 	}
 	if changesFiles {
 		if decision.Approval != nil {
-			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
+			if decision.RequiresApproval {
+				tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
+			} else if len(decision.Approval.FileAccess) > 0 {
+				tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), decision.Approval.FileAccess...)
+			}
 		} else if !boundaryApprovalSatisfied {
 			tc.Files.PreparedFileAccess = nil
 		}
 		return args, nil
+	}
+	if !decision.RequiresApproval && decision.Approval != nil && len(decision.Approval.FileAccess) > 0 {
+		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), decision.Approval.FileAccess...)
 	}
 	// Process operations review their resolved instances inside the owner.
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
@@ -361,7 +372,8 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), reviewedApproval.FileAccess...)
 		if e.Boundary.pathGrantsSource != nil {
-			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
+			tc.Files.PathGrantsSource = e.Boundary.pathGrantsSource
+			tc.Files.PathGrants = nil
 		}
 		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)

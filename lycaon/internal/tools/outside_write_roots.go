@@ -142,7 +142,7 @@ func (tc ToolContext) explicitTargetAuthorized(canonical string, exactFile bool,
 			return true
 		}
 	}
-	for _, grant := range tc.Files.PathGrants {
+	for _, grant := range tc.LivePathGrants() {
 		if grant.Access.Permits(pathgrant.AccessWrite) && confine.PathEqual(canonical, fspath.CanonicalPath(grant.Path)) {
 			return true
 		}

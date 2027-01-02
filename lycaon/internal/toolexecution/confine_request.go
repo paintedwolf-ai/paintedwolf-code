@@ -132,7 +132,7 @@ func (e *Boundary) standingWriteRoots(ctx context.Context, tctx tools.ToolContex
 	if e != nil && e.sessionOverlay != nil {
 		roots = append(roots, e.sessionOverlay(ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID)...)
 	}
-	for _, grant := range tctx.Files.PathGrants {
+	for _, grant := range tctx.LivePathGrants() {
 		if grant.Access.Permits(pathgrant.AccessWrite) && strings.TrimSpace(grant.Path) != "" {
 			roots = append(roots, grant.Path)
 		}
@@ -164,7 +164,8 @@ func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
 // spawn path will apply for this action.
 func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolContext) confine.Request {
 	if e != nil && e.pathGrantsSource != nil {
-		tctx.Files.PathGrants = e.pathGrants(tctx)
+		tctx.Files.PathGrantsSource = e.pathGrantsSource
+		tctx.Files.PathGrants = nil
 	}
 	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
 }

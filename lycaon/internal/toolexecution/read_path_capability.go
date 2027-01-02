@@ -70,6 +70,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
+	tc.Files.AdoptWrittenReads()
 	confReq := e.actionConfineRequest(ctx, tc)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -93,7 +94,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		return nil, err
 	}
 	if result == nil {
-		return nil, nil
+		return tc.Files.ApprovedFileAccess, nil
 	}
 	if result.Denied {
 		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": "command"}}
@@ -103,7 +104,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			return nil, err
 		}
 	}
-	return result.FileAccess, nil
+	return append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...), nil
 }
 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {

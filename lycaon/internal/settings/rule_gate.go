@@ -55,25 +55,28 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 		), nil
 	}
 
-	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled {
-		return &hitl.ApprovalResult{}, nil
-	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
-	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
-	verdict, decision := gate.Evaluate(facts, cfg.Posture)
-	res := &hitl.ApprovalResult{DetectionCitation: citation}
-	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
-		return res, nil
+	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
+	var res *hitl.ApprovalResult
+	answered := false
+	if promptsDisabled {
+		res = &hitl.ApprovalResult{}
+	} else {
+		facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
+		verdict, decision := gate.Evaluate(facts, cfg.Posture)
+		res = &hitl.ApprovalResult{DetectionCitation: citation}
+		matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
+		answered = verdict == gate.Ask
+		if verdict == gate.Ask && !hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
+			res.Decision = decision
+			res.MatchedRules = matches
+			res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
+			if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
+				res.GrantDelta = "This action was not in the approved action set."
+			}
+		}
 	}
-	res.Decision = decision
-	res.FileAccess = g.currentActionFileAccess(uncovered)
-	res.MatchedRules = matches
-	res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
-	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
-		res.GrantDelta = "This action was not in the approved action set."
-	}
+	res.FileAccess = g.currentActionFileAccess(uncovered, cfg.Grants, answered)
 	return res, nil
 }
 

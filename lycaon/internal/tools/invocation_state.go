@@ -1,6 +1,13 @@
 package tools
 
-import "github.com/lycaon/lycaon/internal/confine"
+import (
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+)
 
 // BeginInvocation clears inherited reviews and opens one-call capability state.
 func (tc *ToolContext) BeginInvocation() {
@@ -9,6 +16,7 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.currentActionReview = nil
 	tc.Effects.Secrets = nil
 	tc.Files.ApprovedFileAccess = nil
+	tc.Files.WrittenReads = newWrittenReads()
 	tc.Files.PreparedFileAccess = nil
 	tc.Files.ExplicitWriteTargets = nil
 	tc.Files.StandingWriteRoots = nil
@@ -16,6 +24,62 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.ProcessReview = nil
 	tc.Files.FileChangeReview = nil
 	tc.Files.contentReviews = &contentReviews{}
+}
+
+// LivePathGrants returns active path grants from the live source when wired,
+// falling back to any explicit grants attached to tc.
+func (tc ToolContext) LivePathGrants() []pathgrant.Path {
+	if tc.Files.PathGrantsSource != nil {
+		return tc.Files.PathGrantsSource(tc.ChatSessionID(), strings.TrimSpace(tc.Identity.ProjectID))
+	}
+	return slices.Clone(tc.Files.PathGrants)
+}
+
+// WrittenReads holds files a command was approved to write with a one-shot
+// approval, allowing the same command to read them back until the command ends.
+type WrittenReads struct {
+	mu    sync.Mutex
+	paths []pathgrant.Path
+}
+
+func newWrittenReads() *WrittenReads { return &WrittenReads{} }
+
+// OpenWritten records that this command was approved to write path, so it may
+// also read that file back until the command ends.
+func (r *WrittenReads) OpenWritten(path string) {
+	if r == nil {
+		return
+	}
+	canonical := pathgrant.Canonical(path)
+	if canonical == "" {
+		return
+	}
+	entry := pathgrant.Path{Path: canonical, Access: pathgrant.AccessRead}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.ContainsFunc(r.paths, entry.Equal) {
+		r.paths = append(r.paths, entry)
+	}
+}
+
+// AdoptWrittenReads adds files written by this command to ApprovedFileAccess.
+func (f *InvocationFiles) AdoptWrittenReads() {
+	r := f.WrittenReads
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.paths) == 0 {
+		return
+	}
+	access := slices.Clone(f.ApprovedFileAccess)
+	for _, entry := range r.paths {
+		if !slices.ContainsFunc(access, entry.Equal) {
+			access = append(access, entry)
+		}
+	}
+	f.ApprovedFileAccess = access
 }
 
 // InheritExecutionApproval issues a child step of the same reviewed program

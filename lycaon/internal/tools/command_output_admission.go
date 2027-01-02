@@ -3,11 +3,13 @@ package tools
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // CommandOutputTarget identifies the resolved redirect destination.
 type CommandOutputTarget struct {
 	Path, DisplayPath, AttachedRootID string
+	Approved                          []pathgrant.Path
 }
 
 // CommandOutputAdmission checks a destination and opens its receipt for staging.

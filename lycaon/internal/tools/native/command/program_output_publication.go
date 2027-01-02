@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -111,7 +112,9 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 			},
 		}
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
-		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
+		publishTC := p.run.tc
+		publishTC.Files.ApprovedFileAccess = append(slices.Clone(publishTC.Files.ApprovedFileAccess), target.Approved...)
+		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, publishTC)
 		settlement := result.Outcome().Checked(err).Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
 		settlement.AcceptedRevision, settlement.PublishedRevision = published.AcceptedRevision, published.PublishedRevision
 		settlement.Conflict = revisionConflict(err)

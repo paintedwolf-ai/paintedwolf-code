@@ -118,7 +118,9 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 	if _, err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
 		return tc, err
 	}
-	e.redirectGranted(ctx, &tc, subject.Path)
+	if !e.redirectGranted(ctx, &tc, subject.Path) {
+		tc.Files.WrittenReads.OpenWritten(subject.Path)
+	}
 	appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 	return tc, nil
 }
@@ -128,7 +130,8 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 // the redirect write path.
 func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, path string) bool {
 	if e != nil && e.pathGrantsSource != nil {
-		tc.Files.PathGrants = e.pathGrants(*tc)
+		tc.Files.PathGrantsSource = e.pathGrantsSource
+		tc.Files.PathGrants = nil
 	}
 	req := e.actionConfineRequest(ctx, *tc)
 	tc.Files.GrantedWriteRoots = req.GrantedWriteRoots

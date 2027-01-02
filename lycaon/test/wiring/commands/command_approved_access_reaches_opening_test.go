@@ -370,14 +370,13 @@ func TestProtectedFileKeepsItsOwnJudgementUnderAncestorGrant(t *testing.T) {
 	plainFile := filepath.Join(outside, "plain.txt")
 	testutil.FailErr(t, "seed plain", os.WriteFile(plainFile, []byte("plain\n"), 0o600))
 
-	prev := confine.SetKeyMaterialSource(func() confine.KeyMaterial {
-		return confine.KeyMaterial{Paths: []string{sshDir + string(filepath.Separator)}}
-	})
-	t.Cleanup(func() { confine.SetKeyMaterialSource(prev) })
-
 	for _, posture := range []gate.Posture{gate.PostureLight, gate.PostureBalanced} {
 		t.Run(string(posture), func(t *testing.T) {
 			p := newProgramHost(t, posture)
+			prev := confine.SetKeyMaterialSource(func() confine.KeyMaterial {
+				return confine.KeyMaterial{Paths: []string{sshDir + string(filepath.Separator)}}
+			})
+			t.Cleanup(func() { confine.SetKeyMaterialSource(prev) })
 			// Approve the parent folder (outside) for this chat on plainFile, then try reading keyFile.
 			script := "cat '" + plainFile + "' && cat < '" + keyFile + "'"
 			s := p.program(t, script, "")

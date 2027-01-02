@@ -99,7 +99,14 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
 		}
-		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+		final, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+		if err == nil && (final.Result == nil || len(final.Result.GrantIDs) == 0) {
+			for _, access := range result.FileAccess {
+				if access.Access.Permits(pathgrant.AccessWrite) {
+					tc.Files.WrittenReads.OpenWritten(access.Path)
+				}
+			}
+		}
 		return err
 	}
 }

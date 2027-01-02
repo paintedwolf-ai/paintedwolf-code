@@ -104,7 +104,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 			Approval:           approval,
 		}, nil
 	}
-	return &platform.PolicyDecision{Allowed: true}, nil
+	return &platform.PolicyDecision{Allowed: true, Approval: approval}, nil
 }
 
 // ruleDenyDecision is the policy decision for an action a deny rule refuses.

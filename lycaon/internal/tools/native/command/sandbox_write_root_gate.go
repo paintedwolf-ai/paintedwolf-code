@@ -85,6 +85,7 @@ type SandboxReadPathAsk struct {
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
 	ReadDenyPaths     []string
+	ApprovedAccess    []pathgrant.Path
 	ControlPlaneScope confine.ControlPlaneAccessScope
 }
 
