@@ -169,7 +169,6 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		captureReplacement(ctx, tctx, dstResolved, replaced, in.Memory)
-		checked.Report(ctx, tctx)
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}

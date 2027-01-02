@@ -114,3 +114,29 @@ func ExcludedAgentRows(excluded []ExcludedAgent) []map[string]any {
 	}
 	return rows
 }
+
+// UnavailableAgentRows maps exclusions that cannot be dispatched at all this turn.
+func UnavailableAgentRows(excluded []ExcludedAgent) []map[string]any {
+	var rows []map[string]any
+	for _, ex := range excluded {
+		if ex.Code == policycode.RepoEmptyReadOnlyWorker {
+			continue
+		}
+		rows = append(rows, map[string]any{
+			"name": ex.Name,
+			"code": ex.Code.String(),
+		})
+	}
+	return rows
+}
+
+// FilesOnlyAgentNames lists workers admitted on an empty project only when files are passed.
+func FilesOnlyAgentNames(excluded []ExcludedAgent) []string {
+	var names []string
+	for _, ex := range excluded {
+		if ex.Code == policycode.RepoEmptyReadOnlyWorker {
+			names = append(names, ex.Name)
+		}
+	}
+	return names
+}

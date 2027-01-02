@@ -243,7 +243,7 @@ func annotateHostColumns(ddl string, write *recordrelations.WriteSpec) string {
 	out.WriteString(ddl[:openIdx+1])
 	start := 0
 	depth := 0
-	inSingle, inDouble, inComment := false, false, false
+	inSingle, inDouble, inComment, inLineComment := false, false, false, false
 	flush := func(end int, sep string) {
 		part := body[start:end]
 		if col := leadingColumnName(part); col != "" && write.IsHostColumn(col) {
@@ -260,6 +260,10 @@ func annotateHostColumns(ddl string, write *recordrelations.WriteSpec) string {
 	for i := 0; i < len(body); i++ {
 		c := body[i]
 		switch {
+		case inLineComment:
+			if c == '\n' {
+				inLineComment = false
+			}
 		case inComment:
 			if c == '*' && i+1 < len(body) && body[i+1] == '/' {
 				inComment = false
@@ -281,6 +285,9 @@ func annotateHostColumns(ddl string, write *recordrelations.WriteSpec) string {
 					inDouble = false
 				}
 			}
+		case c == '-' && i+1 < len(body) && body[i+1] == '-':
+			inLineComment = true
+			i++
 		case c == '/' && i+1 < len(body) && body[i+1] == '*':
 			inComment = true
 			i++
@@ -304,7 +311,27 @@ func annotateHostColumns(ddl string, write *recordrelations.WriteSpec) string {
 }
 
 func leadingColumnName(def string) string {
-	s := strings.TrimLeft(def, " \t\r\n")
+	s := def
+	for {
+		s = strings.TrimLeft(s, " \t\r\n")
+		if strings.HasPrefix(s, "--") {
+			nl := strings.IndexByte(s, '\n')
+			if nl < 0 {
+				return ""
+			}
+			s = s[nl+1:]
+			continue
+		}
+		if strings.HasPrefix(s, "/*") {
+			end := strings.Index(s[2:], "*/")
+			if end < 0 {
+				return ""
+			}
+			s = s[2+end+2:]
+			continue
+		}
+		break
+	}
 	if s == "" {
 		return ""
 	}

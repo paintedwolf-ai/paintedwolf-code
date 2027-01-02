@@ -66,7 +66,9 @@ func TestWaitVisibilityDerivesDebtFromDurableRows(t *testing.T) {
 				args = parkingArgs
 			}
 			gc := oar.NewGuardContext()
-			ObserveWaitVisibility(t.Context(), sess, tc.history, tc.tool, args, tc.publishes, gc)
+			if !sess.IsWorkerChild() && tc.publishes && ParksOnHostCondition(t.Context(), tc.tool, args) && DeriveWaitVisibility(t.Context(), tc.history).Pending() {
+				ObserveReachedWait(t.Context(), tc.history, gc)
+			}
 			if got := hasRejectCode(t, gc, policycode.WaitHiddenText.String()); got != tc.blocked {
 				t.Fatalf("blocked=%v, want %v: %+v", got, tc.blocked, gc.Session)
 			}

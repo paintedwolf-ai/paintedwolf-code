@@ -252,7 +252,6 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
-			checked.Report(ctx, tctx)
 			result.Deleted = append(result.Deleted, summary.deleted...)
 			result.Deleted = append(result.Deleted, relSlash)
 			afterSuccessfulMutationResolved(ctx, tctx, resolved)
@@ -290,7 +289,6 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 		}
 		return fmt.Errorf("delete %s: %w", relSlash, err)
 	}
-	checked.Report(ctx, tctx)
 	if removed != nil {
 		captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
 	}

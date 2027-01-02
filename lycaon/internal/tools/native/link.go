@@ -78,7 +78,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 		}
 		change.Op, change.Before, change.BeforeSHA256, change.BeforeSize = api.SourceChangeOpCreate, nil, "", 0
 	}
-	journal, err := prepareAgentMutation(ctx, tc, checked, change, loc, fseffect.Location{}, false)
+	journal, err := prepareAgentMutation(ctx, tc, checked, &change, loc, fseffect.Location{}, false)
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,6 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err != nil {
 		return err
 	}
-	checked.Report(ctx, tc)
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return nil
 }

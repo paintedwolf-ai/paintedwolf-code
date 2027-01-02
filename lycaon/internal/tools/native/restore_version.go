@@ -272,7 +272,6 @@ func restoreAbsentVersion(
 	if err := removeAgentPath(ctx, tctx, checked, target, fseffect.RemoveFile, beforeSHA, memory, nil); err != nil {
 		return "", fmt.Errorf("restore absent state for %s: %w", path, err)
 	}
-	checked.Report(ctx, tctx)
 	captureFileEdit(tctx, resolved, textEdit{before: before, deleted: true})
 	afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	return fmt.Sprintf("Restored %s to absent state (removed file to match version %s)", path, targetVersionID), nil
@@ -319,7 +318,6 @@ func (t *RestoreVersionTool) restoreContent(
 		if err != nil {
 			return "", err
 		}
-		checked.Report(ctx, tctx)
 		captureFileEdit(tctx, resolved, textEdit{before: before, after: finalContent})
 		tctx.WroteText(ctx, resolved.Abs, syntaxhealth.BeforeText(before), finalContent)
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)

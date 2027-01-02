@@ -541,7 +541,10 @@ type OverlayRebaseOutcome struct {
 
 // WorkerPathDelta says line by line what a worker and the project changed in a
 // path since the version that the worker started from.
-type WorkerPathDelta struct{ Worker, Project string }
+type WorkerPathDelta struct {
+	Worker  string `json:"worker,omitempty"`
+	Project string `json:"project,omitempty"`
+}
 
 type WorkerMergeConflict struct {
 	Path              string                    `json:"path"`

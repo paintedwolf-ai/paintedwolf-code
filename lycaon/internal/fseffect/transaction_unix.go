@@ -307,7 +307,9 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 					}
 					stagedIn = into
 				}
-				return publishCompared(into, tmpName, req.CopyBuffer, lastLook)
+				var remErr error
+				result.Remainder, remErr = publishCompared(into, tmpName, req.CopyBuffer, lastLook)
+				return remErr
 			}
 			if !req.CreateOnly {
 				return commitStagedFile(staging, into, tmpName, noReplace)

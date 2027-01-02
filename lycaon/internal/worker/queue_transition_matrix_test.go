@@ -77,7 +77,6 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"Enqueue":                 "creates a new job",
 	"EnqueueWithTx":           "creates a new job inside a caller transaction",
 	"PrepareEnqueue":          "completes a new job without writing it",
-	"CommitStart":             "creates a new job inside the transaction it opens",
 	"InsertTaskTx":            "creates a new job inside a caller transaction",
 	"AnnounceTaskTx":          "stages the event of a new job",
 	"PublishEnqueued":         "wakes readers of a committed job",

@@ -314,6 +314,8 @@ func seedWatchedRows(t *testing.T, host *app.ServeApp, sess *wire.Session, root 
 	}
 	exec(`INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, ended_at, outcome, sub_state, exit_code)
 		VALUES ('watched-command', 1, ?1, 'earlier', 'background', 1, 'make', ?2, ?2, 'succeeded', 'exited', 0)`, sess.ID, at)
+	exec(`INSERT INTO scan_requests (id, session_id, categories_json, start_json, state, created_at)
+		VALUES ('watched-scan-req', ?1, '["security"]', '{}', 'requested', ?2)`, sess.ID, at)
 	exec(`INSERT INTO findings (session_id, agent, summary, ref, created_at) VALUES (?1, 'explorer', 'shared', 'a.go', ?2)`, sess.ID, at)
 
 	testdbseed.InsertSessionWorkflowRun(t, host.DB, "watched-run", sess.ID, "running")

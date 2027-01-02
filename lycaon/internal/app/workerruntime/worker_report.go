@@ -49,12 +49,14 @@ func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx t
 		if err != nil && !errors.Is(err, workerrecords.ErrWorkerNotFound) {
 			return nil, err
 		}
-		input.Report.CitedResults, input.CitedRoundObservations, err = workercompletion.SettleCitedResults(report.CitedResults, earlier, input.ChildMessages)
+		settled, observed, err := workercompletion.SettleCitedResults(report.CitedResults, earlier, input.ChildMessages)
 		if err != nil {
 			if !isDeliveryRefusal(err) {
 				return nil, err
 			}
 			preRefusals = append(preRefusals, err)
+		} else {
+			input.Report.CitedResults, input.CitedRoundObservations = settled, observed
 		}
 	}
 	accepted, acceptErr := workercompletion.AcceptWorkerReport(ctx, task.ID, input)

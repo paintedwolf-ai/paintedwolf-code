@@ -16,9 +16,9 @@ func TestMultiRootOfSeparatesUndeclaredFromNone(t *testing.T) {
 		t.Fatalf("read = (%v, %v) want (path, true)", capability, declared)
 	}
 
-	capability, declared = toolcontract.MultiRootOf("task")
+	capability, declared = toolcontract.MultiRootOf("web_search")
 	if !declared || capability != toolcontract.MultiRootNone {
-		t.Fatalf("task = (%v, %v) want (none, true)", capability, declared)
+		t.Fatalf("web_search = (%v, %v) want (none, true)", capability, declared)
 	}
 
 	capability, declared = toolcontract.MultiRootOf("no_such_tool_exists")

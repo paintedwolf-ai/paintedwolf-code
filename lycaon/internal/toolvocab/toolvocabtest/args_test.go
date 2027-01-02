@@ -335,6 +335,7 @@ func TestEvaluateClaimBlockChecksEmptyCallsForHeldAndLoadedTools(t *testing.T) {
 		Profiles:    profs,
 		Schemas:     schemas,
 		RootCount:   1,
+		WebSearch:   true,
 	}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             readerLoadedPlan(plan, loaded),

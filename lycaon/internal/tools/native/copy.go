@@ -213,7 +213,6 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 		result.Effects++
 		result.Copied = append(result.Copied, copyResult{From: fromSlash, To: toSlash, Bytes: publication.Bytes})
 		captureReplacement(ctx, tctx, dstResolved, replaced, op.memory)
-		checked.Report(ctx, tctx)
 		afterSuccessfulMutationResolved(ctx, tctx, dstResolved)
 	}
 	if err != nil {

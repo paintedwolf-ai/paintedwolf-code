@@ -47,6 +47,7 @@ var watchPlaces = map[string]watchPlace{
 	"workflow_runs":             {column: "project_id"},
 
 	"findings":              {column: "session_id", resolve: projectOfSession},
+	"process_runs":          {column: "session_id", resolve: projectOfSession},
 	"scan_requests":         {column: "session_id", resolve: projectOfSession},
 	"session_scan_bindings": {column: "session_id", resolve: projectOfSession},
 	"session_source_turns":  {column: "session_id", resolve: projectOfSession},
@@ -84,6 +85,7 @@ var watchPlaces = map[string]watchPlace{
 	"code_scans":               {column: "canonical_path", folder: true},
 	"scan_finding_events":      {column: "canonical_path", folder: true},
 	"scan_finding_sets":        {column: "canonical_path", folder: true},
+	"scan_series":              {column: "canonical_path", folder: true},
 	"security_full_passes":     {column: "canonical_path", folder: true},
 	"assessment_scan_bindings": {column: "scan_id", folder: true, resolve: `SELECT canonical_path FROM code_scans WHERE id = ?1`},
 	"scan_run_facts":           {column: "scan_id", folder: true, resolve: `SELECT canonical_path FROM code_scans WHERE id = ?1`},

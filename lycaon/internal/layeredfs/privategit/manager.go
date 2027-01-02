@@ -292,6 +292,22 @@ func (m *Manager) RepoMetrics(viewID, repoRel string) (InitMetrics, bool) {
 	return repo.metrics, true
 }
 
+// Close stops background retention and start work for all live views.
+func (m *Manager) Close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	views := make([]*managedView, 0, len(m.views))
+	for _, view := range m.views {
+		views = append(views, view)
+	}
+	m.mu.Unlock()
+	for _, view := range views {
+		view.endStarts()
+	}
+}
+
 // ReleaseView releases active view leases from the retained store without invalidating
 // any retained checkpoint leases.
 // ReleaseView releases a view's mount bindings, secondary views, and active repository leases.

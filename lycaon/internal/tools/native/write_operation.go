@@ -160,17 +160,13 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 				return WriteResult{}, err
 			}
 		}
-		written, err := t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
+		return t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
 			authored := input.Content
 			if input.Append && before != nil {
 				authored = *before + input.Content
 			}
 			return landEditedText(ctx, tctx, checked, toolcontract.ToolWrite, resolved, st, editorTextProposal{Authored: authored, Reviewed: final})
 		})
-		if err == nil {
-			checked.Report(ctx, tctx)
-		}
-		return written, err
 	})
 }
 

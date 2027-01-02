@@ -8,7 +8,7 @@ import (
 )
 
 // ObserveDoomLoopCodeRepeat reports the bounded rejected-response count and matching action.
-func ObserveDoomLoopCodeRepeat(gc *oar.GuardContext, total int, tool, code, codeInstead string) {
+func ObserveDoomLoopCodeRepeat(gc *oar.GuardContext, total int, tool, code, codeInstead string, sameResponseSuccess bool) {
 	if gc == nil || total <= 0 || code == "" {
 		return
 	}
@@ -22,6 +22,9 @@ func ObserveDoomLoopCodeRepeat(gc *oar.GuardContext, total int, tool, code, code
 	}
 	if instead := strings.TrimSpace(codeInstead); instead != "" {
 		data["code_instead"] = instead
+	}
+	if sameResponseSuccess {
+		data["code_same_response_success"] = true
 	}
 	gc.PutRejectData(policycode.DoomLoopCodeRepeat.String(), data)
 }

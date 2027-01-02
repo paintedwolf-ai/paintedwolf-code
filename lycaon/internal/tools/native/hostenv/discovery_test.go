@@ -22,14 +22,18 @@ func TestDiscoveryReportsNativeKeywordAndLaunchSelection(t *testing.T) {
 		{"which git", "git\n", "", 0},
 		{"which jq", "jq\n", "", 0},
 		{"which missing plain if", "", "", 1},
+		{"which plain pwtool", tool + "\n", "", 1},
 		{"command -v cat git pwtool jq if", "cat\ngit\n" + tool + "\njq\nif\n", "", 0},
 		{"command -v -- missing", "", "", 1},
+		{"command -v plain pwtool", tool + "\n", "", 1},
 		{"command -V cat pwtool if missing", "cat is a native built-in\npwtool is " + tool + "\nif is a shell keyword\n", "command: missing: not found\n", 1},
 		{"type cat git", "cat is a native built-in\ngit is a native built-in\n", "", 0},
 		{"type -t -- cat pwtool if", "builtin\nfile\nkeyword\n", "", 0},
 		{"type -t missing", "", "", 1},
 		{"type missing", "", "type: missing: not found\n", 1},
+		{"type plain pwtool", "pwtool is " + tool + "\n", "type: plain: not found\n", 1},
 		{"type -a cat pwtool", "cat is a native built-in\ncat is " + cat + "\npwtool is " + tool + "\n", "", 0},
+		{"type -a plain pwtool", "pwtool is " + tool + "\n", "type: plain: not found\n", 1},
 		{"type -a -t cat", "builtin\nfile\n", "", 0},
 	}
 	for _, c := range cases {
@@ -37,6 +41,21 @@ func TestDiscoveryReportsNativeKeywordAndLaunchSelection(t *testing.T) {
 			h.run(c.source).expectOutput(t, c.source, c.stdout, c.stderr, c.status)
 		})
 	}
+}
+
+// A non-executable file in an earlier PATH directory does not shadow an
+// executable of the same name in a later PATH directory.
+func TestDiscoverySkipsNonExecutableInEarlierPathDir(t *testing.T) {
+	h := newHarness(t, defaultHost())
+	later := t.TempDir()
+	laterPlain := filepath.Join(later, "plain")
+	testutil.FailErr(t, "write later executable", writeExecutable(laterPlain))
+	h.tc.Host.HostResourcePathExtra = []string{later}
+
+	h.run("which plain").expectOutput(t, "which plain", laterPlain+"\n", "", 0)
+	h.run("command -v plain").expectOutput(t, "command -v plain", laterPlain+"\n", "", 0)
+	h.run("type plain").expectOutput(t, "type plain", "plain is "+laterPlain+"\n", "", 0)
+	h.run("type -a plain").expectOutput(t, "type -a plain", "plain is "+laterPlain+"\n", "", 0)
 }
 
 // The reported program is the launch's own selection: the same final PATH

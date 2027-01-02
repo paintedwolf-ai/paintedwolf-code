@@ -27,8 +27,6 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 	t34 := api.Message{ID: "t34", Role: api.MessageRoleTool, Content: "ok", ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "c-start"}}
 	c35 := api.Message{ID: "a35", Role: api.MessageRoleAssistant, ToolCalls: parked("c-wait")}
 
-	sess := &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}
-
 	t.Run("published note allows wait at row 35", func(t *testing.T) {
 		t.Parallel()
 		stored := []api.Message{user, c27, t28, c32, n33, t34, c35}
@@ -43,7 +41,9 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 			t.Fatalf("wait at row 35 should not be pending after published note: %+v", gotProjected)
 		}
 		gc := oar.NewGuardContext()
-		ObserveWaitVisibility(t.Context(), sess, projected, "command", parkingArgs, true, gc)
+		if gotProjected.Pending() {
+			ObserveReachedWait(t.Context(), projected, gc)
+		}
 		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			t.Fatal("wait at row 35 must not be refused after published note")
 		}
@@ -63,7 +63,9 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 			t.Fatalf("expected pending visibility debt for withheld update: %+v", gotProjected)
 		}
 		gc := oar.NewGuardContext()
-		ObserveWaitVisibility(t.Context(), sess, projected, "command", parkingArgs, true, gc)
+		if gotProjected.Pending() {
+			ObserveReachedWait(t.Context(), projected, gc)
+		}
 		if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			t.Fatal("wait at row 35 must still be refused when update was withheld")
 		}

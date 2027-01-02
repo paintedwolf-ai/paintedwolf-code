@@ -37,7 +37,8 @@ type Result struct {
 	Bytes       int64
 	SHA256      string
 	Publication PublicationState
-	Verified    bool // Committed bytes confirmed independently of directory sync.
+	Verified    bool   // Committed bytes confirmed independently of directory sync.
+	Remainder   string // Path to the earlier version left aside when the save landed but the final unlink failed.
 }
 
 // Target exposes the destination through its held parent.

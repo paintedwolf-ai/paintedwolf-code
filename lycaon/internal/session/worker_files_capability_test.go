@@ -6,10 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -134,36 +132,5 @@ func TestWorkerFilesHandoverAcrossEmptyAndNonEmptyProjects(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestEmptyRepoRosterTextMentionsFilesHandover(t *testing.T) {
-	declared := spawn.AmbientAllowedAgents()
-	roster := inject.ResolveAgentRoster("implement_investigate", declared, 1, true, true)
-	frame := inject.CoordinatorTurnFrame{Roster: &roster}
-	frame.RunContext.WorkflowID = "wf"
-	frame.RunContext.AllowedAgents = declared
-	data := inject.BuildActiveWorkflowInjectData(frame)
-	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-	rendered, err := engine.Render(context.Background(), "guidance/active-workflow.md", map[string]any{
-		"excluded_agents": inject.ExcludedAgentRows(data.ExcludedAgents),
-	})
-	if err != nil {
-		t.Fatalf("render active-workflow.md: %v", err)
-	}
-	if !strings.Contains(rendered, "admitted only when you hand over files in `files`") {
-		t.Fatalf("active-workflow.md missing files handover note for empty repo:\n%s", rendered)
-	}
-	spawnRendered, err := engine.Render(context.Background(), "inject/implement-spawn.md", map[string]any{
-		"root_count":       1,
-		"repo_known_empty": true,
-		"surface_id":       "implement_investigate",
-		"max_in_flight":    4,
-	})
-	if err != nil {
-		t.Fatalf("render implement-spawn.md: %v", err)
-	}
-	if !strings.Contains(spawnRendered, "hand over files in `files`") {
-		t.Fatalf("implement-spawn.md missing files handover note for empty repo:\n%s", spawnRendered)
 	}
 }

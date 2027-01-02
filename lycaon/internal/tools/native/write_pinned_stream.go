@@ -37,11 +37,6 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	if err != nil {
 		return WriteResult{}, err
 	}
-	defer func() {
-		if written.Saved {
-			checked.Report(ctx, tc)
-		}
-	}()
 	var digest string
 	resultBytes := input.SourceBytes
 	var commitErr error

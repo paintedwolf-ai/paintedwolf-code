@@ -507,8 +507,8 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 				"worker_id": "fixer", "text": body,
 			}, dualRoster)
 			if callErr != nil {
-				var staleErr *toolrejection.ToolReject
-				if !errors.As(callErr, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) {
+				staleErr := toolrejection.AsToolReject(callErr)
+				if staleErr == nil || staleErr.Code != policycode.InstructWorkerStaleRound || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) {
 					t.Errorf("dual instruct %d unexpected err: %v", idx, callErr)
 					return
 				}
@@ -722,8 +722,8 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Stale/unknown result handle returns structured recovery facts.
 	_, _, err = e.decide(t, recordrelations.Landings, "stale-handle", map[string]any{"overlay_id": "result-nonexistent"})
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Data["overlay_id"] != "result-nonexistent" {
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Data["overlay_id"] != "result-nonexistent" {
 		t.Fatalf("unknown handle reject data = %+v", reject)
 	}
 }

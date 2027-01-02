@@ -94,10 +94,10 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		invalid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "invalid-edit-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Call `request_tools(need=\"secret_generate\")`.",
+			Text:    "Call `request_tools(need=\"write\")`.",
 		})
 		if len(invalid) == 0 {
-			t.Fatal("expected request_tools(need=\"secret_generate\") to fail when secret_generate is not in Requestable()")
+			t.Fatal("expected request_tools(need=\"write\") to fail when write is not in Requestable()")
 		}
 
 		noLoaderAuth := toolvocabtest.AuthorityFromReaderAndMetas(coordAskReader, nil, nil)
@@ -681,45 +681,41 @@ func TestDeferredTaskSpawnAllowlistMatchesPostLoadRequestAndNoProjectionFailsClo
 	}
 	preAuth, err := toolvocabtest.ResolveCoordinatorTurnAuthority(t.Context(), spec)
 	testutil.FailErr(t, "pre-load coordinator authority", err)
-	if slicesContains(preAuth.Reader.Offered(), "task") || !slicesContains(preAuth.Reader.Requestable(), "task") {
-		t.Fatalf("expected task deferred on pre-load observe_investigate Ask turn, offered=%v requestable=%v", preAuth.Reader.Offered(), preAuth.Reader.Requestable())
+	if slicesContains(preAuth.Reader.Offered(), "web_search") || !slicesContains(preAuth.Reader.Requestable(), "web_search") {
+		t.Fatalf("expected web_search deferred on pre-load observe_investigate Ask turn, offered=%v requestable=%v", preAuth.Reader.Offered(), preAuth.Reader.Requestable())
 	}
 
 	postSpec := spec
-	postSpec.Loaded = map[string]bool{"task": true}
+	postSpec.Loaded = map[string]bool{"web_search": true}
 	postAuth, err := toolvocabtest.ResolveCoordinatorTurnAuthority(t.Context(), postSpec)
 	testutil.FailErr(t, "post-load coordinator authority", err)
-	if !slicesContains(postAuth.Reader.Offered(), "task") {
-		t.Fatalf("expected task callable on post-load request, offered=%v", postAuth.Reader.Offered())
+	if !slicesContains(postAuth.Reader.Offered(), "web_search") {
+		t.Fatalf("expected web_search callable on post-load request, offered=%v", postAuth.Reader.Offered())
 	}
-	postTaskSchema := postAuth.Schemas["task"]
-	if !reflect.DeepEqual(preAuth.PostLoadSchemas["task"], postTaskSchema) {
-		t.Fatalf("pre-load deferred task projection disagreed with actual post-load request schema")
-	}
-	if !toolschema.SchemaAcceptsEnumValue(postTaskSchema, "agent_type", "path-explorer") || toolschema.SchemaAcceptsEnumValue(postTaskSchema, "agent_type", "implementer") {
-		t.Fatalf("expected post-load task schema to admit path-explorer and prune implementer")
+	postSearchSchema := postAuth.Schemas["web_search"]
+	if !reflect.DeepEqual(preAuth.PostLoadSchemas["web_search"], postSearchSchema) {
+		t.Fatalf("pre-load deferred web_search projection disagreed with actual post-load request schema")
 	}
 
 	projectedCtx := toolvocabtest.ClaimEvaluationContext{
 		Catalog: catalog, Prunable: prunable, Vocab: vocab, Self: preAuth,
 		SessionMode: api.SessionModeAsk, Posture: api.SessionPostureBuild,
 	}
-	admittedProse := `Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before calling ` + "`task(agent_type=\"path-explorer\", …)`" + `.`
+	admittedProse := `Load ` + "`web_search`" + ` via ` + "`request_tools(need=\"web_search\")`" + ` before calling ` + "`web_search(query=\"hello\")`" + `.`
 	if got := toolvocabtest.EvaluateClaimBlock(projectedCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-task-admitted-agent", Subject: toolvocabtest.SubjectSelfNow(), Text: admittedProse,
+		Label: "deferred-web-search-admitted", Subject: toolvocabtest.SubjectSelfNow(), Text: admittedProse,
 	}); len(got) > 0 {
-		t.Fatalf("expected admitted post-load task(agent_type=\"path-explorer\") to pass, got %+v", got)
+		t.Fatalf("expected admitted post-load web_search(query=\"hello\") to pass, got %+v", got)
 	}
 
-	for _, prunedTaskProse := range []string{
-		`Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before calling ` + "`task(agent_type=\"implementer\", …)`" + `.`,
-		`Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before setting ` + "`task.agent_type=\"implementer\"`" + `.`,
+	for _, badProse := range []string{
+		`Load ` + "`web_search`" + ` via ` + "`request_tools(need=\"web_search\")`" + ` before calling ` + "`web_search(nonexistent_field=\"x\")`" + `.`,
 	} {
 		got := toolvocabtest.EvaluateClaimBlock(projectedCtx, toolvocabtest.ClaimBlock{
-			Label: "deferred-task-pruned-implementer", Subject: toolvocabtest.SubjectSelfNow(), Text: prunedTaskProse,
+			Label: "deferred-web-search-unknown-field", Subject: toolvocabtest.SubjectSelfNow(), Text: badProse,
 		})
-		if !hasViolationClaim(got, "agent_type") {
-			t.Fatalf("expected pruned implementer agent_type to fail for %q, got %+v", prunedTaskProse, got)
+		if len(got) == 0 {
+			t.Fatalf("expected unknown field on deferred web_search to fail for %q", badProse)
 		}
 	}
 
@@ -727,13 +723,13 @@ func TestDeferredTaskSpawnAllowlistMatchesPostLoadRequestAndNoProjectionFailsClo
 	noProjCtx.Self = toolvocabtest.AuthorityFromReaderAndMetas(preAuth.Reader, preAuth.ProgramReach, preAuth.Metas)
 	if got := toolvocabtest.EvaluateClaimBlock(noProjCtx, toolvocabtest.ClaimBlock{
 		Label: "no-projection-loader-only", Subject: toolvocabtest.SubjectSelfNow(),
-		Text: `Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + `.`,
+		Text: `Load ` + "`web_search`" + ` via ` + "`request_tools(need=\"web_search\")`" + `.`,
 	}); len(got) > 0 {
 		t.Fatalf("expected loader-only instruction to pass without post-load projections, got %+v", got)
 	}
 	for _, uncertified := range []string{
 		admittedProse,
-		`Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before setting ` + "`task.agent_type`" + `.`,
+		`Load ` + "`web_search`" + ` via ` + "`request_tools(need=\"web_search\")`" + ` before setting ` + "`web_search.query`" + `.`,
 	} {
 		if got := toolvocabtest.EvaluateClaimBlock(noProjCtx, toolvocabtest.ClaimBlock{
 			Label: "no-projection-uncertified-followup", Subject: toolvocabtest.SubjectSelfNow(), Text: uncertified,

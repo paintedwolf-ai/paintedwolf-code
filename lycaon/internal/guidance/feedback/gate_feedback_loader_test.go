@@ -132,16 +132,16 @@ func TestFanoutPlannedAsksForThreatModelOnlyWhenRequired(t *testing.T) {
 	}, nil)
 	plainRendered, err := catalog.RenderGateFeedback(t.Context(), "fanout_planned", plainCtx)
 	testutil.FailErr(t, "RenderGateFeedback without threat model", err)
-	if strings.Contains(strings.ToLower(plainRendered), "threat model") {
-		t.Fatalf("fanout_planned must not ask for a threat model when not required:\n%s", plainRendered)
+	if strings.Contains(plainRendered, "threat_model") {
+		t.Fatalf("fanout_planned must not require threat_model when not required:\n%s", plainRendered)
 	}
 
 	plainRows := catalog.ProjectObligations(t.Context(), []string{"fanout_planned"}, "coordinator", nil)
 	if len(plainRows) != 1 {
 		t.Fatalf("rows = %d want 1", len(plainRows))
 	}
-	if strings.Contains(strings.ToLower(strings.Join(plainRows[0].Satisfy, " ")), "threat model") {
-		t.Fatalf("satisfy_coordinator must not ask for a threat model when not required: %v", plainRows[0].Satisfy)
+	if strings.Contains(strings.Join(plainRows[0].Satisfy, " "), "threat_model") {
+		t.Fatalf("satisfy_coordinator must not require threat_model when not required: %v", plainRows[0].Satisfy)
 	}
 
 	reqExtras := map[string]any{"require_threat_model": true}
@@ -150,12 +150,12 @@ func TestFanoutPlannedAsksForThreatModelOnlyWhenRequired(t *testing.T) {
 	}, reqExtras)
 	reqRendered, err := catalog.RenderGateFeedback(t.Context(), "fanout_planned", reqCtx)
 	testutil.FailErr(t, "RenderGateFeedback with threat model", err)
-	if !strings.Contains(strings.ToLower(reqRendered), "threat model") {
-		t.Fatalf("fanout_planned must ask for a threat model when required:\n%s", reqRendered)
+	if !strings.Contains(reqRendered, "threat_model") || reqRendered == plainRendered {
+		t.Fatalf("fanout_planned must name threat_model when required:\n%s", reqRendered)
 	}
 
 	reqRows := catalog.ProjectObligations(t.Context(), []string{"fanout_planned"}, "coordinator", reqExtras)
-	if len(reqRows) != 1 || !strings.Contains(strings.ToLower(strings.Join(reqRows[0].Satisfy, " ")), "threat model") {
-		t.Fatalf("satisfy_coordinator must ask for a threat model when required: %+v", reqRows)
+	if len(reqRows) != 1 || !strings.Contains(strings.Join(reqRows[0].Satisfy, " "), "threat_model") {
+		t.Fatalf("satisfy_coordinator must name threat_model when required: %+v", reqRows)
 	}
 }

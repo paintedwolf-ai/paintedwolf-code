@@ -109,18 +109,6 @@ func RefusedForVisibility(msg api.Message) bool {
 	return false
 }
 
-// ObserveWaitVisibility publishes the facts WAIT_HIDDEN_TEXT reads. The current
-// response's note commits before any tool runs, so it already counts here.
-func ObserveWaitVisibility(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any, publishes bool, gc *oar.GuardContext) {
-	if gc == nil || sess == nil || sess.IsWorkerChild() || !publishes {
-		return
-	}
-	visibility := DeriveWaitVisibility(ctx, history)
-	if visibility.Pending() && ParksOnHostCondition(ctx, tool, args) {
-		holdWait(gc, visibility, history, tool)
-	}
-}
-
 // HoldsReachedWait reports whether a wait that a running command comes to, whose
 // form its text did not show, has to stay back. A command whose call has returned
 // keeps nobody waiting, so it goes on.

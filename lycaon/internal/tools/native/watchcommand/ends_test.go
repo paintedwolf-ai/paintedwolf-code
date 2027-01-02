@@ -290,7 +290,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 					results := make(chan result, waiters)
 					for range waiters {
 						go func(port *EnginePort) {
-							res, err := port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil)
+							res, err := port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil, nil)
 							results <- result{res, err}
 						}(w.port)
 					}
@@ -311,7 +311,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 						w.boot(t)
 					}
 					for range 2 {
-						if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil); w.take(t, res, err) {
+						if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil, nil); w.take(t, res, err) {
 							told++
 						}
 					}
@@ -328,7 +328,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 			w := newEndingWatch(t)
 			ended := make(chan result, 1)
 			go func() {
-				res, refusal, err := w.port.WaitQuery(t.Context(), parsed, nil, 0, nil)
+				res, refusal, err := w.port.WaitQuery(t.Context(), parsed, nil, 0, nil, nil)
 				if refusal != nil {
 					err = errors.New(string(refusal.Reason))
 				}
@@ -390,7 +390,7 @@ func TestNothingOfAnEndedSubscriptionStaysUnreadable(t *testing.T) {
 				}
 				rows, notices := 0, 0
 				for {
-					res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil)
+					res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil, nil)
 					if !w.take(t, res, err) {
 						break
 					}
@@ -430,11 +430,11 @@ func TestAPermissionLostAfterTheEndTakesBackTheResult(t *testing.T) {
 	w.change(func() { w.holds = true })
 	w.settle(t)
 	w.change(func() { w.revoked = true })
-	res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil)
+	res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil, nil)
 	if !w.take(t, res, err) || res.Envelope.TerminalReason != queryengine.TerminalAuthorityLost || len(res.Envelope.Rows) != 0 {
 		t.Fatalf("the wait returned %+v, %v", res.Envelope, err)
 	}
-	if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil); w.take(t, res, err) {
+	if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil, nil); w.take(t, res, err) {
 		t.Fatalf("a second result was told: %+v", res.Envelope)
 	}
 }
@@ -457,7 +457,7 @@ func TestAStoppedWaitLeavesNoFire(t *testing.T) {
 	}
 	ended := make(chan error, 1)
 	go func() {
-		_, _, err := w.port.WaitQuery(ctx, queryengine.ParsedBuiltin{Database: "$db/records.db", SQL: findingsIn("open")}, nil, 0, nil)
+		_, _, err := w.port.WaitQuery(ctx, queryengine.ParsedBuiltin{Database: "$db/records.db", SQL: findingsIn("open")}, nil, 0, nil, nil)
 		ended <- err
 	}()
 	testutil.WaitFor(t, "the wait has looked for a result", func() bool { return w.looks.Load() == 2 })
@@ -479,7 +479,7 @@ func TestAFireThatComesWithTheLimitIsTold(t *testing.T) {
 	res, err := awaitFire(t.Context(), nil, func() (WaitResult, bool, error) {
 		looks++
 		return WaitResult{Output: "fire"}, looks > 1, nil
-	}, func() commandprogram.WaitState { return commandprogram.WaitState{Statement: "wait"} }, nil, time.Nanosecond)
+	}, nil, func() commandprogram.WaitState { return commandprogram.WaitState{Statement: "wait"} }, nil, time.Nanosecond)
 	testutil.FailErr(t, "wait", err)
 	if res.Capped || res.Output != "fire" {
 		t.Fatalf("the wait returns %+v", res)

@@ -4,7 +4,7 @@
 {% if root_count == 0 %}
 No project folder is attached, so workers that need project files are off this roster. Attach a folder to use them.
 {% elif repo_known_empty %}
-The project has no files yet, so workers that only read project files cannot survey it (`REPO_EMPTY_READ_ONLY_WORKER`), though they are still admitted when you hand over files in `files`. {% if execution_mode == "investigate" %}{% if command_runs_programs %}Use `command` for file, HTTP, and process operations. {% endif %}{% endif %}Pick routine defaults the user left unspecified.
+The project has no files yet, so workers that only read project files require `files` (`REPO_EMPTY_READ_ONLY_WORKER`). {% if execution_mode == "investigate" %}{% if command_runs_programs %}Use `command` for file, HTTP, and process operations. {% endif %}{% endif %}Pick routine defaults the user left unspecified.
 {% else %}
 Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% endif %}

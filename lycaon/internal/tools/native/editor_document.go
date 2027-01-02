@@ -191,6 +191,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, checked sourcev
 	if err != nil {
 		return landing{}, err
 	}
+	checked.Report(context.WithoutCancel(ctx), tctx)
 	delivery.Commit(ctx)
 	readEdit := edit
 	readEdit.Content = proposal.Authored
@@ -267,6 +268,7 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, chec
 	if err != nil {
 		return preview, tools.EditorDocumentApplied{}, err
 	}
+	checked.Report(context.WithoutCancel(ctx), tctx)
 	tctx.RecordModelAuthoredCredentials(ctx, target.Abs, []byte(edit.Content))
 	recordLandedDocument(tctx, target.Abs, applied.Document)
 	return preview, applied, nil

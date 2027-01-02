@@ -423,8 +423,8 @@ func TestWorkerToolRejections(t *testing.T) {
 	wantReject(t, err, "WORKER_TYPE_UNAVAILABLE")
 	_, err = f.shelve(t, "call-3", "result-job-1", "later")
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	var changeReject *toolrejection.ToolReject
-	if !errors.As(err, &changeReject) || changeReject.Data["result_change"] != "none" || changeReject.Data["later_round_unsettled"] != false || changeReject.Data["promotion_in_flight"] != false {
+	changeReject := toolrejection.AsToolReject(err)
+	if changeReject == nil || changeReject.Data["result_change"] != "none" || changeReject.Data["later_round_unsettled"] != false || changeReject.Data["promotion_in_flight"] != false {
 		t.Fatalf("RESULT_CHANGES_NOT_ADMITTED data = %v, want result_change=none later_round_unsettled=false promotion_in_flight=false", changeReject.Data)
 	}
 	_, err = f.shelve(t, "call-4", "result-missing", "later")
@@ -439,8 +439,8 @@ func TestWorkerToolRejections(t *testing.T) {
 	_, err = f.instruct(t, "call-6", map[string]any{"worker_id": "surveyor", "text": "also this"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 	// The card's next step answers the question it names.
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Data["worker"] != "surveyor" || reject.Data["job_id"] != nil {
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Data["worker"] != "surveyor" || reject.Data["job_id"] != nil {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
 	}
 	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
@@ -450,8 +450,8 @@ func TestWorkerToolRejections(t *testing.T) {
 		"text":      strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
 	})
 	wantReject(t, err, "WORKER_MESSAGE_TOO_LARGE")
-	var overReject *toolrejection.ToolReject
-	if !errors.As(err, &overReject) || overReject.Data["rejection_field"] != "text" || overReject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
+	overReject := toolrejection.AsToolReject(err)
+	if overReject == nil || overReject.Data["rejection_field"] != "text" || overReject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
 		t.Fatalf("oversized refusal data = %+v", overReject)
 	}
 }
@@ -465,8 +465,8 @@ func latestJob(t *testing.T, database *db.Store) string {
 
 func wantReject(t *testing.T, err error, code string) {
 	t.Helper()
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code.String() != code {
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
 }
@@ -869,8 +869,8 @@ func TestAStartBindsAReviewerToASealedResult(t *testing.T) {
 	testutil.FailErr(t, "reject result", err)
 	err = review("rejected", "result-job-1", nil)
 	wantReject(t, err, policycode.ReviewOfNotAdmitted.String())
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Data["merge_status"] != "rejected" || reject.Data["worker"] != "surveyor" {
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Data["merge_status"] != "rejected" || reject.Data["worker"] != "surveyor" {
 		t.Fatalf("refusal data = %+v", reject)
 	}
 }

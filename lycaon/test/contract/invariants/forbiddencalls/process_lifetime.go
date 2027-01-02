@@ -258,6 +258,7 @@ var workerViews = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/llm/compaction.ContextMessageToAPI", Reason: "compaction round-trip projection copies existing WorkerSummary onto in-memory api.Message"},
+		{Call: "check", Finding: "violation", Key: "(github.com/lycaon/lycaon/internal/llm/modelcall.CompletionRequest).HoldSources", Reason: "HoldSources strips SourceContext from a cloned in-memory api.Message.WorkerSummary before model request dispatch/logging"},
 		{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/messageview.projectMessages", Reason: "read-only transcript view projection attaches latest persisted summary onto in-memory api.Message before wire conversion"},
 		{Call: "check", Finding: "violation", Key: "internal/session/workerresults/cards.go:<package>:Append", Reason: "after it stores a tool result, Append adds the effects held for that result; a worker card has no tool result"},
 	},

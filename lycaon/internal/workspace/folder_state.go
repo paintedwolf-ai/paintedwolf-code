@@ -113,6 +113,7 @@ func (m *Manager) CloseRecovery() {
 	for _, call := range active {
 		<-call.done
 	}
+	m.privateGit.Close()
 }
 
 func (call *folderCheck) wait(ctx context.Context) error {

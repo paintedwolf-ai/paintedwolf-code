@@ -40,17 +40,17 @@ func checkAgentMutationPolicies(ctx context.Context, tc tools.ToolContext, mutat
 
 // prepareAgentMutation records a change before it is made. checked says why the
 // change may take away what its path holds.
-func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, mutation agentMutation, target, from fseffect.Location, metadata bool) (sourceeffect.Pending, error) {
+func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, mutation *agentMutation, target, from fseffect.Location, metadata bool) (sourceeffect.Pending, error) {
 	if err := mutation.admit(checked, metadata); err != nil {
 		return nil, err
 	}
-	if err := checkAgentMutationPolicies(ctx, tctx, mutation); err != nil {
+	if err := checkAgentMutationPolicies(ctx, tctx, *mutation); err != nil {
 		return nil, err
 	}
 	if tctx.Source.SourceMutations == nil {
 		return nil, nil
 	}
-	in, change, ok := agentCommitInputs(tctx, mutation)
+	in, change, ok := agentCommitInputs(tctx, *mutation)
 	if !ok {
 		return nil, nil
 	}
@@ -63,8 +63,12 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, checked s
 	return journal, err
 }
 
-func (m agentMutation) admit(checked sourceview.Checked, metadata bool) error {
-	return checked.Admit(sourceview.Effect{Path: m.AbsPath, MovedTo: m.MovedToAbsPath, Op: m.Op, Folder: m.IsDir, Recursive: m.Recursive, Metadata: metadata})
+func (m *agentMutation) admit(checked sourceview.Checked, metadata bool) error {
+	if err := checked.Admit(sourceview.Effect{Path: m.AbsPath, MovedTo: m.MovedToAbsPath, Op: m.Op, Folder: m.IsDir, Recursive: m.Recursive, Metadata: metadata}); err != nil {
+		return err
+	}
+	m.checked = checked
+	return nil
 }
 
 var errMutationUnchanged = errors.New("file entry unchanged")
@@ -129,6 +133,9 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	if publication != nil {
 		applied = publication.Committed()
 	}
+	if applied || (publication != nil && *publication != fseffect.PublicationNotCommitted) {
+		mutation.checked.Report(context.WithoutCancel(ctx), tctx)
+	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
 		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
@@ -168,6 +175,7 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 type agentMutation struct {
 	// Begin, when set, is called immediately before the first change on disk.
 	Begin           func()
+	checked         sourceview.Checked
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
 	ChangeClass     string

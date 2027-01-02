@@ -10,3 +10,9 @@ title: Plan not ready to approve
 message: >-
   {% if problem %}{{ problem }}{% else %}This plan still has open readiness items, so it can't be approved yet.{% endif %}
 suggested_action: Resolve the outstanding plan items, then approve again.
+scenarios:
+  - id: default
+    vars: {}
+  - id: with_problem
+    vars:
+      problem: Task A depends on Task B, which is not yet approved.

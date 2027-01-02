@@ -27,6 +27,7 @@ const DoomLoopMaxCodeRepeats = 3
 type DoomLoopGuard interface {
 	promptloop.DoomLoopGuard
 	CodeRejectResponses(sessionID, tool, code string) int
+	CodeRejectSameResponseSuccess(sessionID, tool, code string) bool
 	FruitlessSearchRun(sessionID, tool string, args map[string]any) int
 	SetPageTargetResolver(func(sessionID, pageID string) string)
 	SetReviewIntentResolver(func(context.Context, string) (string, error))

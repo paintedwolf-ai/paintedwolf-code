@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
@@ -206,6 +208,16 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	o.addOverlayPromotion(child.OverlayPromotion)
 	child.OverlayPromotion = nil
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
+	if o.pendingLanding {
+		for _, read := range child.SourceReads {
+			if p := strings.TrimSpace(read.Target.Path); p != "" {
+				p = filepath.ToSlash(filepath.Clean(p))
+				if p != "" && !slices.Contains(o.readsAfterPendingLanding, p) {
+					o.readsAfterPendingLanding = append(o.readsAfterPendingLanding, p)
+				}
+			}
+		}
+	}
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
 	}

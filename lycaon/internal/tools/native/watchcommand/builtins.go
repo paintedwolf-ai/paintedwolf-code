@@ -81,11 +81,8 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	if b.Port == nil {
 		return 0, unavailable("wait")
 	}
-	if b.Before != nil && !parsed.Preview {
-		ctx = withBeforeBlock(ctx, b.Before)
-	}
 	if parsed.Kind == queryengine.BuiltinHandleWait {
-		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit, tellUnknown(streams))
+		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit, tellUnknown(streams), b.Before)
 		return b.tell(ctx, res, err, wait, limit, streams)
 	}
 	if reject := b.Databases.name(&parsed); reject != nil {
@@ -94,7 +91,7 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	if parsed.Preview {
 		return 0, b.preview(ctx, "wait", parsed, streams)
 	}
-	res, refusal, err := b.Port.WaitQuery(ctx, parsed, wait, limit, tellUnknown(streams))
+	res, refusal, err := b.Port.WaitQuery(ctx, parsed, wait, limit, tellUnknown(streams), b.Before)
 	if err := Refused(ctx, "wait", refusal, err); err != nil {
 		return 0, err
 	}

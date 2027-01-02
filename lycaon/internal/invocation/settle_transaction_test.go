@@ -25,17 +25,17 @@ func (h blindReadHandle) QueryRowContext(ctx context.Context, _ string, _ ...any
 func TestSQLRecorderSettlementDoesNotDependOnReadPoolVisibility(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
-	contract, ok := toolcontract.Lookup("task")
+	contract, ok := toolcontract.Lookup("command")
 	if !ok {
-		t.Fatal("task contract is not declared")
+		t.Fatal("command contract is not declared")
 	}
 	recorder := invocation.NewSQLRecorder(blindReadHandle{Handle: database})
 	receipt, err := recorder.Begin(t.Context(), invocation.Start{
 		ProjectID:  testdbseed.DefaultProjectID,
 		SessionID:  "session-1",
 		ToolCallID: "call-1",
-		ToolName:   "task",
-		Args:       map[string]any{"agent_type": "implementer"},
+		ToolName:   "command",
+		Args:       map[string]any{"command": "echo ok"},
 		Contract:   contract,
 	})
 	testutil.FailErr(t, "begin receipt", err)

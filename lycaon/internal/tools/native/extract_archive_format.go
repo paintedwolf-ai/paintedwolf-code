@@ -687,7 +687,6 @@ func writeExtractFile(sink extractSink, rel string, target mutationTarget, r io.
 	})
 	if result.Publication.Committed() {
 		budget.addMade(rel, target.Abs, result.Bytes, false)
-		checked.Report(sink.ctx, sink.tctx)
 	}
 	if err != nil {
 		return 0, err

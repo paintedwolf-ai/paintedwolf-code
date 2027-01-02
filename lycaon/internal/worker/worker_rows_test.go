@@ -834,7 +834,7 @@ func TestARowPreparesOnlyWhatItGives(t *testing.T) {
 			preparer := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("call")}
 			fromRow, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, req, nil)
 			testutil.FailErr(t, "prepare from row", err)
-			if wantName, _ := tc.args["name"].(string); !tc.planned && (fromRow.New.ResultsAhead != nil || fromRow.New.Name == "" || wantName != "" && fromRow.New.Name != wantName) {
+			if wantName, _ := tc.args["name"].(string); !tc.planned && (fromRow.New.ResultsAhead != nil || fromRow.New.Name != wantName) {
 				t.Fatalf("new worker = %+v", fromRow.New)
 			}
 			if tc.planned {

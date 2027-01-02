@@ -380,7 +380,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 				"job_ids": []string{active.JobID}, "workflow_work_id": p.Task.WorkflowWorkID,
 			}}
 		}
-		return StartedRound{}, err
+		return StartedRound{}, runstate.RefuseToolCall(toolcontract.ToolCommand, err)
 	}
 	return StartedRound{WorkerID: start.Worker.WorkerID, Worker: start.Worker.Name, Round: start.Round.Ordinal}, nil
 }

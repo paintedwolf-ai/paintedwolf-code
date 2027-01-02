@@ -2425,6 +2425,9 @@ host_facts:
  - name: paintedwolf.code_instead
    type: string
    diagnostic: true
+ - name: paintedwolf.code_same_response_success
+   type: bool
+   diagnostic: true
  - name: paintedwolf.command
    type: string
    diagnostic: true

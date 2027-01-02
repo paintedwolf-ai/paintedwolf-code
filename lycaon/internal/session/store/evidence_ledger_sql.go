@@ -238,7 +238,7 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 // ownWrites are the contents that the session's own writes stored in attached
 // folders and in its own. A file it moved counts when the session wrote what it holds.
 func ownWrites(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots) (map[string][]string, error) {
-	if len(roots.Roots) == 0 {
+	if len(roots.Roots) == 0 && roots.Areas.Scratch == "" && roots.Areas.Output == "" {
 		return nil, nil
 	}
 	projectID, err := q.GetSessionProjectID(ctx, sessionID)

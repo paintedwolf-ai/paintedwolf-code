@@ -196,7 +196,6 @@ func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
 		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
-		d.taken.Report(ctx, d.tctx, target.Abs)
 		var replaced syntaxhealth.Before
 		if !created {
 			text, ok := DecodeEditableText(beforeRaw)
@@ -257,7 +256,6 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
-		d.taken.Report(ctx, d.tctx, target.Abs)
 		return removedEntry(req.Target), nil
 	})
 }
@@ -454,7 +452,6 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), checked, from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
-		d.taken.Report(ctx, d.tctx, to.Abs)
 		if req.Mode.IsDir() {
 			return pythondocuments.PublishResult{
 				CommittedRevision: landedRevision(root, req.Target, ""),

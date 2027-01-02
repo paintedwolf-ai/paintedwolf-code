@@ -61,17 +61,13 @@ func (t *WriteTool) applyPinned(ctx context.Context, input WriteInput, tctx tool
 	if err != nil {
 		return WriteResult{}, err
 	}
-	written, err := t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
+	return t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
 		landed, err := landPinnedText(ctx, tctx, checked, resolved, st, input, final, "", func() error { return revisions.Verify(ctx, tctx, input.Sources...) })
 		if conflictsWithPin(err) {
 			return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 		}
 		return landed, err
 	})
-	if written.Accepted || written.Saved {
-		checked.Report(ctx, tctx)
-	}
-	return written, err
 }
 
 func capturedPin(pin toolcontract.ExecutionRevision, role toolcontract.ExecutionRevisionRole) bool {
@@ -192,11 +188,6 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 	if err != nil {
 		return WriteResult{}, err
 	}
-	defer func() {
-		if written.Accepted || written.Saved {
-			checked.Report(ctx, tctx)
-		}
-	}()
 	admitSources := func() error { return revisions.Verify(ctx, tctx, input.Sources...) }
 	exists := current.Mode != toolcontract.AbsentRevision
 	if doc := st.Editor; doc != nil {

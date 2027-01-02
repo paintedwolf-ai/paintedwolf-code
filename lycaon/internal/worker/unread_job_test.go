@@ -464,7 +464,9 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 			f.rowHost.Rounds.Ops, f.rowHost.Rounds.Queue, f.rowHost.Rounds.Tasks, f.rowHost.Queue = f.ops, queue, queue.reads, queue
 
 			args := map[string]any{"worker_id": "surveyor", "text": "go on"}
-			database.During(jobRead, nth, func() { _, err = f.instruct(t, "call-1", args) })
+			tc := f.callContext("call-1")
+			tc.Turn.TurnWorkerRoster = f.observedRoster(t)
+			database.During(jobRead, nth, func() { _, err = f.rowHost.Write(t, InstructRow, tc, args) })
 			if err != nil {
 				_, err = f.instruct(t, "call-2", args)
 				testutil.FailErr(t, "instruct again", err)

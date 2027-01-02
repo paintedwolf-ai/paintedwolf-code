@@ -741,6 +741,10 @@ relations:
         - { store: main, table: worker_message_blocks, contract: transactional }
         - { store: main, table: worker_result_dispositions, contract: transactional }
         - { store: main, table: landed_changes, contract: transactional }
+        - { store: main, table: wait_leases, contract: transactional }
+        - { store: main, table: worker_decisions, contract: transactional }
+        - { store: main, table: worker_prerequisites, contract: transactional }
+        - { store: main, table: worker_workspace_preparations, contract: transactional }
       keys:
         - { columns: [worker_id, round, seq], stability: stable, disclosure: retained }
   worker_reports:

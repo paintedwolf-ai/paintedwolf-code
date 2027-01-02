@@ -116,7 +116,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, checked
 				}
 			}
 			var err error
-			journal, err = prepareAgentMutation(ctx, tctx, checked, mutation, target.Location, fseffect.Location{}, false)
+			journal, err = prepareAgentMutation(ctx, tctx, checked, &mutation, target.Location, fseffect.Location{}, false)
 			if err != nil {
 				return err
 			}
@@ -303,7 +303,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, checked sourc
 			}
 			var prepareErr error
 			if !stage.batchPrepared {
-				stage.journal, prepareErr = prepareAgentMutation(ctx, tctx, checked, *mutation, req.Target.Location, fseffect.Location{}, false)
+				stage.journal, prepareErr = prepareAgentMutation(ctx, tctx, checked, mutation, req.Target.Location, fseffect.Location{}, false)
 				if prepareErr != nil {
 					return prepareErr
 				}
@@ -482,12 +482,15 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, checked sour
 		if tctx.Effects.Out != nil && operationID != "" {
 			tctx.Effects.Out.OwnerRef = operationID
 		}
+		if fseffect.OutcomeOf(err) != fseffect.NotMade {
+			checked.Report(context.WithoutCancel(ctx), tctx)
+		}
 		if err == nil {
 			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
 		}
 		return err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, checked, mutation, target.Location, fseffect.Location{}, false)
+	journal, err := prepareAgentMutation(ctx, tctx, checked, &mutation, target.Location, fseffect.Location{}, false)
 	if err != nil {
 		return err
 	}
@@ -571,7 +574,7 @@ func mkdirAgentPathMode(ctx context.Context, tctx tools.ToolContext, target muta
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, false); err != nil {
 		return 0, err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, sourceview.NewEntry(target.Abs), mutation, target.Location, fseffect.Location{}, false)
+	journal, err := prepareAgentMutation(ctx, tctx, sourceview.NewEntry(target.Abs), &mutation, target.Location, fseffect.Location{}, false)
 	if err != nil {
 		return 0, err
 	}
@@ -745,7 +748,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, che
 			}
 		}
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, checked, mutation, to.Location, from.Location, false)
+	journal, err := prepareAgentMutation(ctx, tctx, checked, &mutation, to.Location, from.Location, false)
 	if err != nil {
 		return done, err
 	}
@@ -815,7 +818,7 @@ func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, targe
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true); err != nil {
 		return err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, sourceview.Kept(target.Abs), mutation, target.Location, fseffect.Location{}, true)
+	journal, err := prepareAgentMutation(ctx, tctx, sourceview.Kept(target.Abs), &mutation, target.Location, fseffect.Location{}, true)
 	if err != nil {
 		return err
 	}

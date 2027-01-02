@@ -44,7 +44,8 @@ func TestCommandEffectAdmissionRequiresEveryClassAndBoundChildren(t *testing.T) 
 	if _, err := wrapper.CommandEffects(nil); err == nil {
 		t.Fatal("unbound child admitted")
 	}
-	for _, invalid := range []CommandEffects{0, CommandEffects(255)} {
+	undeclared := (AllCommandEffects() | AllCommandTokens()) + 1
+	for _, invalid := range []CommandEffects{0, undeclared} {
 		if _, err := wrapper.CommandEffects(&invalid); err == nil {
 			t.Fatal("empty or unknown bound child admitted as read-only")
 		}
@@ -56,7 +57,7 @@ func TestCommandEffectAdmissionRequiresEveryClassAndBoundChildren(t *testing.T) 
 	if _, err := (EffectRequirement{Mode: "unknown", Requires: []string{"invented-permission"}}).CommandEffects(nil); err == nil {
 		t.Fatal("unknown obligation admitted")
 	}
-	if readonly.Allows(0) || all.Allows(CommandEffects(255)) {
+	if readonly.Allows(0) || all.Allows(undeclared) {
 		t.Fatal("invalid or empty effect set admitted")
 	}
 	for _, classes := range [][]CommandEffectClass{{"unknown"}, {CommandReadOnly, CommandReadOnly}} {

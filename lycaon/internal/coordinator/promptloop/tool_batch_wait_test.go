@@ -87,7 +87,9 @@ func TestWaitVisibilityAtBatchBoundary(t *testing.T) {
 				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
 				Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
 					gc := oar.NewGuardContext()
-					guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, true, gc)
+					if !sess.IsWorkerChild() && guard.ParksOnHostCondition(t.Context(), tool, args) && guard.DeriveWaitVisibility(t.Context(), history).Pending() {
+						guard.ObserveReachedWait(t.Context(), history, gc)
+					}
 					if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 						return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "")
 					}
@@ -240,7 +242,9 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 			PolicyCode: stockPolicyCode,
 			BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
 				gc := oar.NewGuardContext()
-				guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, surfaceID == publishingSurface, gc)
+				if !sess.IsWorkerChild() && surfaceID == publishingSurface && guard.ParksOnHostCondition(t.Context(), tool, args) && guard.DeriveWaitVisibility(t.Context(), history).Pending() {
+					guard.ObserveReachedWait(t.Context(), history, gc)
+				}
 				if gc.Session.UnpublishedToolTextPending {
 					return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished")
 				}

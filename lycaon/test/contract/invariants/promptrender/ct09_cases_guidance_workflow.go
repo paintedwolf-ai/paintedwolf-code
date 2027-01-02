@@ -56,7 +56,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"no", "yes"}),
 		indexKnob("unread", []string{"waits_for_unread", "waits_for_unread == \"workers\""}, []string{"none", "run", "workers"}),
 		indexKnob("request", []string{"request", "request.text", "request.source"}, []string{"none", "status", "text"}),
-		indexKnob("roster", []string{"excluded_agents", "agent.code"}, []string{"none", "web-off-coordinator", "no-workspace", "repo-empty"}),
+		indexKnob("roster", []string{"excluded_agents", "files_only_agents", "agent.code"}, []string{"none", "web-off-coordinator", "no-workspace", "repo-empty-files-only", "repo-empty-no-files-only", "repo-empty-both"}),
 		indexKnob("feedback", []string{"pending_feedback", "pending_feedback.prompt"}, []string{"none", "open", "prompt"}),
 		indexKnob("report", []string{"report_document_enabled", "report_rating"}, []string{"none", "unrated", "rated"}),
 		indexKnob("advance", []string{"phase_exit.coordinator_advances"}, []string{"host", "coordinator"}),
@@ -160,6 +160,12 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				roster = &r
 			case 3:
 				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "repo-researcher"}, 1, true, true)
+				roster = &r
+			case 4:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "web-researcher"}, 1, true, true)
+				roster = &r
+			case 5:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "repo-researcher", "coordinator"}, 1, true, true)
 				roster = &r
 			}
 			switch knobValue[int](knobs, set, "feedback") {

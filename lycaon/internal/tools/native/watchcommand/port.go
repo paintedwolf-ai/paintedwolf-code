@@ -81,8 +81,8 @@ type ControlResult struct {
 type Port interface {
 	HasRecordsDB(ctx context.Context) bool
 	Preview(ctx context.Context, parsed queryengine.ParsedBuiltin) (queryengine.PreviewResult, error)
-	WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, *sqlshape.Refusal, error)
-	WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, error)
+	WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown, before func(context.Context) error) (WaitResult, *sqlshape.Refusal, error)
+	WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown, before func(context.Context) error) (WaitResult, error)
 	Subscribe(ctx context.Context, invocationID string, parsed queryengine.ParsedBuiltin) (SubscribeResult, *sqlshape.Refusal, error)
 	SubscribeControl(ctx context.Context, parsed queryengine.ParsedBuiltin) (ControlResult, error)
 }
@@ -136,7 +136,7 @@ func (p *EnginePort) register(ctx context.Context, in queryengine.RegisterInput)
 	return res, refusal, err
 }
 
-func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, *sqlshape.Refusal, error) {
+func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown, before func(context.Context) error) (WaitResult, *sqlshape.Refusal, error) {
 	if p.Engine == nil || p.Arbiter == nil {
 		return WaitResult{}, nil, errors.New("watch engine or delivery arbiter unavailable")
 	}
@@ -168,7 +168,7 @@ func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBui
 	}
 	res, err := awaitFire(ctx, offers, func() (WaitResult, bool, error) {
 		return p.reserve(ctx, handle)
-	}, p.beginWait(handle, unknown, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL)), execWait, capDuration)
+	}, before, p.beginWait(handle, unknown, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL)), execWait, capDuration)
 	// Nobody else can receive from this watch. It has ended already when its
 	// condition was met, and a notice such as a changed basis leaves it live. A
 	// fire offered as the wait ended has no reader.
@@ -182,7 +182,7 @@ func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBui
 	return res, nil, err
 }
 
-func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, error) {
+func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown, before func(context.Context) error) (WaitResult, error) {
 	if p.Engine == nil || p.Arbiter == nil {
 		return WaitResult{}, errors.New("watch engine or delivery arbiter unavailable")
 	}
@@ -210,7 +210,7 @@ func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *co
 			return WaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		return p.reserve(ctx, handle)
-	}, p.beginWait(handle, unknown, "wait "+handle), execWait, capDuration)
+	}, before, p.beginWait(handle, unknown, "wait "+handle), execWait, capDuration)
 }
 
 // beginWait returns what a wait does before it blocks: it says why the query of
@@ -344,23 +344,13 @@ func (p *EnginePort) taken(ctx context.Context, handle string, route queryengine
 	return res, true, nil
 }
 
-type beforeBlockKey struct{}
-
-func withBeforeBlock(ctx context.Context, before func(context.Context) error) context.Context {
-	return context.WithValue(ctx, beforeBlockKey{}, before)
-}
-
-func beforeBlockFrom(ctx context.Context) func(context.Context) error {
-	before, _ := ctx.Value(beforeBlockKey{}).(func(context.Context) error)
-	return before
-}
-
 // awaitFire returns what take reserves, now or after a later offer. It calls
-// begin once before it waits for one.
+// before and begin once before it waits for one.
 func awaitFire(
 	ctx context.Context,
 	offers <-chan struct{},
 	take func() (WaitResult, bool, error),
+	before func(context.Context) error,
 	begin func() commandprogram.WaitState,
 	execWait *commandprogram.ExecutionWait,
 	capDuration time.Duration,
@@ -368,7 +358,7 @@ func awaitFire(
 	if res, ok, err := take(); ok || err != nil {
 		return res, err
 	}
-	if before := beforeBlockFrom(ctx); before != nil {
+	if before != nil {
 		if err := before(ctx); err != nil {
 			return WaitResult{}, err
 		}

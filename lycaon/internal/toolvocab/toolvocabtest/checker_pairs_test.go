@@ -42,8 +42,8 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 	testutil.FailErr(t, "backtick vocab", err)
 
 	cmdMeta, _ := schemas.ToolMeta("command")
-	scanMeta, _ := schemas.ToolMeta("scan_query")
-	recallMeta, _ := schemas.ToolMeta("recall")
+	fetchMeta, _ := schemas.ToolMeta("fetch_url")
+	searchMeta, _ := schemas.ToolMeta("web_search")
 	reqMeta, _ := schemas.ToolMeta("request_tools")
 	pageMeta, _ := schemas.ToolMeta("page_open")
 
@@ -108,6 +108,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 			Schemas:     schemas,
 			RootCount:   1,
 			HasGit:      hasGit,
+			WebSearch:   true,
 		}, prompts.TurnProjection{
 			ProfileID:        prompts.CoordinatorProfileID,
 			Plan:             readerLoadedPlan(plan, loaded),
@@ -131,18 +132,18 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		}
 	}
 
-	buildOffered := []string{"command", "recall", "request_tools", "scan_query"}
+	buildOffered := []string{"command", "web_search", "request_tools", "fetch_url"}
 	buildSchemas := map[string]map[string]any{
 		"command":       cmdMeta.ArgsSchema,
-		"recall":        recallMeta.ArgsSchema,
+		"web_search":    searchMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"scan_query":    narrowScanSchema,
+		"fetch_url":     narrowScanSchema,
 	}
 	roSchemas := map[string]map[string]any{
 		"command":       roCmdSchema,
-		"recall":        recallMeta.ArgsSchema,
+		"web_search":    searchMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"scan_query":    scanMeta.ArgsSchema,
+		"fetch_url":     fetchMeta.ArgsSchema,
 	}
 
 	return checkerPairFixture{
@@ -176,22 +177,22 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			name:    "a_mention_claims_reach_whatever_its_polarity",
 			ctxVal:  roGitCtx,
 			ctxInv:  roGitCtx,
-			valid:   "Do not call `recall` here.",
-			invalid: "Do not call `secret_generate` here.",
+			valid:   "Do not call `web_search` here.",
+			invalid: "Do not call `write` here.",
 		},
 		{
 			name:    "a_bare_field_span_claims_nothing_but_a_call_argument_does",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
 			valid:   "Pass `questions` in `command` to ask the user.",
-			invalid: "Call `recall(nonexistent_field=1)` when querying.",
+			invalid: "Call `web_search(nonexistent_field=1)` when querying.",
 		},
 		{
 			name:    "call_argument_enum_admitted_vs_narrowed",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "Call `scan_query(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
-			invalid: "Call `scan_query(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
+			valid:   "Call `fetch_url(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
+			invalid: "Call `fetch_url(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
 		},
 		{
 			name:    "angle_placeholder_vs_unquoted_output_redirect_on_readonly",

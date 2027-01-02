@@ -122,6 +122,53 @@ func TestPerCodeTotalIsPerSessionAndIgnoresCodelessRejections(t *testing.T) {
 	}
 }
 
+func TestCodeRejectSameResponseSuccessTracksMixedResponse(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fail := &api.InvocationFailure{Code: "COMMAND_NOT_ARGV"}
+
+	t.Run("pure rejections have no same-response success", func(t *testing.T) {
+		g := NewMemoryDoomLoopGuard()
+		for _, resp := range []string{"r1", "r2", "r3"} {
+			testutil.FailErr(t, resp, g.RecordAttempt(ctx, "s", resp, "command", map[string]any{"command": resp}, fail, false))
+		}
+		if g.CodeRejectResponses("s", "command", "COMMAND_NOT_ARGV") != 3 {
+			t.Fatal("expected 3 rejected responses")
+		}
+		if g.CodeRejectSameResponseSuccess("s", "command", "COMMAND_NOT_ARGV") {
+			t.Fatal("pure rejections must report sameResponseSuccess=false")
+		}
+	})
+
+	t.Run("reject then success in response 1 then two rejections", func(t *testing.T) {
+		g := NewMemoryDoomLoopGuard()
+		testutil.FailErr(t, "r1 reject", g.RecordAttempt(ctx, "s", "r1", "command", map[string]any{"command": "bad"}, fail, false))
+		testutil.FailErr(t, "r1 success", g.RecordAttempt(ctx, "s", "r1", "command", map[string]any{"command": "ok"}, nil, false))
+		testutil.FailErr(t, "r2 reject", g.RecordAttempt(ctx, "s", "r2", "command", map[string]any{"command": "bad2"}, fail, false))
+		testutil.FailErr(t, "r3 reject", g.RecordAttempt(ctx, "s", "r3", "command", map[string]any{"command": "bad3"}, fail, false))
+		if g.CodeRejectResponses("s", "command", "COMMAND_NOT_ARGV") != 3 {
+			t.Fatal("expected 3 counted responses")
+		}
+		if !g.CodeRejectSameResponseSuccess("s", "command", "COMMAND_NOT_ARGV") {
+			t.Fatal("mixed response must report sameResponseSuccess=true")
+		}
+	})
+
+	t.Run("success then reject in response 1 then two rejections", func(t *testing.T) {
+		g := NewMemoryDoomLoopGuard()
+		testutil.FailErr(t, "r1 success", g.RecordAttempt(ctx, "s", "r1", "command", map[string]any{"command": "ok"}, nil, false))
+		testutil.FailErr(t, "r1 reject", g.RecordAttempt(ctx, "s", "r1", "command", map[string]any{"command": "bad"}, fail, false))
+		testutil.FailErr(t, "r2 reject", g.RecordAttempt(ctx, "s", "r2", "command", map[string]any{"command": "bad2"}, fail, false))
+		testutil.FailErr(t, "r3 reject", g.RecordAttempt(ctx, "s", "r3", "command", map[string]any{"command": "bad3"}, fail, false))
+		if g.CodeRejectResponses("s", "command", "COMMAND_NOT_ARGV") != 3 {
+			t.Fatal("expected 3 counted responses")
+		}
+		if !g.CodeRejectSameResponseSuccess("s", "command", "COMMAND_NOT_ARGV") {
+			t.Fatal("success-then-reject response must report sameResponseSuccess=true")
+		}
+	})
+}
+
 // AC-MID-09: visibility repair ends in a wait this guard must also admit. An
 // identical wait refused up to the repair bound still passes, or the coordinator
 // would trade one refusal loop for another.

@@ -101,10 +101,7 @@ func replaceWholeFile(ctx context.Context, tc tools.ToolContext, target mutation
 	if err != nil {
 		return err
 	}
-	result, err := applyAgentStream(ctx, tc, checked, agentStreamRequest{Target: target, Source: content})
-	if result.Publication.Committed() {
-		checked.Report(ctx, tc)
-	}
+	_, err = applyAgentStream(ctx, tc, checked, agentStreamRequest{Target: target, Source: content})
 	return err
 }
 

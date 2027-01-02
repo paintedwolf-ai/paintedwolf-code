@@ -280,3 +280,44 @@ func TestReplacementWithoutAtomicExchangeKeepsLastMomentSave(t *testing.T) {
 		})
 	}
 }
+
+// When the new text has landed and only unlinking the aside earlier version
+// fails, Replace reports the save as done and names the remainder path.
+func TestExchangeWithoutSwapReportsRemainderWhenLastUnlinkFails(t *testing.T) {
+	origExchange := renameExchange
+	origUnlink := unlinkAside
+	renameExchange = func(int, string, int, string) error { return unix.ENOTSUP }
+	unlinkAside = func(int, string) error { return unix.EPERM }
+	t.Cleanup(func() {
+		renameExchange = origExchange
+		unlinkAside = origUnlink
+	})
+
+	folder := t.TempDir()
+	path := filepath.Join(folder, "document.txt")
+	savedInPlace(t, path, "before")
+
+	res, err := Replace(ReplaceRequest{
+		Location:     Location{Root: folder, Rel: "document.txt"},
+		Source:       strings.NewReader("after"),
+		Mode:         0o600,
+		BeforeCommit: func(Target, Result) error { return nil },
+	})
+	testutil.FailErr(t, "Replace should succeed when text landed and only final unlink failed", err)
+	if !res.Publication.Committed() {
+		t.Fatalf("Publication = %v, want committed", res.Publication)
+	}
+	if res.Remainder == "" {
+		t.Fatal("expected Remainder to name the unremoved earlier version")
+	}
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read destination", err)
+	if string(raw) != "after" {
+		t.Fatalf("destination = %q, want %q", string(raw), "after")
+	}
+	asideRaw, err := os.ReadFile(res.Remainder)
+	testutil.FailErr(t, "read remainder", err)
+	if string(asideRaw) != "before" {
+		t.Fatalf("remainder %s = %q, want %q", res.Remainder, string(asideRaw), "before")
+	}
+}

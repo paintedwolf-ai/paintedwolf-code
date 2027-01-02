@@ -51,10 +51,11 @@ func (inv *invocation) discover(name string, needPath bool) (discovery, error) {
 		path, err = lyexec.LaunchLookup(name, opts)
 	}
 	var missing *confine.CommandNotFoundError
+	var denied *confine.ExecDeniedError
 	switch {
 	case err == nil:
 		d.path = path
-	case errors.As(err, &missing), errors.Is(err, exec.ErrNotFound), errors.Is(err, lyexec.ErrNotInPath):
+	case errors.As(err, &missing), errors.As(err, &denied), errors.Is(err, exec.ErrNotFound), errors.Is(err, lyexec.ErrNotInPath):
 	case errors.Is(err, lyexec.ErrBlockedEnvKey):
 		// The launch refuses this environment the same way.
 		return d, errors.Join(err, inv.usage(inv.request.Argv[0], "an environment without host-reserved keys"))

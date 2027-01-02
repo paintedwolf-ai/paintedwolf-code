@@ -284,7 +284,7 @@ func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, emit func(Fire
 					{ID: "update", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "call", Name: "command", Args: args}}},
 				}
 				refusal, _, _ := h.Policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, "command", args, func(gc *oar.GuardContext) error {
-					guard.ObserveWaitVisibility(ctx, sess, history, "command", args, true, gc)
+					guard.ObserveReachedWait(ctx, history, gc)
 					gc.Session.MidTurnEvidenceUnreadable = unreadable
 					return nil
 				})

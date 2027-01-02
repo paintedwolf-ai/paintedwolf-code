@@ -172,7 +172,8 @@ func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool stri
 	code := original.Code()
 	instead := strings.TrimSpace(original.Copy["instead"])
 	reject, blocked, err := m.Block(ctx, oar.AnchorToolRejected, sess, tool, nil, func(gc *oar.GuardContext) error {
-		loopguard.ObserveDoomLoopCodeRepeat(gc, total, tool, code.String(), instead)
+		sameSuccess := m.doomLoop != nil && m.doomLoop.CodeRejectSameResponseSuccess(sessionID, tool, code.String())
+		loopguard.ObserveDoomLoopCodeRepeat(gc, total, tool, code.String(), instead, sameSuccess)
 		return nil
 	})
 	if err != nil {

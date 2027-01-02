@@ -283,7 +283,7 @@ type firedPort struct {
 
 func (*firedPort) HasRecordsDB(context.Context) bool { return true }
 
-func (p *firedPort) WaitQuery(context.Context, queryengine.ParsedBuiltin, *commandprogram.ExecutionWait, time.Duration, watchcommand.Unknown) (watchcommand.WaitResult, *sqlshape.Refusal, error) {
+func (p *firedPort) WaitQuery(context.Context, queryengine.ParsedBuiltin, *commandprogram.ExecutionWait, time.Duration, watchcommand.Unknown, func(context.Context) error) (watchcommand.WaitResult, *sqlshape.Refusal, error) {
 	p.out.AddShownFire(p.fire)
 	return watchcommand.WaitResult{Output: "fired\n"}, nil, nil
 }

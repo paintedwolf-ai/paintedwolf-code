@@ -228,6 +228,13 @@ func (h *ReportTestHarness) SeedMinimalRunReport(t *testing.T, run *wire.Workflo
 // seedVerdict stamps both review phases, as a completed survey does: the
 // phase that named the claims, then the phase that challenged them.
 
+type verdictCitedEvidence struct {
+	Handle  string `json:"handle"`
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	Excerpt string `json:"excerpt,omitempty"`
+}
+
 func (h *ReportTestHarness) SeedVerdict(t *testing.T, run *wire.WorkflowRun) {
 	t.Helper()
 	at := time.Date(2026, 7, 8, 15, 4, 5, 0, time.UTC)
@@ -239,8 +246,8 @@ func (h *ReportTestHarness) SeedVerdict(t *testing.T, run *wire.WorkflowRun) {
 			"threat_model": "HTTP service; unauthenticated clients",
 			"claims": `[{"id":"app-1","title":"User input reaches a query","status":"claimed","statement":"user input is concatenated into a query",` +
 				`"cited_evidence":[{"path":"internal/auth/auth.go","line":88}]}]`,
-			"cited_evidence": []any{
-				map[string]any{"handle": "grep#1", "path": "internal/auth/auth.go", "line": 88},
+			"cited_evidence": []verdictCitedEvidence{
+				{Handle: "grep#1", Path: "internal/auth/auth.go", Line: 88},
 			},
 			"cited_urls": []any{},
 		},
@@ -255,8 +262,8 @@ func (h *ReportTestHarness) SeedVerdict(t *testing.T, run *wire.WorkflowRun) {
 			"verdict": "CHALLENGED",
 			"challenges": `[{"id":"app-1","status":"survives","statement":"the sort column reaches the builder unvalidated",` +
 				`"cited_evidence":[{"path":"internal/auth/auth.go","line":88}]}]`,
-			"cited_evidence": []any{
-				map[string]any{"handle": "grep#1", "path": "internal/auth/auth.go", "line": 88, "excerpt": `db.Query("… " + user)`},
+			"cited_evidence": []verdictCitedEvidence{
+				{Handle: "grep#1", Path: "internal/auth/auth.go", Line: 88, Excerpt: `db.Query("… " + user)`},
 			},
 			"cited_urls": []any{"https://owasp.org/www-community/attacks/SQL_Injection"},
 		},

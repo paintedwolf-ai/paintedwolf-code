@@ -35,7 +35,10 @@ func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (
 		if err != nil {
 			return citationGroundingAudit{}, err
 		}
-		ev = guidance.MergeWorkerRoundEvidence(roots, ev, all)
+		ev, err = guidance.MergeWorkerRoundEvidence(roots, ev, all)
+		if err != nil {
+			return citationGroundingAudit{}, err
+		}
 	}
 	return citationGroundingAudit{
 		roots: roots,

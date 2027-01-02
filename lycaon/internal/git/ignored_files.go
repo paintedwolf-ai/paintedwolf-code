@@ -19,13 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
-// ignoredFileRefusals are the reasons that refuse to replace files only this
-// folder holds. A change that shows each file may still replace it if the history
-// keeps its content; the later reasons say why that is not so.
-var ignoredFileRefusals = []RefusalReason{
-	RefusedIgnoredFilesInTheWay, RefusedIgnoredFilesNotShown, RefusedIgnoredFilesUnreadable, RefusedIgnoredFilesTooLarge, RefusedIgnoredFilesNotKept,
-}
-
 // folderWrites is what a change will do to the files in a folder.
 type folderWrites struct {
 	// paths are relative to the repository's root.
@@ -66,10 +59,20 @@ func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites
 			lost[reason] = append(lost[reason], path)
 		}
 	}
-	for _, reason := range ignoredFileRefusals {
-		if len(lost[reason]) > 0 {
-			return operationRefusal(reason, lost[reason]...)
-		}
+	if paths := lost[RefusedIgnoredFilesInTheWay]; len(paths) > 0 {
+		return operationRefusal(RefusedIgnoredFilesInTheWay, paths...)
+	}
+	if paths := lost[RefusedIgnoredFilesNotShown]; len(paths) > 0 {
+		return operationRefusal(RefusedIgnoredFilesNotShown, paths...)
+	}
+	if paths := lost[RefusedIgnoredFilesUnreadable]; len(paths) > 0 {
+		return operationRefusal(RefusedIgnoredFilesUnreadable, paths...)
+	}
+	if paths := lost[RefusedIgnoredFilesTooLarge]; len(paths) > 0 {
+		return operationRefusal(RefusedIgnoredFilesTooLarge, paths...)
+	}
+	if paths := lost[RefusedIgnoredFilesNotKept]; len(paths) > 0 {
+		return operationRefusal(RefusedIgnoredFilesNotKept, paths...)
 	}
 	return nil
 }
