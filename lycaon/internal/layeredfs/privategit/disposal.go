@@ -126,11 +126,11 @@ func checkCapturedRefs(root *os.Root, refs map[string]string) error {
 			return ErrCorruptObjectStore
 		}
 	}
-	return walkRootTree(root, "refs", func(rel string, d os.DirEntry) error {
+	return walkRootTree(root, "refs", func(folder *os.Root, rel string, d os.DirEntry) error {
 		if d.IsDir() {
 			return nil
 		}
-		raw, _, err := readBoundedRegularFromRoot(root, rel, gitrepo.MaxRefBytes)
+		raw, _, err := readBoundedRegularFromRoot(folder, d.Name(), gitrepo.MaxRefBytes)
 		if err != nil {
 			return err
 		}

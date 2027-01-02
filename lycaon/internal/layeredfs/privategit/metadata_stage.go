@@ -208,7 +208,7 @@ func stageRefsAndPackedRefs(
 	hasLock := false
 	loose := map[string]string{}
 	if listed["refs"] {
-		walkErr := requirement.walk(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+		walkErr := requirement.walk(commonRoot, "refs", func(folder *os.Root, rel string, d fs.DirEntry) error {
 			if d.IsDir() {
 				if hooks.refDirOpening != nil {
 					return hooks.refDirOpening(rel)
@@ -227,7 +227,7 @@ func stageRefsAndPackedRefs(
 					return hErr
 				}
 			}
-			raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
+			raw, _, readErr := readBoundedRegularFromRoot(folder, d.Name(), gitrepo.MaxRefBytes)
 			if readErr != nil {
 				if requirement == allowIncomplete && errors.Is(readErr, fs.ErrNotExist) {
 					return nil
