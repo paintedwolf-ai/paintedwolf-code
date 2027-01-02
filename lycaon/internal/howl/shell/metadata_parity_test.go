@@ -127,7 +127,16 @@ func TestMetadataParity(t *testing.T) {
 		raw := strings.TrimSuffix(managed(q), "\n")
 		var got []string
 		if raw != "" {
-			got = strings.Split(raw, "\n")
+			if q == ".schema" {
+				for _, stmt := range strings.Split(raw, ";\n") {
+					if !strings.HasSuffix(stmt, ";") {
+						stmt += ";"
+					}
+					got = append(got, stmt)
+				}
+			} else {
+				got = strings.Split(raw, "\n")
+			}
 		}
 		slices.Sort(got)
 		slices.Sort(want)
