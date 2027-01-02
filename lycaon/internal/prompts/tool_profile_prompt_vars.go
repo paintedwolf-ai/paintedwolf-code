@@ -299,6 +299,7 @@ func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, age
 type agentSurfaceCheckEntry struct {
 	mutationCapable    bool
 	surveysProjectTree bool
+	canOpenFiles       bool
 	ok                 bool
 }
 
@@ -334,6 +335,7 @@ func cachedAgentSurfaceChecksWithCatalog(catalog *extpacks.EffectiveCatalog, age
 	if ok {
 		entry.mutationCapable = ProfileMutationCapable(surface)
 		entry.surveysProjectTree = ProfileSurveysProjectTree(surface)
+		entry.canOpenFiles = ProfileCanOpenFiles(surface)
 	}
 	agentSurfaceCheckMu.Lock()
 	if len(agentSurfaceCheckCache) >= 256 {
@@ -370,6 +372,26 @@ func ProfileSurveysProjectTree(data AgentToolSurfaceData) bool {
 func AgentSurveysProjectTree(agentType string) (surveys bool, ok bool) {
 	entry := cachedAgentSurfaceChecks(agentType)
 	return entry.surveysProjectTree, entry.ok
+}
+
+// ProfileCanOpenFiles reports whether a surface's commands can open files
+// (not restricted to records-only commands and able to run read-only commands).
+func ProfileCanOpenFiles(data AgentToolSurfaceData) bool {
+	if !data.CommandReachesProject {
+		return false
+	}
+	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
+	if !enabled[toolcontract.ToolCommand] {
+		return false
+	}
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	return data.CommandEffects == 0 || data.CommandEffects.Allows(readOnly)
+}
+
+// AgentCanOpenFiles reports whether an agent's commands can open files.
+func AgentCanOpenFiles(agentType string) (canOpen bool, ok bool) {
+	entry := cachedAgentSurfaceChecks(agentType)
+	return entry.canOpenFiles, entry.ok
 }
 
 // AgentRunsWithoutWorkspace accepts agents with no tree capability.

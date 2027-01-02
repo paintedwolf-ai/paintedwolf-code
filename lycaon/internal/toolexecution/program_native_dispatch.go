@@ -405,7 +405,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	rejected := toolrejection.AsToolReject(err)
 	if rejected != nil && (!ownerStarted || result.Producer.Terminal == toolcontract.ProducerRefused) {
 		rejected = toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)
-		err = e.Rejections.settleReject(ctx, facts.Identity, surface.profile, canonical, rejected)
+		if prior, ok := guidance.RefusalFromError(err); ok && prior.Copy != nil && prior.Code() == rejected.Code {
+			err = toolrejection.Restate(err, rejected)
+		} else {
+			err = e.Rejections.settleReject(ctx, facts.Identity, surface.profile, canonical, rejected)
+		}
 	}
 	// A checkpoint can be denied even when the process succeeds. Keep that
 	// decision separate from producer settlement and first in the error chain.

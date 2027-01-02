@@ -61,7 +61,7 @@ func (m *Service) BeforeWait(ctx context.Context, sessionID, callID string) erro
 		return nil
 	})
 	if blocked && reject != nil {
-		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code()})
+		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code(), Data: map[string]any{"wait_reached": true}})
 	}
 	return err
 }
@@ -147,10 +147,6 @@ func (m *Service) beforeTool(
 	guardDeps := m.WorkerAdmission()
 	guardDeps.Starting = starting
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {
-		guard.ObserveWaitVisibility(ctx, sess, history, tool, args, surface.PublishesMidTurnText(surfaceID), gc)
-		if gc.Session.UnpublishedToolTextPending {
-			gc.Session.MidTurnEvidenceUnreadable = m.midTurnEvidenceUnreadable(ctx, sess.ID, history)
-		}
 		guard.ObserveTaskWhilePendingUserInput(sess, implState, tool, gc)
 		guard.ObserveCoordinatorWorkerBranchPath(sess, tool, args, gc)
 		guard.ObserveProgressMissingBeforeDispatch(sess, progressState.Missing, tool, reviewLoopActive, gc)

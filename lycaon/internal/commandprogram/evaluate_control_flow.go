@@ -112,7 +112,7 @@ func (cf controlFlow) whileLoop(ctx context.Context, s commandsurface.Statement,
 
 func (cf controlFlow) forLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.ForLoop) (signal, error) {
 	f := cf.frame
-	items := f.positional
+	items := f.scope().Positional()
 	if !c.Positional {
 		var fields Fields
 		prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {

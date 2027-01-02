@@ -36,6 +36,17 @@ type FanoutRequest struct {
 	Legs        []runstate.FanoutPlanLeg
 	Rationale   string
 	ThreatModel string
+	// Faults holds statement-level plan faults collected before DecidePlan (such
+	// as conflicting rationale or threat_model values across rows).
+	Faults []PlanFault
+}
+
+// PlanFault is one validation fault in a fanout plan.
+type PlanFault struct {
+	Leg    int // 1-based leg index, or 0 for plan-level
+	Field  string
+	Reason string
+	Facts  map[string]any
 }
 
 // PlanSeed gives a session without a checklist its first items.
@@ -88,22 +99,24 @@ func (f *Fanout) decidePlan(ctx context.Context, q FanoutRequest) (*FanoutDecisi
 		Legs: make([]runstate.FanoutPlanLeg, len(q.Legs)), Rationale: strings.TrimSpace(q.Rationale), ThreatModel: strings.TrimSpace(q.ThreatModel),
 		MaxAttempts: max(1, def.Fanout.MaxAttempts), Phase: def.Next,
 	}
+	faults := slices.Clone(q.Faults)
 	for i, leg := range q.Legs {
-		if plan.Legs[i], err = completeLeg(i, leg); err != nil {
-			return nil, err
-		}
-	}
-	if q.AskRound {
-		if err := checkAskFanoutPlan(plan); err != nil {
-			return nil, err
-		}
+		var legFaults []PlanFault
+		plan.Legs[i], legFaults = completeLegFaults(i, leg)
+		faults = append(faults, legFaults...)
 	}
 	limits := legLimits{
 		allowed: f.Policy.RosterFor(run, manifest), reviewers: runstate.ReviewLoopFanoutExcludedAgents(manifest),
 		max: FanoutPlanMaxLegsForPhase(manifest, def), threatModel: def.Fanout.RequireThreatModel, doneWhen: def.Fanout.RequireTaskCharter,
 	}
-	if err := limits.check(plan); err != nil {
-		return nil, err
+	faults = append(faults, limits.checkAll(plan)...)
+	if len(faults) > 0 {
+		return nil, planRefusal(faults)
+	}
+	if q.AskRound {
+		if err := checkAskFanoutPlan(plan); err != nil {
+			return nil, err
+		}
 	}
 	vars, err := f.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
@@ -152,27 +165,87 @@ func (d *FanoutDecision) Release() {
 	}
 }
 
-// legRefusal refuses a plan for its leg at index i, or for the whole of it when i
-// is negative.
-func legRefusal(i int, field, reason string, facts map[string]any) error {
-	data := map[string]any{"field": field, "reason": reason}
+func planFault(i int, field, reason string, facts map[string]any) PlanFault {
+	leg := 0
 	if i >= 0 {
-		data["leg"] = i + 1
+		leg = i + 1
 	}
-	maps.Copy(data, facts)
+	return PlanFault{Leg: leg, Field: field, Reason: reason, Facts: facts}
+}
+
+func planRefusal(faults []PlanFault) error {
+	first := faults[0]
+	data := map[string]any{"field": first.Field, "reason": first.Reason}
+	if first.Leg > 0 {
+		data["leg"] = first.Leg
+	}
+	maps.Copy(data, first.Facts)
+	if len(faults) > 1 {
+		descriptions := make([]string, 0, len(faults))
+		for _, flt := range faults {
+			descriptions = append(descriptions, describePlanFault(flt))
+			if allowed, ok := flt.Facts["workflow_allowed_agents"]; ok {
+				if _, exists := data["workflow_allowed_agents"]; !exists {
+					data["workflow_allowed_agents"] = allowed
+				}
+			}
+		}
+		data["plan_faults"] = descriptions
+	}
 	return &toolrejection.ToolReject{Code: policycode.WorkflowFanoutInvalid, Data: data}
+}
+
+func describePlanFault(f PlanFault) string {
+	where := "plan"
+	if f.Leg > 0 {
+		where = fmt.Sprintf("row %d", f.Leg)
+	}
+	if f.Field != "" {
+		where += " `" + f.Field + "`"
+	}
+	switch f.Reason {
+	case "required":
+		return where + ": required"
+	case "differs":
+		return where + ": differs across rows"
+	case "read_only":
+		return where + ": planned workers must use read scope"
+	case "reviewer":
+		return fmt.Sprintf("%s: `%v` reviews in a later phase", where, f.Facts["agent_type"])
+	case "not_allowed":
+		return fmt.Sprintf("%s: `%v` is not allowed in this phase", where, f.Facts["agent_type"])
+	case "too_long":
+		return fmt.Sprintf("%s: %v characters (max %v)", where, f.Facts["count"], f.Facts["limit"])
+	case "too_many":
+		return fmt.Sprintf("%s: %v entries (max %v)", where, f.Facts["count"], f.Facts["limit"])
+	case "too_many_legs":
+		return fmt.Sprintf("%s: %v rows (max %v)", where, f.Facts["count"], f.Facts["limit"])
+	default:
+		return where + ": " + f.Reason
+	}
 }
 
 // completeLeg gives a leg its work ID and its stored form, and checks what the leg
 // says by itself.
 func completeLeg(i int, leg runstate.FanoutPlanLeg) (runstate.FanoutPlanLeg, error) {
+	completed, faults := completeLegFaults(i, leg)
+	if len(faults) > 0 {
+		return completed, planRefusal(faults)
+	}
+	return completed, nil
+}
+
+// completeLegFaults gives a leg its work ID and its stored form, and collects all
+// faults the leg has by itself.
+func completeLegFaults(i int, leg runstate.FanoutPlanLeg) (runstate.FanoutPlanLeg, []PlanFault) {
+	var faults []PlanFault
 	leg.ID = fmt.Sprintf("leg-%d", i+1)
 	leg.AgentType = strings.TrimSpace(leg.AgentType)
 	leg.Subject = strings.Join(strings.Fields(leg.Subject), " ")
 	leg.Prompt = strings.TrimSpace(leg.Prompt)
 	for _, field := range []struct{ name, value string }{{"agent_type", leg.AgentType}, {"subject", leg.Subject}, {"prompt", leg.Prompt}} {
 		if field.value == "" {
-			return leg, legRefusal(i, field.name, "required", nil)
+			faults = append(faults, planFault(i, field.name, "required", nil))
 		}
 	}
 	var done []string
@@ -184,23 +257,24 @@ func completeLeg(i int, leg runstate.FanoutPlanLeg) (runstate.FanoutPlanLeg, err
 	leg.DoneWhen = done
 	charter := api.WorkerTaskCharter{Goal: leg.Prompt, DoneWhen: leg.DoneWhen}
 	if field, count, over := spawn.CharterListTooLong(charter); over {
-		return leg, legRefusal(i, field, "too_many", map[string]any{"count": count, "limit": spawn.MaxTaskCharterItems})
+		faults = append(faults, planFault(i, field, "too_many", map[string]any{"count": count, "limit": spawn.MaxTaskCharterItems}))
 	}
 	if n := spawn.TaskCharterRunes(charter); len(leg.DoneWhen) > 0 && n > spawn.MaxTaskCharterRunes {
-		return leg, legRefusal(i, "prompt", "too_long", map[string]any{"count": n, "limit": spawn.MaxTaskCharterRunes})
+		faults = append(faults, planFault(i, "prompt", "too_long", map[string]any{"count": n, "limit": spawn.MaxTaskCharterRunes}))
 	}
 	if n := utf8.RuneCountInString(leg.Subject); n > maxLegSubjectRunes {
-		return leg, legRefusal(i, "subject", "too_long", map[string]any{"count": n, "limit": maxLegSubjectRunes})
+		faults = append(faults, planFault(i, "subject", "too_long", map[string]any{"count": n, "limit": maxLegSubjectRunes}))
 	}
 	if leg.Scope != nil {
 		scope := *leg.Scope
 		scope.Mode = cmp.Or(api.TaskScopeMode(strings.TrimSpace(string(scope.Mode))), api.TaskScopeModeRead)
 		if scope.Mode != api.TaskScopeModeRead {
-			return leg, legRefusal(i, "scope", "read_only", nil)
+			faults = append(faults, planFault(i, "scope", "read_only", nil))
+		} else {
+			leg.Scope = &scope
 		}
-		leg.Scope = &scope
 	}
-	return leg, nil
+	return leg, faults
 }
 
 // legLimits are what a phase and its workflow allow of a plan.
@@ -212,24 +286,35 @@ type legLimits struct {
 }
 
 func (l legLimits) check(plan runstate.FanoutPlan) error {
-	if len(plan.Legs) > l.max {
-		return legRefusal(-1, "", "too_many_legs", map[string]any{"count": len(plan.Legs), "limit": l.max})
-	}
-	if l.threatModel && plan.ThreatModel == "" {
-		return legRefusal(-1, "threat_model", "required", nil)
-	}
-	for i, leg := range plan.Legs {
-		switch {
-		case slices.Contains(l.reviewers, leg.AgentType):
-			return legRefusal(i, "agent_type", "reviewer", map[string]any{"agent_type": leg.AgentType})
-		case coordinatorAgent(leg.AgentType) || !slices.Contains(l.allowed, leg.AgentType):
-			allowed := slices.DeleteFunc(slices.Clone(l.allowed), func(id string) bool { return coordinatorAgent(id) || slices.Contains(l.reviewers, id) })
-			return legRefusal(i, "agent_type", "not_allowed", map[string]any{"agent_type": leg.AgentType, "workflow_allowed_agents": allowed})
-		case l.doneWhen && len(leg.DoneWhen) == 0:
-			return legRefusal(i, "done_when", "required", nil)
-		}
+	if faults := l.checkAll(plan); len(faults) > 0 {
+		return planRefusal(faults)
 	}
 	return nil
+}
+
+func (l legLimits) checkAll(plan runstate.FanoutPlan) []PlanFault {
+	var faults []PlanFault
+	if len(plan.Legs) > l.max {
+		faults = append(faults, planFault(-1, "", "too_many_legs", map[string]any{"count": len(plan.Legs), "limit": l.max}))
+	}
+	if l.threatModel && plan.ThreatModel == "" {
+		faults = append(faults, planFault(-1, "threat_model", "required", nil))
+	}
+	for i, leg := range plan.Legs {
+		if leg.AgentType != "" {
+			switch {
+			case slices.Contains(l.reviewers, leg.AgentType):
+				faults = append(faults, planFault(i, "agent_type", "reviewer", map[string]any{"agent_type": leg.AgentType}))
+			case coordinatorAgent(leg.AgentType) || !slices.Contains(l.allowed, leg.AgentType):
+				allowed := slices.DeleteFunc(slices.Clone(l.allowed), func(id string) bool { return coordinatorAgent(id) || slices.Contains(l.reviewers, id) })
+				faults = append(faults, planFault(i, "agent_type", "not_allowed", map[string]any{"agent_type": leg.AgentType, "workflow_allowed_agents": allowed}))
+			}
+		}
+		if l.doneWhen && len(leg.DoneWhen) == 0 {
+			faults = append(faults, planFault(i, "done_when", "required", nil))
+		}
+	}
+	return faults
 }
 
 // FanoutPlanMaxLegsForPhase returns the number of legs that a plan phase accepts.

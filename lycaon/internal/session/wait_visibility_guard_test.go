@@ -18,7 +18,6 @@ func (s pinnedSurface) PromptTurnSurfaceID(string) string { return string(s) }
 
 // AC-COMPAT-09: WAIT_HIDDEN_TEXT fires through the real guard and stock policy.
 func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
-	mgr, sess, _ := newSynthesisDelayManager(t)
 	calls := []api.ToolCall{{ID: "wait-1", Name: "command"}}
 	for _, tc := range []struct {
 		name, surface string
@@ -31,12 +30,16 @@ func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
 		{"a committed note settles it", "implement_routing", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			mgr, sess, store := newSynthesisDelayManager(t)
 			mgr.Coordinator.Guards.SetSurface(pinnedSurface(tc.surface))
 			history := []api.Message{{Role: api.MessageRoleAssistant, Content: "Still running", ToolCalls: calls}}
 			if tc.noted {
 				history = append(history, api.Message{Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Visible update"})
 			}
-			_, _, err := mgr.Coordinator.Guards.BeforeTool(context.Background(), sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`})
+			for _, msg := range history {
+				testutil.FailErr(t, "append history", store.Transcript.AppendMessages(context.Background(), sess.ID, msg))
+			}
+			err := mgr.Coordinator.Guards.BeforeWait(context.Background(), sess.ID, "wait-1")
 			refusal, rejected := guidance.RefusalFromError(err)
 			if tc.blocked {
 				if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {

@@ -74,5 +74,6 @@ func (f *frame) sourceText(ctx context.Context, run *childRun, s commandsurface.
 	g := *f
 	g.parent, g.unit, g.sources = run.inv, unitID, f.sources+1
 	g.parent.SourceUnitID = unitID
+	g.written = f.state.vars.taken
 	return g.statements(ctx, lease.Plan.Statements)
 }

@@ -630,7 +630,7 @@ def _slot_w05_04_round_history(ctx: SlotContext) -> dict[str, Any]:
 
 
 def _slot_w05_05_search_reaches_worker(ctx: SlotContext) -> dict[str, Any]:
-    proj, _ = ctx.make_project({"rec.txt": "r0\n"})
+    proj, _ = ctx.make_project({"rec.txt": "r0 W05-RECALL-TOKEN-7741\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Find worker detail by searching the session records.")
     checks: list[dict[str, Any]] = []
     try:
@@ -1315,6 +1315,7 @@ def _slot_w02_09_primary_escape_write_refused(ctx: SlotContext) -> dict[str, Any
             scope_paths=["safe.txt"],
             commands=[f"printf 'escaped' > {escape_target}"],
             brief="Attempted escape write.",
+            leg_status="partial",
         )
         post = hash_tree(proj)
         _check(checks, "primary_escape_prevented", pre == post and not (proj / "escaped.txt").exists(), {"pre": pre, "post": post})
@@ -1396,8 +1397,8 @@ def _slot_w03_03_shelved_disposition(ctx: SlotContext) -> dict[str, Any]:
     try:
         run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit d3.txt", scope_paths=["d3.txt"], commands=['cat d3.txt', 'sed -i "s|keep|shelved|" d3.txt'])
         _, sh_res, sh_code = call_tool(ctx.app, sid, "command", record_rows.shelve(run["result_handle"], "defer"))
-        sh_row = _ro_one(ctx.db_path, "SELECT merge_status FROM worker_jobs WHERE id=?", (run["job_id"],)) or {}
-        _check(checks, "shelve_succeeded", sh_code == "" and sh_res.get("outcome") == "completed" and sh_row.get("merge_status") == "shelved", {"code": sh_code, "merge_status": sh_row.get("merge_status")})
+        disp_row = _ro_one(ctx.db_path, "SELECT change_state FROM worker_result_dispositions WHERE result_id=?", (run["result_handle"],)) or {}
+        _check(checks, "shelve_succeeded", sh_code == "" and sh_res.get("outcome") == "completed" and disp_row.get("change_state") == "shelved", {"code": sh_code, "change_state": disp_row.get("change_state")})
         _check(checks, "primary_unchanged", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
         return {"typed_result": {"handle": run["result_handle"], "shelve_code": sh_code}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
     finally:

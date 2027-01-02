@@ -234,7 +234,8 @@ func (s *Service) decidePlan(ctx context.Context, requests []recordrelations.Wri
 				continue
 			}
 			if *column.kept != "" && *column.kept != *column.said {
-				return nil, &toolrejection.ToolReject{Code: policycode.WorkflowFanoutInvalid, Data: map[string]any{"leg": i + 1, "field": column.name, "reason": "differs"}}
+				q.Faults = append(q.Faults, workflow.PlanFault{Leg: i + 1, Field: column.name, Reason: "differs"})
+				continue
 			}
 			*column.kept = *column.said
 		}

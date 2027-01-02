@@ -97,6 +97,15 @@ func (f OriginFile) String() string { return f.path }
 // RootID is the attached folder that holds f, if one does.
 func (f OriginFile) RootID() string { return f.rootID }
 
+// InSessionArea reports whether f lies in a session's own scratch or output folder.
+func (f OriginFile) InSessionArea() bool {
+	if f.rootID != "" {
+		return false
+	}
+	_, _, ok := projectroot.SessionAddress(f.path)
+	return ok
+}
+
 // AreaPath is the absolute path of a file in a session's own folders.
 func (f OriginFile) AreaPath() string { return f.abs }
 

@@ -19,20 +19,44 @@ type taking struct {
 	// savesDrafts is set when unsaved text is saved after this check, so that it
 	// goes too. Otherwise it is in the file already or stays in its open document.
 	savesDrafts bool
+	// only limits a folder to these files in it, by absolute path.
+	only map[string]bool
 }
 
 // checkTaken checks the files that a command is about to remove or to write
 // over. A folder stands for the files in it that the session knows.
-func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, take taking, target mutationTarget) ([]sourceview.UnseenChange, error) {
+func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, take taking, target mutationTarget) (sourceview.Checked, error) {
+	return checkTakenFrom(ctx, tctx, memory, take, target.Abs, target)
+}
+
+// checkTakenFrom checks targets for a change that is made at path: their folder,
+// or the name that the one target will have by then.
+func checkTakenFrom(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, take taking, path string, targets ...mutationTarget) (sourceview.Checked, error) {
 	if tctx.Source.History.Reads == nil {
-		return nil, nil
+		return sourceview.CheckReplaced(ctx, tctx, path)
 	}
-	files, release, err := takenFiles(ctx, tctx, memory, take, target)
-	defer release()
-	if err != nil {
-		return nil, err
+	var files []sourceview.Replaced
+	for _, target := range targets {
+		taken, release, err := takenFiles(ctx, tctx, memory, take, target)
+		defer release()
+		if err != nil {
+			return sourceview.Checked{}, err
+		}
+		files = append(files, taken...)
 	}
-	return sourceview.CheckReplaced(ctx, tctx, files...)
+	return sourceview.CheckReplaced(ctx, tctx, path, files...)
+}
+
+// checkReplacedText checks the text that a write of the whole file replaces.
+func checkReplacedText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, exists bool) (sourceview.Checked, error) {
+	if !exists {
+		return sourceview.CheckReplaced(ctx, tctx, resolved.Abs)
+	}
+	held := sourceview.Replaced{Abs: resolved.Abs, Document: st.Editor}
+	if st.Disk != nil {
+		held.SHA256, held.Content = st.Disk.RawSHA256(), st.Disk.RawBytes()
+	}
+	return sourceview.CheckReplaced(ctx, tctx, resolved.Abs, held)
 }
 
 // takenFiles returns the content that goes with target, held until release.
@@ -47,6 +71,9 @@ func takenFiles(ctx context.Context, tctx tools.ToolContext, memory *toolcontrac
 	if info, err := os.Lstat(target.Abs); err == nil && info.IsDir() {
 		targets = nil
 		for _, abs := range sourceview.KnownFilesUnder(ctx, tctx, target.Abs) {
+			if take.only != nil && !take.only[abs] {
+				continue
+			}
 			rel, err := filepath.Rel(target.Abs, abs)
 			if err != nil {
 				return nil, release, err

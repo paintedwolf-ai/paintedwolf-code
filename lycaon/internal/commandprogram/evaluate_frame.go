@@ -17,6 +17,7 @@ import (
 // background jobs receive an isolated copy with their own status control.
 type declaredFunction struct {
 	decl       commandsurface.FunctionDeclaration
+	written    ContentOrigins
 	unit       string
 	sourceUnit string
 }
@@ -75,7 +76,10 @@ type frame struct {
 	positional []string
 	// prefix holds a function call's NAME=value prefixes: visible to the body
 	// and exported to its dispatches, never stored in the caller's frame.
-	prefix            map[string]scalarAssignment
+	prefix map[string]scalarAssignment
+	// given is where the content of positional and prefix came from, and written
+	// where the text of the unit being run did.
+	given, written    ContentOrigins
 	substs            *substitutionStatus
 	procSubst         *procSubstScope
 	inStatement       bool
@@ -361,6 +365,9 @@ type syncWriter struct {
 	mu sync.Mutex
 	w  io.Writer
 }
+
+// Beneath is the stream that the writes go to.
+func (s *syncWriter) Beneath() io.Writer { return s.w }
 
 func (s *syncWriter) Write(b []byte) (int, error) {
 	s.mu.Lock()

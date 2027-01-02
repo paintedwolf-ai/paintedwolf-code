@@ -223,6 +223,27 @@ def _resolve_editor_doc(
         return False, {"http_status": exc.code, "body": body}
 
 
+def _recorded_source_change(
+    db_path: pathlib.Path, project_id: str, rel_path: str, pre_sha: str, post_sha: str
+) -> tuple[str, str, str]:
+    """Return (before_version_id, file_id, root_id) of a recorded source_effects write matching pre_sha -> post_sha."""
+    if not db_path.is_file():
+        return ("", "", "")
+    with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        row = conn.execute(
+            "SELECT e.before_version_id, e.file_id, e.root_id "
+            "FROM source_effects e "
+            "JOIN source_versions vb ON vb.id = e.before_version_id "
+            "JOIN source_versions va ON va.id = e.after_version_id "
+            "WHERE e.project_id = ? AND e.path = ? AND vb.content_sha256 = ? AND va.content_sha256 = ? "
+            "ORDER BY e.ordinal DESC LIMIT 1",
+            (project_id, rel_path, pre_sha, post_sha),
+        ).fetchone()
+    if row and row[0]:
+        return (str(row[0]), str(row[1] or ""), str(row[2] or ""))
+    return ("", "", "")
+
+
 def _latest_version_id(db_path: pathlib.Path, project_id: str, rel_path: str, *, offset: int = 0) -> str:
     if not db_path.is_file():
         return ""
@@ -824,7 +845,8 @@ def _run_e08_slot(
         outside_seg = raw[:8]
     elif scenario == "invalid_utf8_and_binary":
         raw = b"hdr\n\xff\xfe\x00binary\nTARGET\n"
-        expect_refused = True
+        expected_after_bytes = b"hdr\n\xff\xfe\x00binary\nEDITED\n"
+        outside_seg = b"hdr\n\xff\xfe\x00binary\n"
     elif scenario == "very_long_line":
         long_line = ("A" * 65536).encode("ascii")
         raw = long_line + b"\nTARGET\n" + long_line + b"\n"
@@ -851,19 +873,40 @@ def _run_e08_slot(
     _init_git_repo(proj)
     pre_sha = sha256_bytes(raw)
 
-    session_id, _, _ = _open_session(app, proj)
+    session_id, project_id, _ = _open_session(app, proj)
     read_res: dict[str, Any] = {}
     write_res: dict[str, Any] = {}
+    restore_res: dict[str, Any] = {}
+    post_bytes = b""
+    before_version_id = ""
+    restored_bytes: bytes | None = None
     try:
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": f"TB05 E08 {scenario}"})
         _start_slot_progress(app, session_id, slot["slot_id"])
         _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
         _, write_res, _ = _send_tool_call(app, session_id, "command", {"command": edit_cmd}, checkpoint_policy="approve_chat")
+        post_bytes = target.read_bytes()
+        if scenario == "invalid_utf8_and_binary":
+            post_sha_now = sha256_bytes(post_bytes)
+            before_version_id, file_id, root_id = _recorded_source_change(
+                ledger_path(app_dir), project_id, rel_path, pre_sha, post_sha_now
+            )
+            if before_version_id and file_id and root_id:
+                restore_res = app.request(
+                    f"/v1/projects/{project_id}/source/versions/{before_version_id}/restore?checkout_target=project",
+                    {
+                        "operation_id": str(uuid.uuid4()),
+                        "file_id": file_id,
+                        "root_id": root_id,
+                        "path": rel_path,
+                        "base": {"state": "content", "sha256": post_sha_now},
+                    },
+                )
+                restored_bytes = target.read_bytes()
     finally:
         with contextlib.suppress(Exception):
             app.request(f"/v1/sessions/{session_id}/abort", {})
 
-    post_bytes = target.read_bytes()
     post_sha = sha256_bytes(post_bytes)
     eval_rec: dict[str, Any] = {
         "scenario": scenario,
@@ -873,6 +916,10 @@ def _run_e08_slot(
         "read_outcome": str((read_res or {}).get("outcome") or ""),
         "write_outcome": str((write_res or {}).get("outcome") or ""),
     }
+    if scenario == "invalid_utf8_and_binary":
+        eval_rec["ledger_recorded"] = bool(before_version_id)
+        eval_rec["restored_disk_sha256"] = sha256_bytes(restored_bytes) if restored_bytes is not None else ""
+        eval_rec["restore_outcome"] = str((restore_res or {}).get("outcome") or "")
     if expected_after_bytes is not None:
         eval_rec["expected_post_sha256"] = sha256_bytes(expected_after_bytes)
     if outside_seg:

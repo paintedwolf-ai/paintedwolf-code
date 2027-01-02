@@ -11,7 +11,9 @@ import (
 type PipelineResult struct {
 	// Decision is the resolved outcome ([OAR-EVAL-6]). Nil means none.
 	Decision *Decision
-	Trace    AppliedRulesTrace
+	// Decisions holds every blocking decision when EvaluateBlockAll runs.
+	Decisions []Decision
+	Trace     AppliedRulesTrace
 	// Enforced is false when EvaluateBlock runs for an Anchor that was not EnableAnchor'd.
 	Enforced bool
 	// AppliedOnFire is every on_fire action of a rule that fired and was
@@ -152,6 +154,10 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 
 // evaluateMatched evaluates selected rules and resolves one Decision.
 func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder, gc *GuardContext, matched []*Rule, selectionErrors map[*Rule]error, stage Stage, res *PipelineResult) error {
+	return p.evaluateMatchedMode(ctx, holder, gc, matched, selectionErrors, stage, res, false)
+}
+
+func (p *GuardPipeline) evaluateMatchedMode(ctx context.Context, holder *evalHolder, gc *GuardContext, matched []*Rule, selectionErrors map[*Rule]error, stage Stage, res *PipelineResult, collectAllBlocks bool) error {
 	var blocks, nudges, warns []Decision
 	for _, r := range matched {
 		detectorState := captureDetectorFacts(gc)
@@ -240,6 +246,10 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 		}
 		switch r.Effect {
 		case oarcore.EffectBlock:
+			if collectAllBlocks {
+				blocks = append(blocks, d)
+				continue
+			}
 			// [OAR-EVAL-3] the first enforced block short-circuits.
 			res.Decision = resolve([]Decision{d}, nil, nil)
 			return nil
@@ -249,6 +259,9 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 			warns = append(warns, d)
 		case oarcore.EffectAllow:
 		}
+	}
+	if collectAllBlocks && len(blocks) > 0 {
+		res.Decisions = blocks
 	}
 	res.Decision = resolve(blocks, nudges, warns)
 	return nil

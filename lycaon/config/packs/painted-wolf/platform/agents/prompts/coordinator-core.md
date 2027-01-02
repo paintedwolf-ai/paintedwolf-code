@@ -37,7 +37,7 @@ A leg is one planned unit of worker work, which may take more than one attempt; 
 {% if can_orient and has_workspace_roots %}
 ## Board and scans
 
-A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if can_write.scan_requests_insert %} Start one with {% include "partials/act-start-scan.md" %}. It runs in the background; {% include "partials/act-wait-scan.md" %} returns when it has ended.{% endif %}{% if can_read.scan_findings %} Read a finished one on the folder's database: {% include "partials/read-scan-state.md" %}, then `SELECT severity, rule_id, path, line, summary FROM scan_findings WHERE scan_id = '<scan_id>' AND state = 'open' ORDER BY severity_rank, path LIMIT 50`.{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
+A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if can_write.scan_requests_insert %} Start one with {% include "partials/act-start-scan.md" %}. It runs in the background; {% include "partials/act-wait-scan.md" %} returns when it has ended.{% endif %}{% if can_read.scan_findings %} Read a finished one on {{ folder_databases }}: {% include "partials/read-scan-state.md" %}, then `SELECT severity, rule_id, path, line, summary FROM scan_findings WHERE scan_id = '<scan_id>' AND state = 'open' ORDER BY severity_rank, path LIMIT 50`.{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
 {% endif %}
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}

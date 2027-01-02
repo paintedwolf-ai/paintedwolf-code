@@ -2,57 +2,61 @@ package promptrender
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 
-	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 )
 
 var (
-	recordsCall   = regexp.MustCompile(`sqlite3(?: -readonly)? (?:"[^"\n]*records\.db"|[^\s"]*records\.db)`)
-	quotedSQL     = regexp.MustCompile(`^ "([^"]*)"`)
-	heredocSQL    = regexp.MustCompile(`(?s)^ <<'SQL'\n(.*?)\nSQL`)
-	insertChange  = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*(VALUES|SELECT)\b`)
-	updateChange  = regexp.MustCompile(`(?is)^\s*UPDATE\s+(\w+)\s+SET\s+(.*?)(?:\s+WHERE\s|$)`)
-	deleteChange  = regexp.MustCompile(`(?is)^\s*DELETE\s+FROM\s+(\w+)\b`)
-	sqlText       = regexp.MustCompile(`'(?:[^']|'')*'`)
-	assignedName  = regexp.MustCompile(`(\w+)\s*=`)
-	placeholder   = regexp.MustCompile(`<[^<>\n]+>`)
-	recordChanges atomic.Int64
+	recordsCall     = regexp.MustCompile(`sqlite3( -readonly)? (?:"[^"\n]*records\.db"|[^\s"]*records\.db)`)
+	quotedSQL       = regexp.MustCompile(`^ "([^"]*)"`)
+	singleQuotedSQL = regexp.MustCompile(`^ '([^']*)'`)
+	heredocSQL      = regexp.MustCompile(`(?s)^ <<'?SQL'?\n(.*?)\nSQL`)
+	insertChange    = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*(VALUES|SELECT)\b`)
+	updateChange    = regexp.MustCompile(`(?is)^\s*UPDATE\s+(\w+)\s+SET\s+(.*?)(?:\s+WHERE\s|$)`)
+	deleteChange    = regexp.MustCompile(`(?is)^\s*DELETE\s+FROM\s+(\w+)\b`)
+	sqlText         = regexp.MustCompile(`'(?:[^']|'')*'`)
+	assignedName    = regexp.MustCompile(`(\w+)\s*=`)
+	placeholder     = regexp.MustCompile(`<[^<>\n]+>`)
+	recordChanges   atomic.Int64
 )
 
 // offeredStatementViolations holds every statement on the session records that a
-// text offers its reader to the host's own answers: it compiles against the
-// declared tables, and the reader may make that change with those columns.
+// text offers its reader to the host's own admission check: it compiles and is
+// admitted by shell.CheckCanRun under the reader's reach and write permissions.
 func offeredStatementViolations(text string, reader prompts.Reader) []toolvocabtest.SubjectViolation {
 	var out []toolvocabtest.SubjectViolation
-	for _, at := range recordsCall.FindAllStringIndex(text, -1) {
-		rest := text[at[1]:]
+	for _, match := range recordsCall.FindAllStringSubmatchIndex(text, -1) {
+		readOnly := match[2] >= 0
+		rest := text[match[1]:]
 		report := func(claim, reason string) {
 			out = append(out, toolvocabtest.SubjectViolation{
-				Claim: claim, Reason: reason, Line: 1 + strings.Count(text[:at[0]], "\n"),
+				Claim: claim, Reason: reason, Line: 1 + strings.Count(text[:match[0]], "\n"),
 			})
 		}
 		statement := quotedSQL.FindStringSubmatch(rest)
 		if statement == nil {
+			statement = singleQuotedSQL.FindStringSubmatch(rest)
+		}
+		if statement == nil {
 			statement = heredocSQL.FindStringSubmatch(rest)
 		}
 		if statement == nil {
-			report(text[at[0]:at[1]], "offers the session records without a statement that can be read")
+			report(text[match[0]:match[1]], "offers the session records without a statement that can be read")
 			continue
 		}
 		if strings.HasPrefix(statement[1], ".") {
 			continue
 		}
-		if err := compileRecordStatement(statement[1]); err != nil {
-			report(statement[1], "does not compile: "+err.Error())
+		if err := admitRecordStatement(statement[1], readOnly, reader); err != nil {
+			report(statement[1], "not admitted: "+err.Error())
 			continue
 		}
 		change, ok := readRecordChange(statement[1])
@@ -100,42 +104,13 @@ func readRecordChange(statement string) (recordChange, bool) {
 	return recordChange{}, false
 }
 
-var recordTables = sync.OnceValues(func() (*sql.DB, error) {
-	objects, err := schema.Records()
-	if err != nil {
-		return nil, err
-	}
-	store, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		return nil, err
-	}
-	store.SetMaxOpenConns(1)
-	for _, table := range objects {
-		columns := make([]string, len(table.Columns))
-		for i, column := range table.Columns {
-			columns[i] = `"` + column.Name + `"`
-		}
-		if _, err := store.ExecContext(context.Background(),
-			fmt.Sprintf(`CREATE TABLE "%s" (%s)`, table.Name, strings.Join(columns, ", "))); err != nil {
-			return nil, err
-		}
-	}
-	return store, nil
-})
+var admittedStatements sync.Map
 
-var compiledStatements sync.Map
-
-// compileRecordStatement compiles a statement as its reader would run it. A
-// <word> outside a text stands for the number that the reader puts there.
-func compileRecordStatement(statement string) error {
-	if seen, ok := compiledStatements.Load(statement); ok {
-		err, _ := seen.(error)
-		return err
-	}
-	store, err := recordTables()
-	if err != nil {
-		return err
-	}
+// admitRecordStatement checks statement through shell.CheckCanRun — the same
+// SQLite compilation, hardening authorizer, and record-admission check that a
+// chat's statement meets. A <word> outside a text stands for the number that
+// the reader puts there.
+func admitRecordStatement(statement string, readOnly bool, reader prompts.Reader) error {
 	var bound strings.Builder
 	last := 0
 	for _, at := range sqlText.FindAllStringIndex(statement, -1) {
@@ -144,14 +119,24 @@ func compileRecordStatement(statement string) error {
 		last = at[1]
 	}
 	bound.WriteString(placeholder.ReplaceAllString(statement[last:], "1"))
-	// EXPLAIN compiles the statement and changes nothing.
-	rows, err := store.QueryContext(context.Background(), "EXPLAIN "+bound.String())
-	if err == nil {
-		err = rows.Close()
+	words := []string{"sqlite3"}
+	if readOnly {
+		words = append(words, "-readonly")
 	}
-	if err == nil {
-		err = rows.Err()
+	words = append(words, recordrelations.RecordsName, bound.String())
+	reach, mode, serves := reader.RecordAdmission()
+	key := fmt.Sprintf("%t|%s|%s|%v", readOnly, mode, bound.String(), reach.ForPreparing())
+	// Only cache read-only statements when no service-specific write check is needed;
+	// writable statements depend on serves and are checked directly.
+	if readOnly {
+		if seen, ok := admittedStatements.Load(key); ok {
+			err, _ := seen.(error)
+			return err
+		}
 	}
-	compiledStatements.Store(statement, err)
+	err := shell.CheckCanRun(context.Background(), words, reach, shell.TurnWrites{Mode: mode, Serves: serves})
+	if readOnly {
+		admittedStatements.Store(key, err)
+	}
 	return err
 }
