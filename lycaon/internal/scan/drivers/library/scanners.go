@@ -133,15 +133,20 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	}
 
 	sr := scalibr.New().Scan(ctx, cfg)
-	if err := validateScalibrResult(sr); err != nil {
+	// A canceled plugin reports the cancellation as an error of the file it was at.
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	findings, gaps := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
+	gaps, err := scalibrGaps(sr, scan.DiagnosticSubject{Stream: scan.DiagnosticReport, Categories: s.Categories()})
+	if err != nil {
+		return nil, err
+	}
+	findings, unmatched := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
 	return &scanoutput.Result{
 		FindingsCount: len(findings),
 		Categories:    s.Categories(),
 		Findings:      findings,
-		Warnings:      gaps,
+		Warnings:      append(gaps, unmatched...),
 	}, nil
 }
 

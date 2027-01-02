@@ -2,6 +2,7 @@ package secretmatch
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -148,6 +149,31 @@ func TestDeclaredEvidenceMatchesAFourDigitPIN(t *testing.T) {
 	guessed := harvestMatcher(t, HarvestedValue{Name: "PIN", Container: ".env", Secret: pin})
 	if noisy := guessed.ScreenContext(context.Background(), "pin is "+pin+" today"); len(noisy) != 0 {
 		t.Fatalf("guessed 4-digit PIN unexpectedly matched: %+v", noisy)
+	}
+}
+
+// A value that brings its spellings is found exactly where one without them is,
+// under both floors, and spellings of other bytes are not used.
+func TestKeptSpellingsFindWhatTheValueFinds(t *testing.T) {
+	for _, secret := range []string{"abcd", "line one & more\nsecond line <2>\nabc", `pass "word" 'x' \ 42`, "🙂🙂🙂🙂λλλλ"} {
+		text := strings.Join(append(EncodedForms(secret), secret, "second line <2>", "stale-value"), "\n")
+		for _, protected := range []bool{false, true} {
+			bare := HarvestedValue{Name: "key", Secret: secret, Fingerprint: "sf1_x", RuleID: HarvestRuleID, NonDisclosable: protected}
+			want := harvestMatcher(t, bare).ScreenContext(t.Context(), text)
+			if long := len([]rune(secret)) >= MinHarvestNeedleRunes; (protected || long) != (len(want) > 0) {
+				t.Fatalf("%q protected=%v: %d hits", secret, protected, len(want))
+			}
+			for _, kept := range []*Spellings{SpellingsOf(secret), SpellingsOf("stale-value")} {
+				value := bare
+				value.Spellings = kept
+				m := harvestMatcher(t, value)
+				for range 2 {
+					if got := m.ScreenContext(t.Context(), text); !slices.Equal(got, want) {
+						t.Fatalf("%q protected=%v: got %+v, want %+v", secret, protected, got, want)
+					}
+				}
+			}
+		}
 	}
 }
 

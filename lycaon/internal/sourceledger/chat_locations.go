@@ -84,7 +84,7 @@ func enclosingWorkTreeOrDir(path string) string {
 			}
 			continue
 		}
-		if refused, _ := confine.GrantedWriteRootRefused(dir); refused {
+		if refused, _ := confine.GrantedWriteRootRefused(dir, ""); refused {
 			return containing
 		}
 		return dir

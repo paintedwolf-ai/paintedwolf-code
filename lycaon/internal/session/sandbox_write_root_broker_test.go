@@ -304,7 +304,7 @@ func TestWriteRootAuthorizeAsksForStoreAncestorAndDisclosesProtected(t *testing.
 	}
 
 	// The installed lease passes the granted lane.
-	if err := confine.ValidateGrantedWriteRoots(rt.SessionWriteRoots("sess", "")); err != nil {
+	if err := confine.ValidateGrantedWriteRoots(rt.SessionWriteRoots("sess", ""), ""); err != nil {
 		t.Fatalf("granted lease refused by the boundary: %v", err)
 	}
 }
@@ -658,7 +658,7 @@ func TestWriteRootBrokerRejectsInvalidAttachedAuthority(t *testing.T) {
 func TestWriteRootBrokerReviewsAncestorOfControlPlane(t *testing.T) {
 	ancestor := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(ancestor, "state"))
-	if refused, code := confine.GrantedWriteRootRefused(ancestor); refused {
+	if refused, code := confine.GrantedWriteRootRefused(ancestor, ""); refused {
 		t.Fatalf("the reviewed root was refused: %q", code)
 	}
 	// Under D4, an ancestor of the control plane is reviewed like any ordinary

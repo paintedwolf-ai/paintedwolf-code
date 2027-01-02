@@ -585,7 +585,9 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 			code = policycode.SandboxControlPlaneDenied
 		}
 		if !code.IsZero() {
-			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path}
+			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path,
+				DenyReadAsks: !pathWrite && code == policycode.SandboxControlPlaneDenied &&
+					confine.ExactReadAsks(path, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot)}
 		}
 	}
 	return nil
