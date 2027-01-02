@@ -251,10 +251,10 @@
       "summary": "The process_handle {{ paintedwolf.handle }} is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
     },
     "CAPTURE_PROCESS_PORT_CONFLICT": {
-      "branch_instruction": "Do not capture from a port answered by another process or stop that other process",
+      "branch_instruction": "{% if paintedwolf.answer_addresses %}Use the literal address where the process answers, or move it to a free port{% else %}{% if paintedwolf.owned_addresses %}Do not capture from a port answered by another process or stop that other process{% else %}Check the process output, or omit process_handle when another service serves the port{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% endif %}."
+      "summary": "Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% else %}, and process_handle {{ paintedwolf.handle }} is not listening on port {{ paintedwolf.port }}{% endif %}."
     },
     "CAPTURE_PROJECT_DIR_INVALID": {
       "branch_instruction": "Fix project_dir",

@@ -29,6 +29,7 @@ var (
 	KeyAgentType                                = NewFactKey[string]("paintedwolf.agent_type", oarcore.TypeString)
 	KeyAllowed                                  = NewFactKey[string]("paintedwolf.allowed", oarcore.TypeString)
 	KeyAnchor                                   = NewFactKey[string]("paintedwolf.anchor", oarcore.TypeString)
+	KeyAnswerAddresses                          = NewFactKey[string]("paintedwolf.answer_addresses", oarcore.TypeString)
 	KeyAppStorage                               = NewFactKey[bool]("paintedwolf.app_storage", oarcore.TypeBool)
 	KeyApprovalExpired                          = NewFactKey[bool]("paintedwolf.approval_expired", oarcore.TypeBool)
 	KeyApprovalRefusedAutomatically             = NewFactKey[bool]("paintedwolf.approval_refused_automatically", oarcore.TypeBool)
