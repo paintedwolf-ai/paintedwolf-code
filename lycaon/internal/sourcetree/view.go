@@ -51,7 +51,7 @@ type View struct {
 	prepareCancel context.CancelFunc
 	prepareError  error
 	// unread names the folders whose last listing failed.
-	unread map[Address]bool
+	unread unreadFolders
 	// remounting is set while open workers without a mount are leased again.
 	remounting bool
 }
@@ -71,7 +71,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		revision:       uuid.NewString(),
 		loading:        make(map[Address]struct{}),
 		relistPending:  make(map[Address]bool),
-		unread:         make(map[Address]bool),
+		unread:         make(unreadFolders),
 		demandReleases: make(map[string]func()),
 		workersByKey:   make(map[string]WorkerWorkspace),
 		workerMounts:   make(map[string]*workerMount),
@@ -492,7 +492,7 @@ func (v *View) load(root sourcecatalog.Root, dir string, relist bool) {
 		}
 		listing, err := observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
 		v.mu.Lock()
-		noteUnread(v.unread, address, listing, err)
+		v.unread.note(address, listing, err)
 		if !v.closed && v.relistPending[address] {
 			delete(v.relistPending, address)
 			relist = true
