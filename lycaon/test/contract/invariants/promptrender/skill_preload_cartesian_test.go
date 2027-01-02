@@ -120,7 +120,12 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 				Catalog:    cat,
 			})
 			testutil.FailErr(t, "build native runtime", err)
-			testutil.FailErr(t, "register web tools", webresearch.RegisterToolsWithFactory(rt.Registry, webresearch.ToolDeps{}, nil))
+			crawler := webresearch.NewCrawler(nil)
+			testutil.FailErr(t, "register web tools", webresearch.RegisterToolsWithFactory(rt.Registry, webresearch.ToolDeps{
+				Crawler:     crawler,
+				Discovery:   webresearch.NewDiscovery(crawler),
+				FetchBudget: webresearch.NewFetchBudget(webresearch.DefaultFetchURLLimits()),
+			}, nil))
 			st := storetest.New(t, testdbseed.DefaultProjectID)
 			mgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, rt.Registry)
 			mgr.SetEffectiveCatalogDeps(root, cat, nil)
