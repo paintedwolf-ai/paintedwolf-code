@@ -15,7 +15,9 @@ import (
 const defaultWalkMaxMatches = 1000
 
 // WalkSearch searches supported source files in path order.
-// Parser failures return an error rather than an empty match set.
+// Truncated reports that the result is incomplete: a limit ended the search or
+// a file could not be read. Parser failures return an error rather than an
+// empty match set.
 func WalkSearch(ctx context.Context, req WalkRequest) (files []FileMatches, truncated bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -44,6 +46,7 @@ func WalkSearch(ctx context.Context, req WalkRequest) (files []FileMatches, trun
 		out          []FileMatches
 		totalMatches int
 		matchTrunc   bool
+		unread       bool
 		searchErr    error
 	)
 
@@ -58,10 +61,13 @@ func WalkSearch(ctx context.Context, req WalkRequest) (files []FileMatches, trun
 		if matchTrunc {
 			return repomap.ErrWalkStop
 		}
-		fileOut, perr := searchFile(ctx, req, relSlash, absPath, maxMatches-totalMatches)
+		fileOut, fileUnread, perr := searchFile(ctx, req, relSlash, absPath, maxMatches-totalMatches)
 		if perr != nil {
 			searchErr = perr
 			return repomap.ErrWalkStop
+		}
+		if fileUnread {
+			unread = true
 		}
 		if len(fileOut.Matches) == 0 {
 			return nil
@@ -81,29 +87,32 @@ func WalkSearch(ctx context.Context, req WalkRequest) (files []FileMatches, trun
 		return nil, false, searchErr
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	truncated = matchTrunc || stats.FilesCapHit
+	truncated = matchTrunc || stats.FilesCapHit || stats.UnobservedFiles > 0 || unread
 	return out, truncated, nil
 }
 
-func searchFile(ctx context.Context, req WalkRequest, relSlash, absPath string, room int) (out FileMatches, err error) {
+func searchFile(ctx context.Context, req WalkRequest, relSlash, absPath string, room int) (out FileMatches, unread bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			out, err = FileMatches{}, sourceAnalysisRecovered("file search for "+relSlash, req.LangName, 0, r)
+			out, unread, err = FileMatches{}, false, sourceAnalysisRecovered("file search for "+relSlash, req.LangName, 0, r)
 		}
 	}()
 	if room <= 0 {
-		return FileMatches{}, nil
+		return FileMatches{}, false, nil
 	}
 	if _, ok := SupportedLanguage(req.LangName, relSlash); !ok {
-		return FileMatches{}, nil
+		return FileMatches{}, false, nil
 	}
 	content, err := os.ReadFile(absPath)
 	if err != nil {
-		return FileMatches{}, nil
+		if errors.Is(err, os.ErrNotExist) {
+			return FileMatches{}, false, nil
+		}
+		return FileMatches{}, true, nil
 	}
 	doc, _, err := textfile.Open(content, textfile.LimitsForRaw(repomap.DefaultWalkMaxFileBytes))
 	if err != nil {
-		return FileMatches{}, nil
+		return FileMatches{}, true, nil
 	}
 	res, err := Run(ctx, Request{
 		LangName: req.LangName,
@@ -112,14 +121,14 @@ func searchFile(ctx context.Context, req WalkRequest, relSlash, absPath string, 
 		Pattern:  req.Pattern,
 	})
 	if err != nil {
-		return FileMatches{}, err
+		return FileMatches{}, false, err
 	}
 	if len(res.Matches) == 0 {
-		return FileMatches{}, nil
+		return FileMatches{}, false, nil
 	}
 	matches := res.Matches
 	if len(matches) > room {
 		matches = matches[:room]
 	}
-	return FileMatches{Path: relSlash, Language: res.Language, Matches: matches}, nil
+	return FileMatches{Path: relSlash, Language: res.Language, Matches: matches}, false, nil
 }

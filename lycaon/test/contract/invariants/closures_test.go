@@ -237,3 +237,119 @@ func send(n *Nudges) {
 		})
 	}
 }
+
+const (
+	toolContractSource = "lycaon/internal/toolcontract/contract.go"
+	toolTableSource    = "lycaon/internal/toolcontract/contracts.generated.go"
+	operationManifest  = "lycaon/config/packs/painted-wolf/platform/tools/native-operations.yaml"
+)
+
+const everyContractFact = `Owner: "o", Reversibility: ReversibilityRecoverable, Batch: BatchShared, ` +
+	`BatchConcurrencyLimit: 2, Lifecycle: LifecycleReadOnly, AskAllowed: true, Capabilities: CapabilitySocket, ` +
+	`FileChangeWhenArg: "dest", ChunkablePayload: true, SurveyNeutral: true, SessionScope: SessionScopeAddressed, ` +
+	`SocketArg: "s", BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, ` +
+	`SecretReferenceArgs: []string{"c"}, KeystrokeArg: "k", DisplayOnlyArgs: []string{"d"}`
+
+func toolContractTree() map[string]string {
+	return map[string]string{
+		toolContractSource: `package toolcontract
+
+type (
+	Reversibility int
+	BatchPolicy   int
+	Lifecycle     int
+	Capability    uint64
+	SessionScope  string
+	SecretSurface string
+	Class         uint64
+)
+
+const (
+	ReversibilityRecoverable Reversibility = 0
+	BatchShared              BatchPolicy   = 1
+	LifecycleReadOnly        Lifecycle     = 0
+	CapabilitySocket         Capability    = 1
+	SessionScopeAny          SessionScope  = ""
+	SessionScopeAddressed    SessionScope  = "addressed"
+	SecretSurfaceFile        SecretSurface = "file"
+	SecretSurfaceMCP         SecretSurface = "mcp"
+	ClassPollsWork           Class         = 1
+	ClassProcessControl      Class         = 2
+)
+
+type Contract struct {
+	Owner                  string
+	Reversibility          Reversibility
+	Batch                  BatchPolicy
+	BatchConcurrencyLimit  int
+	Lifecycle              Lifecycle
+	AskAllowed             bool
+	Capabilities           Capability
+	FileChangeWhenArg      string
+	ChunkablePayload       bool
+	SurveyNeutral          bool
+	SessionScope           SessionScope
+	SocketArg              string
+	BoundedInProcess       bool
+	SecretReferenceSurface SecretSurface
+	SecretReferenceArgs    []string
+	KeystrokeArg           string
+	DisplayOnlyArgs        []string
+}
+`,
+		toolTableSource: `package toolcontract
+
+var compiledContracts = map[string]Contract{
+	"wait":   {` + everyContractFact + `},
+	"signal": {Owner: "o", Capabilities: 0},
+}
+
+var compiledClassMembers = map[Class][]string{
+	ClassPollsWork:      {"wait"},
+	ClassProcessControl: {"signal"},
+}
+`,
+		operationManifest: "operations:\n  processes: [signal]\n",
+	}
+}
+
+func TestToolContractFactsFailClosed(t *testing.T) {
+	t.Parallel()
+	clean := toolContractTree()
+	edit := func(file, from, to string) map[string]string {
+		return invariantstest.With(clean, map[string]string{file: strings.Replace(clean[file], from, to, 1)})
+	}
+	rule := invariantstest.Rule(t, closure.Family, "tool-contract-facts-have-members")
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, clean), rule), invariantstest.Passes, 0)
+	for name, files := range map[string]map[string]string{
+		"an unset field":                        edit(toolTableSource, "SurveyNeutral: true, ", ""),
+		"a flag that only an operation carries": edit(toolTableSource, `KeystrokeArg: "k", `, ""),
+		"a value without a member":              edit(toolContractSource, "LifecycleReadOnly        Lifecycle     = 0", "LifecycleReadOnly        Lifecycle     = 0\n\tLifecycleGone Lifecycle = 1"),
+		"a class that holds only operations":    edit(toolTableSource, `{"wait"}`, `{"signal"}`),
+		"a field without a reader":              edit(toolContractSource, "SurveyNeutral          bool", "SurveyNeutral          bool\n\tHeld bool"),
+	} {
+		if name == "a flag that only an operation carries" {
+			files[toolTableSource] = strings.Replace(files[toolTableSource], `Capabilities: 0}`, `Capabilities: 0, KeystrokeArg: "k"}`, 1)
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 1)
+		})
+	}
+}
+
+func TestToolReachFailsClosed(t *testing.T) {
+	t.Parallel()
+	const reader = "lycaon/internal/kick/kick.go"
+	asks := func(tool string) string {
+		return "package kick\n\nimport \"github.com/lycaon/lycaon/internal/toolreach\"\n\nfunc ask(r toolreach.Request) bool { return r.Status(\"" + tool + "\") == 1 }\n"
+	}
+	clean := invariantstest.With(toolContractTree(), map[string]string{
+		"lycaon/internal/toolreach/reach.go": "package toolreach\n\ntype Request struct{}\n\nfunc (r Request) Status(tool string) int { return 0 }\n",
+		reader:                               asks("wait"),
+	})
+	rule := invariantstest.Rule(t, closure.Family, "tool-reach-is-asked-about-catalog-tools")
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, clean), rule), invariantstest.Passes, 0)
+	seeded := invariantstest.With(clean, map[string]string{reader: asks("signal")})
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, seeded), rule), invariantstest.Violates, 1)
+}

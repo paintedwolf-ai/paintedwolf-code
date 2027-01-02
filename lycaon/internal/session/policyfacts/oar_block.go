@@ -261,9 +261,6 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveSourceParsingFeedback(gc, raised)
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool)
-	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {
-		loopguard.ObserveFruitlessSearch(gc, run, tool, pattern)
-	}
 	if raised.Succeeded() {
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
@@ -357,15 +354,6 @@ func (m *Service) deliverToolPolicy(ctx context.Context, anchor string, gc *oar.
 		return "", guidance.ToolResultFacts{ContentReplaced: true, Outcome: api.ToolResultOutcomeError}
 	}
 	return m.feedback.DeliverPostToolResult(ctx, anchor, output, res)
-}
-
-// fruitlessSearchRun reads question-specific counts without recording an attempt.
-func (m *Service) fruitlessSearchRun(sess *api.Session, tool string, args map[string]any) (int, string) {
-	if m == nil || sess == nil || m.doomLoop == nil {
-		return 0, ""
-	}
-	pattern, _ := args["pattern"].(string)
-	return m.doomLoop.FruitlessSearchRun(sess.ID, tool, args), pattern
 }
 
 // ContentBlock returns the rendered refusal when a content anchor blocks.

@@ -147,27 +147,27 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		"paintedwolf.tool_is_task":    true,
 		"tool_payload_chunkable":      true,
 		"paintedwolf.tool_is_program": true,
-		"reason":                      "unpaginated_survey",
+		"reason":                      "opaque_overflow",
 	})
-	if diag["paintedwolf.unpaginated_survey"] == true {
+	if diag["paintedwolf.opaque_overflow"] == true {
 		t.Fatal("diagnostic text acquired the authority of a scope observation")
 	}
 	for _, tc := range []struct {
 		output string
 		want   bool
 	}{
-		{`{"matches":[{"line":1}]}`, true},
-		{"plain text", false},
+		{`{"matches":[{"line":1}]}`, false},
+		{"plain text", true},
 	} {
-		code, data := tooloutput.ClassifyEmitReject("grep", nil, tc.output, 1)
+		code, data := tooloutput.ClassifyEmitReject("command", tc.output, 1)
 		if code.IsZero() {
 			t.Fatalf("no overflow for output %q", tc.output)
 		}
-		for _, reason := range []string{"", "opaque_overflow", "unrelated"} {
+		for _, reason := range []string{"", "structured_spill_cap", "unrelated"} {
 			data["reason"] = reason
 			projected := DiagnosticFactsFromData(data)
-			if got := projected["paintedwolf.unpaginated_survey"]; got != tc.want {
-				t.Errorf("output %q with reason %q: unpaginated survey = %v, want %v", tc.output, reason, got, tc.want)
+			if got := projected["paintedwolf.opaque_overflow"]; got != tc.want {
+				t.Errorf("output %q with reason %q: opaque overflow = %v, want %v", tc.output, reason, got, tc.want)
 			}
 		}
 	}

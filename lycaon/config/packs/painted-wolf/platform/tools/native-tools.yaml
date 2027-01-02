@@ -307,17 +307,6 @@ tool_classes:
     - page_open
     - measure_page
 
-# Pagination arguments checked when an unpaginated survey call overflows.
-# Codegen: ./task codegen:native-tool-contracts
-paginated_arguments:
-  grep: [offset, max_matches]
-  find: [offset, max_results]
-  list_dir: [offset, max_entries]
-  read: [offset, limit, symbol, ranges]
-  jq: [offset, limit]
-  git_status: [offset, limit, paths]
-  git_diff: [offset, limit, paths]
-
 # Classes of the record writes that do what a tool of the class does.
 # Codegen: ./task codegen:native-tool-contracts
 row_operation_classes:

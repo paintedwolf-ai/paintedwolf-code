@@ -111,8 +111,6 @@ type ToolProperties struct {
 	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
 	// ChunkablePayload names tools whose arguments can be split across calls.
 	ChunkablePayload []string `yaml:"chunkable_payload"`
-	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
-	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
 	KeystrokeArg map[string]string `yaml:"keystroke_arg"`
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
@@ -681,11 +679,6 @@ func validateToolArgList(field string, entries map[string][]string, known func(s
 // ValidateSocketArg checks known tool names and non-empty argument names.
 func (c Config) ValidateSocketArg(known func(string) bool) error {
 	return validateToolArg("socket_arg", c.SocketArg, known)
-}
-
-// ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
-func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
-	return validateToolArgList("paginated_arguments", c.Properties.PaginatedArguments, known)
 }
 
 // ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.

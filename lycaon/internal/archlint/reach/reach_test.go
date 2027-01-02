@@ -33,14 +33,21 @@ func fixtureFindings(t *testing.T, queried ...string) map[string]string {
 	return keys
 }
 
-func TestRunReportsUnreachableFunctionsKeysAndTables(t *testing.T) {
+func TestRunReportsUnreachableDeclarationsKeysAndTables(t *testing.T) {
 	keys := fixtureFindings(t, "example.com/fixture/store.querySchema")
 	want := []string{
 		"dead-func example.com/fixture/store.WithTenant",
+		"dead-func example.com/fixture/store.liveRepo.Stats",
 		"dead-func example.com/fixture/store.memoryRepo.Extra",
 		"dead-func example.com/fixture/store.unusedLinux@platform_darwin.go",
 		"dead-func example.com/fixture/store.unusedLinux@platform_linux.go",
 		"dead-func example.com/fixture/orphan.Unused",
+		"unused-declaration example.com/fixture/orphan.Limit",
+		"unused-declaration example.com/fixture/store.impl",
+		"unused-declaration example.com/fixture/store.memoryRepo",
+		"unused-declaration example.com/fixture/store.sealed",
+		"unused-declaration example.com/fixture/store.selfNode",
+		"unused-declaration example.com/fixture/store.tenantLimit",
 		"unset-context-key example.com/fixture/store.tenantKey",
 		"write-only-column cache.stamp",
 		"write-only-column tags.note",

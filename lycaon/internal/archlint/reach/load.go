@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/archlint"
+
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 )
@@ -29,6 +31,10 @@ type loadedProgram struct {
 	repoInterfaces []*types.Interface
 	pkgStructs     map[*types.Package][]*types.Named
 	embedded       map[types.Object]string
+	declared       map[string]archlint.Finding
+	rootDeclUses   map[string]bool
+	funcDeclUses   map[token.Position][]string
+	declDeps       map[string][]string
 }
 
 type pkgImporter map[string]*types.Package
@@ -125,10 +131,14 @@ func loadProgram(cfg Config, goos string, named namedFuncs) (*loadedProgram, err
 	prog := ssa.NewProgram(fset, ssa.InstantiateGenerics)
 	prog.CreatePackage(types.Unsafe, nil, nil, true)
 	out := &loadedProgram{
-		prog:       prog,
-		interfaces: map[*types.Package][]*types.Interface{},
-		pkgStructs: map[*types.Package][]*types.Named{},
-		embedded:   map[types.Object]string{},
+		prog:         prog,
+		interfaces:   map[*types.Package][]*types.Interface{},
+		pkgStructs:   map[*types.Package][]*types.Named{},
+		embedded:     map[types.Object]string{},
+		declared:     map[string]archlint.Finding{},
+		rootDeclUses: map[string]bool{},
+		funcDeclUses: map[token.Position][]string{},
+		declDeps:     map[string][]string{},
 	}
 
 	typed := map[string]*types.Package{"unsafe": types.Unsafe}
@@ -158,7 +168,7 @@ func loadProgram(cfg Config, goos string, named namedFuncs) (*loadedProgram, err
 		if p.Module != nil && p.Module.GoVersion != "" {
 			tc.GoVersion = "go" + p.Module.GoVersion
 		}
-		info := newTypesInfo(inBuild)
+		info := newTypesInfo(inBuild, reported)
 		if err := types.NewChecker(tc, fset, tpkg, info).Files(files); err != nil {
 			return nil, fmt.Errorf("%s: %w", p.PkgPath, err)
 		}
@@ -171,6 +181,9 @@ func loadProgram(cfg Config, goos string, named namedFuncs) (*loadedProgram, err
 		}
 		if reported {
 			collectReported(tpkg, files, info, out)
+		}
+		if inBuild || reported {
+			collectDeclarations(cfg, fset, files, info, reported, out)
 		}
 		if inBuild {
 			ssaPkg := prog.CreatePackage(tpkg, files, info, true)
@@ -262,11 +275,15 @@ func parsePackageFiles(fset *token.FileSet, filenames []string, keepComments boo
 	return files, nil
 }
 
-func newTypesInfo(full bool) *types.Info {
+func newTypesInfo(full, reported bool) *types.Info {
 	if !full {
-		return &types.Info{
+		info := &types.Info{
 			Defs: make(map[*ast.Ident]types.Object),
 		}
+		if reported {
+			info.Uses = make(map[*ast.Ident]types.Object)
+		}
+		return info
 	}
 	return &types.Info{
 		Types:        make(map[ast.Expr]types.TypeAndValue),

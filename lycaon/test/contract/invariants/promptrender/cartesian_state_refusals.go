@@ -38,7 +38,6 @@ func stateRefusals() []stateRefusal {
 		{code: policycode.CoordinatorReadOutsideScope, state: "recovery data", tool: "command", role: "coordinator", data: map[string]any{"path": "notes/.recovery/a", "patterns_list": "", "reason": "recovery_data"}, names: []string{"notes/.recovery/a"}},
 		{code: policycode.CoordinatorReadOutsideScope, state: "no readable patterns", tool: "command", role: "coordinator", data: map[string]any{"path": "src/one.go", "patterns_list": ""}, names: []string{"src/one.go"}},
 		{code: policycode.CwdScratchNotVerification, state: "scratch", tool: "command", data: map[string]any{"cwd": "$scratch/a"}, names: []string{"$scratch/a"}},
-		{code: policycode.ToolResultTooLarge, state: "pages left out", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "unpaginated_survey", "unpaginated_survey": true, "missing_args": "offset"}, names: []string{"900", "100", "offset"}},
 		{code: policycode.ToolResultTooLarge, state: "structured", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "structured_spill_cap"}, names: []string{"900", "100"}},
 		{code: policycode.ToolResultTooLarge, state: "text", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "opaque_overflow", "opaque_overflow": true}, names: []string{"900", "100"}},
 	}

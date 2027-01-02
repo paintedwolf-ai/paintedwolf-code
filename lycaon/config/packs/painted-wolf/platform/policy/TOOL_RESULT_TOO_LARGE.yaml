@@ -3,7 +3,7 @@ id: TOOL_RESULT_TOO_LARGE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.missing_args, paintedwolf.opaque_overflow, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unpaginated_survey]
+requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.opaque_overflow, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "TOOL_RESULT_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -13,11 +13,11 @@ message: 'tool result is {{ paintedwolf.bytes }} bytes; spill cap is {{ paintedw
 what: '{{ tool }} returned {{ paintedwolf.bytes }} bytes, above the {{ paintedwolf.cap }}-byte output cap without a continuation receipt; delivery of that payload was refused.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}The call ended before the output check, with the outcome {{ paintedwolf.execution_outcome }}. This refusal does not undo completed changes or establish that nothing ran.'
 why: Output admission bounds retained data and requires a bounded, truthful result.
-fix: Inspect existing results and the current state before choosing another operation. Do not repeat a mutation merely to obtain smaller output. {% if paintedwolf.unpaginated_survey %}Use an independent bounded survey with pagination{% if paintedwolf.missing_args %} ({{ paintedwolf.missing_args }}){% endif %} or a tighter scope. {% else %}{% if paintedwolf.opaque_overflow %}Use an existing process handle or retained log only if one was actually returned. A new command must be independently needed and bound its output; piping a mutating command through a text limiter does not make replay safe. {% else %}Use an independently safe observation with a smaller result budget.{% endif %}{% endif %} Report any unavailable result as a limitation; do not invent a spill path or continuation cursor.
+fix: Inspect existing results and the current state before choosing another operation. Do not repeat a mutation merely to obtain smaller output. {% if paintedwolf.opaque_overflow %}Use an existing process handle or retained log only if one was actually returned. A new command must be independently needed and bound its output; piping a mutating command through a text limiter does not make replay safe. {% else %}Use an independently safe observation with a smaller result budget. {% endif %}Report any unavailable result as a limitation; do not invent a spill path or continuation cursor.
 instead: Preserve completed work; recover observations without replaying side effects
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [opaque_overflow, projected_wire_exceeds_cap, provenance_frame_exceeds_cap, structured_json_cannot_fit_cap, structured_spill_cap, unpaginated_survey]
+  values: [opaque_overflow, projected_wire_exceeds_cap, provenance_frame_exceeds_cap, structured_json_cannot_fit_cap, structured_spill_cap]
   words:
     opaque_overflow:
       cause: The command output exceeded the delivery cap without a continuation handle.
@@ -29,18 +29,7 @@ x-paintedwolf-reasons:
       cause: The structured result could not be shortened to fit the output cap.
     structured_spill_cap:
       cause: The structured result exceeded the spill cap.
-    unpaginated_survey:
-      cause: The survey omitted pagination bounds and exceeded the output cap.
 x-paintedwolf-scenarios:
-  - id: unpaginated_survey
-    vars:
-      execution_outcome: completed
-      bytes: 70000000
-      cap: 67108864
-      missing_args: offset, max_matches
-      profile: coordinator
-      reason: unpaginated_survey
-      tool: grep
   - id: opaque_overflow
     vars:
       execution_outcome: completed

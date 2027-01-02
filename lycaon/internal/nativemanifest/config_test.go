@@ -226,17 +226,13 @@ func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
 
 func TestToolPropertiesValidation(t *testing.T) {
 	known := func(tool string) bool {
-		return tool == "read" || tool == "terminal_send" || tool == "python"
+		return tool == "terminal_send" || tool == "python"
 	}
 	valid := nativemanifest.Config{
 		Properties: nativemanifest.ToolProperties{
-			PaginatedArguments: map[string][]string{"read": {"offset", "limit"}},
-			KeystrokeArg:       map[string]string{"terminal_send": "input"},
-			DisplayOnlyArgs:    map[string][]string{"python": {"purpose"}},
+			KeystrokeArg:    map[string]string{"terminal_send": "input"},
+			DisplayOnlyArgs: map[string][]string{"python": {"purpose"}},
 		},
-	}
-	if err := valid.ValidatePaginatedArguments(known); err != nil {
-		t.Fatalf("valid paginated_arguments failed: %v", err)
 	}
 	if err := valid.ValidateKeystrokeArg(known); err != nil {
 		t.Fatalf("valid keystroke_arg failed: %v", err)
@@ -250,13 +246,12 @@ func TestToolPropertiesValidation(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"paginated unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"unknown": {"offset"}}}}).ValidatePaginatedArguments(known), "unknown tool"},
-		{"paginated empty list", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {}}}}).ValidatePaginatedArguments(known), "requires at least one argument"},
-		{"paginated empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {" "}}}}).ValidatePaginatedArguments(known), "empty argument name"},
-		{"paginated dup arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {"offset", "offset"}}}}).ValidatePaginatedArguments(known), "duplicate argument"},
 		{"keystroke unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"unknown": "input"}}}).ValidateKeystrokeArg(known), "unknown tool"},
 		{"keystroke empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"terminal_send": " "}}}).ValidateKeystrokeArg(known), "empty argument name"},
 		{"display unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"unknown": {"purpose"}}}}).ValidateDisplayOnlyArgs(known), "unknown tool"},
+		{"display empty list", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"python": {}}}}).ValidateDisplayOnlyArgs(known), "requires at least one argument"},
+		{"display empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"python": {" "}}}}).ValidateDisplayOnlyArgs(known), "empty argument name"},
+		{"display dup arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"python": {"purpose", "purpose"}}}}).ValidateDisplayOnlyArgs(known), "duplicate argument"},
 	}
 	for _, tc := range cases {
 		if tc.err == nil || !strings.Contains(tc.err.Error(), tc.want) {

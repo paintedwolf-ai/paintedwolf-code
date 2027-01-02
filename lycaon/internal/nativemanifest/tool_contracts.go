@@ -160,7 +160,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
-			PaginatedArguments:     append([]string(nil), c.Properties.PaginatedArguments[tool]...),
 			KeystrokeArg:           strings.TrimSpace(c.Properties.KeystrokeArg[tool]),
 			DisplayOnlyArgs:        append([]string(nil), c.Properties.DisplayOnlyArgs[tool]...),
 		})
@@ -196,8 +195,6 @@ type ToolContractRow struct {
 	SecretReferenceSurface string
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface is SecretSurfaceFile.
 	SecretReferenceArgs []string
-	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
-	PaginatedArguments []string
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.

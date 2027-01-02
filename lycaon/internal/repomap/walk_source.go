@@ -137,7 +137,9 @@ func WalkSourceFiles(ctx context.Context, opts SourceWalkOptions, visit func(rel
 			}
 			fi, err := e.DirEntry.Info()
 			if err != nil {
-				stats.UnobservedFiles++
+				if !errors.Is(err, os.ErrNotExist) {
+					stats.UnobservedFiles++
+				}
 				return sandbox.SurveyContinue, nil
 			}
 			if fi.Size() > maxBytes {

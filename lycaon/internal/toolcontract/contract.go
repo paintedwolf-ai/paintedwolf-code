@@ -228,8 +228,6 @@ type Contract struct {
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface
 	// is SecretSurfaceFile. Empty resolves across the entire argument tree.
 	SecretReferenceArgs []string
-	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
-	PaginatedArguments []string
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.

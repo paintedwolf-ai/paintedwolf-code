@@ -23,7 +23,7 @@ import (
 )
 
 // Family is the closure rule table.
-var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWalkRules, []invariants.Invariant{
+var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWalkRules, toolContractRules, []invariants.Invariant{
 	{Name: "unsettled-worker-wakes-reach-waits", Claim: "Worker wakes identify unsettled jobs and reach subscribed waits.", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Nudges.Nudge")}, Check: unsettledWorkerWakesReachWaits},
 	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/session/workeroutcomes", "StateReader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},

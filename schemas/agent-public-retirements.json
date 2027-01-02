@@ -297,6 +297,18 @@
       "version": 1,
       "summary": "Host-cycle closeout checks apply through shared assignment report eligibility gating regardless of whether tools ran in the turn."
     },
+    "paintedwolf.fruitless_search_run": {
+      "version": 1,
+      "summary": "The count of empty searches for one pattern across scopes is retired with the search tools that carried a pattern argument; each search states in its own result what it covered."
+    },
+    "paintedwolf.missing_args": {
+      "version": 1,
+      "summary": "The list of bounding arguments a survey call left out is retired with the search and diff tools that declared them."
+    },
+    "paintedwolf.unpaginated_survey": {
+      "version": 1,
+      "summary": "The flag marking an unpaginated survey overflow is retired with the paginated survey tools that produced it."
+    },
     "paintedwolf.max_pairs": {
       "version": 1,
       "summary": "Host fact of type int; no observation was declared."
@@ -752,6 +764,18 @@
       },
       "paintedwolf.turn_tools": {
         "content_contract": "paintedwolf.turn_tools",
+        "version": 1
+      },
+      "paintedwolf.fruitless_search_run": {
+        "content_contract": "paintedwolf.fruitless_search_run",
+        "version": 1
+      },
+      "paintedwolf.missing_args": {
+        "content_contract": "paintedwolf.missing_args",
+        "version": 1
+      },
+      "paintedwolf.unpaginated_survey": {
+        "content_contract": "paintedwolf.unpaginated_survey",
         "version": 1
       },
       "paintedwolf.max_pairs": {

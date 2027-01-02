@@ -1,5 +1,6 @@
-// Package reach finds production code no shipped program reaches: functions,
-// context keys read but never set, and tables and columns nothing reads.
+// Package reach finds production code no shipped program reaches: functions and
+// other declarations, context keys read but never set, and tables and columns
+// nothing reads.
 //
 // A program is loaded once per target GOOS without tests. A function is dead
 // only when every GOOS that compiles it leaves it unreachable from the roots.
@@ -22,7 +23,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/archlint"
 
-	"golang.org/x/tools/go/callgraph/rta"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 )
@@ -78,6 +78,8 @@ type pass struct {
 	keysRead  map[string]archlint.Finding
 	embedded  map[types.Object]string // //go:embed variables → their file's text
 	queried   map[sqlText]bool        // scoped schemas Config.Queried names
+	declared  map[string]archlint.Finding
+	used      map[string]bool
 	product   productFlow
 	config    configFlow
 }
@@ -107,6 +109,7 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 	}
 	out := deadFuncs(passes)
 	out = append(out, unsetKeys(passes)...)
+	out = append(out, unusedDeclarations(passes)...)
 	if (cfg.Emitters != nil || cfg.ConfigFields) && len(cfg.Product) == 0 {
 		return nil, fmt.Errorf("reach: product checks need product roots")
 	}
@@ -163,10 +166,12 @@ func load(cfg Config, goos string, named namedFuncs) (*pass, error) {
 		keysRead:  map[string]archlint.Finding{},
 		embedded:  loaded.embedded,
 		queried:   queriedTexts(cfg.Queried, loaded.embedded),
+		declared:  map[string]archlint.Finding{},
+		used:      map[string]bool{},
 	}
 
 	{
-		res := rta.Analyze(loaded.roots, false)
+		res := reachedFrom(prog, loaded.roots)
 		reachablePos := map[token.Position]bool{}
 		for fn := range res.Reachable {
 			if fn.Pos().IsValid() {
@@ -199,6 +204,7 @@ func load(cfg Config, goos string, named namedFuncs) (*pass, error) {
 				p.reachable[s.key] = true
 			}
 		}
+		resolveUsedDeclarations(loaded, reachablePos, p)
 	}
 	// Release type-graph references before product RTA and before returning
 	// the pass so go/types graphs are not pinned across GOOS iterations.
@@ -208,9 +214,13 @@ func load(cfg Config, goos string, named namedFuncs) (*pass, error) {
 	loaded.interfaces = nil
 	loaded.repoInterfaces = nil
 	loaded.pkgStructs = nil
+	loaded.declared = nil
+	loaded.rootDeclUses = nil
+	loaded.funcDeclUses = nil
+	loaded.declDeps = nil
 
 	if len(loaded.productRoots) > 0 {
-		productRes := rta.Analyze(loaded.productRoots, false)
+		productRes := reachedFrom(prog, loaded.productRoots)
 		p.product = scanProduct(prog, productRes, cfg)
 		if cfg.ConfigFields {
 			p.config = scanConfig(prog, productRes, cfg)

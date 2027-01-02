@@ -399,7 +399,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"unpaginated_survey":    true,
+		"opaque_overflow":       true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 
@@ -418,8 +418,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	if act["fire_count"] != int64(5) {
 		t.Fatalf("fire_count = %v, want 5", act["fire_count"])
 	}
-	if act["paintedwolf.unpaginated_survey"] != true {
-		t.Fatalf("legitimate diagnostic flag unpaginated_survey = %v, want true", act["paintedwolf.unpaginated_survey"])
+	if act["paintedwolf.opaque_overflow"] != true {
+		t.Fatalf("legitimate diagnostic flag opaque_overflow = %v, want true", act["paintedwolf.opaque_overflow"])
 	}
 	if _, exists := act["paintedwolf.undeclared_extra_key"]; exists {
 		t.Fatal("undeclared diagnostic key must not be published as an OAR fact")

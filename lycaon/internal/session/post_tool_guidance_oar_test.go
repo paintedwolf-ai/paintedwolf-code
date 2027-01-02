@@ -88,61 +88,6 @@ func TestDoomLoopWarnBannerFiresOnOARPath(t *testing.T) {
 	}
 }
 
-// TestFruitlessSearchBannerFiresOnOARPath verifies that the third fruitless
-// search for one question carries guidance even when the arguments differ.
-func TestFruitlessSearchBannerFiresOnOARPath(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	guard := loopguard.NewMemoryDoomLoopGuard()
-	mgr.SetDoomLoopGuard(guard)
-	sess := &api.Session{ID: "sess-1"}
-	ctx := context.Background()
-
-	rewordings := []map[string]any{
-		{"pattern": "hardenSpawn|reapProcessGroup", "path": "lycaon", "path_glob": "*.go"},
-		{"pattern": "hardenSpawn|reapProcessGroup", "path": "lycaon"},
-		{"pattern": "hardenSpawn|reapProcessGroup", "path": "lycaon", "include_hidden": true},
-	}
-	var out string
-	for _, args := range rewordings {
-		if _, err := guard.RecordSearchOutcome(ctx, sess.ID, "grep", args, false); err != nil {
-			testutil.FailErr(t, "record fruitless", err)
-		}
-		body, post := mgr.ToolPolicy.AfterTool(ctx, sess, "grep", args, `{"matches":[]}`, 1, guidance.ToolResultFacts{})
-		out = body + post.HostNote
-	}
-	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
-		t.Fatalf("third fruitless rewording carried no banner: %q", out)
-	}
-}
-
-func TestFruitlessRecallBannerFiresWithRecallWordingOnOARPath(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	guard := loopguard.NewMemoryDoomLoopGuard()
-	mgr.SetDoomLoopGuard(guard)
-	sess := &api.Session{ID: "sess-recall"}
-	ctx := context.Background()
-
-	queries := []map[string]any{
-		{"query": "nonexistentQuery", "limit": 5},
-		{"query": "nonexistentQuery", "limit": 10},
-		{"query": "nonexistentQuery", "limit": 20},
-	}
-	var out string
-	for _, args := range queries {
-		if _, err := guard.RecordSearchOutcome(ctx, sess.ID, "recall", args, false); err != nil {
-			testutil.FailErr(t, "record fruitless recall", err)
-		}
-		body, post := mgr.ToolPolicy.AfterTool(ctx, sess, "recall", args, `{"results":[]}`, 1, guidance.ToolResultFacts{})
-		out = body + post.HostNote
-	}
-	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_RECALL") {
-		t.Fatalf("third fruitless recall carried no recall banner: %q", out)
-	}
-	if strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
-		t.Fatalf("fruitless recall fired generic search banner: %q", out)
-	}
-}
-
 // TestDoomLoopWarnBannerQuietBelowThreshold keeps the warn from firing on the
 // first call of a pair — a single repeat is normal tool use, not a loop.
 func TestDoomLoopWarnBannerQuietBelowThreshold(t *testing.T) {

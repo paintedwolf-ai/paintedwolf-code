@@ -151,3 +151,61 @@ func TestRepomapWalkSourceFilesVisitsGoFiles(t *testing.T) {
 		t.Fatalf("visited %d go files", n)
 	}
 }
+
+func TestWalkSearchSaysWhenAFileWasNotRead(t *testing.T) {
+	dir := t.TempDir()
+	writeWalkFile(t, dir, "ok.go", "package main\n\nfunc main() { fmt.Println(1) }\n")
+	testutil.FailErr(t, "write undecodable source", os.WriteFile(filepath.Join(dir, "bad.go"), []byte("package bad\x00\xff\xfe\x81"), 0o644))
+
+	files, truncated, err := WalkSearch(t.Context(), WalkRequest{
+		Root:      dir,
+		Recursive: true,
+		Pattern:   `fmt.Println($A)`,
+	})
+	testutil.FailErr(t, "WalkSearch", err)
+	if len(files) != 1 || len(files[0].Matches) != 1 || !truncated {
+		t.Fatalf("files = %+v truncated = %v, want 1 match in ok.go and incomplete", files, truncated)
+	}
+}
+
+func TestWalkSearchSaysWhenAFileExceedsWalkByteLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeWalkFile(t, dir, "ok.go", "package main\n\nfunc main() { fmt.Println(1) }\n")
+	big := make([]byte, repomap.DefaultWalkMaxFileBytes+1)
+	for i := range big {
+		big[i] = ' '
+	}
+	testutil.FailErr(t, "write oversized source", os.WriteFile(filepath.Join(dir, "big.go"), big, 0o644))
+
+	files, truncated, err := WalkSearch(t.Context(), WalkRequest{
+		Root:      dir,
+		Recursive: true,
+		Pattern:   `fmt.Println($A)`,
+	})
+	testutil.FailErr(t, "WalkSearch", err)
+	if len(files) != 1 || len(files[0].Matches) != 1 || !truncated {
+		t.Fatalf("files = %+v truncated = %v, want 1 match in ok.go and incomplete", files, truncated)
+	}
+}
+
+func TestWalkSearchTreatsDeletedFileAsGoneNotUnread(t *testing.T) {
+	dir := t.TempDir()
+	writeWalkFile(t, dir, "ok.go", "package main\n\nfunc main() { fmt.Println(1) }\n")
+	writeWalkFile(t, dir, "vanished.go", "package main\n\nfunc vanished() { fmt.Println(2) }\n")
+
+	files, truncated, err := WalkSearch(t.Context(), WalkRequest{
+		Root:      dir,
+		Recursive: true,
+		Pattern:   `fmt.Println($A)`,
+		PathIncluded: func(relSlash string, isDir bool) bool {
+			if !isDir && relSlash == "vanished.go" {
+				_ = os.Remove(filepath.Join(dir, "vanished.go"))
+			}
+			return true
+		},
+	})
+	testutil.FailErr(t, "WalkSearch", err)
+	if len(files) != 1 || len(files[0].Matches) != 1 || truncated {
+		t.Fatalf("files = %+v truncated = %v, want 1 match in ok.go and complete", files, truncated)
+	}
+}

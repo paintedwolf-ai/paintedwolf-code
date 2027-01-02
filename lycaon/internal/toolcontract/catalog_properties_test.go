@@ -17,9 +17,6 @@ func TestCatalogPropertiesMatchManifest(t *testing.T) {
 		if !ok {
 			t.Fatalf("Lookup(%q) missing", name)
 		}
-		if !slices.Equal(contract.PaginatedArguments, cfg.Properties.PaginatedArguments[name]) {
-			t.Errorf("%s PaginatedArguments = %v, want %v", name, contract.PaginatedArguments, cfg.Properties.PaginatedArguments[name])
-		}
 		if contract.KeystrokeArg != cfg.Properties.KeystrokeArg[name] {
 			t.Errorf("%s KeystrokeArg = %q, want %q", name, contract.KeystrokeArg, cfg.Properties.KeystrokeArg[name])
 		}

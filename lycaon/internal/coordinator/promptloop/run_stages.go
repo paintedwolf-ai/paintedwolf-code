@@ -100,13 +100,10 @@ type turnBatchState struct {
 	parked               bool
 	tasksDispatchedCount int
 	// Read-only streaks count consecutive batches that observed without acting.
-	readOnlyBatches        int
-	readOnlyStreakTools    []string
-	surveyStreakNudged     int
-	statusCursorNextOffset *int
-	statusCursorPaths      []string
-	statusCursorGroupDepth int
-	turnSurfaceID          string
+	readOnlyBatches     int
+	readOnlyStreakTools []string
+	surveyStreakNudged  int
+	turnSurfaceID       string
 	turnToolPlan           toolsurface.Plan
 	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable

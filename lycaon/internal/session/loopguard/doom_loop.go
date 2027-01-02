@@ -2,9 +2,6 @@ package loopguard
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -27,41 +24,10 @@ const DoomLoopMaxCodeRepeats = 3
 type DoomLoopGuard interface {
 	promptloop.DoomLoopGuard
 	CodeRejectResponses(sessionID, tool, code string) int
-	FruitlessSearchRun(sessionID, tool string, args map[string]any) int
 	SetPageTargetResolver(func(sessionID, pageID string) string)
 	SetReviewIntentResolver(func(context.Context, string) (string, error))
 	SetOutsideStateResolver(func(context.Context, string) (string, bool, error))
 	SetProgressPrerequisiteResolver(func(context.Context, string) (progress.PrerequisiteState, error))
-}
-
-// doomLoopQuestionArgs identifies a search question independently of scope and pagination.
-var doomLoopQuestionArgs = map[string][]string{
-	toolcontract.ToolGrep: {"pattern", "case_insensitive", "structural", "lang"},
-	toolcontract.ToolFind: {"name_glob", "pattern", "type"},
-}
-
-// doomLoopQuestionKey excludes scope and pagination from tracked search identity.
-func doomLoopQuestionKey(tool string, args map[string]any) (string, bool) {
-	name := strings.ToLower(strings.TrimSpace(tool))
-	keys, ok := doomLoopQuestionArgs[name]
-	if !ok {
-		return "", false
-	}
-	question := make(map[string]any, len(keys))
-	for _, key := range keys {
-		if v, present := args[key]; present {
-			question[key] = v
-		}
-	}
-	if len(question) == 0 {
-		return "", false
-	}
-	b, err := json.Marshal(question)
-	if err != nil {
-		return "", false
-	}
-	sum := sha256.Sum256(append([]byte(name), b...))
-	return fmt.Sprintf("%x", sum[:8]), true
 }
 
 // doomLoopFingerprintArgs excludes display copy and idle waits from invocation identity.

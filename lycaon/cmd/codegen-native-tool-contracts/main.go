@@ -169,7 +169,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateSecretReferenceSurface,
 		cfg.ValidateSecretReferenceArgs,
 		cfg.ValidateGrantIdentityNeutralArgs,
-		cfg.ValidatePaginatedArguments,
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
 		cfg.ValidateMultiRoot,
@@ -301,7 +300,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(surface)
 	}
 	writeStringListField(b, "SecretReferenceArgs", row.SecretReferenceArgs)
-	writeStringListField(b, "PaginatedArguments", row.PaginatedArguments)
 	if row.KeystrokeArg != "" {
 		b.WriteString(", KeystrokeArg: ")
 		b.WriteString(strconv.Quote(row.KeystrokeArg))

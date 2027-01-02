@@ -130,7 +130,6 @@ var producerFacts = map[string]bool{
 var DoomFacts = []string{"paintedwolf.repeat_count", "paintedwolf.repeated_rejection_code", "paintedwolf.deferred_unactivated"}
 
 // fruitlessSearchFact counts the searches for one question that found nothing.
-const fruitlessSearchFact = "paintedwolf.fruitless_search_run"
 
 // confineFacts are the execution facts ObserveConfine publishes from a
 // confined invocation's observation.
@@ -602,7 +601,6 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
 			casegen.Knob{Name: "check_unverifiable", Facts: []string{"paintedwolf.check_unverifiable"}, Values: []any{false, true}},
-			casegen.Knob{Name: "fruitless_searches", Facts: []string{fruitlessSearchFact}, Values: []any{0, 3}},
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
 				Name: "worktree", Facts: []string{"paintedwolf.worktree_stale_paths", "paintedwolf.worktree_leftover_paths", "paintedwolf.worktree_conflict_paths"},
@@ -992,7 +990,6 @@ type occurrence struct {
 	referenceStream       string
 	checkUnverifiable     bool
 	count                 int
-	fruitlessSearches     int
 	content               string
 	harvested             bool
 	ignored               bool
@@ -1089,8 +1086,6 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "session":
 			o.noSession = !v.(bool)
 
-		case name == "fruitless_searches":
-			o.fruitlessSearches = v.(int)
 		case name == "count":
 			o.count = v.(int)
 		case name == "args":
@@ -1298,12 +1293,6 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			facts.IndexWatch = snap
 		}
 		args := maps.Clone(o.args)
-		for range o.fruitlessSearches {
-			args["query"], args["pattern"] = "x", "x"
-			if _, err := h.DoomLoop.RecordSearchOutcome(cctx, o.sessID, o.tool, args, false); err != nil {
-				return err
-			}
-		}
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, args, "ok", o.count, facts)
 	case entryPublication:
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", 1, PublicationFacts(o.referenceStream))
