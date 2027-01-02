@@ -230,7 +230,11 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				pyArgs := map[string]any{"code": `import sqlite3; sqlite3.connect("$db/hidden-label.db").execute("select secret_row from hidden_table")`}
 				pyObs := h.ObserveRejectedToolOnce(ctx, cell, recipient, pyID, "python", pyArgs, withEffects(rejection, "python"))
 				pyLabel := fmt.Sprintf("database/python/%+v/%v/%s", variant, committed, cell.Label)
-				if pyObs.Kind != cmdObs.Kind || pyObs.Code != cmdObs.Code || pyObs.Body != cmdObs.Body {
+				wantBody := cmdObs.Body
+				if cmdObs.Code == policycode.SessionAskModeActive.String() {
+					wantBody = strings.ReplaceAll(wantBody, "Agent-mode command call", "Agent-mode python call")
+				}
+				if pyObs.Kind != cmdObs.Kind || pyObs.Code != cmdObs.Code || pyObs.Body != wantBody {
 					return fmt.Errorf("%s: python refusal differs from command:\n--- command (%v %s) ---\n%s\n--- python (%v %s) ---\n%s",
 						pyLabel, cmdObs.Kind, cmdObs.Code, cmdObs.Body, pyObs.Kind, pyObs.Code, pyObs.Body)
 				}

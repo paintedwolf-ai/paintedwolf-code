@@ -236,7 +236,7 @@ func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
 // through the same renderer.
 func TestPythonWorkerEvidenceHandleUnknownRendersFullRefusal(t *testing.T) {
 	ctx, parity := newRecordsParityFixture(t)
-	coded := &toolrejection.ToolReject{
+	coded := &recordrelations.RequestRefusedError{
 		Code: policycode.WorkerEvidenceHandleUnknown,
 		Data: map[string]any{
 			"offender_count":           1,
