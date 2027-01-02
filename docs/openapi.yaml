@@ -49341,7 +49341,8 @@ components:
             - workspace
             - loading
             - empty
-            - error
+            - unavailable
+          description: unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
         depth:
           type: integer
           minimum: 0
@@ -49354,9 +49355,6 @@ components:
         file_id:
           type: string
           format: uuid
-        error:
-          type: string
-          maxLength: 4096
         workspace_key:
           type: string
           format: uuid

@@ -120,7 +120,7 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 	return wire.SourceView{Tree: &wire.SourceTreeView{Kind: "tree", ID: view.id,
 		IntentRevision: intentRevision, ProjectionRevision: revision.Projection,
 		State: view.state, Extent: wireViewExtent(extent), ExpiresAt: view.expires, Failure: view.failure,
-		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), WorkerWorkspaces: workerWorkspaces, WorkersUnavailable: view.navigation.workersUnavailable, LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
+		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), WorkerWorkspaces: workerWorkspaces, WorkersUnavailable: view.navigation.workersUnavailable(), LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
 }
 
 // Lease renewals and pending reads can change while the same tree still serves frames.

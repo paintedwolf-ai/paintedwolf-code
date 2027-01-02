@@ -2043,6 +2043,62 @@ func (q *Queries) ListSessionEffectPathsUnder(ctx context.Context, arg ListSessi
 	return items, nil
 }
 
+const listSessionStoredFiles = `-- name: ListSessionStoredFiles :many
+SELECT e.root_id, e.path, e.op, v.content_sha256
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions v ON v.id = e.after_version_id
+WHERE o.project_id = ?1 AND o.session_id = ?2 AND o.session_id != ''
+  AND o.origin = 'agent' AND o.capture_quality = 'exact' AND o.cause IN ('agent_tool', 'agent_replacement')
+  AND e.op IN ('create', 'write', 'rename') AND e.entry_kind = 'file'
+  AND v.state = 'content' AND v.capture_state = 'stored' AND v.landing = 'working_file'
+ORDER BY v.seq
+`
+
+type ListSessionStoredFilesParams struct {
+	ProjectID string `json:"project_id"`
+	SessionID string `json:"session_id"`
+}
+
+type ListSessionStoredFilesRow struct {
+	RootID        string `json:"root_id"`
+	Path          string `json:"path"`
+	Op            string `json:"op"`
+	ContentSha256 string `json:"content_sha256"`
+}
+
+// ListSessionStoredFiles lists, in order, the file contents that the session's own
+// exact writes left in working files and that history holds. Git operations,
+// observed program changes, restores and edits held in an open document are not
+// among them.
+func (q *Queries) ListSessionStoredFiles(ctx context.Context, arg ListSessionStoredFilesParams) ([]ListSessionStoredFilesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionStoredFiles, arg.ProjectID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionStoredFilesRow
+	for rows.Next() {
+		var i ListSessionStoredFilesRow
+		if err := rows.Scan(
+			&i.RootID,
+			&i.Path,
+			&i.Op,
+			&i.ContentSha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceBlobGitOIDs = `-- name: ListSourceBlobGitOIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS shas

@@ -11543,15 +11543,15 @@ type SourceTreeReviewScope struct {
 
 // SourceTreeRow
 type SourceTreeRow struct {
-	Address  SourceTreeAddress `json:"address"`
-	Name     string            `json:"name"`
-	Kind     string            `json:"kind"`
-	Depth    int               `json:"depth"`
-	Expanded bool              `json:"expanded"`
-	Symlink  bool              `json:"symlink,omitempty"`
-	Deleted  bool              `json:"deleted,omitempty"`
-	FileID   string            `json:"file_id,omitempty"`
-	Error    string            `json:"error,omitempty"`
+	Address SourceTreeAddress `json:"address"`
+	Name    string            `json:"name"`
+	// unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
+	Kind     string `json:"kind"`
+	Depth    int    `json:"depth"`
+	Expanded bool   `json:"expanded"`
+	Symlink  bool   `json:"symlink,omitempty"`
+	Deleted  bool   `json:"deleted,omitempty"`
+	FileID   string `json:"file_id,omitempty"`
 	// Worker workspace key for kind: workspace rows.
 	WorkspaceKey   string               `json:"workspace_key,omitempty"`
 	WorkspaceState WorkerWorkspaceState `json:"workspace_state,omitempty"`

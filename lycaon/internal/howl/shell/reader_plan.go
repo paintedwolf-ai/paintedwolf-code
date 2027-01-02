@@ -78,7 +78,7 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 	err = r.s.meter(r.ctx, func(ctx context.Context) error {
 		plan, err := r.s.store.compile(ctx, text, toks)
 		if err != nil {
-			return err
+			return r.s.compileError(ctx, text, toks, err)
 		}
 		p.plan = plan
 		return nil

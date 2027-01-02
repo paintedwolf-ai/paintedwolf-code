@@ -186,6 +186,14 @@ func faultOf(e *jsonschema.ValidationError) Fault {
 	return faultAt(e, Fault{Kind: FaultOther, Want: []string{strings.Join(e.ErrorKind.KeywordPath(), "/")}})
 }
 
+// NeedsColumns reports a fault of the row itself that names no column to correct,
+// so that only the columns the row may have explain it.
+func NeedsColumns(faults []Fault) bool {
+	return slices.ContainsFunc(faults, func(fault Fault) bool {
+		return fault.Column == "" && (fault.Kind == FaultUnknown || len(fault.Names) == 0)
+	})
+}
+
 // Columns names the columns that faults are about, each once: where the row lacks
 // columns, those.
 func Columns(faults []Fault) []string {

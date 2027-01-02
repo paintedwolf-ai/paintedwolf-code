@@ -54,7 +54,7 @@ values:
     status: 409
     comment: >-
       Numeric source coordinates or intent refer to an outdated revision.
-    groups: [source_view_moved, source_view_retryable]
+    groups: [notice_rail_suppressed, source_view_moved, source_view_retryable]
   - id: source_view_capacity
     groups: [source_interest_backoff]
     status: 503

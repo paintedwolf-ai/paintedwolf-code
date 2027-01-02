@@ -50,7 +50,7 @@ type managedView struct {
 	mu           sync.Mutex
 	accessOrigin AccessOrigin
 	repos        map[string]*initializedRepo
-	start        *repoStart
+	starts       map[string]*repoStart
 	released     bool
 }
 
@@ -147,6 +147,7 @@ func (view *managedView) resolvePaths() {
 }
 
 func registerManagedView(m *Manager, view *managedView) {
+	view.starts = make(map[string]*repoStart)
 	view.resolvePaths()
 	m.mu.Lock()
 	m.views[view.viewID] = view
@@ -236,17 +237,22 @@ func openForHost(ctx context.Context, m *Manager, view *managedView, repoRel str
 	return err
 }
 
-// GitReady reports whether the repository that holds qpath is ready. Asking starts nothing.
-func (m *Manager) GitReady(viewID string, qpath layeredfs.QualifiedPath) bool {
-	view, err := viewServingRoot(m, viewID, qpath.RootID)
-	if err != nil {
-		return false
+// UnpreparedRepository describes a repository's .git folder while the repository is not ready. Asking
+// starts nothing.
+func (m *Manager) UnpreparedRepository(viewID string, qpath layeredfs.QualifiedPath) (layeredfs.LowerEntry, bool) {
+	repoRel, sub, isGit := splitGitRelPath(qpath.Rel)
+	if !isGit || sub != "." {
+		return layeredfs.LowerEntry{}, false
 	}
-	repoRel, _, _ := splitGitRelPath(qpath.Rel)
-	view.mu.Lock()
-	defer view.mu.Unlock()
-	repo := view.repos[cleanSlashRel(repoRel)]
-	return repo != nil && repo.verified
+	view, err := viewServingRoot(m, viewID, qpath.RootID)
+	if err != nil || view.materialized || !view.unprepared(cleanSlashRel(repoRel)) {
+		return layeredfs.LowerEntry{}, false
+	}
+	source, found := view.sourceRepository(repoRel)
+	if !found {
+		return layeredfs.LowerEntry{}, false
+	}
+	return gitFolderEntry(fileInfoToLowerEntry(source)), true
 }
 
 // CheckNativeToolPath enforces the native file-tool restriction on direct .git mutations.
@@ -300,7 +306,7 @@ func (m *Manager) ReleaseView(viewID string) error {
 	if !ok {
 		return errors.Join(releaseErrs...)
 	}
-	view.endStart()
+	view.endStarts()
 	view.mu.Lock()
 	type repoLease struct {
 		repo    *initializedRepo
@@ -391,7 +397,7 @@ func (view *managedView) knownGitDir(m *Manager, repoRel string) (gitDir string,
 			return "", false, repo.failure
 		}
 	}
-	if view.start != nil {
+	if _, hasStart := view.starts[repoRel]; hasStart || view.starts["."] != nil {
 		return "", false, layeredfs.ErrGitPending
 	}
 	return "", false, nil

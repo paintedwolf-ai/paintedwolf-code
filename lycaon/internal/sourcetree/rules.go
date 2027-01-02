@@ -3,6 +3,7 @@ package sourcetree
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -220,6 +221,23 @@ func (r *Rules) Derived() []Address {
 		}
 	})
 	return out
+}
+
+// sameIntent reports whether both hold the same published rules.
+func (r *Rules) sameIntent(other *Rules) bool {
+	if r.root == other.root {
+		return true
+	}
+	published := func(rules *Rules) []ruleValue {
+		var out []ruleValue
+		visitRules(rules.root, func(value ruleValue) {
+			if !value.derived {
+				out = append(out, value)
+			}
+		})
+		return out
+	}
+	return slices.Equal(published(r), published(other))
 }
 
 func (r *Rules) Clone() Rules { return *r }

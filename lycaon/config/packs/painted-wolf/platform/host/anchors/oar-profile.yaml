@@ -895,6 +895,9 @@ host_facts:
  - name: paintedwolf.brief_limit
    type: int
    diagnostic: true
+ - name: paintedwolf.record_columns
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.record_relation
    type: string
    diagnostic: true
@@ -1004,6 +1007,60 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_limit_filters
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_bracket_column
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_bracket_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_fault_before
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_fault_column
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_fault_ended
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_function
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_fault_name
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_quote
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_fault_text
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_missing_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_missing_table
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_parameter_missing
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_parameter_other_form
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_parameter_unsupported
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_parameter_values
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_parameters
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_parameters_differ
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_columns_named
    type: int

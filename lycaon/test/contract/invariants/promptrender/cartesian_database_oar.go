@@ -475,12 +475,42 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		databaseStopCase{kind: shell.BudgetExceeded, progress: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path", "version"}, Err: limit}},
 		databaseStopCase{kind: shell.Filling, progress: &relation.Filling{Read: 1, Total: 3}},
 	)
+	cases = append(cases, sqlFaultStates()...)
 	records, err := recordsStops()
 	if err != nil {
 		return nil, err
 	}
 	refused, err := relationRefusals()
 	return slices.Concat(cases, records, refused), err
+}
+
+// sqlFaultStates are the states of a statement that SQLite does not compile. A
+// statement with a secret has no place, and only one that ends early or has an
+// error of use has an open bracket or a name.
+func sqlFaultStates() []databaseStopCase {
+	at, bracket := shell.Place{Line: 3, Column: 14}, &shell.Place{Line: 2, Column: 5}
+	var out []databaseStopCase
+	for _, fault := range []*shell.SQLFaultError{
+		{Kind: shell.SQLEnded}, {Kind: shell.SQLEnded, At: at, Before: "VALUES (1"},
+		{Kind: shell.SQLEnded, At: at, Before: "VALUES (1", Bracket: bracket},
+		{Kind: shell.SQLQuoteOpen}, {Kind: shell.SQLQuoteOpen, At: at, Text: "'it", Before: "VALUES ("},
+		{Kind: shell.SQLUnexpected}, {Kind: shell.SQLUnexpected, At: at, Text: "FORM"}, {Kind: shell.SQLUnexpected, At: at, Text: "FORM", Before: "SELECT a b"},
+	} {
+		out = append(out, databaseStopCase{kind: shell.Syntax, progress: fault})
+	}
+	for _, wrong := range []*shell.ParameterError{
+		{Parameters: 2, Values: 1}, {Parameters: 1, Values: 1, Missing: ":name"},
+		{Parameters: 1, Values: 1, Missing: "?", OtherForm: true}, {Missing: "?1", Unsupported: true},
+	} {
+		out = append(out, databaseStopCase{kind: shell.Syntax, progress: wrong})
+	}
+	for _, kind := range []shell.SQLFaultKind{shell.SQLNameUnresolved, shell.SQLFunctionRefused, shell.SQLPartRefused} {
+		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind}},
+			databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind, At: at, Text: "titel", Before: "SELECT"}})
+	}
+	return append(out,
+		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
+		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}})
 }
 
 // relationRefusals refuses writes of a record relation for every reason that the

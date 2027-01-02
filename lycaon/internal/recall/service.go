@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SnippetMaxChars bounds one snippet.
@@ -20,7 +21,9 @@ const historyText = `COALESCE(NULLIF(content,''),json_extract(NULLIF(tool_result
 
 // historyReadable selects what this session showed its reader: the chat itself
 // and the workers' reports delivered into it, which the chat shows as cards.
-const historyReadable = `(search_visible OR NULLIF(worker_summary_json,'') IS NOT NULL)`
+// The host's card of a worker is drawn for the person; its agent made no such
+// call and has the report beside it.
+const historyReadable = `(search_visible OR NULLIF(worker_summary_json,'') IS NOT NULL) AND kind != '` + string(api.MessageKindWorkerCard) + `'`
 
 const historyCalls = `(SELECT json_group_array(json(json_remove(value,'$.extra_content','$.wire_id')))
   FROM json_each(COALESCE(NULLIF(tool_calls_json,''),'[]')))`
@@ -50,6 +53,7 @@ func compileContext(scope Scope) search.CompileContext {
 		SessionScope:     scope.Sessions,
 		RootSessionScope: scope.RootSession,
 		StoreOnly:        true,
+		WithoutKind:      api.MessageKindWorkerCard,
 		Budget:           search.BudgetInteractive,
 	}
 }
