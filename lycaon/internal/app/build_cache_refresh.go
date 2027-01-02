@@ -144,6 +144,123 @@ func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
 	return b.String()
 }
 
+// cacheRefreshScopes says which cached prefix a session's next request can reuse, and what it costs.
+type cacheRefreshScopes struct {
+	service    *llm.Service
+	sessions   tree.Reader
+	transcript sessionstore.TranscriptRepository
+	tracker    cost.CostTracker
+}
+
+func (c cacheRefreshScopes) base(ctx context.Context, sessionID, agentID string) (cacherefresh.ScopeFingerprint, *wire.Session, bool) {
+	var sess *wire.Session
+	if c.sessions != nil {
+		var err error
+		sess, err = c.sessions.Get(ctx, strings.TrimSpace(sessionID))
+		if err != nil || sess == nil || sess.ArchivedAt != nil || sess.Status == wire.SessionStatusError {
+			return cacherefresh.ScopeFingerprint{}, nil, false
+		}
+	}
+	var overrideProvider, overrideModel string
+	if sess != nil {
+		overrideProvider = strings.TrimSpace(sess.ProviderID)
+		overrideModel = strings.TrimSpace(sess.Model)
+	}
+	scope := c.service.LiveScopeForRoute(sessionID, agentID, overrideProvider, overrideModel)
+	if scope.ProviderID == "" || scope.Model == "" {
+		return cacherefresh.ScopeFingerprint{}, nil, false
+	}
+	if sess != nil {
+		scope.Policy = scope.Policy + "|" + sessionPolicyDigest(c.service, sess)
+		scope.ProjectID = strings.TrimSpace(sess.ProjectID)
+		scope.ParentSessionID = strings.TrimSpace(sess.ParentSessionID)
+	}
+	return scope, sess, true
+}
+
+// current captures the immutable origin proof watermarks directly onto
+// CandidatePrefix.Scope at foreground completion (zero evictable latch map).
+func (c cacheRefreshScopes) current(sessionID, agentID string) cacherefresh.ScopeFingerprint {
+	ctx := context.Background()
+	scope, sess, ok := c.base(ctx, sessionID, agentID)
+	if !ok {
+		return cacherefresh.ScopeFingerprint{}
+	}
+	if sess != nil {
+		if c.transcript == nil {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		boundOrd, _, _ := c.service.OriginPrefixBoundary(sessionID, agentID)
+		proof, err := c.transcript.PrefixRevision(ctx, sessionID, sessionstore.PrefixRevisionQuery{
+			BoundOrd:    boundOrd,
+			VerifySince: false,
+		})
+		if err != nil || !proof.PrefixPresent {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		scope.OriginBoundOrd = proof.BoundOrd
+		scope.OriginSeq = proof.CaptureSeq
+		scope.OriginPinned = true
+		scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|seq:%d|br:%s",
+			sessionID, sess.CompactionGeneration, sess.CurrentTurn,
+			proof.BoundOrd, proof.MinOrd, proof.CaptureSeq, proof.BoundRowDigest)
+	}
+	return scope
+}
+
+// verify checks live session, screening policy, and transcript content
+// against the immutable proof pinned on CandidatePrefix.Scope. It NEVER
+// rebaselines when pinned proof or route state is missing/evicted.
+func (c cacheRefreshScopes) verify(sessionID, agentID string, pinned cacherefresh.ScopeFingerprint) cacherefresh.ScopeFingerprint {
+	ctx := context.Background()
+	scope, sess, ok := c.base(ctx, sessionID, agentID)
+	if !ok {
+		return cacherefresh.ScopeFingerprint{}
+	}
+	if sess != nil {
+		if c.transcript == nil || !pinned.OriginPinned {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		proof, err := c.transcript.PrefixRevision(ctx, sessionID, sessionstore.PrefixRevisionQuery{
+			BoundOrd:    pinned.OriginBoundOrd,
+			SinceSeq:    pinned.OriginSeq,
+			VerifySince: true,
+		})
+		if err != nil || !proof.PrefixPresent || proof.OriginMutated {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		scope.OriginBoundOrd = pinned.OriginBoundOrd
+		scope.OriginSeq = pinned.OriginSeq
+		scope.OriginPinned = true
+		scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|seq:%d|br:%s",
+			sessionID, sess.CompactionGeneration, sess.CurrentTurn,
+			proof.BoundOrd, proof.MinOrd, pinned.OriginSeq, proof.BoundRowDigest)
+	}
+	return scope
+}
+
+func (c cacheRefreshScopes) rates(providerID, model string) cacherefresh.RateSpec {
+	est, err := c.tracker.Estimate(context.Background(), providerID, model, cost.TokenUsage{PromptTokens: 1})
+	if err != nil || est.RateSnapshot == nil {
+		return cacherefresh.RateSpec{}
+	}
+	r := est.RateSnapshot
+	if r.InputPer1K == nil || r.CacheReadPer1K == nil || r.CacheWritePer1K == nil || r.CacheWrite1HPer1K == nil {
+		return cacherefresh.RateSpec{}
+	}
+	rateCopy := *r
+	return cacherefresh.RateSpec{
+		Known:                    true,
+		BaseInputNanoPerToken:    int64(math.Round(*r.InputPer1K * 1e6)),
+		CacheReadNanoPerToken:    int64(math.Round(*r.CacheReadPer1K * 1e6)),
+		CacheWrite5MNanoPerToken: int64(math.Round(*r.CacheWritePer1K * 1e6)),
+		CacheWrite1HNanoPerToken: int64(math.Round(*r.CacheWrite1HPer1K * 1e6)),
+		RateSnapshot:             &rateCopy,
+		PricingSource:            est.PricingSource,
+		PricedAsOf:               est.PricedAsOf,
+	}
+}
+
 // wireCacheRefresh attaches production prompt-cache refresh to llm.Service
 // (arming Registry.SetForegroundDecorator) and binds the coordinator's durable
 // wait loop so eligible active host waits transfer prefixes and settle/cancel
@@ -176,114 +293,7 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 	}
 	headroom := newCacheRefreshHeadroomGuard(sessionReader, limitsReader, tracker)
 
-	buildBaseScope := func(ctx context.Context, sessionID, agentID string) (cacherefresh.ScopeFingerprint, *wire.Session, bool) {
-		var sess *wire.Session
-		if sessionReader != nil {
-			var err error
-			sess, err = sessionReader.Get(ctx, strings.TrimSpace(sessionID))
-			if err != nil || sess == nil || sess.ArchivedAt != nil || sess.Status == wire.SessionStatusError {
-				return cacherefresh.ScopeFingerprint{}, nil, false
-			}
-		}
-		var overrideProvider, overrideModel string
-		if sess != nil {
-			overrideProvider = strings.TrimSpace(sess.ProviderID)
-			overrideModel = strings.TrimSpace(sess.Model)
-		}
-		scope := svc.LiveScopeForRoute(sessionID, agentID, overrideProvider, overrideModel)
-		if scope.ProviderID == "" || scope.Model == "" {
-			return cacherefresh.ScopeFingerprint{}, nil, false
-		}
-		if sess != nil {
-			scope.Policy = scope.Policy + "|" + sessionPolicyDigest(svc, sess)
-			scope.ProjectID = strings.TrimSpace(sess.ProjectID)
-			scope.ParentSessionID = strings.TrimSpace(sess.ParentSessionID)
-		}
-		return scope, sess, true
-	}
-
-	// currentScope captures the immutable origin proof watermarks directly onto
-	// CandidatePrefix.Scope at foreground completion (zero evictable latch map).
-	currentScope := func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
-		ctx := context.Background()
-		scope, sess, ok := buildBaseScope(ctx, sessionID, agentID)
-		if !ok {
-			return cacherefresh.ScopeFingerprint{}
-		}
-		if sess != nil {
-			if transcriptRepo == nil {
-				return cacherefresh.ScopeFingerprint{}
-			}
-			boundOrd, _, _ := svc.OriginPrefixBoundary(sessionID, agentID)
-			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, sessionstore.PrefixRevisionQuery{
-				BoundOrd:    boundOrd,
-				VerifySince: false,
-			})
-			if err != nil || !proof.PrefixPresent {
-				return cacherefresh.ScopeFingerprint{}
-			}
-			scope.OriginBoundOrd = proof.BoundOrd
-			scope.OriginSeq = proof.CaptureSeq
-			scope.OriginPinned = true
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|seq:%d|br:%s",
-				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
-				proof.BoundOrd, proof.MinOrd, proof.CaptureSeq, proof.BoundRowDigest)
-		}
-		return scope
-	}
-
-	// verifyScope checks live session, screening policy, and transcript content
-	// against the immutable proof pinned on CandidatePrefix.Scope. It NEVER
-	// rebaselines when pinned proof or route state is missing/evicted.
-	verifyScope := func(sessionID, agentID string, pinned cacherefresh.ScopeFingerprint) cacherefresh.ScopeFingerprint {
-		ctx := context.Background()
-		scope, sess, ok := buildBaseScope(ctx, sessionID, agentID)
-		if !ok {
-			return cacherefresh.ScopeFingerprint{}
-		}
-		if sess != nil {
-			if transcriptRepo == nil || !pinned.OriginPinned {
-				return cacherefresh.ScopeFingerprint{}
-			}
-			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, sessionstore.PrefixRevisionQuery{
-				BoundOrd:    pinned.OriginBoundOrd,
-				SinceSeq:    pinned.OriginSeq,
-				VerifySince: true,
-			})
-			if err != nil || !proof.PrefixPresent || proof.OriginMutated {
-				return cacherefresh.ScopeFingerprint{}
-			}
-			scope.OriginBoundOrd = pinned.OriginBoundOrd
-			scope.OriginSeq = pinned.OriginSeq
-			scope.OriginPinned = true
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|seq:%d|br:%s",
-				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
-				proof.BoundOrd, proof.MinOrd, pinned.OriginSeq, proof.BoundRowDigest)
-		}
-		return scope
-	}
-
-	ratesFor := func(providerID, model string) cacherefresh.RateSpec {
-		est, err := tracker.Estimate(context.Background(), providerID, model, cost.TokenUsage{PromptTokens: 1})
-		if err != nil || est.RateSnapshot == nil {
-			return cacherefresh.RateSpec{}
-		}
-		r := est.RateSnapshot
-		if r.InputPer1K == nil || r.CacheReadPer1K == nil || r.CacheWritePer1K == nil || r.CacheWrite1HPer1K == nil {
-			return cacherefresh.RateSpec{}
-		}
-		rateCopy := *r
-		return cacherefresh.RateSpec{
-			Known:                    true,
-			BaseInputNanoPerToken:    int64(math.Round(*r.InputPer1K * 1e6)),
-			CacheReadNanoPerToken:    int64(math.Round(*r.CacheReadPer1K * 1e6)),
-			CacheWrite5MNanoPerToken: int64(math.Round(*r.CacheWritePer1K * 1e6)),
-			CacheWrite1HNanoPerToken: int64(math.Round(*r.CacheWrite1HPer1K * 1e6)),
-			RateSnapshot:             &rateCopy,
-			PricingSource:            est.PricingSource,
-			PricedAsOf:               est.PricedAsOf,
-		}
-	}
+	scopes := cacheRefreshScopes{service: svc, sessions: sessionReader, transcript: transcriptRepo, tracker: tracker}
 
 	mgr := svc.AttachCacheRefresh(b.startup.ctx, llm.CacheRefreshWiringConfig{
 		Clock:           clk,
@@ -295,9 +305,9 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		Tracker:         tracker,
 		SpendSettings:   headroom.SpendSettings,
 		ReserveHeadroom: headroom.ReserveHeadroom,
-		CurrentScope:    currentScope,
-		VerifyScope:     verifyScope,
-		RatesFor:        ratesFor,
+		CurrentScope:    scopes.current,
+		VerifyScope:     scopes.verify,
+		RatesFor:        scopes.rates,
 	})
 	if b.server.Coordinator != nil && b.server.Coordinator.CoordinatorLoop() != nil {
 		b.server.Coordinator.CoordinatorLoop().SetCacheRefresh(mgr)
