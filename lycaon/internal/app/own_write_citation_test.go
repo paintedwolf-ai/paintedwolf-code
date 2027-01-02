@@ -22,7 +22,13 @@ func TestAChatCitesTheLinesItWrote(t *testing.T) {
 		roots := evidence.CitationRoots{Roots: a.context.Source.Roots, ActiveRootID: a.context.Source.ActiveRootID, ProjectDir: a.dir}
 		return guidance.FindingCitation(roots, ev, path, line, "")
 	}
-	a.run(t, `sqlite3 "$db/records.db" "INSERT INTO plan(label) VALUES ('Write the files')"`)
+	for _, statement := range []string{
+		`INSERT INTO session_progress(session_id, workflow_run_id, updated_at, document_version, next_item_seq) VALUES (?, '', '2026-01-01T00:00:00Z', 1, 2)`,
+		`INSERT INTO session_progress_items(session_id, item_id, ord, state, label) VALUES (?, 'p1', 0, 'pending', 'Write the files')`,
+	} {
+		_, err := a.DB.ExecContext(t.Context(), statement, a.session.ID)
+		testutil.FailErr(t, "seed the plan", err)
+	}
 	a.run(t, "mkdir -p draft; cat > draft/index.html <<'HTML'\n<html>\n<body></body>\n</html>\nHTML")
 	a.python(t, "with open('notes.txt', 'w') as f:\n    f.write('one\\ntwo\\n')\n")
 	a.run(t, "sed -i 's/package a/package b/' a.go")
