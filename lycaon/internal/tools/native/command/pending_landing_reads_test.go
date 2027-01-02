@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -69,7 +70,7 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 			var programOut *tools.ToolInvocationOut
 			f := programtest.New(t, programtest.Options{
 				Context: func(_ string, tctx *tools.ToolContext) {
-					tctx.Host.RecordRequestsInto = func(out *tools.ToolInvocationOut) tools.RecordRequestSink {
+					tctx.Host.RecordRequestsInto = func(out *tools.ToolInvocationOut) *shell.RecordRequestHost {
 						programOut = out
 						out.MarkPendingLanding()
 						return nil
