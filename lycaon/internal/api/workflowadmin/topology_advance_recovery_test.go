@@ -709,7 +709,7 @@ type failOnceInvokeSettlement struct {
 	failed    bool
 }
 
-func (s *failOnceInvokeSettlement) ReconcileRun(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+func (s *failOnceInvokeSettlement) ReconcileRunWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
 	run, _ := s.runs.Get(ctx, runID)
 	s.mu.Lock()
 	shouldFail := !s.failed && run != nil && run.CurrentPhase == s.failPhase
@@ -718,9 +718,9 @@ func (s *failOnceInvokeSettlement) ReconcileRun(ctx context.Context, runID strin
 	}
 	s.mu.Unlock()
 	if shouldFail {
-		return nil, errors.New("transient invoke child failure")
+		return nil, 0, errors.New("transient invoke child failure")
 	}
-	return s.PhaseSettlement.ReconcileRun(ctx, runID)
+	return s.PhaseSettlement.ReconcileRunWithEntry(ctx, runID)
 }
 
 func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {

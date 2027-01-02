@@ -497,3 +497,138 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 		t.Fatalf("recovered run2 status = %q, want paused_on_child", recovered.Status)
 	}
 }
+
+type recordingWakeSettlement struct {
+	workflowphases.PhaseSettlement
+	wakes []recordedPhaseWork
+}
+
+func (r *recordingWakeSettlement) WakePhase(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
+	if run != nil {
+		r.wakes = append(r.wakes, recordedPhaseWork{
+			runID:     run.ID,
+			sessionID: run.SessionID,
+			phase:     run.CurrentPhase,
+			entryID:   entryID,
+		})
+	}
+	return r.PhaseSettlement.WakePhase(ctx, run, entryID)
+}
+
+func TestFinishPhaseEntryThreadsUpdatedEntryIDAfterImmediateChild(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "immediate-child-entry.db")
+	sessStore := store.NewSQL(sqlDB)
+	immediateChild := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "instant-child",
+		Version:  "1.0.0",
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "done", Terminal: true},
+		},
+	})
+	parentManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "parent-instant-child",
+		Version:  "1.0.0",
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "plan", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"plan_stub_valid"}, Next: "delegate"},
+			{
+				ID:            "delegate",
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "instant-child",
+					Version:    "1.0.0",
+					Blueprint:  workflowdef.ChildBlueprintNone,
+				},
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"child_run_complete"},
+				Next:         "review",
+			},
+			{ID: "review", Next: "done"},
+			{ID: "done", Terminal: true},
+		},
+	})
+	reg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): parentManifest,
+		workflowdef.ManifestKey(immediateChild.ID, immediateChild.Version): immediateChild,
+	})
+	hub := events.NewMemoryHub()
+	wfStore := workflowpersistence.New(sqlDB)
+	mgr := workflow.NewManager(wfStore, sessStore, reg, &events.Publisher{Hub: hub})
+	dir := t.TempDir()
+	workflowtest.WireBlueprintDeps(mgr, dir)
+
+	ctx := t.Context()
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "Create session", err)
+
+	run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID:      parentManifest.ID,
+		WorkflowVersion: parentManifest.Version,
+	})
+	testutil.FailErr(t, "StartHuman", err)
+
+	var delegateEntryID int64
+	mgr.Phases.PhaseEnterHook = func(_ context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+		if rc.RunID == run.ID && rc.Phase == "delegate" {
+			delegateEntryID = rc.EntryID
+		}
+		return nil
+	}
+
+	spy := &recordingWakeSettlement{PhaseSettlement: mgr.Phases.Settlement}
+	mgr.Phases.Settlement = spy
+
+	var ensured []recordedPhaseWork
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		ensured = append(ensured, recordedPhaseWork{
+			runID:     active.ID,
+			sessionID: active.SessionID,
+			phase:     active.CurrentPhase,
+			entryID:   req.EntryID,
+			nudge:     req.NudgeCoordinator,
+		})
+		if req.NudgeCoordinator {
+			return workflow.WakeOutcomeWoken, nil
+		}
+		return workflow.WakeOutcomeHeld, nil
+	}
+
+	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars", err)
+	vars = runstate.SetGateSatisfied(vars, "plan_stub_valid", true)
+	testutil.FailErr(t, "UpdateVars", wfStore.State.UpdateVars(ctx, run, sess.WorkspacePath, vars))
+
+	after, returnedEntryID, err := mgr.Phases.TryAutoAdvanceWithEntry(ctx, run.ID)
+	testutil.FailErr(t, "TryAutoAdvanceWithEntry", err)
+	if after == nil || after.Status != api.WorkflowRunStatusRunning || after.CurrentPhase != "review" {
+		t.Fatalf("after = %+v, want running in review", after)
+	}
+	reviewEntryID := committedEntryID(t, ctx, wfStore, after)
+	if delegateEntryID <= 0 || reviewEntryID <= delegateEntryID {
+		t.Fatalf("entry IDs: delegate=%d review=%d, want 0 < delegate < review", delegateEntryID, reviewEntryID)
+	}
+	if returnedEntryID != reviewEntryID {
+		t.Fatalf("TryAutoAdvanceWithEntry returned entryID = %d, want %d (delegate was %d)", returnedEntryID, reviewEntryID, delegateEntryID)
+	}
+	if len(spy.wakes) == 0 {
+		t.Fatal("expected WakePhase to be called for review")
+	}
+	lastWake := spy.wakes[len(spy.wakes)-1]
+	if lastWake.phase != "review" || lastWake.entryID != reviewEntryID {
+		t.Fatalf("WakePhase called with %+v, want phase=review entryID=%d", lastWake, reviewEntryID)
+	}
+	reviewNudges := 0
+	for _, call := range ensured {
+		if call.runID == run.ID && call.phase == "review" && call.nudge {
+			if call.entryID != reviewEntryID {
+				t.Fatalf("review wake entryID = %d, want %d", call.entryID, reviewEntryID)
+			}
+			reviewNudges++
+		}
+	}
+	if reviewNudges != 1 {
+		t.Fatalf("review nudges = %d, want 1", reviewNudges)
+	}
+}
