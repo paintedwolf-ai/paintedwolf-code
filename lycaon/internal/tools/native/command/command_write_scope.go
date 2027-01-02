@@ -3,7 +3,6 @@ package command
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -154,21 +153,9 @@ func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, t
 			"path":           path,
 			"tool":           tool,
 			"profile":        profileID,
-			"patterns_list":  formatGlobsMarkdown(globs),
+			"patterns_list":  toolrejection.PatternsList(globs),
 			"patterns_count": len(globs),
 			"kind":           "redirect",
 		},
 	}
-}
-
-func formatGlobsMarkdown(globs []string) string {
-	var b strings.Builder
-	for _, g := range globs {
-		g = strings.TrimSpace(g)
-		if g == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "- `%s`\n", g)
-	}
-	return strings.TrimRight(b.String(), "\n")
 }

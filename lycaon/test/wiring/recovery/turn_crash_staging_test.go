@@ -59,7 +59,7 @@ func waitForCrashStaging(t *testing.T, h *wiring.Harness, crashed map[string]str
 
 // waitForBlobQueueDrained returns once the background blob sweep settled every
 // queued blob, including those the snapshot sweep released during this boot.
-func waitForBlobQueueDrained(t *testing.T, h *Harness) {
+func waitForBlobQueueDrained(t *testing.T, h *wiring.Harness) {
 	t.Helper()
 	testutil.WaitFor(t, "source blob sweep drains its queue", func() bool {
 		var queued bool

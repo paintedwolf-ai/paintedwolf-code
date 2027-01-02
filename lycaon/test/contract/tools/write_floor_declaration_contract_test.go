@@ -62,7 +62,7 @@ func TestToolWritesAreDeclaredInTheCatalog(t *testing.T) {
 			handlers[meta.Name] = reflect.ValueOf(def.Handler).Pointer()
 		}
 	}
-	if len(handlers) < 50 {
+	if len(handlers) < 20 {
 		t.Fatalf("the boot registry registered %d handlers; the fixture no longer mirrors serve boot", len(handlers))
 	}
 

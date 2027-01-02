@@ -1,6 +1,6 @@
 # Terminal evidence reference
 
-Maintained sources of truth: `docs/tools.md` (Interactive exec) and `docs/grounding.md` (Surface verification). Capture built or changed terminal interfaces, including non-interactive CLI reports; routine test/build output alone needs no screen. Host approvals, confinement, secret guards, and grounding checks remain authoritative.
+Capture built or changed terminal interfaces, including non-interactive CLI reports; routine test/build output alone needs no screen.
 
 ## Choose the runner
 
@@ -24,7 +24,7 @@ Maintained sources of truth: `docs/tools.md` (Interactive exec) and `docs/ground
 
 1. Open with argv and an explicit working directory. Pin rows and columns when layout or wrapping is under review.
 2. Read the initial virtual screen, cursor, dimensions, and busy state.
-3. Send one bounded interaction at a time. Prefer named controls such as `Tab`, `Enter`, `Esc`, arrows, and `Ctrl-C`; send literal text only when it is non-secret.
+3. Send one bounded interaction at a time. Write a key as its name in braces, such as `{Tab}`, `{Enter}`, `{Esc}`, `{Up}` or `{Ctrl-C}`; anything else is typed as text. Type text only when it is no secret.
 4. Use `terminal_read` for incremental output and `terminal_snapshot` for the assertable settled screen.
 5. Retain snapshots before and after a transition when ordering or focus movement matters.
 6. Close the handle after the receipt is captured.

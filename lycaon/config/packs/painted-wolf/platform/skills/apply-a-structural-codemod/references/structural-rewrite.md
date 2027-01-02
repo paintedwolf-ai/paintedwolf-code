@@ -1,6 +1,6 @@
 # Structural rewrite reference
 
-Maintained sources of truth: command help for search and `sed` syntax, and the project's own verification policy for completion. Tool confinement, write scope, mutation receipts, and structured rejection `Code:` values remain authoritative.
+Take search and `sed` syntax from the help of the command, and the checks that finish the work from the project's own rules.
 
 ## Match shape
 

@@ -54,15 +54,15 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 			t.Errorf("facts missing %q", key)
 		}
 	}
-	if facts["profile_has_command"] != true {
-		t.Fatalf("profile_has_command = %#v with command offered", facts["profile_has_command"])
+	if facts["command_runs_programs"] != true {
+		t.Fatalf("command_runs_programs = %#v with command offered", facts["command_runs_programs"])
 	}
 	withoutTemplates, without := snapshot([]string{"web_search", "request_tools"})
 	if slices.Contains(withoutTemplates, "units/runner-operating-procedure.md") {
 		t.Fatalf("templates = %v without command", withoutTemplates)
 	}
-	if without["profile_has_command"] != false {
-		t.Fatalf("profile_has_command = %#v without command", without["profile_has_command"])
+	if without["command_runs_programs"] != false {
+		t.Fatalf("command_runs_programs = %#v without command", without["command_runs_programs"])
 	}
 }
 

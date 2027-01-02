@@ -325,6 +325,7 @@ func (s *frameState) setPipeStatus(status int) {
 // invokes no operation (assignments, builtin usage errors). It is not a child
 // execution and adds no trace event.
 func (f *frame) builtinStatus(loc commandsurface.SyntaxLocation, command string, status int) error {
+	f.work.note(false)
 	f.state.setPipeStatus(status)
 	return f.state.compoundStatus(loc, command, status)
 }

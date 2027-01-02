@@ -44,3 +44,21 @@ func TestPolicyUsesTheInvokedWorkerWorkspaceForEverySurface(t *testing.T) {
 	bound[0].Path = root.Path
 	policyReject(t, check(t.Context(), []agentpolicy.Target{{RootID: root.ID, Path: filepath.Join(branch, "new.go"), Mutation: true}}), "POLICY_CONTEXT_UNAVAILABLE")
 }
+
+// A worker's files can lie in its own scratch, alone or beside project files.
+func TestPathPolicyAcceptsFilesOfTheChatsOwnFolders(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	writePolicy(t, roots.roots[0].Path, "nested/AGENTS.md", "Nested policy")
+	for _, own := range []string{"$scratch/list.md", "${scratch}/list.md", "@scratch/list.md", "$scratch", "$scratch/*.md", "$output/list.md"} {
+		alone, err := m.forPaths(t.Context(), sess, []string{own})
+		testutil.FailErr(t, own, err)
+		if alone.Content != "" {
+			t.Errorf("%s alone brought project instructions", own)
+		}
+		beside, err := m.forPaths(t.Context(), sess, []string{own, "nested/new.go"})
+		testutil.FailErr(t, own+" beside a project file", err)
+		if !strings.Contains(beside.Content, "Nested policy") {
+			t.Errorf("%s hid the instructions of the project file beside it", own)
+		}
+	}
+}

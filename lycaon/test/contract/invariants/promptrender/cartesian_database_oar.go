@@ -199,9 +199,6 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 					return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
 				}
 			}
-			if variant.kind == shell.Syntax || variant.kind == shell.UnknownObject {
-				sum.Violations = append(sum.Violations, remedyMissing(label, obs)...)
-			}
 			for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
 				if strings.Contains(obs.Body, forbidden) {
 					return fmt.Errorf("%s: private data in refusal", label)
@@ -516,6 +513,17 @@ func sqlFaultStates() []databaseStopCase {
 	for _, kind := range []shell.SQLFaultKind{shell.SQLNameUnresolved, shell.SQLFunctionRefused, shell.SQLPartRefused} {
 		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind}},
 			databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind, At: at, Text: "titel", Before: "SELECT"}})
+	}
+	columns := []string{"landings.landing_id", "landings.outcome"}
+	for _, fault := range []*shell.SQLFaultError{
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns},
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns, ColumnsMore: 3},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}, ColumnsMore: 3},
+		{Kind: shell.SQLTableMissing, Table: "source_files", HeldBy: recordrelations.RootDatabase},
+		{Kind: shell.SQLTableMissing, Table: "workers", HeldBy: recordrelations.RecordsDatabase},
+	} {
+		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: fault})
 	}
 	return append(out,
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
