@@ -320,6 +320,15 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		fmt.Fprintf(&b, "\t%q: {Use: %s, Read: %s, Change: %s},\n", database, stepLabel(labels.Use), stepLabel(labels.Read), stepLabel(labels.Change))
 	}
 	b.WriteString("}\n\n")
+	b.WriteString("var retiredNoEffect = map[string]bool{\n")
+	retiredNoEffect := slices.Clone(catalog.RetiredNoEffect)
+	slices.Sort(retiredNoEffect)
+	for _, tool := range retiredNoEffect {
+		if tool = strings.TrimSpace(tool); tool != "" {
+			fmt.Fprintf(&b, "\t%q: true,\n", tool)
+		}
+	}
+	b.WriteString("}\n\n")
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads, pattern, watchSuffix := "", "", ""

@@ -103,6 +103,17 @@
 
 owners: [board, findings, progress, scans, sessions, source_ledger, watches]
 
+# Released v1.0.2 tools whose feature is gone or that performed no state change:
+# a saved denial or grant of one translates to nothing and loads without error.
+retired_no_effect:
+  - decline_worker_budget
+  - delegate_init
+  - extend_worker_budget
+  - parse_decomposition
+  - parse_delegation_plan
+  - plan_append_review_evidence
+  - request_budget
+
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
 row_counts:
@@ -673,7 +684,7 @@ relations:
             text: |-
               Worker: {name}
               Reason: {stop_reason}
-          released_tools: [worker_cancel, extend_worker_budget, decline_worker_budget]
+          released_tools: [worker_cancel]
           released_calls:
             worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
@@ -784,7 +795,7 @@ relations:
             text: |-
               State: {leg_status}
               {summary}
-          released_tools: [complete_leg, request_budget]
+          released_tools: [complete_leg]
           released_calls:
             complete_leg: { columns: { summary: brief } }
   worker_paths:
@@ -1872,7 +1883,7 @@ relations:
           id_column: id
           permanent_rows: true
           immutable_rows: true
-          released_tools: [fanout_plan, delegate_decompose, parse_decomposition, parse_delegation_plan]
+          released_tools: [fanout_plan]
           released_calls:
             fanout_plan: { each: legs }
           facts: [needs_folder]
@@ -1974,7 +1985,7 @@ relations:
           stable_key: [id]
           id_column: id
           permanent_rows: true
-          released_tools: [submit_verdict, plan_append_review_evidence]
+          released_tools: [submit_verdict]
           released_calls:
             submit_verdict: {}
           facts: [defers_phase_exit, needs_folder]
@@ -1999,7 +2010,7 @@ relations:
           ask: allowed
           stable_key: [id]
           permanent_rows: true
-          released_tools: [submit_verdict, plan_append_review_evidence]
+          released_tools: [submit_verdict]
           facts: [defers_phase_exit, needs_folder]
           approval:
             tier: reversible
@@ -2181,7 +2192,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
-          released_tools: [delegate_init, delegate_decompose, parse_decomposition, parse_delegation_plan]
+          released_tools: [delegate_decompose]
           facts: [delegates, needs_folder]
           approval:
             tier: reversible

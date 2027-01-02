@@ -97,7 +97,7 @@ func grantReleasedOperations(tools map[string]ToolMode, named []string) ([]strin
 			return nil, err
 		}
 		granted = append(granted, operations...)
-		if _, live := toolcontract.Lookup(name); !live && len(operations) > 0 && !strings.Contains(name, "*") {
+		if _, live := toolcontract.Lookup(name); !live && (len(operations) > 0 || recordrelations.RetiredNoEffect(name)) && !strings.Contains(name, "*") {
 			delete(tools, name)
 		}
 	}
@@ -189,6 +189,9 @@ func TranslateReleasedSelectors(
 						continue
 					}
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm || toolcontract.RetiredOperation(matched) {
+						continue
+					}
+					if recordrelations.RetiredNoEffect(matched) {
 						continue
 					}
 					return nil, &OverlayTranslationError{
