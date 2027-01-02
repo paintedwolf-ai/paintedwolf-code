@@ -181,7 +181,7 @@ func indexedVariable(elements map[int64]scalarAssignment, exported bool, origins
 			folders[i] = element.missingFolder
 		}
 	}
-	return variable{elements: elements, ordered: ordered, orderedFolders: folders, array: true, set: true, exported: exported, origins: origins}
+	return variable{elements: elements, ordered: ordered, orderedKeys: keys, orderedFolders: folders, array: true, set: true, exported: exported, origins: origins}
 }
 
 func (v *Variables) arrayIndexOverflow(observed uint64) *ExpansionError {

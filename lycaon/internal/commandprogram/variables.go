@@ -34,9 +34,10 @@ func (l *lazySecretBindings) lookup(name string) (string, bool) {
 	return val, ok
 }
 
-// variableBytes covers the map key, retained variable (including both
-// projection headers, the borrowed folder name and the origins), and map overhead.
-const variableBytes = 176
+// variableBytes covers the map key, retained variable (including ordered value,
+// key and folder projection headers, the borrowed folder name and the origins),
+// and map overhead.
+const variableBytes = 200
 
 // Variables is one invocation frame's variables, export marks, positional
 // parameters and last statuses. It implements ExpansionScope; the evaluator
@@ -79,6 +80,7 @@ type variable struct {
 	value          string
 	elements       map[int64]scalarAssignment
 	ordered        []string
+	orderedKeys    []int64
 	orderedFolders []string
 	array          bool
 	set            bool
@@ -433,6 +435,19 @@ func (v *Variables) VariableElements(name string) ([]string, bool) {
 		return []string{entry.value}, true
 	}
 	return entry.ordered, true
+}
+
+// VariableElementKeys borrows the sorted index projection of an indexed array.
+// Dense variables (scalars and PIPESTATUS) return nil.
+func (v *Variables) VariableElementKeys(name string) []int64 {
+	if name == "PIPESTATUS" {
+		return nil
+	}
+	entry := v.values[name]
+	if !entry.set || !entry.array {
+		return nil
+	}
+	return entry.orderedKeys
 }
 
 func itoaStatus(n int) string {

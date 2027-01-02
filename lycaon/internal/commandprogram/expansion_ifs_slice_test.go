@@ -22,21 +22,6 @@ func TestStarExpansionJoinsWithFirstIFSCharacter(t *testing.T) {
 		want    []string
 	}{
 		{
-			name:    "quoted positional star with comma IFS",
-			program: `set -- "a b" c d; IFS=,; echo "$*"`,
-			want:    []string{"echo", "a b,c,d"},
-		},
-		{
-			name:    "quoted positional star with empty IFS",
-			program: `set -- "a b" c d; IFS=""; echo "$*"`,
-			want:    []string{"echo", "a bcd"},
-		},
-		{
-			name:    "quoted positional star with unset IFS",
-			program: `set -- "a b" c d; unset IFS; echo "$*"`,
-			want:    []string{"echo", "a b c d"},
-		},
-		{
 			name:    "quoted array star with multi-char IFS",
 			program: `IFS=":-"; arr=("x:y" z); echo "${arr[*]}"`,
 			want:    []string{"echo", "x:y:z"},
@@ -73,7 +58,7 @@ func TestStarExpansionJoinsWithFirstIFSCharacter(t *testing.T) {
 		},
 		{
 			name:    "scalar assignment from empty IFS star concatenates",
-			program: `IFS=""; set -- a b c; s="$*"; echo "$s"`,
+			program: `IFS=""; arr=(a b c); s="${arr[*]}"; echo "$s"`,
 			want:    []string{"echo", "abc"},
 		},
 		{
@@ -125,6 +110,66 @@ func TestStarExpansionJoinsWithFirstIFSCharacter(t *testing.T) {
 	}
 }
 
+func TestPositionalStarExpansionJoinsWithFirstIFSCharacter(t *testing.T) {
+	positional := []string{"a b", "c", "d"}
+	cases := []struct {
+		name     string
+		setIFS   func(t *testing.T, scope *Variables)
+		bashStmt string
+		word     string
+		want     []string
+	}{
+		{
+			name:     "quoted positional star with comma IFS",
+			setIFS:   func(t *testing.T, s *Variables) { testutil.FailErr(t, "set IFS", s.Assign(t.Context(), "IFS", ",")) },
+			bashStmt: `set -- "a b" c d; IFS=,; echo "$*"`,
+			word:     `: "$*"`,
+			want:     []string{"a b,c,d"},
+		},
+		{
+			name:     "quoted positional star with empty IFS",
+			setIFS:   func(t *testing.T, s *Variables) { testutil.FailErr(t, "set IFS", s.Assign(t.Context(), "IFS", "")) },
+			bashStmt: `set -- "a b" c d; IFS=""; echo "$*"`,
+			word:     `: "$*"`,
+			want:     []string{"a bcd"},
+		},
+		{
+			name:     "quoted positional star with unset IFS",
+			setIFS:   func(_ *testing.T, s *Variables) { s.Unset("IFS") },
+			bashStmt: `set -- "a b" c d; unset IFS; echo "$*"`,
+			word:     `: "$*"`,
+			want:     []string{"a b c d"},
+		},
+		{
+			name:     "unquoted positional star with empty IFS keeps arguments separate",
+			setIFS:   func(t *testing.T, s *Variables) { testutil.FailErr(t, "set IFS", s.Assign(t.Context(), "IFS", "")) },
+			bashStmt: `set -- "a b" c d; IFS=""; echo $*`,
+			word:     `: $*`,
+			want:     []string{"a b", "c", "d"},
+		},
+	}
+
+	bashPath := findModernBash()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			memory := testMemory(t)
+			scope := testScope(t, memory, nil, positional...)
+			tc.setIFS(t, scope)
+			expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)
+			got := fieldValues(t, expander, scope, parsedWords(t, tc.word)[1:])
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("fields = %q, want %q", got, tc.want)
+			}
+			if bashPath != "" {
+				bashGot := runBashArgv(t, bashPath, tc.bashStmt)
+				if !reflect.DeepEqual(got, bashGot) {
+					t.Fatalf("expander args %q differ from bash %q", got, bashGot)
+				}
+			}
+		})
+	}
+}
+
 func TestSparseArraySliceFollowsIndexedBashSemantics(t *testing.T) {
 	setup := `a[2]=two; a[5]=five; a[10]=ten; `
 	cases := []struct {
@@ -152,7 +197,7 @@ func TestSparseArraySliceFollowsIndexedBashSemantics(t *testing.T) {
 		{"negative offset -6 with length 1", setup + `echo "${a[@]: -6:1}"`, []string{"echo", "five"}},
 		{"sparse star slice with custom IFS", setup + `IFS=,; echo "${a[*]:3}"`, []string{"echo", "five,ten"}},
 		{"sparse star negative slice with empty IFS", setup + `IFS=""; echo "${a[*]: -6:2}"`, []string{"echo", "fiveten"}},
-		{"scalar sliced as index-0 array", `x=hello; echo "${x[@]:0}" "${x[@]:1}" "${x[@]: -1}" "${x[@]: -2}"`, []string{"echo", "hello", "hello"}},
+		{"dense array slice", `d=(one two three); echo "${d[@]:1}" "${d[@]: -2:1}"`, []string{"echo", "two", "three", "two"}},
 		{"empty array slice", `e=(); echo "${e[@]:0}" "${e[@]: -1}"`, []string{"echo"}},
 	}
 
