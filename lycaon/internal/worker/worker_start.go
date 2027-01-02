@@ -339,7 +339,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 		if errors.As(err, &active) {
 			return StartedRound{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
 				"field": "workflow_work_id", "reason": "review_assignment_already_active",
-				"action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": p.Task.WorkflowWorkID,
+				"job_ids": []string{active.JobID}, "workflow_work_id": p.Task.WorkflowWorkID,
 			}}
 		}
 		return StartedRound{}, err
