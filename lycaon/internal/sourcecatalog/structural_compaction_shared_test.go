@@ -30,6 +30,18 @@ func seedDummySegments(t *testing.T, dir string, dst map[uint32]*structuralSegme
 	}
 }
 
+// awaitFirstCheckpoint returns once the checkpoint that the first publication
+// starts in the background has ended, or the next one is minutes away. Until
+// then that checkpoint could compact segments a test adds to the head.
+func awaitFirstCheckpoint(t *testing.T, store *indexStore) {
+	t.Helper()
+	testutil.WaitFor(t, "first checkpoint ends", func() bool {
+		store.checkpoint.mu.Lock()
+		defer store.checkpoint.mu.Unlock()
+		return store.checkpoint.done == nil || time.Now().Before(store.checkpoint.nextWrite)
+	})
+}
+
 // holdAllButOneCatalogConnection reserves every Catalog descriptor slot except
 // a single connection so any second concurrent compaction temporary database is
 // immediately refused with descriptors.ErrCapacity.
@@ -73,6 +85,7 @@ func TestConcurrentDirectoryReadsShareSingleCompactionAcrossSegmentBound(t *test
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -148,6 +161,7 @@ func TestSharedCompactionWaiterAndStarterCancelDoNotAbortOtherWaiters(t *testing
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -243,6 +257,7 @@ func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
 
 			store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 			testutil.FailErr(t, "resolve index store", err)
+			awaitFirstCheckpoint(t, store)
 			store.mu.Lock()
 			seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, tc.headSegments)
 			expected := store.structure.id
@@ -299,6 +314,7 @@ func newCompactionPublication(t *testing.T) compactionPublication {
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
