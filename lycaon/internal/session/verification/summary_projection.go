@@ -19,9 +19,11 @@ import (
 const MaxSummaryAttempts = 6
 
 // SettlementReader reads the runs of a root session's checks: those that can
-// still end and those that have.
+// still end and those that have, and reads them together with the progress
+// snapshot in one transaction.
 type SettlementReader interface {
 	ListCheckRuns(ctx context.Context, rootSessionID string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error)
+	ReadCheckLedger(ctx context.Context, rootSessionID string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error)
 }
 
 // SummaryInput holds host-owned inputs for BuildVerificationSummary.
@@ -248,20 +250,20 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		return nil, nil
 	}
 	var objectives []progress.Row
-	if m.progressStore != nil {
+	var settlements []invocation.VerificationSettlement
+	var runningBindings []invocation.ProgramObjectiveBinding
+	if m.settlements != nil {
+		snap, pending, settled, err := m.settlements.ReadCheckLedger(ctx, rootID)
+		if err != nil {
+			return nil, err
+		}
+		objectives, runningBindings, settlements = snap.Rows, pending, settled
+	} else if m.progressStore != nil {
 		snap, err := m.progressStore.Snapshot(ctx, rootID)
 		if err != nil {
 			return nil, err
 		}
 		objectives = snap.Rows
-	}
-	var settlements []invocation.VerificationSettlement
-	var runningBindings []invocation.ProgramObjectiveBinding
-	if m.settlements != nil {
-		var err error
-		if runningBindings, settlements, err = m.settlements.ListCheckRuns(ctx, rootID); err != nil {
-			return nil, err
-		}
 	}
 	var records []evidence.Record
 	if m.evidenceStore != nil {

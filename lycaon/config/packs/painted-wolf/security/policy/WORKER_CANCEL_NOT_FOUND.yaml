@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_CANCEL_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} has no job to cancel'
 what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} has no job in this session to cancel.'
 cause: 'The worker''s job no longer exists.'

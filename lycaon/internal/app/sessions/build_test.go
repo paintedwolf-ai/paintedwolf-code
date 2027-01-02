@@ -268,6 +268,7 @@ func withRequestReader(t *testing.T, tctx tools.ToolContext) tools.ToolContext {
 		RootCount:      len(tctx.Source.Roots),
 		WebSearch:      true,
 		OnWorkerBranch: tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker && tctx.Source.WorkerBranchRoot != "",
+		SessionMode:    "agent",
 	}
 	if gitrepo.MayHold(tctx.ActiveRootPath()) {
 		host.HasGit, host.HasAnyGitRoot = true, true

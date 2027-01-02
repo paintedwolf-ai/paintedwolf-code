@@ -35,6 +35,30 @@ type Properties struct {
 	// IsolationDisposition is the disposition the policy vocabulary gives the
 	// category of a code in FamilyIsolation.
 	IsolationDisposition string
+	// DecidedBy declares whether the refusal is decided only by host-visible
+	// facts ("host") or can depend on outside state ("outside", or "" unknown).
+	DecidedBy RefusalBasis
+}
+
+// RefusalBasis declares what facts decide a refusal code. An empty value means
+// unknown and is treated as outside-dependent so a call is never wrongly stopped.
+type RefusalBasis string
+
+const (
+	// RefusalBasisUnknown is the default when a code declares nothing.
+	RefusalBasisUnknown RefusalBasis = ""
+	// RefusalBasisHost means the refusal is decided only by facts the host
+	// sees (rules, mode, approvals, rows, attached folders, call arguments).
+	RefusalBasisHost RefusalBasis = "host"
+	// RefusalBasisOutside means the refusal can depend on outside state
+	// (a path outside attached folders, a program, a network address, or another service).
+	RefusalBasisOutside RefusalBasis = "outside"
+)
+
+// DecidedByHost reports whether the code explicitly declares that only
+// host-visible facts decide it. Undeclared and outside-dependent codes return false.
+func (p Properties) DecidedByHost() bool {
+	return p.DecidedBy == RefusalBasisHost
 }
 
 // Family names a group of codes that host code treats alike.
@@ -115,8 +139,10 @@ type propertyKeys struct {
 	Category             string   `yaml:"x-paintedwolf-category"`
 	Severity             string   `yaml:"severity"`
 	Emit                 string   `yaml:"x-paintedwolf-emit"`
+	DecidedBy            string   `yaml:"x-paintedwolf-decided-by"`
 	FlatCategory         string   `yaml:"category"`
 	FlatEmit             string   `yaml:"emit"`
+	FlatDecidedBy        string   `yaml:"decided_by"`
 }
 
 // Sentinel errors returned when validating policy properties or rows.
@@ -128,6 +154,7 @@ var (
 	ErrUnknownPrerequisiteRecord = errors.New("prerequisite record names no relation an agent can change")
 	ErrMissingPolicyRows         = errors.New("codes with no policy registry row")
 	ErrIsolationDisposition      = errors.New("isolation code category declares no isolation disposition")
+	ErrUnknownDecidedBy          = errors.New("unknown decided_by value")
 )
 
 // decodeProperties reads and validates one flat policy body's properties.
@@ -138,11 +165,25 @@ func decodeProperties(body []byte, allowFamilies bool) (Properties, error) {
 	if err := yaml.Unmarshal(body, &keys); err != nil {
 		return Properties{}, err
 	}
-	props := Properties{PrerequisiteTool: keys.FlatPrerequisiteTool, Families: keys.FlatFamilies}
+	props := Properties{
+		PrerequisiteTool: keys.FlatPrerequisiteTool,
+		Families:         keys.FlatFamilies,
+		DecidedBy:        RefusalBasis(strings.TrimSpace(keys.FlatDecidedBy)),
+	}
 	meta := policycode.Metadata{Category: keys.FlatCategory, Severity: keys.Severity, Emit: keys.FlatEmit}
 	if strings.TrimSpace(keys.SpecVersion) != "" {
-		props = Properties{PrerequisiteTool: keys.PrerequisiteTool, PrerequisiteRecord: strings.TrimSpace(keys.PrerequisiteRecord), Families: keys.Families}
+		props = Properties{
+			PrerequisiteTool:   keys.PrerequisiteTool,
+			PrerequisiteRecord: strings.TrimSpace(keys.PrerequisiteRecord),
+			Families:           keys.Families,
+			DecidedBy:          RefusalBasis(strings.TrimSpace(keys.DecidedBy)),
+		}
 		meta = policycode.Metadata{Category: keys.Category, Severity: keys.Severity, Emit: keys.Emit}
+	}
+	switch props.DecidedBy {
+	case RefusalBasisUnknown, RefusalBasisHost, RefusalBasisOutside:
+	default:
+		return Properties{}, fmt.Errorf("%w: %q", ErrUnknownDecidedBy, props.DecidedBy)
 	}
 	vocabulary, err := policycode.LoadVocabulary()
 	if err != nil {

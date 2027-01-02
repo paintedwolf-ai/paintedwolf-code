@@ -444,10 +444,11 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 		return map[string]map[string]any{"secret_generate": {"type": "object", "properties": properties}}
 	}
 	wideMint, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID:        "worker",
 		Offered:          readerDeclaredOffer(profiles, "worker", []string{"secret_generate"}, map[string]bool{"secret_generate": true}),
@@ -456,10 +457,11 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 	})
 	testutil.FailErr(t, "wideMint reader", err)
 	narrowMint, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID:        "worker",
 		Offered:          readerDeclaredOffer(profiles, "worker", []string{"secret_generate"}, map[string]bool{"secret_generate": true}),
@@ -469,10 +471,11 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 	testutil.FailErr(t, "narrowMint reader", err)
 
 	wideTerminal, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Offered:   readerDeclaredOffer(profiles, "worker", []string{"terminal_open"}, map[string]bool{"terminal_open": true}),
@@ -491,10 +494,11 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 	})
 	testutil.FailErr(t, "wideTerminal reader", err)
 	narrowTerminal, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Offered:   readerDeclaredOffer(profiles, "worker", []string{"terminal_open"}, map[string]bool{"terminal_open": true}),
@@ -559,10 +563,11 @@ func TestSkillToolsOfferedCommandSpansWhenCommandDeferred(t *testing.T) {
 		},
 	}
 	deferredReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      toolsurface.Compile([]string{"request_tools"}, []string{"command"}),
@@ -573,10 +578,11 @@ func TestSkillToolsOfferedCommandSpansWhenCommandDeferred(t *testing.T) {
 		t.Fatalf("deferredReader precondition failed: held=%v requestable=%v", deferredReader.Held()["command"], deferredReader.Requestable())
 	}
 	heldReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      toolsurface.Compile([]string{"request_tools", "command"}, nil),
@@ -626,8 +632,9 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 	// promoted), and promoted to offered, while secret_revoke stays absent.
 	plan := toolsurface.Compile([]string{"command", "request_tools"}, []string{"secret_generate"})
 	deferredWithLoader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
+		Profiles:    profiles,
+		RootCount:   1,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      plan,
@@ -635,8 +642,9 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 	})
 	testutil.FailErr(t, "deferred-with-loader reader", err)
 	deferredWithoutLoader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
+		Profiles:    profiles,
+		RootCount:   1,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      plan,
@@ -644,8 +652,9 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 	})
 	testutil.FailErr(t, "deferred-without-loader reader", err)
 	afterPromotion, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
+		Profiles:    profiles,
+		RootCount:   1,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      plan.Promote("secret_generate"),
@@ -736,6 +745,7 @@ func TestSkillAdmissionFollowsReadableTables(t *testing.T) {
 			Profiles:       []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
 			RootCount:      1,
 			FolderDatabase: folderDatabase,
+			SessionMode:    "agent",
 		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
 		testutil.FailErr(t, "reader", err)
 		return r
@@ -791,6 +801,7 @@ func TestSkillAdmissionFollowsRecordChanges(t *testing.T) {
 					RootCount:       1,
 					RecordsDatabase: database,
 					RecordServices:  bound,
+					SessionMode:     "agent",
 				}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
 				testutil.FailErr(t, "reader", err)
 				taught, ok := reader.Facts()["can_write"].(map[string]bool)
@@ -841,8 +852,9 @@ func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {
 	}
 	reader := func(tool string, properties map[string]any, records ...recordrelations.Kind) prompts.Reader {
 		r, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{tool: true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
-			RootCount: 1,
+			Profiles:    []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{tool: true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "worker", Declared: true, Offered: []string{tool},
 			ProjectedSchemas: map[string]map[string]any{tool: {"type": "object", "properties": properties}},

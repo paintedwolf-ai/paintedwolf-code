@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "report_fence_unreadable"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [report_document]
 message: The report fence has members the host did not read
 what: 'The report fence has {{ paintedwolf.offender_count }} member(s) the host did not read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}.'

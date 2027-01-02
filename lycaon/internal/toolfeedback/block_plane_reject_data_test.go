@@ -210,28 +210,25 @@ func TestArgumentCheckFactsExcludeOperationalFailures(t *testing.T) {
 	}
 }
 
-func TestLaunchTimeAskRefusalReachesItsRuleAsModeDenied(t *testing.T) {
+func TestLaunchTimeAskRefusalReachesItsRuleAsStartedInAskMode(t *testing.T) {
 	bp := stockBlockPlane(t)
 	code := policycode.CommandEffectNotAllowed
 	copies := map[bool]map[string]string{}
-	for _, denied := range []bool{false, true} {
-		data := map[string]any{commandsurface.RejectSessionMode: string(api.SessionModeAsk), "command": "printf"}
-		if denied {
-			data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-			data[commandsurface.RejectModeDenied] = true
+	for _, upgraded := range []bool{false, true} {
+		cause := toolrejection.RefusalCauseAskMode
+		if upgraded {
+			cause = toolrejection.RefusalCauseStartedInAskMode
 		}
+		data := map[string]any{commandsurface.RejectRefusalCause: string(cause), "command": "printf", "class": "mutation"}
 		gc := oar.NewGuardContext()
 		gc.ObserveToolCall("command", nil)
 		ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: code, Data: data})
-		if gc.Rejection.ModeDenied != denied {
-			t.Fatalf("denied=%t observed ModeDenied=%t", denied, gc.Rejection.ModeDenied)
-		}
 		result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 		testutil.FailErr(t, "evaluate Ask refusal", err)
 		if result.Decision == nil || result.Decision.Code.String() != code.String() || len(result.Decision.Copy) == 0 {
 			t.Fatalf("Ask refusal resolved as %+v", result.Decision)
 		}
-		copies[denied] = result.Decision.Copy
+		copies[upgraded] = result.Decision.Copy
 	}
 	if maps.Equal(copies[false], copies[true]) {
 		t.Fatal("Ask refusal copy ignores launch-time Ask authority")
@@ -304,13 +301,13 @@ func TestAskModeDatabaseChangeRefusalRendersThroughBlockPlane(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := map[string]any{
-				"command":            "sqlite3",
-				"change_in_ask_mode": true,
-				"database_relation":  "hidden_table",
+				"command":                         "sqlite3",
+				"change_in_ask_mode":              true,
+				"database_relation":               "hidden_table",
+				commandsurface.RejectRefusalCause: string(toolrejection.RefusalCauseAskMode),
 			}
 			if tc.modeDenied {
-				data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-				data[commandsurface.RejectModeDenied] = true
+				data[commandsurface.RejectRefusalCause] = string(toolrejection.RefusalCauseStartedInAskMode)
 			}
 			reject := &toolrejection.ToolReject{
 				Code:       policycode.SessionAskModeActive,

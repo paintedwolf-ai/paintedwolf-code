@@ -873,6 +873,7 @@ type InvocationProgramExecutions struct {
 	PublicationEligible             int64          `json:"publication_eligible"`
 	PublicationBasis                int64          `json:"publication_basis"`
 	ConsumerClosed                  int64          `json:"consumer_closed"`
+	FailureHandled                  int64          `json:"failure_handled"`
 	EffectCertainty                 string         `json:"effect_certainty"`
 	EvidenceKind                    string         `json:"evidence_kind"`
 	EvidenceRef                     string         `json:"evidence_ref"`

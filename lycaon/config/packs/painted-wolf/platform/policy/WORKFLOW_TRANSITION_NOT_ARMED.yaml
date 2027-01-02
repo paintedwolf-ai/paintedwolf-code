@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_NOT_ARMED"
 effect: block
 x-paintedwolf-category: expected_behavior
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'The workflow stays in phase `{{ paintedwolf.phase }}`: this exit is not open yet.'
 what: 'The workflow stays in phase `{{ paintedwolf.phase }}`: this exit is not open yet.'
 cause: '{% if paintedwolf.blocked %}Gates that have not passed: {{ paintedwolf.blocked }}.{% else %}The condition that the exit declares does not hold.{% endif %}'

@@ -24,10 +24,11 @@ func TestHostResourcesPartialGroupsPresenceAndCap(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Offered:   []string{"read", "write", "edit", "command", "skills_read"},
@@ -63,10 +64,11 @@ func TestHostResourcesPartialOmitsEmptyInventory(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Offered:   []string{"read", "write", "edit", "command"},

@@ -3,21 +3,23 @@ id: COMMAND_OPERATION_NOT_ALLOWED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.expected_form, paintedwolf.rejection_code, paintedwolf.source_column, paintedwolf.source_line, paintedwolf.tool_profile]
+requires_facts: [paintedwolf.command, paintedwolf.expected_form, paintedwolf.prior_statements_completed, paintedwolf.rejection_code, paintedwolf.source_column, paintedwolf.source_line, paintedwolf.tool_profile]
 when: paintedwolf.rejection_code == "COMMAND_OPERATION_NOT_ALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_operation_admission
+x-paintedwolf-decided-by: outside
 message: native operation is explicitly excluded by the active profile
-what: 'This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}.'
+what: '{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This operation{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}.'
 cause: The active profile explicitly excludes this operation or its public command form.
-why: Discovering a command or receiving an outer approval does not authorize its child effects. Earlier completed operations remain authoritative.
+why: 'Discovering a command or receiving an outer approval does not authorize its child effects.{% if paintedwolf.prior_statements_completed %} Earlier completed operations remain in place.{% endif %}'
 fix: '{% if paintedwolf.expected_form %}Available forms on this surface: {{ paintedwolf.expected_form }}.{% else %}This operation has no available form on the active surface.{% endif %}'
-instead: Preserve earlier outcomes and use an operation permitted by the current profile. Do not retry through external execution or replay the whole program.
+instead: '{% if paintedwolf.prior_statements_completed %}Preserve earlier outcomes and use{% else %}Use{% endif %} an operation permitted by the current profile. Do not retry through external execution{% if paintedwolf.prior_statements_completed %} or replay the whole program{% endif %}.'
 x-paintedwolf-scenarios:
   - id: read-only-write
     vars:
       tool: command
+      command: sed
       profile: worker_readonly
       expected_form: read_only
       source_line: 2

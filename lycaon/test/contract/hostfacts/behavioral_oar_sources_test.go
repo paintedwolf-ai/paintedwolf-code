@@ -276,14 +276,13 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		rule := compileJSONRule(
 			t, loader, "WORKER_REAL_PRODUCER_RULE",
 			oar.AnchorToolPreInvoke,
-			`paintedwolf.active_worker_count == 3 && paintedwolf.active_read_count == 1 && paintedwolf.active_write_count == 2 && paintedwolf.worker_spawn_blocked == true && paintedwolf.workers_idle == false && paintedwolf.agent_is_implementer == true && paintedwolf.agent_is_scout == false`,
+			`paintedwolf.active_worker_count == 3 && paintedwolf.active_read_count == 1 && paintedwolf.active_write_count == 2 && paintedwolf.worker_spawn_blocked == true && paintedwolf.workers_idle == false && paintedwolf.agent_is_scout == false`,
 			[]string{
 				"paintedwolf.active_worker_count",
 				"paintedwolf.active_read_count",
 				"paintedwolf.active_write_count",
 				"paintedwolf.worker_spawn_blocked",
 				"paintedwolf.workers_idle",
-				"paintedwolf.agent_is_implementer",
 				"paintedwolf.agent_is_scout",
 			},
 		)
@@ -304,7 +303,6 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		gcSwap.Workers.ActiveWriteCount = 1
 		gcSwap.Workers.WorkerSpawnBlocked = true
 		gcSwap.Workers.WorkersIdle = false
-		gcSwap.Workers.AgentIsImplementer = true
 		gcSwap.Workers.AgentIsScout = false
 		resSwap, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gcSwap)
 		contractcheck.FailErr(t, "evaluate swapped worker counts", err)
@@ -319,7 +317,6 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		gcReal.Workers.ActiveWriteCount = 2
 		gcReal.Workers.WorkerSpawnBlocked = true
 		gcReal.Workers.WorkersIdle = false
-		gcReal.Workers.AgentIsImplementer = true
 		gcReal.Workers.AgentIsScout = false
 		gcReal.ObservationData = map[string]any{"worker_spawn_blocked": false, "active_worker_count": int64(0)}
 		resReal, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gcReal)

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: the parent workflow handles this Blueprint decision
 what: An invoked workflow cannot ask the user about an inherited Blueprint.
 cause: Blueprint status is {{ paintedwolf.inherited_blueprint_status }}; its review belongs to parent run {{ paintedwolf.inherited_parent_run }}.

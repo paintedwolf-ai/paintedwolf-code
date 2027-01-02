@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_COMPARE_OPTIONS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: compare shape rejects conflicting options
 what: A comparison of 2–4 artifacts has the options A, B and so on by itself; it takes no options and no multi_choice.
 cause: artifacts length is 2–4 with caller options or non-single_choice response_type.

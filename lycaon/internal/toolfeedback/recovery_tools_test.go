@@ -145,10 +145,14 @@ func TestUnmatchedToolDiscoveryUsesCurrentPageFacts(t *testing.T) {
 	}
 }
 
-// restates reports a flag for the one next_action or class of a refusal. It
-// never varies apart from that value.
+// restates reports a flag derived from the one next_action, class,
+// refusal_cause, or execution_outcome of a refusal. It never varies apart from
+// that value.
 func restates(fact string) bool {
-	return strings.HasPrefix(fact, "paintedwolf.purpose_") || strings.HasPrefix(fact, "paintedwolf.denied_")
+	return strings.HasPrefix(fact, "paintedwolf.purpose_") ||
+		strings.HasPrefix(fact, "paintedwolf.denied_") ||
+		strings.HasPrefix(fact, "paintedwolf.refusal_cause_") ||
+		fact == "paintedwolf.prior_statements_completed"
 }
 
 // Exercise each intrinsic rejection's declared tool-availability dimensions,

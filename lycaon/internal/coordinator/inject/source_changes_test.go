@@ -27,10 +27,11 @@ func sourceChangesTestReader(t *testing.T, mutating bool) prompts.Reader {
 	}
 	plan := plans[surfaceID]
 	r, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,

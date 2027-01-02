@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_STATIC_ENTRY_MISSING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: Static project_dir capture entry file does not exist
 what: Static entry {{ paintedwolf.entry }} was not found under project_dir {{ paintedwolf.path }}.
 cause: The resolved entry path is not a regular file in the requested project_dir, and no active route fixture answers GET for that URL.

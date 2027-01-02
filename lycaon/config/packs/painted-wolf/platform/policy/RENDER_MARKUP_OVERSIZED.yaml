@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_MARKUP_OVERSIZED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Authored markup or viewport exceeds raster bounds
 what: '{% if paintedwolf.render_viewport_exceeded %}The viewport exceeds current bounds of {{ paintedwolf.max_width }} by {{ paintedwolf.max_height }}.{% else %}Markup exceeds the {{ paintedwolf.max_bytes }}-byte input cap.{% endif %}'
 cause: Markup or viewport is larger than the offline raster sandbox allows.

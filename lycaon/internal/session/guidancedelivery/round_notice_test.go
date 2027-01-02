@@ -28,7 +28,7 @@ func TestARoundsNoticeOutlivesAFailedReadOfItsRound(t *testing.T) {
 	const session = "sess-1"
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "declare the reader", err)
 	for _, running := range []bool{true, false} {

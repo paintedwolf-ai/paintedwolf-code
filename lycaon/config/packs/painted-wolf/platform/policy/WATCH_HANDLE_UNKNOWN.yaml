@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WATCH_HANDLE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: Watch handle {{ paintedwolf.handle }} is unknown
 what: 'Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job.{% if paintedwolf.none_open %} No watch is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}'
 cause: The handle was never issued here, belongs to another owner, or has aged out after terminal settlement.

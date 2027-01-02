@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -57,17 +58,18 @@ type ConflictSection struct {
 
 // PromotionConflict records recoverable conflict evidence and supported resolutions.
 type PromotionConflict struct {
-	Path                 layeredfs.QualifiedPath   `json:"path"`
-	Kind                 ConflictKind              `json:"kind"`
-	Cause                ConflictCause             `json:"cause"`
-	Other                layeredfs.QualifiedPath   `json:"other,omitzero"`               // the other place the cause names
-	AttributesOverlap    bool                      `json:"attributes_overlap,omitempty"` // beside the cause
-	Base                 layeredfs.BaseCapture     `json:"base"`
-	CandidateBases       []layeredfs.BaseCapture   `json:"candidate_bases,omitempty"`
-	TargetObservation    TargetObservation         `json:"target_observation"`
-	WorkerFinal          layeredfs.ChangeFinalAttr `json:"worker_final"`
-	SupportedResolutions []ResolutionChoice        `json:"supported_resolutions"`
-	Sections             []ConflictSection         `json:"-"`
+	Path                 layeredfs.QualifiedPath     `json:"path"`
+	Kind                 ConflictKind                `json:"kind"`
+	Cause                ConflictCause               `json:"cause"`
+	DeniedTargetKind     confine.LandingTargetDenial `json:"denied_target_kind,omitempty"`
+	Other                layeredfs.QualifiedPath     `json:"other,omitzero"`               // the other place the cause names
+	AttributesOverlap    bool                        `json:"attributes_overlap,omitempty"` // beside the cause
+	Base                 layeredfs.BaseCapture       `json:"base"`
+	CandidateBases       []layeredfs.BaseCapture     `json:"candidate_bases,omitempty"`
+	TargetObservation    TargetObservation           `json:"target_observation"`
+	WorkerFinal          layeredfs.ChangeFinalAttr   `json:"worker_final"`
+	SupportedResolutions []ResolutionChoice          `json:"supported_resolutions"`
+	Sections             []ConflictSection           `json:"-"`
 }
 
 func defaultResolutions() []ResolutionChoice {

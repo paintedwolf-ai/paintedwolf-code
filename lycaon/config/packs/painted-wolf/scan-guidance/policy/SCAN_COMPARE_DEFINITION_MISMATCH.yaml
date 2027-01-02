@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_DEFINITION_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-decided-by: host
 message: Scanner definition changed — comparison is incompatible
 what: 'The two scans passed to scan_comparison() have different execution fingerprints.'
 cause: Their engine artifact, rules, exclusions, parser, mapper, or runtime definition changed.

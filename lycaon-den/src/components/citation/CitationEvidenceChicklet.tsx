@@ -1,5 +1,8 @@
 import { Show } from "solid-js";
-import type { CitationGrounding } from "../../api/types.ts";
+import type {
+  CitationGrounding,
+  CompletionReportVerificationSummary,
+} from "../../api/types.ts";
 import {
   buildCitationGroundingView,
   citationGroundingHadTraceableWork,
@@ -19,6 +22,7 @@ import {
   useTranscriptDisclosure,
 } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { transcriptDisclosureKey } from "../../chat/transcript/presentation/transcript-disclosure-key.ts";
+import { CitationChecksSection } from "./CitationChecksSection.tsx";
 import { CitationEvidenceSection } from "./CitationEvidenceSection.tsx";
 import type { CitationExploreContext } from "./CitationGroundingPanel.tsx";
 
@@ -26,6 +30,7 @@ import { TranscriptLinkSummary } from "../transcript/TranscriptLinkSummary.tsx";
 
 type Props = {
   grounding?: CitationGrounding | null;
+  verificationSummary?: CompletionReportVerificationSummary | null;
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
   exploreContext?: CitationExploreContext;
@@ -84,6 +89,15 @@ export function CitationEvidenceChicklet(props: Props) {
               revealSessionId={props.revealSessionId}
               onExplore={props.onExplore}
             />
+            <Show when={props.verificationSummary} keyed>
+              {(summary) => (
+                <CitationChecksSection
+                  summary={summary}
+                  sessionId={props.sessionId}
+                  revealSessionId={props.revealSessionId}
+                />
+              )}
+            </Show>
           </TranscriptDisclosurePanel>
         </TranscriptDisclosureShell>
       )}

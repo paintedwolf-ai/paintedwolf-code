@@ -192,6 +192,40 @@ func (m *Service) SessionRevision(ctx context.Context, sess *api.Session) (strin
 	return m.Revision(ctx, root)
 }
 
+// FolderContents identifies the contents of every folder the session works in, in
+// order. known is false when any attached folder's contents cannot be identified.
+func (m *Service) FolderContents(ctx context.Context, sess *api.Session) (contents []string, known bool, err error) {
+	active, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return nil, false, err
+	}
+	var folders []string
+	if active != "" {
+		folders = append(folders, active)
+	}
+	if !sess.IsWorkerChild() && m.workspace != nil {
+		roots, err := m.workspace.Roots(ctx, sess)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, root := range roots {
+			if root.Path != "" && !slices.Contains(folders, root.Path) {
+				folders = append(folders, root.Path)
+			}
+		}
+	}
+	contents = make([]string, len(folders))
+	known = true
+	for i, folder := range folders {
+		rev, _ := sourceledger.VerificationIdentity(sourceledger.FailureSourceSnapshot(ctx, m.sourceObservations, folder))
+		if rev == "" {
+			known = false
+		}
+		contents[i] = rev
+	}
+	return contents, known, nil
+}
+
 // EvidenceRootFor returns the host data dir when the session has a project_id.
 func (m *Service) EvidenceRootFor(sess *api.Session) string {
 	if sess == nil {

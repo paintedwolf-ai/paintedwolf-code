@@ -38,7 +38,10 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	}
 	write := pythonWrites && databaseWrites(ctx, b, tc)
 	return func(ctx context.Context, execution string) portablepython.Databases {
-		grant := portablepython.Databases{Refusal: databaseGuestRefusal}
+		grant := portablepython.Databases{
+			Refusal:       databaseGuestRefusal,
+			RefusalDetail: databaseGuestRefusalDetail(b, tc, f),
+		}
 		if f == nil {
 			grant.Fault = tc.Host.DatabaseFault
 			return grant
@@ -145,32 +148,78 @@ func databaseMemory() (projectpaths.DatabaseBudget, error) {
 	return projectpaths.DatabaseBudget{Memory: memory}, err
 }
 
-// databaseGuestRefusal is what a guest exception carries: the database stop's
-// code, and as text that code with the reason where its policy explains one.
+// databaseGuestRefusalDetail builds the exact same structured refusal as
+// sqlite3 and renders it through the invocation's single refusal renderer.
+func databaseGuestRefusalDetail(boundary *sandbox.Boundary, tc tools.ToolContext, frame *workspace.Frame) func(context.Context, string, shell.Result, error) portablepython.DatabaseRefusal {
+	return func(ctx context.Context, rootName string, result shell.Result, err error) portablepython.DatabaseRefusal {
+		reason := shell.Kind(err)
+		var opened *workspace.Entry
+		if frame != nil && rootName != "" {
+			if entry, lookupErr := frame.Lookup(rootName); lookupErr == nil {
+				opened = &entry
+			}
+		}
+		stop := databaseStopForError(tc, boundary, frame, opened, reason, err, result, true)
+		text := renderDatabaseGuestRefusal(ctx, tc, stop, result, reason)
+		return portablepython.DatabaseRefusal{
+			Code:      stop.Code.String(),
+			Text:      text,
+			Reject:    stop,
+			Uncertain: reason == shell.Uncertain,
+		}
+	}
+}
+
+// renderDatabaseGuestRefusal renders stop through the invocation's single
+// refusal renderer so Python receives the same rendered refusal as the shell.
+func renderDatabaseGuestRefusal(ctx context.Context, tc tools.ToolContext, stop *toolrejection.ToolReject, result shell.Result, reason shell.ErrorKind) string {
+	if stop == nil {
+		return ""
+	}
+	renderStop := stop.Clone()
+	renderStop.Data["tool"] = toolcontract.ToolPython
+	renderStop.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)
+	renderStop.Data["program_executed_children"] = int64(1)
+	renderStop.Data["program_completed_effects"] = int64(result.Confirmed())
+	if reason == shell.Uncertain {
+		renderStop.Data["program_uncertain_effects"] = int64(1)
+	} else {
+		renderStop.Data["program_uncertain_effects"] = int64(0)
+	}
+	var rendered error
+	if tc.Effects.RenderRefusal != nil {
+		rendered = tc.Effects.RenderRefusal(ctx, renderStop)
+	} else {
+		var formatter *guidance.StaticRejectFormatter
+		if cfg, err := guidance.LoadHintConfigStock(); err == nil && cfg != nil {
+			formatter = guidance.NewStaticRejectFormatter(cfg)
+		}
+		rendered = toolrejection.RenderRejectBlock(ctx, renderStop.Code, renderStop.Data, renderStop, formatter)
+	}
+	if ref, ok := guidance.RefusalFromError(rendered); ok && ref != nil && ref.Body != "" {
+		return ref.Body
+	}
+	if rendered != nil {
+		return rendered.Error()
+	}
+	return stop.Code.String()
+}
+
+// databaseGuestRefusal is the fallback guest refusal when no invocation frame
+// or renderer is wired.
 func databaseGuestRefusal(err error) (code, text string) {
 	stop := projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
-	code = stop.Code.String()
-	if cause := guidance.ReasonCause(code, stop.Data); cause != "" {
-		return code, cause
-	}
-	if reason, ok := stop.Data["database_reason"].(string); ok {
-		return code, code + ": " + reason
-	}
-	return code, code
+	return stop.Code.String(), renderDatabaseGuestRefusal(context.Background(), tools.ToolContext{}, stop, shell.Result{}, shell.Kind(err))
 }
 
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery
 // payload for a Portable Python records refusal as the sqlite3 command route.
 func pythonRecordsStop(tc tools.ToolContext, boundary *sandbox.Boundary, reason shell.ErrorKind, err error) *toolrejection.ToolReject {
-	stop := projectpaths.DatabaseStop(reason, err, shell.Result{Status: 1})
-	if relation, ok := shell.RecoveryTarget(reason, err); ok {
-		var entry *workspace.Entry
-		if tc.Host.Databases != nil {
-			if rec, lookupErr := tc.Host.Databases.Lookup(recordrelations.RecordsName); lookupErr == nil {
-				entry = &rec
-			}
+	var opened *workspace.Entry
+	if tc.Host.Databases != nil {
+		if rec, lookupErr := tc.Host.Databases.Lookup(recordrelations.RecordsName); lookupErr == nil {
+			opened = &rec
 		}
-		stop.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, entry, relation)
 	}
-	return stop
+	return databaseStopForError(tc, boundary, tc.Host.Databases, opened, reason, err, shell.Result{Status: 1}, true)
 }

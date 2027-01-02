@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -116,75 +114,26 @@ func restoreGitRefs(
 		return fmt.Errorf("recovery: prepare private git on %s: %w", viewID, err)
 	}
 
-	gitExec := privategit.NewGitExecutor(c.cfg.GitManager, viewID)
-	refNames := make([]string, 0, len(refs))
-	for ref := range refs {
-		refNames = append(refNames, ref)
-	}
-	sort.Strings(refNames)
-	for _, ref := range refNames {
-		oid := refs[ref]
+	updates := make(map[string]string, len(refs))
+	for ref, oid := range refs {
 		if oid == "" || ref == checkpoint.DetachedHeadRef {
 			continue
 		}
-		if _, err := gitExec.Run(ctx, rel, "update-ref", ref, oid); err != nil {
-			return fmt.Errorf("recovery: update-ref %s on %s: %w", ref, viewID, err)
-		}
+		updates[ref] = oid
 	}
 	headOID := refs[headRef]
 	if headOID == "" {
 		headOID = refs[checkpoint.DetachedHeadRef]
 	}
-	if headRef != "" {
-		if headOID != "" {
-			if _, err := gitExec.Run(ctx, rel, "update-ref", headRef, headOID); err != nil {
-				return fmt.Errorf("recovery: update-ref %s on %s: %w", headRef, viewID, err)
-			}
-		}
-		if _, err := gitExec.Run(ctx, rel, "symbolic-ref", "HEAD", headRef); err != nil {
-			return fmt.Errorf("recovery: symbolic-ref HEAD %s on %s: %w", headRef, viewID, err)
-		}
-	} else if headOID != "" {
-		if _, err := gitExec.Run(ctx, rel, "update-ref", "--no-deref", "HEAD", headOID); err != nil {
-			return fmt.Errorf("recovery: update-ref HEAD on %s: %w", viewID, err)
-		}
-	}
-	if len(stashes) > 0 {
-		if _, err := gitExec.Run(ctx, rel, "stash", "clear"); err != nil {
-			return fmt.Errorf("recovery: clear stashes on %s: %w", viewID, err)
-		}
-		// Restore oldest-first so stash@{0} is the newest entry, matching the saved stack.
-		for i := len(stashes) - 1; i >= 0; i-- {
-			st := stashes[i]
-			if st.OID == "" {
-				continue
-			}
-			msg := st.Message
-			if msg == "" {
-				msg = "stash"
-			}
-			if _, err := gitExec.Run(ctx, rel, "stash", "store", "-m", msg, st.OID); err != nil {
-				return fmt.Errorf("recovery: stash store %s on %s: %w", st.OID, viewID, err)
-			}
-		}
-	}
-	if stagedIndexSet {
-		if _, err := gitExec.Run(ctx, rel, "read-tree", "--empty"); err != nil {
-			return fmt.Errorf("recovery: clear index on %s: %w", viewID, err)
-		}
-		if len(stagedIndex) > 0 {
-			var info bytes.Buffer
-			for _, entry := range stagedIndex {
-				fmt.Fprintf(&info, "%s %s %d\t%s\x00", entry.Mode, entry.OID, entry.Stage, entry.Path)
-			}
-			if _, err := gitExec.RunWithInput(ctx, rel, info.Bytes(), "update-index", "-z", "--index-info"); err != nil {
-				return fmt.Errorf("recovery: restore staged index on %s: %w", viewID, err)
-			}
-		}
-	} else if headOID != "" {
-		if _, err := gitExec.Run(ctx, rel, "read-tree", headOID); err != nil {
-			return fmt.Errorf("recovery: read-tree %s on %s: %w", headOID, viewID, err)
-		}
+	if err := privategit.NewGitExecutor(c.cfg.GitManager, viewID).RestoreState(ctx, rel, privategit.RestoreGitState{
+		HeadRef:        headRef,
+		HeadOID:        headOID,
+		Refs:           updates,
+		Stashes:        toPrivateStashes(stashes),
+		StagedIndex:    toPrivateIndex(stagedIndex),
+		StagedIndexSet: stagedIndexSet,
+	}); err != nil {
+		return fmt.Errorf("recovery: restore git state on %s: %w", viewID, err)
 	}
 	return nil
 }

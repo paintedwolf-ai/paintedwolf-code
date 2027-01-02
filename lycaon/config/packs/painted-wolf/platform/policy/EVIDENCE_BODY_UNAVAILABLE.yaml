@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "evidence_body_unavailable"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grounding
+x-paintedwolf-decided-by: outside
 message: Stored evidence body is unavailable — re-observe the source before citing it
 what: 'The stored evidence body for {{ paintedwolf.offenders_sample }} is damaged or unreadable, so that handle cannot ground citations.'
 cause: 'The content-addressed evidence blob failed integrity or decode verification when loading the session ledger.'

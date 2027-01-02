@@ -62,7 +62,7 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 						ChildSessionID: child.ID, WorkerID: "job-1", Question: "Which?", Options: []string{"a", "b"},
 					}})
 				}
-				summaries.SetEvaluation(nil, hints, nil)
+				summaries.SetEvaluation(hints, nil)
 				summaries.SetProgramsLeft(func(*api.WorkerTask) bool { return tc.recorded })
 				_, err = summaries.Append(ctx, parent.ID, SummaryInput{
 					JobID: "job-1", Attempt: 1, ChildSessionID: child.ID, AgentType: "implementer", Status: string(status), Summary: "Done.", ReportEvaluated: true,

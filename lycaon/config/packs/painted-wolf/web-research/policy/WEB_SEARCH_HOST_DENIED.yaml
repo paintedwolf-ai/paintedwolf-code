@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WEB_SEARCH_HOST_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:web_search_host
+x-paintedwolf-decided-by: outside
 message: the user declined outbound access to this host
 what: A web tool tried to reach {{ paintedwolf.host }}, and the user declined that host for this session.
 cause: This host is not available for web tools this session.

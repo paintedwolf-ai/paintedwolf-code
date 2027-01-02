@@ -19,7 +19,10 @@ func applyCitationRange(finding WorkerFindingInput, ev evidence.Ledger, res evid
 	}
 	refused := res
 	refused.Line, refused.LineCorrectedFrom, refused.Verdict = finding.Line, 0, evidence.VerdictUnverifiable
-	excerpt := strings.TrimSpace(finding.Excerpt)
+	excerpt := strings.TrimSpace(res.Excerpt)
+	if excerpt == "" {
+		excerpt = strings.TrimSpace(finding.Excerpt)
+	}
 	// A record that showed the lines outranks one that only changed the path.
 	var fallback *evidence.Resolution
 	for _, handle := range rangeCandidates(finding, ev, res) {

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "move" && paintedwolf.rejection_code == "MOVE_NOT
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:move
+x-paintedwolf-decided-by: outside
 message: move:move source does not exist
 what: Move source {{ paintedwolf.path }} does not exist.
 cause: The source was absent when validated; this does not establish why it is missing.

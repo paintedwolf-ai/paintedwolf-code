@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_P
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: host
 message: chown:chown path matches deny glob
 what: Ownership changes are denied for {{ paintedwolf.path }}.
 cause: The target crosses a host write-protection boundary.

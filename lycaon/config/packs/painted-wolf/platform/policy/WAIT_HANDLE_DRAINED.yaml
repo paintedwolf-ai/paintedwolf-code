@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WAIT_HANDLE_DRAINED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: '{{ paintedwolf.handle }} has ended and has no result left'
 what: The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}.
 cause: '{{ paintedwolf.reason_cause }}'

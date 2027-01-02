@@ -61,6 +61,9 @@ type TransactionConfig struct {
 	ID                    string
 	AuthorizedGitDirs     []string
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
+	// ApprovedWritePaths are exact-path write approvals for this chat that open
+	// key-material or credential-stores targets. Host storage stays closed.
+	ApprovedWritePaths []string
 	// ReadLanded observes the written contents before the final permissions can block reads.
 	ReadLanded func(map[string]LandedChange) error
 	// DeferPermissions keeps targets accessible through the caller's last checks.
@@ -620,7 +623,7 @@ func (txn *Transaction) addRoots(roots map[string]string) error {
 // canonicalChanges gives each target one name, whatever root ID, linked folder or spelling a change
 // reaches it by, so a file has one before-image. Two different changes to one target are refused.
 func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChange, *targetNames, error) {
-	plan := newTargetPlan(txn.targets)
+	plan := newTargetPlan(txn.targets, txn.cfg.ApprovedWritePaths)
 	if err := plan.placeAll(changes); err != nil {
 		return nil, nil, err
 	}

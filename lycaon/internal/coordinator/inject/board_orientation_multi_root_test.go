@@ -20,9 +20,10 @@ func boardReaderForRoots(t *testing.T, rootCount int) prompts.Reader {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	r, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: rootCount,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   rootCount,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

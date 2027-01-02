@@ -67,10 +67,11 @@ func TestRenderAgentToolSurfacePartial(t *testing.T) {
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "LoadSchemaDir", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles(t),
-		Schemas:   schemas,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    toolProfiles(t),
+		Schemas:     schemas,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Declared:  true,
@@ -170,10 +171,11 @@ func TestRequestableToolsCarryTheEngineOptionText(t *testing.T) {
 		}
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles(t),
-		Schemas:   schemas,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    toolProfiles(t),
+		Schemas:     schemas,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
 		Declared:  true,

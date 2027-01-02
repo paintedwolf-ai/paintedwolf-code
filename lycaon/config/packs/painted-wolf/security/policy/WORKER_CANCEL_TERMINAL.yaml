@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_CANCEL_TERMINAL"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} is already {{ paintedwolf.status }} and cannot be cancelled'
 what: '{% if paintedwolf.worker %}The round of worker `{{ paintedwolf.worker }}`{% else %}This round{% endif %} already ended ({{ paintedwolf.status }}).'
 cause: 'The round already finished or was cancelled.'
