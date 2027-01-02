@@ -60,7 +60,7 @@ func (d targetSkillDecider) Rank(_ context.Context, _ decide.Head, _ string, can
 	prefix := "Skill: " + d.targetSkill
 	for i, c := range candidates {
 		if c == prefix || strings.HasPrefix(c, prefix+"\n") {
-			scores[i] = 5.0
+			scores[i] = 3.8
 		}
 	}
 	return scores, decide.Engine{Name: "test", Model: "scripted", Device: "cpu"}, nil
