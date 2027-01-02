@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "REVIEW_SOURCE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: This result has no sealed copy for a reviewer.
 what: 'Result `{{ paintedwolf.overlay_id }}` has no sealed copy for a reviewer.'
 cause: The worker folder alone cannot show exactly what that round delivered.

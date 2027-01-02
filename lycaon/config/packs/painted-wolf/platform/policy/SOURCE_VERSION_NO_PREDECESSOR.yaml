@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "SOURCE_VERSION_NO_PREDECESSOR"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:restore_version
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: no earlier version recorded for this file
 what: No predecessor version for {{ paintedwolf.path }} — {{ paintedwolf.detail }}.
 cause: The file has no earlier recorded version in this project's source ledger.

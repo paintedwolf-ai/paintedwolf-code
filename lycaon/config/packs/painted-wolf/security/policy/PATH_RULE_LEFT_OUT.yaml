@@ -9,7 +9,7 @@ when: size(paintedwolf.left_out_denied) > 0 || size(paintedwolf.left_out_asked) 
 effect: warn
 x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:path_rule_left_out
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: path rules kept files out of this result
 what: >-
   This call did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files that path rules cover{% endif %}.

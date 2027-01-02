@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_REJECT_WORKER_WORKING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} is working on a later round that builds on {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}'
 what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} is working on a later round that builds on {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}'
 cause: 'Each round continues from the worker''s earlier changes, so the running round already contains these.'

@@ -8,7 +8,7 @@ when: paintedwolf.operation == "git_commit" && paintedwolf.rejection_code == "GI
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: No path of this chat to commit
 what: The host has no record that this chat changed a file in its folder; {{ paintedwolf.git_changed_path_count }} changed paths were found there.
 cause: The commit named no paths, so the host looked for files that this chat changed. Either nothing was changed or the change was not recorded.

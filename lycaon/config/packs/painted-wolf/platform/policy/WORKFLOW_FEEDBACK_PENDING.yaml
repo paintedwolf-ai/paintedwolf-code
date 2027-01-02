@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_FEEDBACK_PENDING"
 effect: block
 x-paintedwolf-category: expected_behavior
 x-paintedwolf-emit: guard:workflow
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: The workflow is waiting for an existing feedback or decision card.
 what: The workflow is waiting for an existing feedback or decision card.
 cause: Pending user input has not been resolved.

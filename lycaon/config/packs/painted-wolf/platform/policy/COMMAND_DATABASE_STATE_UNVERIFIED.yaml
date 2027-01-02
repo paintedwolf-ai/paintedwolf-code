@@ -11,7 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_STATE_UNVERIFIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:command_database
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: Session database state unverified
 what: >-
   The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }}{% endif %}{% endif %}, and its saved state could not be confirmed.

@@ -10,7 +10,7 @@ when: size(paintedwolf.approved_write_paths) > 0 || size(paintedwolf.approved_re
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: file access for this call was approved after it ended
 what: '{% if paintedwolf.approved_write_paths %}Writes to {{ paintedwolf.approved_write_paths }} are now approved.{% endif %}{% if paintedwolf.approved_read_paths %} Reads of {{ paintedwolf.approved_read_paths }} are now approved.{% endif %}'

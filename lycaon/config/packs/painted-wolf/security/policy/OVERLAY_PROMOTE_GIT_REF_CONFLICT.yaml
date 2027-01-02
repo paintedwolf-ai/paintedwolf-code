@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_GIT_REF_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:overlay_promote
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} could not import its Git refs because a destination ref moved or conflicted'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} hit a destination Git ref conflict'
 cause: 'A destination Git ref changed or already holds a conflicting commit.'

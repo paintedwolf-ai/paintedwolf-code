@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "WEB_SEARCH_DISABLED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:web_search
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: Web research is turned off in settings
 what: web_search, fetch_url, and the web-researcher worker are unavailable because web research is disabled in settings
 cause: Settings → Web research has web research turned off

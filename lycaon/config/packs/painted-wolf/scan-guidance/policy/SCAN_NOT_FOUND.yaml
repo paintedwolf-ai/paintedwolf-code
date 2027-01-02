@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_drilldown
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: 'Scan id not found for this root'
 what: 'scan_id does not match a stored scan row in this root database.'
 cause: 'The supplied id is missing, truncated, stale, or belongs to a different root.'

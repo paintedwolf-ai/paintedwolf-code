@@ -12,7 +12,7 @@ effect: warn
 on_error: fail_open
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: Git index changed for agent-policy files the sandbox kept in the worktree
 what: '`{{ tool }}` changed the Git index for agent-policy files the sandbox kept unchanged in the worktree.'

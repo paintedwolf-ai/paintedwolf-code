@@ -8,7 +8,7 @@ when: paintedwolf.tool_is_task && paintedwolf.repo_known_empty && !paintedwolf.p
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: read-only project-tree survey workers cannot run on a measured-empty workspace
 what: '{{ paintedwolf.agent_type }} surveys the project tree, but the host has measured no indexed files in the current workspace.'
 cause: The current source index reports a measured empty scope, so this tree-survey assignment has no indexed material to inspect.

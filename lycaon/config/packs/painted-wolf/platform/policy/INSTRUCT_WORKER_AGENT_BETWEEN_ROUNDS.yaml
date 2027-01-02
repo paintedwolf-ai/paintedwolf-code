@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: A worker changes agent only between rounds.
 what: A worker changes agent only between rounds.
 cause: The worker is working or asking now.

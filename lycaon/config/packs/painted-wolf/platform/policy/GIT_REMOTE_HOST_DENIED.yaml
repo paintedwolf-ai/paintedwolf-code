@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "GIT_REMOTE_HOST_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_git_remote
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: The Git remote's host was not authorized
 what: The Git remote's host was not authorized.
 cause: The host denied network access to this remote before Git contacted it, so the fetch, pull, push, clone or ls-remote did not run.

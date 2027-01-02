@@ -8,7 +8,7 @@ when: paintedwolf.tool_is_task && !paintedwolf.profile_mutation_capable && paint
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: Read-only profiles cannot take scope.mode write
 what: '**{{ paintedwolf.agent_type }}** uses a read-only tool profile and cannot take **`scope.mode: write`**.'
 cause: You started a write-scoped worker with an agent whose tools cannot change project files.

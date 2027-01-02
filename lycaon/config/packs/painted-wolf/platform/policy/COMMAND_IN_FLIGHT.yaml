@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_IN_FLIGHT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_job
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: awaited command job already in flight
 what: An awaited command job is already live for this session ({{ paintedwolf.handles_text }}).
 cause: Awaited commands use one default lane so a slow command remains controllable instead of being obscured by overlapping work.

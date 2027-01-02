@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "SCAN_PACK_NO_HOST_ENGINE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_pack
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: The requested categories match no host scanner
 what: The categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}.
 cause: '{% if paintedwolf.scan_selection_fault %}The scanners this project selects are not known: {{ paintedwolf.scan_selection_fault }}.{% else %}{% if paintedwolf.scan_no_engines %}No enabled host scanners are visible in the current inventory.{% else %}Visible engines {{ paintedwolf.engines }} do not cover the requested categories. Available categories: {{ paintedwolf.valid_categories }}.{% endif %}{% endif %}'

@@ -8,7 +8,7 @@ when: paintedwolf.tool_is_task && paintedwolf.base_overlay_checked && paintedwol
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: 'scope.base_overlay_id={{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }} — can no longer be stacked on'
 what: 'Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The observed base state does not permit stacking a new worker.{% endif %}'

@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "WRITE_SCOPE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:write_scope
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: path outside profile write scope
 what: '{{ tool }} path {{ paintedwolf.path }} is outside profile {{ paintedwolf.tool_profile }} write scope.'
 cause: The path must match at least one allowed write glob for this profile.

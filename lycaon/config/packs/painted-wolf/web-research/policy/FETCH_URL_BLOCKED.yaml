@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "FETCH_URL_BLOCKED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 message: fetch_url blocked this host
 what: 'fetch_url refused the destination: {{ paintedwolf.detail }}.'
 cause: The host SSRF guard only allows public addresses — loopback, private, and link-local targets are refused.

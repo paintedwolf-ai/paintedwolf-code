@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_NOT_OFFERED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-decided-by: host
+x-paintedwolf-decided-by: outside
 x-paintedwolf-prerequisite-tool: request_tools
 message: This tool was not offered on this request
 what: '{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_records %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}{% endif %}'
