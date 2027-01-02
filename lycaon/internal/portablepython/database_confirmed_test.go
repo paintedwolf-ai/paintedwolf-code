@@ -86,10 +86,11 @@ func TestDatabaseEffectsConfirmedOnlyCountsDirectRecordCommits(t *testing.T) {
 
 	t.Run("records-only", func(t *testing.T) {
 		recSvc := newRealPortablePythonService(t)
-		bench := recordcommitstest.New(t)
+		bench := recordcommitstest.New(t, "sess-records-only")
+		bench.Open()
 		rootDir := t.TempDir()
 		publicDir := filepath.Join(t.TempDir(), "db")
-		broker := &recordsOnlyBroker{bench: bench}
+		broker := &recordsOnlyBroker{bench: bench, sessionID: "sess-records-only"}
 		req := portablepython.ToolRequest{
 			ExecutionID: "exec-records-only",
 			SessionID:   "sess-records-only",
@@ -146,7 +147,8 @@ con.close()
 }
 
 type recordsOnlyBroker struct {
-	bench *recordcommitstest.Bench
+	bench     *recordcommitstest.Bench
+	sessionID string
 }
 
 func (b *recordsOnlyBroker) Open(_ context.Context, _ string, readonly bool) (*shell.Lease, error) {
@@ -156,8 +158,8 @@ func (b *recordsOnlyBroker) Open(_ context.Context, _ string, readonly bool) (*s
 		New:           true,
 		Memory:        true,
 		Records:       true,
-		RecordReaders: &recordrelations.Readers{},
-		Reach:         &recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+		RecordReaders: b.bench.Readers(),
+		Reach:         recordcommitstest.Reach(b.sessionID),
 		Validate:      func(context.Context) error { return nil },
 		Close:         func() error { return nil },
 	}, nil
