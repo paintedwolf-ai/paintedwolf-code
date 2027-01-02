@@ -319,9 +319,11 @@ func requireCaptureProcessWith(
 	switch check.Status {
 	case hostprocess.ListenerConflict:
 		data := map[string]any{
-			"handle":      handle,
-			"port":        strconv.Itoa(int(port)),
-			"holder_kind": string(check.HolderKind),
+			"handle":               handle,
+			"port":                 strconv.Itoa(int(port)),
+			"holder_kind":          string(check.HolderKind),
+			"holder_other_session": check.HolderKind == hostprocess.HolderOtherSessionProcess,
+			"holder_unreadable":    check.HolderKind == hostprocess.HolderUnreadableProcess,
 		}
 		if len(check.OwnedAddresses) > 0 {
 			data["owned_addresses"] = strings.Join(check.OwnedAddresses, ", ")

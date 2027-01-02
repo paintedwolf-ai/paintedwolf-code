@@ -2825,9 +2825,13 @@ host_facts:
  - name: paintedwolf.port
    type: string
    diagnostic: true
- - name: paintedwolf.holder_kind
-   type: string
-   observation: Kind of process holding a listening port without identifying foreign processes.
+ - name: paintedwolf.holder_other_session
+   type: bool
+   observation: True when another process in this session holds the target port.
+   diagnostic: true
+ - name: paintedwolf.holder_unreadable
+   type: bool
+   observation: True when a process whose holder could not be read holds the target port.
    diagnostic: true
  - name: paintedwolf.owned_addresses
    type: string
