@@ -95,19 +95,19 @@ when the project has packages from it.
 
 | Languages | Files | Advisories |
 |-----------|-------|------------|
-| C#, PowerShell | `packages.lock.json`, `packages.config`, `*.deps.json`, `project.assets.json` | NuGet |
+| C# | `packages.lock.json`, `packages.config`, `*.deps.json`, `project.assets.json` | NuGet |
 | Dart | `pubspec.lock` | Pub |
 | Elixir | `mix.lock` | Hex |
 | Go | `go.mod`, `go.work`, `vendor/modules.txt` | Go |
-| Java, Kotlin, Groovy, Scala, Clojure | `pom.xml`; Gradle lock file, verification metadata and version catalog | Maven |
+| Java, Kotlin, Groovy, Scala | `pom.xml`; Gradle lock file, verification metadata and version catalog | Maven |
 | JavaScript, TypeScript, TSX, Vue | `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `deno.json` | npm |
 | PHP, Hack | `composer.lock` | Packagist |
 | Python | `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml`, `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg` | PyPI |
 | Ruby | `Gemfile.lock`, `gems.locked` | RubyGems |
 | Rust | `Cargo.lock` | crates.io |
 | Swift | `Package.resolved` | SwiftURL |
-| C, C++, Julia, Lua, OCaml, Perl, R | None. Their dependency files are reported as not scanned | — |
-| Apex, Bash, Cairo, Circom, Common Lisp, Dockerfile, HCL / Terraform, HTML, JSON, Jsonnet, Move, PromQL, Protobuf, QL, Scheme, Solidity, XML, YAML | None, and their dependency files are not recognized | — |
+| C, C++, Clojure, Julia, Lua, OCaml, Perl, R | None. Their dependency files are reported as not scanned | — |
+| Apex, Bash, Cairo, Circom, Common Lisp, Dockerfile, HCL / Terraform, HTML, JSON, Jsonnet, Move, PowerShell, PromQL, Protobuf, QL, Scheme, Solidity, XML, YAML | None, and their dependency files are not recognized | — |
 
 A scan is complete only when each dependency file it recognizes was read whole
 and its advisories were there. Every other file is named as a gap, and no finding
