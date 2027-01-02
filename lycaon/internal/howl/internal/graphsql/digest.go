@@ -31,8 +31,11 @@ func (m *Module) EvidenceDigest(alias, name string, cols map[string]bool) (strin
 		}
 	}
 	if scan.streaming {
-		for _, v := range []string{m.aliases[alias].id, scan.explicitPath} {
-			if err := d.Scan(v); err != nil {
+		if err := d.Scan(m.aliases[alias].id); err != nil {
+			return "", err
+		}
+		for _, p := range slices.Sorted(maps.Keys(scan.namedPaths)) {
+			if err := d.Scan(p); err != nil {
 				return "", err
 			}
 		}
