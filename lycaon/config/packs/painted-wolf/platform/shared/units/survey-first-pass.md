@@ -16,7 +16,7 @@ hosts: [coordinator, worker]
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file`{% if can_run.yq %} or `yq`{% endif %} in `command`; print raw lines only for a verbatim anchor.
 {% endif %}
 {% if can_read.scan_findings %}
-- **Board shows `Scan: complete`** and the question is those findings → `scan_totals('<scan_id>')`, then `scan_findings`, on {% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %}. A list of scans is no start for a threat model.
+- **Board shows `Scan: complete`** and the question is those findings → `scan_totals('<scan_id>')`, then `scan_findings`, on {% if folder_databases %}{{ folder_databases }}{% else %}the folder's database{% endif %}. A list of scans is no start for a threat model.
 {% endif %}
 
 Cite what a numbered read or a query returned; a summary or digest orients only.

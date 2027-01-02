@@ -279,6 +279,8 @@ func sessionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Session.LastAssistant }),
 		bindScalar(KeySessionMode, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.SessionMode }),
+		bindScalar(KeySessionRecords, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Reach.RecordsOperand() }),
 		bindScalar(KeySurface, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.Surface }),
 		bindScalar(KeySurfaceExecutionMode, FactSource{Symbol: SessionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

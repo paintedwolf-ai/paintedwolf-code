@@ -219,9 +219,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	if profile.CommandScope == recordrelations.CommandScopeRecords {
-		if effects, err = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly); err != nil {
+		readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		if err != nil {
 			return Reader{}, err
 		}
+		effects = effects.RestrictClasses(readOnly)
 	}
 	offered, requestable := projectReach(plan, offeredNames, host, profile)
 	commandOnFloor := plan.Immediate("command") && slices.Contains(offered, "command")

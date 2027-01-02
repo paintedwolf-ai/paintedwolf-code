@@ -542,8 +542,16 @@ func (v *BacktickVocab) classifySchema(s string) (BacktickKind, string, bool) {
 	return "", "", false
 }
 
+var (
+	sqlSelectFromRe = regexp.MustCompile(`(?i)\bFROM\s+([a-z][a-z0-9_]*)\b`)
+	sqlFuncCallRe   = regexp.MustCompile(`^([a-z][a-z0-9_]*)\(.*\)$`)
+	sqlClauseColRe  = regexp.MustCompile(`^(?:AND|OR|WHERE|ORDER BY)\s+([a-z][a-z0-9_]*)(?:\s*(?:=|<>|!=|<|>|<=|>=|IN|IS|LIKE|DESC|ASC).*)?$`)
+)
+
 // classifyTable places a table, a column, or table.column of the session
-// databases. A column the named table does not have stays unclassified.
+// databases, plus SQL queries, table-valued function calls, JSON helper calls,
+// and SQL column predicates over those declared tables. A column the named
+// table does not have stays unclassified.
 func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
 	table, column, qualified := strings.Cut(s, ".")
 	if columns, known := v.tables[table]; known {
@@ -557,6 +565,39 @@ func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
 	for _, columns := range v.tables {
 		if columns[s] {
 			return BacktickSchemaToken, "session database column", true
+		}
+	}
+	if s == "json_array" || s == "json_object" {
+		return BacktickSchemaToken, "sqlite json function", true
+	}
+	if m := sqlFuncCallRe.FindStringSubmatch(s); m != nil {
+		if m[1] == "json_array" || m[1] == "json_object" {
+			return BacktickSchemaToken, "sqlite json function call", true
+		}
+		if _, known := v.tables[m[1]]; known {
+			return BacktickSchemaToken, "session database table-valued function", true
+		}
+	}
+	if strings.HasPrefix(strings.ToUpper(s), "SELECT ") {
+		matches := sqlSelectFromRe.FindAllStringSubmatch(s, -1)
+		if len(matches) > 0 {
+			allKnown := true
+			for _, m := range matches {
+				if _, known := v.tables[m[1]]; !known {
+					allKnown = false
+					break
+				}
+			}
+			if allKnown {
+				return BacktickSchemaToken, "session database query", true
+			}
+		}
+	}
+	if m := sqlClauseColRe.FindStringSubmatch(s); m != nil {
+		for _, columns := range v.tables {
+			if columns[m[1]] {
+				return BacktickSchemaToken, "session database predicate", true
+			}
 		}
 	}
 	return "", "", false

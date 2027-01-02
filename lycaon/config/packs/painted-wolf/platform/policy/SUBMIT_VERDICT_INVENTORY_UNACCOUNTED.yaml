@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_INVENTORY_UNACCOUNTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.regressed_group_ids, paintedwolf.regressed_omitted, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unaccounted_examples, paintedwolf.unaccounted_omitted]
+requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.regressed_group_ids, paintedwolf.regressed_omitted, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.session_records, paintedwolf.unaccounted_examples, paintedwolf.unaccounted_omitted]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -17,16 +17,16 @@ why: The report phase cannot investigate groups the review left unassessed.
 fix: |-
   {% if paintedwolf.regressed_group_ids %}The verdict before this one accounted for {{ paintedwolf.regressed_group_ids }}{% if paintedwolf.regressed_omitted %} and {{ paintedwolf.regressed_omitted }} more{% endif %}; restore that.
 
-  {% endif %}Name a group that a claim assesses in the `scan_group_ids` of that claim. Set the others aside many at a time, by scanner and paths, with a reason that holds for each of them.{% if paintedwolf.open_verdict %} The refused verdict stays open as a row of `verdicts`, so send only the addition:
+  {% endif %}Name a group that a claim assesses in the `scan_group_ids` of that claim. Set the others aside many at a time, by scanner and paths, with a reason that holds for each of them.{% if paintedwolf.open_verdict %} The refused verdict stays open as a row of `verdicts`{% if paintedwolf.session_records %}, so send only the addition:
 
   ```sh
-  sqlite3 "$db/records.db" <<'SQL'
+  sqlite3 {{ paintedwolf.session_records }} <<'SQL'
   UPDATE verdicts SET verdict = json_set(verdict, '$.set_asides',
     json_insert(coalesce(json_extract(verdict, '$.set_asides'), '[]'), '$[#]',
       json_object('reason', 'REASON', 'scanner', 'SCANNER', 'paths', json_array('PATH/**'))))
   WHERE id = '{{ paintedwolf.open_verdict }}';
   SQL
-  ```{% endif %}
+  ```{% else %}; update row `{{ paintedwolf.open_verdict }}` with the addition.{% endif %}{% endif %}
 
   {{ paintedwolf.next_steps }}
 instead: 'Do not re-page the scan to rediscover the listed ids, and do not clear a group merely because it was listed.'

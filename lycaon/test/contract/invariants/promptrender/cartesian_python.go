@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -15,6 +16,16 @@ import (
 
 func checkPythonFloor(label string, auth hoststate.TurnAuthority, sum *CartesianSummary) {
 	command, python := auth.Reach.Status("command"), auth.Reach.Status("python")
+	if auth.Reader.Valid() && command != toolreach.Absent && !toolcontract.HoldsTool("command", auth.Reader.Held()) {
+		// When command is narrowed to session records (no folder or web-researcher),
+		// Python is intentionally absent.
+		if python != toolreach.Absent {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+				fmt.Sprintf("%s: Python must be absent when command is narrowed to session records (python callable=%t requestable=%t)",
+					label, python == toolreach.Callable, python == toolreach.Loadable))
+		}
+		return
+	}
 	if command != python {
 		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
 			fmt.Sprintf("%s: command and Python disagree: command callable=%t requestable=%t, Python callable=%t requestable=%t",

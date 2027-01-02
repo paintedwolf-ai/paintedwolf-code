@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
@@ -43,31 +42,6 @@ func (f *Frame) FolderOperands() []string {
 		if operand := f.operand(e); operand != "" {
 			out = append(out, operand)
 		}
-	}
-	return out
-}
-
-// UpcomingFolderOperands returns the expected command words for each folder
-// database before a worker opens its database frame.
-func UpcomingFolderOperands(inv Inventory) []string {
-	ns := inv.AvailableNamespace()
-	seen := make(map[string]bool, len(inv.Roots))
-	var out []string
-	for _, r := range inv.Roots {
-		if r.Frozen || r.Unread != "" {
-			continue
-		}
-		stem, err := rootStem(r.Label, r.ID)
-		if err != nil || stem == "" || strings.EqualFold(stem, RecordsName) || strings.EqualFold(stem+".db", RecordsName) {
-			continue
-		}
-		name := stem + ".db"
-		lower := strings.ToLower(name)
-		if seen[lower] {
-			continue
-		}
-		seen[lower] = true
-		out = append(out, recordrelations.QuotedOperand(ns, name))
 	}
 	return out
 }

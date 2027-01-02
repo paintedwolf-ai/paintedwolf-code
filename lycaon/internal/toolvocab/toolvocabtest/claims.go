@@ -61,6 +61,7 @@ type claimGrammar struct {
 	held        map[string]bool
 	requestable map[string]bool
 	reachable   map[string]bool
+	mints       map[string]bool
 	curReach    toolreach.Request
 	postReach   toolreach.Request
 	curMut      bool
@@ -73,6 +74,7 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 		held:        auth.Reader.Held(),
 		requestable: map[string]bool{},
 		reachable:   auth.Reader.Reachable(),
+		mints:       auth.Reader.Mints(),
 		postReach:   toolreach.Offered(nil),
 		postMut:     effectsAllowMutation(auth.Reader.Effects()),
 	}
@@ -106,7 +108,11 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 		out = append(out, SubjectViolation{Label: block.Label, Subject: block.Subject, Claim: claim, Line: lineAt(off), Reason: reason})
 	}
 	for _, name := range toolvocab.UnreachableNames(g.cat, b.Text, g.reachable) {
-		if name == toolreach.ProgramTool && g.reachable[toolreach.ProgramTool] && onlyCheckedCommandCalls(g.cat, b.Text, pb.examples, g.reachable) {
+		if name == toolreach.ProgramTool && g.reachable[toolreach.ProgramTool] &&
+			(g.reachable[toolcontract.ReachCommandFormsOnly] || onlyCheckedCommandCalls(g.cat, b.Text, pb.examples, g.reachable)) {
+			continue
+		}
+		if kind, ok := strings.CutSuffix(name, "#"); ok && kind != "" && g.mints[kind] {
 			continue
 		}
 		report(name, strings.Index(b.Text, strings.TrimSuffix(name, "#")), fmt.Sprintf("names unreachable tool, operation, or handle %q", name))

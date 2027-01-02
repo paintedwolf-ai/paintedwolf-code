@@ -31,6 +31,7 @@ var Family = invariants.Family{Name: "prompt-render", Invariants: []invariants.I
 	{Name: "phase-exits-are-callable-on-their-surface", Claim: "Every manifest phase exit channel must be present in its surface plan.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ResolveSurfaceBinding")}, Check: phaseExits},
 	{Name: "coordinator-modes-have-shipped-templates", Claim: "Every mode selected by a coordinator surface must have a shipped template.", Anchors: []invariants.Anchor{invariants.File(surfaceFile)},
 		Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: surfacecatalog.NoFolderAllowlistID, Reason: "the rootless filter has no mode of its own"}}, Check: surfaceModes},
+	{Name: "packs-name-no-literal-database-namespace", Claim: "Pack templates, policies, next-steps, and tool descriptions must not hardcode literal $db outside fact-setting examples.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")}, Check: packsNoLiteralDB},
 }}
 
 func stock(r *invariants.Run) *Stock {
@@ -73,8 +74,20 @@ func rejectFields(r *invariants.Run) {
 }
 
 func phaseExits(r *invariants.Run) {
-	plans, err := surface.CompileToolPlans(1)
-	r.Must(err)
+	addressable := map[string][]string{}
+	if raw := r.Bytes(surfaceFile); len(raw) > 0 {
+		var rows map[string]surfacecatalog.Surface
+		r.Must(yaml.Unmarshal(raw, &rows))
+		for id, row := range rows {
+			addressable[id] = append(row.FloorTools(), row.LoadableTools()...)
+		}
+	} else {
+		plans, err := surface.CompileToolPlans(1)
+		r.Must(err)
+		for id, plan := range plans {
+			addressable[id] = plan.AddressableNames()
+		}
+	}
 	checked := 0
 	catalogload.EachResolvedWorkflow(r, func(site snib.InputSite, m workflowdef.Manifest) {
 		for _, phase := range m.PhaseDefs {
@@ -84,13 +97,13 @@ func phaseExits(r *invariants.Run) {
 				r.Must(err)
 				id = strings.TrimSpace(binding.CoordinatorSurface)
 			}
-			plan, ok := plans[id]
+			tools, ok := addressable[id]
 			if !ok {
 				continue
 			}
 			checked++
 			for _, channel := range phaseExitChannels(m, phase) {
-				if !slices.Contains(plan.AddressableNames(), channel.tool) {
+				if !slices.Contains(tools, channel.tool) {
 					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s phase %s needs %s (%s), which %s does not offer", site.Key, phase.ID, channel.tool, channel.why, id)
 				}
 			}
@@ -184,6 +197,58 @@ func templatesRenderNoHostPaths(r *invariants.Run) {
 			}
 		}
 	}
+}
+
+var literalDBRef = regexp.MustCompile(`\$db\b`)
+
+// packsNoLiteralDB enforces that no pack template, policy copy, next-step,
+// schema description, or host catalog hardcodes literal "$db" outside
+// fact-setting examples (x-paintedwolf-scenarios in policy YAML, and
+// sample_values / example blocks in command-language-v1 JSON).
+func packsNoLiteralDB(r *invariants.Run) {
+	checked := 0
+	for _, ext := range []string{".md", ".yaml", ".json"} {
+		for _, f := range r.Tree("lycaon/config/packs", ext) {
+			checked++
+			text := string(f.Bytes())
+			lines := strings.Split(text, "\n")
+			inScenarios := false
+			inJSONExample := false
+			jsonDepth := 0
+			for i, line := range lines {
+				if ext == ".yaml" && strings.HasPrefix(line, "x-paintedwolf-scenarios:") {
+					inScenarios = true
+				}
+				if inScenarios {
+					continue
+				}
+				if ext == ".json" {
+					trimmed := strings.TrimSpace(line)
+					if !inJSONExample && (strings.HasPrefix(trimmed, `"sample_values":`) || strings.HasPrefix(trimmed, `"example":`)) {
+						inJSONExample = true
+						jsonDepth = strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
+						if jsonDepth <= 0 {
+							inJSONExample = false
+						}
+						continue
+					}
+					if inJSONExample {
+						jsonDepth += strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
+						if jsonDepth <= 0 {
+							inJSONExample = false
+						}
+						continue
+					}
+				}
+				if loc := literalDBRef.FindStringIndex(line); loc != nil {
+					rel := strings.TrimPrefix(f.Path, "lycaon/")
+					r.ReportInput(snib.InputSite{File: f.Path, Line: i + 1, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel},
+						"%s hardcodes literal $db; take database addresses from host facts", rel)
+				}
+			}
+		}
+	}
+	r.Expect(checked, "pack files checked for literal $db")
 }
 
 type exitChannel struct{ tool, why string }

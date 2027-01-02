@@ -111,6 +111,7 @@ x-paintedwolf-reasons:
     lfs_content_missing:
       cause: 'Git LFS stores this file, and the repository has no intact copy of its content for that version{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
       fix: 'It works once `git lfs fetch` has downloaded that content. Report that this has to be run in a terminal outside the app.'
+      user_terminal: true
     submodule_change_unsupported:
       cause: 'This operation would change a submodule, which does not work here{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
       fix: 'Leave the submodule out if the task allows it. Otherwise report that this operation has to be run in a terminal outside the app.'

@@ -4,7 +4,7 @@ Scanner results are bounded evidence from configured engines, not proof that unr
 
 ## Find and read
 
-Run these with `sqlite3 -readonly` on {% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %}. Each folder has its own.
+Run these with `sqlite3 -readonly` on {% if folder_databases %}{{ folder_databases }}{% else %}the folder's database{% endif %}. Each folder has its own.
 
 - Which scans there are, and whether they ended: {% include "partials/read-scan-state.md" %}
 - How many findings, by severity: `SELECT severity, finding_count, scope_complete, withheld FROM scan_totals('<scan_id>') WHERE finding_count > 0`
@@ -13,7 +13,7 @@ Run these with `sqlite3 -readonly` on {% if folder_databases %}{{ folder_databas
 - What the scan could not look at: `SELECT path, warning_kind, detail FROM scan_coverage WHERE scan_id = '<scan_id>'`
 - What a fix changed: `SELECT change_kind, severity, rule_id, path, line FROM scan_comparison('<new_scan_id>', '<old_scan_id>') WHERE change_kind <> 'persisted'`; without the second id it compares with the previous comparable scan
 {% if can_write.scan_requests_insert %}
-Start a scan only when one is asked for: {% include "partials/act-start-scan.md" %}. It runs in the background; {% include "partials/act-wait-scan.md" %} returns when it has ended.
+Start a scan only when one is asked for: {% include "partials/act-start-scan.md" %}. It runs in the background{% if token_await_host_condition %}; {% include "partials/act-wait-scan.md" %} returns when it has ended{% endif %}.
 {% endif %}
 Keep the scan ids of a workflow throughout. On `SCAN_NOT_FOUND`, report a missing bound scan; look for another one only in unbound work. No row in `scan_runs` means that nothing was scanned, not that the project is clean.
 

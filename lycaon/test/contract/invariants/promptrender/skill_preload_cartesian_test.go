@@ -2,10 +2,11 @@ package promptrender
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -24,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -80,96 +81,90 @@ func (s preloadWorkerTasks) ReadTask(_ context.Context, id string) (*api.WorkerT
 }
 
 func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
-	cat := extpackstest.StockCatalog(t)
+	stock, err := LoadStock(t.Context())
+	testutil.FailErr(t, "LoadStock", err)
+	allSkills, err := StockSkills(stock)
+	testutil.FailErr(t, "StockSkills", err)
 	root := configlayout.FindModuleRoot()
 	stockVocab := toolvocab.StockCatalog()
 	if stockVocab == nil {
 		t.Fatal("stock toolvocab catalog unavailable")
 	}
 
-	cells := []struct {
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot: root,
+		Catalog:    stock.Catalog,
+	})
+	testutil.FailErr(t, "build native runtime", err)
+	crawler := webresearch.NewCrawler(nil)
+	testutil.FailErr(t, "register web tools", webresearch.RegisterToolsWithFactory(rt.Registry, webresearch.ToolDeps{
+		Crawler:     crawler,
+		Discovery:   webresearch.NewDiscovery(crawler),
+		FetchBudget: webresearch.NewFetchBudget(webresearch.DefaultFetchURLLimits()),
+	}, nil))
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, rt.Registry)
+	mgr.SetEffectiveCatalogDeps(root, stock.Catalog, nil)
+	mgr.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
+	agents := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
+	mgr.Profiles.SetAgentRegistry(agents)
+	mgr.Coordinator.Guards.SetToolMetadata(rt.Executor.Metadata)
+	sessions.WireSessionToolSources(mgr, rt, nil)
+	mgr.Coordinator.Loading.SetSkillBodyRenderer(rt.Skills.RenderSkillBody)
+	mgr.Coordinator.Loading.SetWorkerBriefs(func(context.Context, string) (string, bool, error) {
+		return "Perform the requested task with the offered tools.", true, nil
+	})
+
+	repoDir := t.TempDir()
+	testutil.FailErr(t, "create .git dir", os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755))
+	projects := project.NewSQLRegistry(st.DB())
+	createdProject, err := projects.Create(t.Context(), project.CreateParams{
+		Roots: []project.AttachRootParams{{Path: repoDir}},
+	})
+	testutil.FailErr(t, "create test project", err)
+	mgr.SetProjectRegistry(projects)
+
+	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{
+		Posture: api.SessionPostureBuild,
+	}, createdProject.ID)
+	testutil.FailErr(t, "create parent session", err)
+
+	type recipient struct {
 		name      string
 		agentType string
-		skill     string
 		loadTools []string
-	}{
-		{
-			name:      "web-researcher/research-current-information",
-			agentType: "web-researcher",
-			skill:     "research-current-information",
-		},
-		{
-			name:      "coordinator-with-web-loaded/research-current-information",
-			agentType: "",
-			skill:     "research-current-information",
-			loadTools: []string{"web_search", "fetch_url"},
-		},
-		{
-			name:      "implementer/verify-a-change",
-			agentType: "implementer",
-			skill:     "verify-a-change",
-		},
-		{
-			name:      "repo-researcher/investigate-code-history",
-			agentType: "repo-researcher",
-			skill:     "investigate-code-history",
-		},
+	}
+	recipients := []recipient{
+		{name: "coordinator", agentType: ""},
+		{name: "coordinator-with-web-loaded", agentType: "", loadTools: []string{"web_search", "fetch_url"}},
+	}
+	var workerKinds []string
+	for _, prof := range agents.List() {
+		if prof.ID != prompts.CoordinatorProfileID {
+			workerKinds = append(workerKinds, prof.ID)
+		}
+	}
+	sort.Strings(workerKinds)
+	for _, kind := range workerKinds {
+		recipients = append(recipients, recipient{name: kind, agentType: kind})
 	}
 
-	for _, cell := range cells {
-		t.Run(cell.name, func(t *testing.T) {
-			rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
-				ConfigRoot: root,
-				Catalog:    cat,
-			})
-			testutil.FailErr(t, "build native runtime", err)
-			crawler := webresearch.NewCrawler(nil)
-			testutil.FailErr(t, "register web tools", webresearch.RegisterToolsWithFactory(rt.Registry, webresearch.ToolDeps{
-				Crawler:     crawler,
-				Discovery:   webresearch.NewDiscovery(crawler),
-				FetchBudget: webresearch.NewFetchBudget(webresearch.DefaultFetchURLLimits()),
-			}, nil))
-			st := storetest.New(t, testdbseed.DefaultProjectID)
-			mgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, rt.Registry)
-			mgr.SetEffectiveCatalogDeps(root, cat, nil)
-			mgr.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
-			agents := orchestration.NewMemoryAgentRegistry()
-			testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
-			mgr.Profiles.SetAgentRegistry(agents)
-			mgr.Coordinator.Guards.SetToolMetadata(rt.Executor.Metadata)
-			sessions.WireSessionToolSources(mgr, rt, nil)
-			mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
-			mgr.Coordinator.Loading.SetSkillBodyRenderer(rt.Skills.RenderSkillBody)
-			mgr.Coordinator.Loading.SetDecider(preloadCellDecider{skill: cell.skill, loadTools: cell.loadTools})
-			mgr.Coordinator.Loading.SetWorkerBriefs(func(context.Context, string) (string, bool, error) {
-				return "Perform the requested task with the offered tools.", true, nil
-			})
-
-			repoDir := t.TempDir()
-			testutil.FailErr(t, "create .git dir", os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755))
-			projects := project.NewSQLRegistry(st.DB())
-			createdProject, err := projects.Create(t.Context(), project.CreateParams{
-				Roots: []project.AttachRootParams{{Path: repoDir}},
-			})
-			testutil.FailErr(t, "create test project", err)
-			mgr.SetProjectRegistry(projects)
-
-			parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{
-				Posture: api.SessionPostureBuild,
-			}, createdProject.ID)
-			testutil.FailErr(t, "create parent session", err)
+	preloadedPairs := 0
+	for _, rec := range recipients {
+		t.Run(rec.name, func(t *testing.T) {
 			sess := parent
 			in := promptinput.Input{
 				Text:     "Perform the requested task with the offered tools.",
 				TurnKind: turnkind.User,
 			}
-			if cell.agentType != "" {
+			if rec.agentType != "" {
 				child, err := st.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{
-					AgentType: cell.agentType,
+					AgentType: rec.agentType,
 				})
 				testutil.FailErr(t, "create worker session", err)
 				sess = child
-				in.WorkerJobID = "job-cell-1"
+				in.WorkerJobID = "job-" + rec.name
 				mgr.Coordinator.Loading.SetWorkers(preloadWorkerTasks{task: &api.WorkerTask{
 					ID:              in.WorkerJobID,
 					ParentSessionID: parent.ID,
@@ -177,50 +172,63 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 					AgentType:       child.AgentType,
 					Prompt:          "Perform the requested task with the offered tools.",
 				}})
+			} else {
+				mgr.Coordinator.Loading.SetWorkers(nil)
 			}
 
-			assembly, err := mgr.Runner.Preparation.Build(t.Context(), sess, sess.ID, in, "msg-open-1")
-			testutil.FailErr(t, "Preparation.Build", err)
+			for idx, sk := range allSkills {
+				if sk.Project {
+					continue
+				}
+				mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
+				mgr.Coordinator.Loading.SetDecider(preloadCellDecider{skill: sk.Name, loadTools: rec.loadTools})
 
-			reader := assembly.ToolCtx.Turn.Reader
-			if !reader.Valid() {
-				t.Fatalf("%s: Preparation.Build left ToolCtx.Turn.Reader invalid", cell.name)
-			}
-			preload := mgr.Coordinator.Loading.SkillPreload(sess.ID)
-			if preload == nil || preload.Name != cell.skill {
-				t.Fatalf("%s: preload = %+v, want skill %q", cell.name, preload, cell.skill)
-			}
+				assembly, err := mgr.Runner.Preparation.Build(t.Context(), sess, sess.ID, in, fmt.Sprintf("msg-%s-%d", rec.name, idx))
+				testutil.FailErr(t, "Preparation.Build/"+sk.Name, err)
 
-			held := reader.Held()
-			requestable := reader.Requestable()
-			if held["web_search"] || slices.Contains(requestable, "web_search") {
-				if strings.Contains(preload.Body, "Search is not offered") {
-					t.Errorf("%s: preloaded skill says search is not offered, but web_search is held=%t requestable=%t:\n%s",
-						cell.name, held["web_search"], slices.Contains(requestable, "web_search"), preload.Body)
+				reader := assembly.ToolCtx.Turn.Reader
+				if !reader.Valid() {
+					t.Fatalf("%s/%s: Preparation.Build left ToolCtx.Turn.Reader invalid", rec.name, sk.Name)
 				}
-			}
-			if !held["web_search"] && slices.Contains(requestable, "web_search") && cell.skill == "research-current-information" {
-				if !strings.Contains(preload.Body, `request_tools(need="web_search")`) {
-					t.Errorf("%s: web_search is loadable via request_tools but skill did not say how to load it:\n%s", cell.name, preload.Body)
+				preload := mgr.Coordinator.Loading.SkillPreload(sess.ID)
+				if !toolvocab.SkillToolsOfferedForReader(sk, reader) {
+					if preload != nil {
+						t.Errorf("%s/%s: Preparation.Build preloaded ineligible skill %q", rec.name, sk.Name, preload.Name)
+					}
+					continue
 				}
-			}
-			if held["fetch_url"] || slices.Contains(requestable, "fetch_url") {
-				if strings.Contains(preload.Body, "Fetching is not offered") {
-					t.Errorf("%s: preloaded skill says fetching is not offered, but fetch_url is held=%t requestable=%t:\n%s",
-						cell.name, held["fetch_url"], slices.Contains(requestable, "fetch_url"), preload.Body)
+				if preload == nil || preload.Name != sk.Name {
+					t.Fatalf("%s/%s: preload = %+v, want skill %q", rec.name, sk.Name, preload, sk.Name)
 				}
-			}
-			if !held["fetch_url"] && slices.Contains(requestable, "fetch_url") && cell.skill == "research-current-information" {
-				if !strings.Contains(preload.Body, `request_tools(need="fetch_url")`) {
-					t.Errorf("%s: fetch_url is loadable via request_tools but skill did not say how to load it:\n%s", cell.name, preload.Body)
+				preloadedPairs++
+
+				wantBody, err := rt.Skills.RenderSkillBody(t.Context(), assembly.ToolCtx, sk)
+				testutil.FailErr(t, "RenderSkillBody/"+sk.Name, err)
+				if preload.Body != wantBody {
+					t.Errorf("%s/%s: Preparation.Build preloaded body differs from RenderSkillBody with turn reader\ngot:\n%s\nwant:\n%s",
+						rec.name, sk.Name, preload.Body, wantBody)
 				}
-			}
-			if unheld := toolvocab.UnheldCalls(stockVocab, preload.Body, held, requestable); len(unheld) > 0 {
-				t.Errorf("%s: preloaded skill tells reader to call unheld tools %+v:\n%s", cell.name, unheld, preload.Body)
-			}
-			if unreachable := toolvocab.UnreachableNames(stockVocab, preload.Body, reader.Reachable()); len(unreachable) > 0 {
-				t.Errorf("%s: preloaded skill names unreachable tools/programs %v:\n%s", cell.name, unreachable, preload.Body)
+
+				held := reader.Held()
+				requestable := reader.Requestable()
+				if unheld := toolvocab.UnheldCalls(stockVocab, preload.Body, held, requestable); len(unheld) > 0 {
+					t.Errorf("%s/%s: preloaded skill tells reader to call unheld tools %+v:\n%s", rec.name, sk.Name, unheld, preload.Body)
+				}
+				mints := reader.Mints()
+				var unreachable []string
+				for _, name := range toolvocab.UnreachableNames(stockVocab, preload.Body, reader.Reachable()) {
+					if kind, ok := strings.CutSuffix(name, "#"); ok && kind != "" && mints[kind] {
+						continue
+					}
+					unreachable = append(unreachable, name)
+				}
+				if len(unreachable) > 0 {
+					t.Errorf("%s/%s: preloaded skill names unreachable tools/programs %v:\n%s", rec.name, sk.Name, unreachable, preload.Body)
+				}
 			}
 		})
+	}
+	if preloadedPairs == 0 {
+		t.Fatal("expected at least one eligible (recipient, skill) preload pair")
 	}
 }

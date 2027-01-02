@@ -14,7 +14,7 @@ message: '{% if paintedwolf.database_file_not_found %}No database file at that p
 what: >-
   {% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}
 cause: >-
-  {% if paintedwolf.database_file_not_found %}`sqlite3 -readonly` cannot open a file that does not exist, and session databases live under `$db/`, not inside a project folder.{% else %}Only the databases listed for this session can be opened.{% endif %}
+  {% if paintedwolf.database_file_not_found %}`sqlite3 -readonly` cannot open a file that does not exist, and session databases live under {% if paintedwolf.database_namespace %}{{ paintedwolf.database_namespace }}{% else %}the session database namespace{% endif %}, not inside a project folder.{% else %}Only the databases listed for this session can be opened.{% endif %}
 why: >-
   Nothing was opened under that name.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}{% if paintedwolf.database_generation %}, saved as generation {{ paintedwolf.database_generation }}{% endif %}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-

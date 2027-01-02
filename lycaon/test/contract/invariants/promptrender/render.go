@@ -261,7 +261,9 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 			admitted = append(admitted, sk)
 			if overlayID == "stock" {
 				audit.StockDeliveredSkills[sk.Name] = true
-				if recordImplement && !slices.Equal(sk.AnyOfTools(), []string{"command"}) {
+				requiresCommand := slices.Equal(sk.AnyOfTools(), []string{"command"}) ||
+					len(sk.AnyOfRelations()) > 0 || len(sk.AnyOfOperations()) > 0 || strings.TrimSpace(sk.Metadata["host_resources"]) != ""
+				if recordImplement && !requiresCommand {
 					audit.StockImplementSkills[sk.Name] = true
 				}
 			}

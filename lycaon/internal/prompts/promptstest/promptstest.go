@@ -108,9 +108,20 @@ func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolr
 	for _, operation := range operations {
 		writes[operation] = true
 	}
-	reach := recordrelations.Reach{WriteOperations: writes}
-	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
-		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRecordWrites(writes))
+	reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), WriteOperations: writes}
+	turnWrites := shell.TurnWrites{
+		Mode:   recordrelations.WriteModeAgent,
+		Serves: func(string) bool { return true },
+	}
+	return StockToolReach(t, names...).WithProgramTable(
+		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).
+			WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
+			WithRecordRelations(func(relation, _ string) bool { return reach.CanRead(recordrelations.Name(relation)) }).
+			WithRecordWrites(writes).
+			WithDatabaseCommands(func(ctx context.Context, words []string) bool {
+				return shell.CanRun(ctx, words, reach, turnWrites)
+			}),
+	)
 }
 
 // GuidanceRenderer returns a renderer over the bundled guidance templates.
