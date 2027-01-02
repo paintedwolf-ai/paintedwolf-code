@@ -340,7 +340,7 @@ func TestExecutionWaitOnRecordsIsReported(t *testing.T) {
 // forgotten when merging concurrent waits.
 func TestExecutionWaitsPublishPreservesEveryWaitStateField(t *testing.T) {
 	w, foreground, observed := newWaitActivities(t)
-	w.plan = func(_ []*heldWords) ResumePlan { return ResumePlan{Command: "wait"} }
+	w.plan = func(_ []*heldWords) ResumePlan { return ResumePlan{Cwd: "/work"} }
 	child := w.start()
 	defer child.finish()
 
@@ -354,7 +354,7 @@ func TestExecutionWaitsPublishPreservesEveryWaitStateField(t *testing.T) {
 		Records:   true,
 		Relations: []string{"notes", "messages"},
 		Workers:   true,
-		Resume:    func() ResumePlan { return ResumePlan{Command: "ignored-per-activity"} },
+		Resume:    func() ResumePlan { return ResumePlan{Cwd: "/ignored"} },
 	})
 	defer fgDone()
 	childDone := blockActivity(t, child, WaitState{
@@ -406,7 +406,7 @@ func TestExecutionWaitsPublishPreservesEveryWaitStateField(t *testing.T) {
 			}
 		case "Resume":
 			// Derived by publish() from w.plan rather than copied from activities.
-			if got.Resume == nil || got.Resume().Command != "wait" {
+			if got.Resume == nil || got.Resume().Cwd != "/work" {
 				t.Errorf("Resume not derived from executionWaits.plan")
 			}
 		default:
