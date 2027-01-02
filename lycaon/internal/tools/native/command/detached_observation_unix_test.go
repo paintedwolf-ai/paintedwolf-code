@@ -4,15 +4,18 @@ package command_test
 
 import (
 	"context"
-	"fmt"
-	"strconv"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,7 +56,43 @@ func TestDetachedExternalLaunchAfterEvaluationRecordsObservation(t *testing.T) {
 	sink := &recordingEffectSink{seen: make(chan struct{}, 1)}
 	f.Runtime.Effects = sink
 
-	fifo, release := programReleaseGate(t, f.Dir)
+	enteredGate := make(chan struct{}, 1)
+	releaseGate := make(chan struct{})
+	origOwners := f.Runtime.Owners
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := origOwners(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		spec := catalogSpec("tail")
+		owners.Natives["tail"] = command.NativeOperation{
+			Tool: "read",
+			Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+				bound, err := commandprogram.CatalogBinder{}.Bind(spec, req.Argv)
+				if err != nil {
+					return command.NativePrepared{}, err
+				}
+				return command.NativePrepared{
+					Mode:   "read",
+					Review: bound.Review("read"),
+					Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+						select {
+						case enteredGate <- struct{}{}:
+						default:
+						}
+						select {
+						case <-releaseGate:
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+						case <-ctx.Done():
+							return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+						}
+					},
+				}, nil
+			},
+		}
+		return owners, nil
+	}
+
 	settled := make(chan struct{}, 1)
 	f.Configure = func(ctx *tools.ToolContext) {
 		ctx.Source.Commands = noopCommandWindowSource{}
@@ -69,19 +108,22 @@ func TestDetachedExternalLaunchAfterEvaluationRecordsObservation(t *testing.T) {
 		}
 	}
 
-	// The detached job waits on a native read of the FIFO until AFTER the
-	// foreground call has returned and settled its window, then launches an
-	// external process.
-	src := fmt.Sprintf("head -n 1 %s && external -- /bin/sh -c true &", strconv.Quote(fifo))
-	out, err := f.call(t, t.Context(), src)
+	// The detached job waits on our native tail gate until AFTER the foreground
+	// call has returned and settled its window, then launches an external process.
+	out, err := f.call(t, t.Context(), "tail && external -- /bin/sh -c true &")
 	testutil.FailErr(t, "launch detached delayed external job", err)
 	outcome := decodeOutcome(t, out)
 	if outcome.State != "running" {
 		t.Fatalf("call returned a settled program: %s", out)
 	}
 
+	select {
+	case <-enteredGate:
+	case <-t.Context().Done():
+		t.Fatal("detached job never reached native gate")
+	}
 	// Release the detached job AFTER foreground evaluation ended.
-	testutil.FailErr(t, "release detached job", release())
+	close(releaseGate)
 	select {
 	case <-settled:
 	case <-t.Context().Done():
