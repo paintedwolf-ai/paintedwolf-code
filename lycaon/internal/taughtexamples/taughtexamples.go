@@ -81,7 +81,7 @@ type rawCatalog struct {
 }
 
 var loadBundled = sync.OnceValues(func() (Catalog, error) {
-	raw, err := config.ReadBundled(config.TaughtExamples)
+	raw, err := config.Read(config.TaughtExamples)
 	if err != nil {
 		return Catalog{}, fmt.Errorf("read %s: %w", config.TaughtExamples, err)
 	}
