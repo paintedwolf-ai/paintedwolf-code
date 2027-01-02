@@ -178,7 +178,7 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 				undo = f.interruptedUndo(t, scenario == "mixed")
 			}
 			if scenario == "journal failure" {
-				_, err := f.app.DB.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json = 'not-json' WHERE id = ?`, save)
+				_, err := f.app.DB.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json = '"unreadable"' WHERE id = ?`, save)
 				testutil.FailErr(t, "corrupt journal plan", err)
 			}
 			blocked := scenario == "journal failure"
