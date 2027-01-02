@@ -38,15 +38,10 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 		if err := storageForBranch(m.placement.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
 			return err
 		}
-		leave, err := holdFolder(context.WithoutCancel(ctx), branchRoot, soleUse)
-		if err != nil {
-			return err
-		}
-		defer leave()
 		releaseBranchClaimState(branchRoot)
 		return nil
 	}); err != nil {
-		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) || errors.Is(err, ErrBranchInUse) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
 		return err
