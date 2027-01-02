@@ -27,7 +27,7 @@ type largeFileLandingFixture struct {
 	branchDir  string
 	taskID     string
 	service    *MergeService
-	queue      *SQLTaskQueue
+	queue      *SQLQueue
 	task       *api.WorkerTask
 	baseline   string
 }
@@ -200,9 +200,8 @@ func TestLargeFileLandingDecidesByDigest(t *testing.T) {
 		}
 
 		res, err := f.service.PromoteOverlay(t.Context(), "parent", f.taskID, api.PromoteOverlayInput{})
-		testutil.FailErr(t, "promote", err)
-		if res.Status != api.WorkerMergeStatusConflict || len(res.Conflicts) != 1 {
-			t.Fatalf("promote = %+v, want conflict", res)
+		if err == nil || len(res.Conflicts) != 1 {
+			t.Fatalf("promote = (%+v, %v), want conflict rejection", res, err)
 		}
 		got, err := os.ReadFile(filepath.Join(f.projectDir, "large.bin"))
 		testutil.FailErr(t, "read project", err)
