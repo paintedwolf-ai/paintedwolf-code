@@ -12,6 +12,8 @@ import (
 	"github.com/fatih/semgroup"
 	scalibr "github.com/google/osv-scalibr"
 	cpb "github.com/google/osv-scalibr/binary/proto/config_go_proto"
+	"github.com/google/osv-scalibr/enricher/vulnmatch/osvlocal"
+	"github.com/google/osv-scalibr/extractor/filesystem"
 	scalibrfs "github.com/google/osv-scalibr/fs"
 	"github.com/google/osv-scalibr/inventory"
 	"github.com/google/osv-scalibr/plugin"
@@ -104,10 +106,22 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 		},
 	}
 
-	plugins, err := list.FromNames([]string{"default", "vulnmatch/osvlocal"}, pluginCfg)
+	plugins, err := list.FromNames(dependencyReaders(), pluginCfg)
 	if err != nil {
 		return nil, fmt.Errorf("scalibr plugins: %w", err)
 	}
+	for i, found := range plugins {
+		if reader, ok := found.(filesystem.Extractor); ok {
+			plugins[i] = accountingReader{reader}
+		}
+	}
+	subject := scan.DiagnosticSubject{Stream: scan.DiagnosticReport, Categories: s.Categories()}
+	matcher, err := osvlocal.New(pluginCfg)
+	if err != nil {
+		return nil, fmt.Errorf("scalibr advisories: %w", err)
+	}
+	advisories := &advisoryMatcher{Enricher: matcher, subject: subject}
+	plugins = append(plugins, advisories)
 
 	capabilities := scalibrCapabilities()
 	plugins = plugin.FilterByCapabilities(plugins, capabilities)
@@ -145,7 +159,7 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	gaps, err := scalibrGaps(sr, scan.DiagnosticSubject{Stream: scan.DiagnosticReport, Categories: s.Categories()})
+	gaps, err := scalibrGaps(sr, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +169,7 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 		FindingsCount: len(findings),
 		Categories:    s.Categories(),
 		Findings:      findings,
-		Warnings:      slices.Concat(gaps, files.unread.gaps(), unmatched),
+		Warnings:      slices.Concat(gaps, files.gaps(gaps), advisories.unchecked.gaps(), unmatched),
 	}, nil
 }
 

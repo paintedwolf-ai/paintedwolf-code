@@ -28,10 +28,10 @@ func TestScalibrScansBesideFilesItCannotRead(t *testing.T) {
 		"python/poetry.lock":    "[[package]\nname = ",
 		"web/package-lock.json": "{\"lockfileVersion\": 2, \"packages\": ",
 		"monorepo/other/go.mod": "\x00\x01\x02",
-		"crates/Cargo.lock":     "version = 3\n",
-		"site/composer.lock":    "{}\n",
-		"app/Gemfile.lock":      "GEM\n",
-		"net/packages.config":   "<packages></packages>\n",
+		"crates/Cargo.lock":     "[[package]\n",
+		"site/composer.lock":    "null\n",
+		"app/gems.locked":       "no section\n",
+		"net/paket.lock":        "NUGET\n",
 	}
 	project := t.TempDir()
 	files := maps.Clone(unreadable)
