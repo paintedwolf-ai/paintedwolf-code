@@ -23,7 +23,7 @@ func (r *rowPlans) body() *bodySpans {
 }
 
 func (b *bodySpans) add(column, start, end int) {
-	if b != nil && column == b.column && start < end {
+	if b != nil && column == b.column && start <= end {
 		b.parts = append(b.parts, [2]int{start, end})
 	}
 }
@@ -63,6 +63,9 @@ func (r *rowPlans) mappings(mode string, values []any, output []byte, start int,
 	}
 	var source int64
 	for _, span := range body.parts {
+		if span[1] <= span[0] {
+			continue
+		}
 		end := source + int64(span[1]-span[0])
 		out = append(out, toolcontract.StreamSourceMapping{Source: pin, SourceStartByte: source, SourceEndByte: end, OutputStartByte: int64(span[0]), OutputEndByte: int64(span[1])})
 		source = end
