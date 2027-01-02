@@ -65,7 +65,7 @@ func (s *Rows) settlePasses(ctx context.Context, rows []recordrelations.ScanRequ
 			gaps = append(gaps, notRetained(*rows[i].PassId))
 		}
 		if pass == nil || pass.State == scanbase.PassStateSettled {
-			rows[i].State = text(stateSettled)
+			rows[i].State = text(string(StateSettled))
 		}
 	}
 	return gaps, nil
@@ -87,7 +87,7 @@ func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequests, wit
 			gaps = append(gaps, notRetained(id))
 		}
 		if settled {
-			state = stateSettled
+			state = string(StateSettled)
 		}
 		if scans, err = encode(ids); err != nil {
 			return recordrelations.ScanRequestsRow{}, nil, err

@@ -40,6 +40,9 @@ type State struct {
 	// Inputs digests, by name, the host facts this row was rendered from, so a
 	// later request can say which of them changed its text.
 	Inputs map[string]string
+	// HeldSource numbers, from one, this row's source locations in the capture
+	// that keeps them while the request is out.
+	HeldSource int
 }
 
 var roleProperties = map[Role]Properties{

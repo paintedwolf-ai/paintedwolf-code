@@ -85,6 +85,16 @@ func settleMergedRound(ctx context.Context, q *db.Queries, job db.WorkerJobs, st
 	return q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{SessionID: job.ParentSessionID, Agent: job.ID})
 }
 
+// ReadableJob reads a job, a damaged one as far as it can be read.
+func (s *SQLStore) ReadableJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	row, err := s.queries.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	task, _, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, s.db, row))
+	return task, err
+}
+
 // DiscardUnreadable gives up the changes of an ended job that cannot be read.
 // It refuses a job that can be read again or whose changes are decided.
 func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {

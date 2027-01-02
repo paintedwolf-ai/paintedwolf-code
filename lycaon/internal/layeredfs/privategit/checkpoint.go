@@ -349,17 +349,17 @@ func exportBoundary(ctx context.Context, repository string, check *checkRepo) []
 	if _, err := os.Lstat(filepath.Join(repository, ".git")); err != nil {
 		return nil
 	}
-	out, code, err := gitexec.Run(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
-		return nil
-	}
 	var query bytes.Buffer
 	seen := map[string]bool{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if oid := strings.TrimSpace(line); isHexString(oid) && !seen[oid] {
+	_, code, err := gitexec.RunLines(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(line []byte) error {
+		if oid := strings.TrimSpace(string(line)); isHexString(oid) && !seen[oid] {
 			seen[oid] = true
 			query.WriteString(oid + "\n")
 		}
+		return nil
+	})
+	if err != nil || code != 0 {
+		return nil
 	}
 	if query.Len() == 0 {
 		return nil
@@ -372,16 +372,21 @@ func exportBoundary(ctx context.Context, repository string, check *checkRepo) []
 	if err != nil || code != 0 {
 		return nil
 	}
-	args := []string{"cat-file", "--batch-check=%(objectname)"}
-	var present bytes.Buffer
-	if err := check.run(ctx, args, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
+	var boundary []string
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		if fields := bytes.Fields(line); len(fields) == 1 {
+			oid := string(fields[0])
+			if isHexString(oid) {
+				boundary = append(boundary, oid)
+			}
+		}
+		return nil
+	})
+	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, sink); err != nil {
 		return nil
 	}
-	var boundary []string
-	for line := range strings.SplitSeq(present.String(), "\n") {
-		if fields := strings.Fields(line); len(fields) == 1 && isHexString(fields[0]) {
-			boundary = append(boundary, fields[0])
-		}
+	if err := sink.Flush(); err != nil {
+		return nil
 	}
 	return boundary
 }

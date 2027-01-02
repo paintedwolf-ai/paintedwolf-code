@@ -12,7 +12,9 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -96,7 +98,7 @@ func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Reques
 		tracked, err = s.SourceLedger.TrackChatLocationFile(r.Context(), observed, *location)
 	}
 	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryNotFound, "location not found")
+		s.responses.Refuse(w, refusal.SourceLocationNotFound{})
 		return
 	}
 	if err != nil {
@@ -159,7 +161,7 @@ func (s *Workspace) HandleUpdateSourceChatLocation(w http.ResponseWriter, r *htt
 	id := strings.TrimSpace(chi.URLParam(r, "location_id"))
 	location, err := s.SourceLedger.ChatLocation(r.Context(), p.ID, id)
 	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryNotFound, "location not found")
+		s.responses.Refuse(w, refusal.SourceLocationNotFound{})
 		return
 	}
 	if err != nil {
@@ -203,7 +205,7 @@ func (s *Workspace) HandleOpenChatLocationFile(w http.ResponseWriter, r *http.Re
 	}
 	location, err := s.SourceLedger.ChatLocation(r.Context(), p.ID, chi.URLParam(r, "location_id"))
 	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryNotFound, "location not found")
+		s.responses.Refuse(w, refusal.SourceLocationNotFound{})
 		return
 	}
 	if err != nil {

@@ -86,20 +86,28 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
+// BlockedParent says how a path resolves below a file or link that stands where
+// it needs a folder.
+type BlockedParent struct {
+	// Replaced names that file or link when the effect never follows it. The
+	// path resolves under its folder; its own entry is admitted separately.
+	Replaced string
+	// Allow resolves, checks and records the nearest regular file in the way when
+	// the path itself cannot be resolved.
+	Allow bool
+}
+
 // ResolveWriteRootRelative resolves relPath relative to the call's HostWriteRoot
 // by resolving its parent folder with all write-scope checks, appending the
 // final path name without following it, naming the entry in that same root, and
 // running the optional profile-scope check on that exact path. A link on the way
-// is replaced by the write, so what it leads to is not judged. When
-// allowBlockedParent is true and direct resolution fails, it locates the
-// blocking regular-file (non-symlink, non-directory) ancestor first, checks and
-// records only that one, and derives the child under it.
+// is replaced by the write, so what it leads to is not judged.
 func ResolveWriteRootRelative(
 	ctx context.Context,
 	b *sandbox.Boundary,
 	tctx tools.ToolContext,
 	relPath string,
-	allowBlockedParent bool,
+	blocked BlockedParent,
 	check func(Resolved) error,
 ) (Resolved, error) {
 	if sandbox.HasParentTraversal(relPath) {
@@ -128,8 +136,11 @@ func ResolveWriteRootRelative(
 		}
 		root = active
 	}
-	resolveEntry := func(entryRel string) (Resolved, error) {
+	resolveEntry := func(entryRel, blocker string) (Resolved, error) {
 		parentRel := filepath.ToSlash(filepath.Dir(entryRel))
+		if blocker != "" {
+			parentRel = filepath.ToSlash(filepath.Dir(blocker))
+		}
 		parentAbs := writeRoot
 		if parentRel != "." {
 			parentAbs = filepath.Join(writeRoot, filepath.FromSlash(parentRel))
@@ -155,7 +166,13 @@ func ResolveWriteRootRelative(
 		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
 			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
 		}
-		if err := checkUnfollowedEntry(ctx, tctx, child); err != nil {
+		var err error
+		if blocker == "" {
+			err = checkUnfollowedEntry(ctx, tctx, child)
+		} else if tctx.Host.Databases.Protects(child.Abs) {
+			err = DatabasePrivateRefusal(tctx, nil, child.DisplayPath)
+		}
+		if err != nil {
 			return Resolved{}, err
 		}
 		if check != nil {
@@ -166,8 +183,8 @@ func ResolveWriteRootRelative(
 		RecordResolvedMutation(ctx, tctx, child)
 		return child, nil
 	}
-	resolved, err := resolveEntry(cleanRel)
-	if err == nil || !allowBlockedParent {
+	resolved, err := resolveEntry(cleanRel, blocked.Replaced)
+	if err == nil || !blocked.Allow {
 		return resolved, err
 	}
 	for ancestor := filepath.ToSlash(filepath.Dir(cleanRel)); ancestor != "." && ancestor != "/" && ancestor != ""; ancestor = filepath.ToSlash(filepath.Dir(ancestor)) {
@@ -176,7 +193,7 @@ func ResolveWriteRootRelative(
 		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		if _, ancestorErr := resolveEntry(ancestor); ancestorErr != nil {
+		if _, ancestorErr := resolveEntry(ancestor, ""); ancestorErr != nil {
 			return Resolved{}, ancestorErr
 		}
 		return unfollowedEntry(tctx, writeRoot, root, cleanRel), nil

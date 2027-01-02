@@ -6,12 +6,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"pgregory.net/rapid"
+
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/pkg/api"
-	"pgregory.net/rapid"
 )
 
 // historyWriter records every row exactly as written so the rebuilt history can be
@@ -35,7 +37,7 @@ func (w *historyWriter) patchDraftStatus(t *rapid.T, step, messageID string, sta
 		}
 		patch := w.written[i]
 		patch.DraftStatus = status
-		_, err := w.store.Transcript.UpdateMessage(w.ctx, w.sessionID, messageID, patch)
+		_, err := storetest.ReplaceMessage(w.ctx, w.store.Transcript, w.sessionID, messageID, patch)
 		failErr(t, step, err)
 		w.written[i] = patch
 		return

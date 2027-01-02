@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -124,16 +123,10 @@ func (s *Commands) compareInterrupted(ctx context.Context, start db.ListInterrup
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.storeWindowCoverage(ctx, w.id, []FolderCoverage{verdict}); err != nil {
-		return err
-	}
-	if verdict.State != api.SourceWindowCoverageNotObserved {
-		if err := s.queries.DeleteSourceCommandWindowStart(ctx, db.DeleteSourceCommandWindowStartParams{WindowID: start.WindowID, Path: start.Path}); err != nil {
-			return err
+	return s.publishCoverage(ctx, w, []FolderCoverage{verdict}, func(q *db.Queries) error {
+		if verdict.State == api.SourceWindowCoverageNotObserved {
+			return nil
 		}
-	}
-	if roots := projectSignalRoots(ctx, s.queries, w); len(roots) > 0 {
-		return sourcefeed.EmitProjectSignal(ctx, w.projectID, roots)
-	}
-	return nil
+		return q.DeleteSourceCommandWindowStart(ctx, db.DeleteSourceCommandWindowStartParams{WindowID: start.WindowID, Path: start.Path})
+	})
 }

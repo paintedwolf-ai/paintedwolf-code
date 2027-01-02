@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -317,7 +316,8 @@ func (m *Children) invokeChild(
 		})
 	}
 	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, Messages: messages,
-		Posture: runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase))}
+		Posture:           runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase)),
+		ClearsWaitingPlan: spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != ""}
 	if err := m.storeChildStart(ctx, parent, childRun, mutation); err != nil {
 		if phaseEnterDef != nil && errors.Is(err, runstate.ErrRevisionConflict) {
 			current, currentVars, readErr := m.readParentForChildStart(ctx, parentRunID)
@@ -326,11 +326,6 @@ func (m *Children) invokeChild(
 			}
 		}
 		return nil, err
-	}
-	if spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != "" && m.Blueprints != nil {
-		if clearErr := m.Blueprints.ConsumePendingPlanForStart(ctx, parent.SessionID, childRun.BlueprintPath); clearErr != nil {
-			slog.WarnContext(ctx, "clear pending blueprint launch path after child start", "session_id", parent.SessionID, "path", childRun.BlueprintPath, "error", clearErr)
-		}
 	}
 	return m.finishChildStart(ctx, sess, parent, childRun, childManifest, vars, projectDir, terminalSink, phaseEnterDef)
 }
@@ -410,7 +405,11 @@ func (m *Children) resolveChildBlueprint(
 		if child.Blueprint != nil {
 			fixedPath = strings.TrimSpace(child.Blueprint.Path)
 		}
-		return m.Blueprints.ResolvePlanForStart(ctx, api.StartWorkflowRunRequest{}, parent.ProjectID, fixedPath, child.ID, parent.SessionID, "")
+		waiting, err := m.Blueprints.WaitingPlan(ctx, parent.ProjectID, parent.SessionID)
+		if err != nil {
+			return "", err
+		}
+		return m.Blueprints.ResolvePlanForStart(ctx, api.StartWorkflowRunRequest{BlueprintPath: waiting}, parent.ProjectID, fixedPath, child.ID, parent.SessionID, "")
 	case workflowdef.ChildBlueprintInherit:
 		path := strings.TrimSpace(parent.BlueprintPath)
 		if path == "" {

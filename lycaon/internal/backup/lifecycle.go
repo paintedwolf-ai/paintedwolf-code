@@ -8,8 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
-func retainCaptureBodies(dataDir string) func() {
+// retainCapture keeps the folders and the stored bodies that a capture reads.
+func retainCapture(dataDir string) func() {
+	folders := bloblifecycle.Folders(dataDir)
+	folders.RLock()
 	sourceRelease := sourceblob.New(filepath.Join(dataDir, enginepaths.SourceContentDirName)).AcquireReferenceLease()
 	contentRelease := bloblifecycle.AcquirePublication(dataDir)
-	return func() { contentRelease(); sourceRelease() }
+	return func() { contentRelease(); sourceRelease(); folders.RUnlock() }
 }

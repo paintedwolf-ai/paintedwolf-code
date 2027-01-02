@@ -186,7 +186,9 @@ type branchLayeredView struct {
 	services  *layeredServices
 	workerID  string
 	viewID    string
-	losses    releaseLosses
+	// publishing keeps the journal of one publication apart from the next.
+	publishing sync.Mutex
+	losses     releaseLosses
 	// released proves the release to a retry of what comes after it.
 	released adapter.ReleaseReceipt
 }
@@ -352,6 +354,19 @@ func PublishBranchCheckpoint(ctx context.Context, stateRoot, branchRoot string, 
 	return publishLayeredCheckpoint(ctx, branchRoot, view, fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8]), "", parents)
 }
 
+// PublishServedMount saves what the unfinished round of a mounted folder has changed so far. A folder
+// this process serves no mount of needs nothing: its files lie in its tree, or were saved at release.
+func PublishServedMount(ctx context.Context, stateRoot, branchRoot string) error {
+	branchClaimsMu.RLock()
+	view := branchClaimStates[filepath.Clean(branchRoot)].layered
+	branchClaimsMu.RUnlock()
+	if view == nil || view.engine == nil {
+		return nil
+	}
+	_, err := PublishBranchCheckpoint(ctx, stateRoot, branchRoot)
+	return err
+}
+
 // branchCaptureView finds the view a branch's checkpoint is captured through, reopening one that an
 // earlier process left. The caller holds the folder until leave. handled is false for a branch of an
 // earlier format.
@@ -380,6 +395,8 @@ func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view 
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
 // contentDigest, when set, is the only content that may stand under checkpointID.
 func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView, checkpointID, contentDigest string, parents []string) (string, error) {
+	view.publishing.Lock()
+	defer view.publishing.Unlock()
 	if err := checkMaterializedRepositories(branchRoot, view); err != nil {
 		return "", err
 	}
@@ -414,9 +431,7 @@ func recordBranchCheckpoint(dir *os.Root, stateRoot string, store *checkpoint.St
 	if err != nil {
 		return err
 	}
-	lifecycle := bloblifecycle.ForDevice(stateRoot)
-	lifecycle.RLock()
-	defer lifecycle.RUnlock()
+	defer bloblifecycle.AcquirePublication(stateRoot)()
 	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return err

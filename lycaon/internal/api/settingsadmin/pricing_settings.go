@@ -52,14 +52,14 @@ func (s *Handler) HandleUpdatePricingSettings(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if errors.Is(err, settings.ErrPricingMultipleSources) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "sources", "reason": "name one pricing source"}, "name one pricing source")
+			s.responses.InvalidField(w, "sources", "must name one pricing source")
 			return
 		}
 		if errors.Is(err, settings.ErrPricingUnknownSource) {
 			s.responses.Fail(w, wire.ApiErrorCodePricingSourceNotFound, "the pricing source is not configured")
 			return
 		}
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaPricing, "global", "", "updated")

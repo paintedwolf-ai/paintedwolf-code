@@ -203,7 +203,10 @@ var repositoryChanges = []repositoryChange{
 	operation("checkout new branch", dirty, OperationRequest{Kind: "checkout", Branch: "topic", Create: true}),
 	operation("checkout detached", nil, OperationRequest{Kind: "checkout", Action: "detach", Ref: "feature"}),
 	operation("checkout the current commit again", dirty, OperationRequest{Kind: "checkout", Action: actionStay, Mode: ModeForce}),
-	operation("checkout files", dirty, OperationRequest{Kind: "checkout", Action: "paths", Ref: "feature", Paths: []string{"shared.txt"}}),
+	{name: "checkout files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
+		_, err := s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "feature", Staged: true, Worktree: true, Checkout: true})
+		return err
+	}},
 	operation("merge", nil, OperationRequest{Kind: "merge", Ref: "feature"}),
 	operation("merge with conflicts", nil, OperationRequest{Kind: "merge", Ref: "conflicting"}),
 	operation("abandon merge", conflicted("merge", "conflicting"), OperationRequest{Kind: "merge", Action: "abort"}),
@@ -384,7 +387,7 @@ type begunChanges struct {
 }
 
 func (b *begunChanges) watch(ctx context.Context, begins func()) context.Context {
-	return gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
+	return gitstate.WithMutationObserver(ctx, func(context.Context, string, gitstate.MutationPaths) (func(context.Context) error, error) {
 		begins()
 		callers := make([]uintptr, 16)
 		frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])

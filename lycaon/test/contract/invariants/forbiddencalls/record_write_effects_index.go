@@ -60,10 +60,9 @@ func cancelsContext(v *types.Var) bool {
 // indexFieldFuncTargets collects all concrete function values assigned to
 // function-typed struct fields across the program (both composite literals and
 // field assignments), through a local variable or a copy of another field too.
-func indexFieldFuncTargets(prog *invariants.Program) map[*types.Var][]callableTarget {
+func indexFieldFuncTargets(prog *invariants.Program, locals map[*types.Var][]callableTarget) map[*types.Var][]callableTarget {
 	out := map[*types.Var][]callableTarget{}
 	copies := map[*types.Var][]*types.Var{}
-	locals := indexLocalFuncs(prog)
 	recordTarget := func(pkg *invariants.TypedPackage, fieldVar *types.Var, rhs ast.Expr) {
 		if fieldVar == nil {
 			return
@@ -187,6 +186,28 @@ func capturedFuncs(pkg *invariants.TypedPackage, lit *ast.FuncLit, locals map[*t
 	return env
 }
 
+// onceArgument returns the function that sync.OnceFunc, OnceValue or OnceValues
+// runs, and any other value as it is.
+func onceArgument(pkg *invariants.TypedPackage, value ast.Expr) ast.Expr {
+	call, ok := value.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return value
+	}
+	fun, ok := unwrapExpr(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return value
+	}
+	callee, ok := pkg.Info.Uses[fun.Sel].(*types.Func)
+	if !ok || callee.Pkg() == nil || callee.Pkg().Path() != "sync" {
+		return value
+	}
+	switch callee.Name() {
+	case "OnceFunc", "OnceValue", "OnceValues":
+		return call.Args[0]
+	}
+	return value
+}
+
 // indexLocalFuncs collects the function literals and declared functions assigned
 // to variables. A parameter, or a variable that also takes anything else, is
 // unproved.
@@ -201,7 +222,7 @@ func indexLocalFuncs(prog *invariants.Program) map[*types.Var][]callableTarget {
 			return
 		}
 		target := callableTarget{unproved: true}
-		switch e := unwrapExpr(value).(type) {
+		switch e := unwrapExpr(onceArgument(pkg, value)).(type) {
 		case *ast.FuncLit:
 			target = callableTarget{lit: e, litPkg: pkg}
 		case *ast.Ident:
@@ -302,6 +323,47 @@ func concreteImplementations(namedTypes []*types.Named, iface *types.Interface, 
 		}
 	}
 	return out
+}
+
+// indexExternalTypes collects the exported types of the packages outside the
+// module that the program imports.
+func indexExternalTypes(prog *invariants.Program) []*types.Named {
+	seen := map[*types.Package]bool{}
+	var out []*types.Named
+	for _, path := range prog.Order {
+		pkg := prog.Packages[path]
+		if pkg == nil || pkg.Types == nil {
+			continue
+		}
+		for _, imported := range pkg.Types.Imports() {
+			if seen[imported] || prog.Packages[imported.Path()] != nil {
+				continue
+			}
+			seen[imported] = true
+			for _, name := range imported.Scope().Names() {
+				if tn, ok := imported.Scope().Lookup(name).(*types.TypeName); ok && tn.Exported() {
+					if named, ok := tn.Type().(*types.Named); ok && !types.IsInterface(named) {
+						out = append(out, named)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// onlyPureTypesImplement reports an interface that the module declares and never
+// implements, such as one for *sql.Row and *sql.Rows, when every imported type
+// that fits it comes from a pure package. An unexported type of another package
+// stays unseen.
+func (x *effectIndex) onlyPureTypesImplement(method *types.Func, iface *types.Interface) bool {
+	if method.Pkg() == nil || x.prog.Packages[method.Pkg().Path()] == nil {
+		return false
+	}
+	fitting := concreteImplementations(x.externalTypes, iface, method.Name())
+	return len(fitting) > 0 && !slices.ContainsFunc(fitting, func(fn *types.Func) bool {
+		return fn.Pkg() == nil || !pureExternalPackages[fn.Pkg().Path()]
+	})
 }
 
 // resolveQualifiedFunc resolves "pkg/path.Func" or "pkg/path.(*Type).Method" or

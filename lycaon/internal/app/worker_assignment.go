@@ -33,12 +33,12 @@ func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.T
 	if b.sessions == nil || b.sessions.Manager == nil {
 		return "", fmt.Errorf("worker assignment: session host not configured")
 	}
-	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, task, review)
+	return composeWorkerTaskAssignment(ctx, &b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, task, review)
 }
 
 func composeWorkerTaskAssignment(
 	ctx context.Context,
-	storage persistence.Runtime,
+	storage *persistence.Runtime,
 	wf *workflows.Runtime,
 	scanningRT *scanning.Runtime,
 	boardsRT *boards.Runtime,

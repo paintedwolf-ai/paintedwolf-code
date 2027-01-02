@@ -75,7 +75,7 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return 0, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return 0, err
 	}
@@ -92,6 +92,9 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 	if err := m.ValidateWorktree(ctx, req.BaseDir, req.WorktreePath, req.Branch); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if _, ok := errors.AsType[*WorktreeBranchError](err); ok {
+			return err
 		}
 		return &WorktreeLandError{Reason: "worktree_stale"}
 	}

@@ -227,6 +227,9 @@ var RowCounts = RowCountText{Changed: "`{relation}`: {count} changed", Same: "`{
 // UnmatchedRows is what a result says of a statement that wrote no row.
 var UnmatchedRows = UnmatchedText{Change: "`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`", Add: "`INSERT INTO {relation}` added nothing: its SELECT found no row.", Rows: "The rows there are, by `id`: {rows}."}
 
+// ResultWorker is what a result says of the worker that a row started or whose result it took.
+var ResultWorker = ResultWorkerText{Stopped: "The worker `{worker}` behind this result has stopped with work left.", Unread: "Whether the worker behind this result has stopped with work left could not be read. `workers` shows its state.", Scratch: "The worker `{worker}` writes only in its own `$scratch`. You cannot open that folder, and nothing in it can be landed. What it writes reaches you as text in its delivery and notes."}
+
 var databaseLabels = map[Database]DatabaseLabels{
 	"records": {Use: StepLabel{Label: "Use chat records", Group: "Using chat records"}, Read: StepLabel{Label: "Read chat records", Group: "Reading chat records"}, Change: StepLabel{Label: "Change chat records", Group: "Changing chat records"}},
 	"root":    {Use: StepLabel{Label: "Use project records", Group: "Using project records"}, Read: StepLabel{Label: "Read project records", Group: "Reading project records"}, Change: StepLabel{Label: "Change project records", Group: "Changing project records"}},
@@ -461,7 +464,7 @@ type DecisionRequestsRow struct {
 	Round        *int64
 	Question     string
 	Options      *string
-	BlockerClass *string
+	BlockerClass *api.WorkerBlockerClass
 	Artifacts    *string
 	RetryOf      *string
 	State        *string
@@ -475,6 +478,15 @@ func (r DecisionRequestsRow) values() []any {
 	return []any{r.RequestId, text(r.WorkerId), text(r.Worker), integer(r.Round), r.Question, text(r.Options), text(r.BlockerClass), text(r.Artifacts), text(r.RetryOf), text(r.State), text(r.CreatedAt), text(r.AnsweredAt)}
 }
 func (r DecisionRequestsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r DecisionRequestsRow) validate() error {
+	if r.BlockerClass != nil && !slices.Contains([]string{"decision", "checkpoint", "sandbox"}, string(*r.BlockerClass)) {
+		return fmt.Errorf("record relation decision_requests.blocker_class: unlisted value %q", string(*r.BlockerClass))
+	}
+	if r.State != nil && !slices.Contains([]string{"waiting", "answered", "withdrawn"}, *r.State) {
+		return fmt.Errorf("record relation decision_requests.state: unlisted value %q", *r.State)
+	}
+	return nil
+}
 
 // DeliveriesRow is one row of deliveries.
 type DeliveriesRow struct {
@@ -722,6 +734,12 @@ func (r InstructionsRow) values() []any {
 	return []any{r.InstructionId, r.WorkerId, r.Text, text(r.Goal), text(r.AgentType), integer(r.Seq), text(r.Outcome), integer(r.Round), text(r.JobId), text(r.CreatedAt)}
 }
 func (r InstructionsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r InstructionsRow) validate() error {
+	if r.Outcome != nil && !slices.Contains([]string{"queued", "started"}, *r.Outcome) {
+		return fmt.Errorf("record relation instructions.outcome: unlisted value %q", *r.Outcome)
+	}
+	return nil
+}
 
 // LandingsRow is one row of landings.
 type LandingsRow struct {
@@ -1255,6 +1273,12 @@ func (r ScanAccountingRow) values() []any {
 	return []any{r.RootId, r.GroupId, r.Status, r.Selected, r.Candidate, r.Locationless, r.MixedLocations, text(r.WorkflowRevision), r.CandidateState, r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanAccountingRow) isUntrusted() bool { return false }
+func (r ScanAccountingRow) validate() error {
+	if !slices.Contains([]string{"absent", "draft", "invalid", "unavailable"}, r.CandidateState) {
+		return fmt.Errorf("record relation scan_accounting.candidate_state: unlisted value %q", r.CandidateState)
+	}
+	return nil
+}
 
 // ScanComparisonRow is one row of scan_comparison.
 type ScanComparisonRow struct {
@@ -1474,6 +1498,12 @@ func (r ScanRequestsRow) values() []any {
 	return []any{r.RequestId, text(r.Categories), text(r.Paths), text(r.State), text(r.PassId), text(r.ScanIds), text(r.SelectionFault), text(r.Error), text(r.CreatedAt)}
 }
 func (r ScanRequestsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r ScanRequestsRow) validate() error {
+	if r.State != nil && !slices.Contains([]string{"requested", "started", "settled", "failed"}, *r.State) {
+		return fmt.Errorf("record relation scan_requests.state: unlisted value %q", *r.State)
+	}
+	return nil
+}
 
 // ScanRunsRow is one row of scan_runs.
 type ScanRunsRow struct {
@@ -1892,6 +1922,12 @@ func (r UserQuestionsRow) isUntrusted() bool { return false }
 func (r UserQuestionsRow) validate() error {
 	if r.ResponseType != nil && !slices.Contains([]string{"text", "single_choice", "multi_choice", "secret"}, string(*r.ResponseType)) {
 		return fmt.Errorf("record relation user_questions.response_type: unlisted value %q", string(*r.ResponseType))
+	}
+	if r.Purpose != nil && !slices.Contains([]string{"clarify", "review", "compare"}, *r.Purpose) {
+		return fmt.Errorf("record relation user_questions.purpose: unlisted value %q", *r.Purpose)
+	}
+	if r.State != nil && !slices.Contains([]string{"waiting", "answered", "withdrawn"}, *r.State) {
+		return fmt.Errorf("record relation user_questions.state: unlisted value %q", *r.State)
 	}
 	return nil
 }

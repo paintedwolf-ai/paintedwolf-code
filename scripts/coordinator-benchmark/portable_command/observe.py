@@ -75,7 +75,10 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     """Construct a version-1 native-runtime observation from the whole isolated session."""
     prelude_calls = {r['call_id'] for r in prelude_records if r.get('call_id')}
     expected_calls = {cid for rec in turn_records for cid in (list(rec['call_ids']) + list(rec.get('await_call_ids') or ()))}
-    audit = query_db_audit(db_path, session_id, prelude_calls)
+    # What the harness ran to follow a command is not part of the tested work.
+    followed = {cid for rec in turn_records for cid in rec.get("await_call_ids") or ()} - {
+        cid for rec in turn_records for cid in rec.get("check_call_ids") or ()}
+    audit = query_db_audit(db_path, session_id, prelude_calls | followed)
     sidecar = scan_sidecar_launches(sidecar_log, session_id, window=sidecar_window)
     gaps = list(dict.fromkeys(extra_gaps or ()))
     if not sidecar['available']:

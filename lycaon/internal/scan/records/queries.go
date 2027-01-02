@@ -84,6 +84,11 @@ type scopedScans struct {
 	damaged []recordrelations.Incomplete
 }
 
+// incomplete is what an answer from the listed scans lacks.
+func (s scopedScans) incomplete() []recordrelations.Incomplete {
+	return appendNew(s.gaps, s.damaged)
+}
+
 // unreadScans turns damaged scans into gaps and returns every other failure.
 func unreadScans(err error) ([]recordrelations.Incomplete, error) {
 	var unread *scanbase.UnreadScansError
@@ -201,7 +206,7 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 			if err != nil {
 				return err
 			}
-			scans, incomplete = listed.scans, appendNew(listed.gaps, listed.damaged)
+			scans, incomplete = listed.scans, listed.incomplete()
 		}
 		unplaced, err := p.scanPassGaps(ctx, view, scope, scans)
 		if err != nil {
@@ -359,7 +364,7 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, req recor
 			if err != nil {
 				return err
 			}
-			scans, incomplete = slices.Clone(listed.scans), listed.gaps
+			scans, incomplete = slices.Clone(listed.scans), listed.incomplete()
 			gaps, err := p.folderGaps(ctx, view, scope, passes, scans, listed.cut)
 			if err != nil {
 				return err

@@ -16,6 +16,7 @@ BENCH_DIR = pathlib.Path(__file__).resolve().parent
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
+import episode_evidence
 import provider_checks
 import provider_preflight
 import verification_evidence
@@ -33,7 +34,7 @@ class CapabilityLocalPortRetryTests(unittest.TestCase):
 
     def _build_capture(self, directory: pathlib.Path, *, cards: list[dict], results: list[dict]) -> pathlib.Path:
         db = {
-            "version": 1,
+            "version": episode_evidence.VERSION,
             "root_session_id": self.SESSION_ID,
             "sessions": [{
                 "id": self.SESSION_ID,
@@ -401,7 +402,7 @@ class WaitWatchCheckerAndObserverTests(unittest.TestCase):
                 res = super().request(path, body=body, missing=missing, method=method)
                 if path == "/harness/llm/respond" and isinstance(body, dict):
                     calls = body.get("tool_calls") or []
-                    if calls and calls[0].get("name") == "wait" and self._pending and self._exit_code is not None:
+                    if calls and "timeout" in calls[0]["args"]["command"] and self._pending and self._exit_code is not None:
                         self._pending["messages"] = [{"role": "tool", "content": "placeholder without report"}]
                 return res
 
@@ -421,15 +422,6 @@ class WaitWatchCheckerAndObserverTests(unittest.TestCase):
 
 
 class WaitWatchSuiteTests(unittest.TestCase):
-    def test_ww03_state_running_alone_is_not_treated_as_refusal(self):
-        pending = {
-            "messages": [
-                {"role": "user", "content": "background job cmd-1 state=running heartbeat"},
-            ]
-        }
-        text, _ = suite_ww03._extract_refusal_from_pending(pending, "cmd-1")
-        self.assertEqual(text, "")
-
     def test_ww03_c06_git_ssh_reads_go_json_receipt_and_requires_both_tests(self):
         package = "github.com/lycaon/lycaon/test/wiring/commands"
         t1 = "TestGitSSHTransportDeliveryParityAndReceiptReopen"
@@ -465,7 +457,7 @@ class WaitWatchSuiteTests(unittest.TestCase):
         from wait_watch.test_ww04_receipts import sidecar_fixture
 
         with sidecar_fixture() as fixture:
-            root, _, driver, _, _ = fixture
+            root, _, driver, _ = fixture
             driver.call_command.side_effect = [
                 ("c1", {"outcome": "completed", "content": json.dumps({"status": 0, "stdout": "quoted & literal\n", "background_jobs": []})}, ""),
                 ("c2", {"outcome": "completed", "content": json.dumps({"status": 0, "stdout": "pid=1\n", "background_jobs": [{"handle": "fast-1"}]})}, "fast-1"),

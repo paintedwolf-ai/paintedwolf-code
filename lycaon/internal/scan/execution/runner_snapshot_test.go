@@ -223,3 +223,40 @@ func (s recordingScanner) Run(_ context.Context, req scanbase.ScanRequest) (*sca
 	}
 	return &scanoutput.Result{}, nil
 }
+
+// No engine gets a file that the capture could not read, so the run itself
+// names it.
+func TestScanNamesWhatItsSourceCouldNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	sqlStore := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
+	snapshots := snapshottest.Open(t, sqlStore.DB(), t.TempDir())
+	root := t.TempDir()
+	writeScanSource(t, root, "main.go", "package main\n")
+	writeScanSource(t, root, "locked.go", "package main\n")
+	locked := filepath.Join(root, "locked.go")
+	testutil.FailErr(t, "lock file", os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+
+	created, err := scanbase.NewCoordinator(sqlStore, nil, snapshots).Enqueue(t.Context(), scanbase.EnqueueRequest{
+		ProjectDir: root, Categories: []api.ScanCategory{api.ScanCategorySecurity}, ScannerID: "scanner-1",
+	})
+	testutil.FailErr(t, "enqueue scan", err)
+	runner := &Runner{
+		reads: sqlStore.Reads, runs: sqlStore.Runs, findings: sqlStore.Findings, ignores: sqlStore.Ignores, Snapshots: snapshots, Broker: backgroundwork.Process(),
+		Registry: recordingRegistry{},
+	}
+	claimed, err := sqlStore.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim scan", err)
+	runner.execute(t.Context(), claimed)
+
+	final, err := sqlStore.Reads.Get(t.Context(), created.ID)
+	testutil.FailErr(t, "load scan", err)
+	if final.Status != api.CodeScanStatusComplete || final.CoverageStatus != api.ScanCoveragePartial {
+		t.Errorf("scan = %s with %s coverage", final.Status, final.CoverageStatus)
+	}
+	if len(final.Warnings) != 1 || final.Warnings[0].File != "locked.go" || final.Warnings[0].Kind != api.ScanWarningTargetUnscanned {
+		t.Errorf("gaps = %+v, want only locked.go", final.Warnings)
+	}
+}

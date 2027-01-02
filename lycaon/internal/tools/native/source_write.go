@@ -718,6 +718,12 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 		return completions, nil, err
 	}
 	ids := pending.IDs()
+	replacements := make([]*fseffect.Replacement, len(streams))
+	for i, stream := range streams {
+		replacements[i] = stream.replacement
+	}
+	// After the intents, so that the flush covers them too.
+	fseffect.FlushTexts(replacements)
 	var publicationErr error
 	for i, stream := range streams {
 		stream.batchPrepared = true

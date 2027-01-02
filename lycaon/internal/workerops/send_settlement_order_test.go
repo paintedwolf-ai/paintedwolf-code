@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -234,7 +235,7 @@ func TestInstructionForARoundThatEndedMeanwhileIsRefused(t *testing.T) {
 	testutil.FailErr(t, "plan after the round", err)
 	receipt, err := record(t.Context(), database, svc, coord, op("inst-again"), plan, job)
 	testutil.FailErr(t, "instruct after the round", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
+	if receipt.Outcome != recordrelations.InstructStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
 		t.Fatalf("receipt = %+v, want started round 2 job-2", receipt)
 	}
 	msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)

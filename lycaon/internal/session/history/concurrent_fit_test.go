@@ -19,15 +19,19 @@ import (
 // Overlapping requests over the same history must keep the same rows, and a
 // forced advance must hold for the requests after it.
 func TestConcurrentFitsShareForcedAdvances(t *testing.T) {
-	const window, steps, sessions, perSession = 16384, 12, 2, 2
+	const window, steps, sessions, perSession = 16384, 20, 2, 2
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: window * cfg.LiveBudgetPct / 100})
 	svc, sqlStore, first := stableTurnSession(t, cfg)
 	second, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create second session", err)
 	sess := [sessions]*api.Session{first, second}
-	for _, s := range sess {
-		seedTurn(t, sqlStore, s.ID, 0, "")
+	for si, s := range sess {
+		prefix := fmt.Sprintf("s%d-", si)
+		testutil.FailErr(t, "append turn", sqlStore.Transcript.AppendMessages(t.Context(), s.ID,
+			api.Message{ID: prefix + "before", Role: api.MessageRoleAssistant, Content: "earlier work"},
+			api.Message{ID: prefix + "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Finish the migration"},
+		))
 	}
 	ctx := recordsReachCtx(t)
 	frame := strings.Repeat("Standing instructions. ", window/64)
@@ -46,7 +50,16 @@ func TestConcurrentFitsShareForcedAdvances(t *testing.T) {
 		for i := range fits {
 			s := sess[i/perSession]
 			if i%perSession == 0 {
-				testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), s.ID, turnExchange(step, strings.Repeat("x", 4000))...))
+				si := i / perSession
+				msgs := turnExchange(step, strings.Repeat("x", 4000))
+				prefix := fmt.Sprintf("s%d-", si)
+				for j := range msgs {
+					msgs[j].ID = prefix + msgs[j].ID
+					if msgs[j].ToolResult != nil {
+						msgs[j].ToolResult.AssistantMessageID = prefix + msgs[j].ToolResult.AssistantMessageID
+					}
+				}
+				testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), s.ID, msgs...))
 			}
 			own := *s
 			rows, err := sqlStore.Transcript.GetMessages(t.Context(), s.ID)

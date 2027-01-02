@@ -3,13 +3,14 @@ package repoinfo_test
 import (
 	"context"
 	"fmt"
-	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/repoinfo"
@@ -81,8 +82,11 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	if brief.FileCount != 1 || len(brief.Languages) != 1 || brief.Languages[0] != "Go" {
 		t.Fatalf("brief = %+v", brief)
 	}
-	if brief.Generation != warmedStatus.Revision {
-		t.Fatalf("brief generation = %d, want shared revision %d", brief.Generation, warmedStatus.Revision)
+	// Discovery may publish again after the first revision.
+	sharedStatus, err := catalog.Trees.IndexStatus(ctx, "p1", sourcecatalog.Root{ID: "r1", Path: root})
+	testutil.FailErr(t, "read shared index status", err)
+	if brief.Generation < warmedStatus.Revision || brief.Generation > sharedStatus.Revision {
+		t.Fatalf("brief generation = %d, want a shared revision from %d to %d", brief.Generation, warmedStatus.Revision, sharedStatus.Revision)
 	}
 	fallbackStatus, err := catalog.Trees.IndexStatus(ctx, root, sourcecatalog.Root{ID: root, Path: root})
 	testutil.FailErr(t, "read fallback index status", err)

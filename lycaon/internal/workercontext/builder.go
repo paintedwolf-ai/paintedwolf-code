@@ -27,7 +27,7 @@ type WorkerRecords interface {
 }
 
 // AgentsMDChainBuilder renders path-scoped AGENTS.md chain content for worker turns.
-type AgentsMDChainBuilder func(ctx context.Context, sessionID, workspacePath string, paths []string) (api.Message, error)
+type AgentsMDChainBuilder func(ctx context.Context, sessionID, workspacePath string, paths []string) ([]api.Message, error)
 
 // CompositeWorkerContext assembles worker prompt context from worker records,
 // bound task jobs, and workflow run metadata.
@@ -107,12 +107,9 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 		return out, err
 	}
 	if c != nil && c.AgentsMDChain != nil {
-		block, err := c.AgentsMDChain(ctx, sess.ID, sess.WorkspacePath, legFiles)
+		out.AgentsMDMessages, err = c.AgentsMDChain(ctx, sess.ID, sess.WorkspacePath, legFiles)
 		if err != nil {
 			return out, err
-		}
-		if strings.TrimSpace(block.Content) != "" {
-			out.AgentsMDMessage = block
 		}
 	}
 	return inject.BuildWorkerPromptContext(out), nil

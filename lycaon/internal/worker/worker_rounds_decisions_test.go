@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -380,7 +381,7 @@ func TestAWorkersRoundsKeepTheirOwnResults(t *testing.T) {
 	}
 	round2, err := f.write(t, InstructRow, "w05-r2", r2Args, false)
 	testutil.FailErr(t, "instruct round 2", err)
-	if round2.Outcome != string(api.WorkerInstructOutcomeStarted) || round2.Round != 2 {
+	if round2.Outcome != string(recordrelations.InstructStarted) || round2.Round != 2 {
 		t.Fatalf("round 2 = %+v", round2)
 	}
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PathRef addresses one root-relative file or subtree.
@@ -61,6 +62,15 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 	drifts := make([]pathDrift, 0, len(heads))
 	for _, head := range heads {
 		rootPath := rootPaths[head.RootID]
+		if api.SourceVersionState(head.State) == api.SourceVersionStateLink {
+			link, err := observedLink(rootPath, head.Path)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("read link %s: %w", head.Path, err))
+			} else if link == nil || link.sha != head.ContentSha256 {
+				drifts = append(drifts, pathDrift{head: head, observed: link, rootID: head.RootID})
+			}
+			continue
+		}
 		entry, present, err := s.snapshots.Identify(ctx, rootPath, head.Path)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("identify %s: %w", head.Path, err))

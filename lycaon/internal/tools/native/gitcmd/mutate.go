@@ -274,23 +274,55 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	source, _ := optionValue(p.Argv, "-s")
 	staged := has(p.Argv, "-S")
 	worktree := has(p.Argv, "-W")
-	paths, err := expandRestorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values(), source)
+	paths, err := restorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
 	if err != nil {
-		return settleMutationError(err, toolcontract.EffectNone)
-	}
-	if len(paths) == 0 {
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+		return settleRestoreError(err, stderr, "git_restore", toolcontract.EffectNone)
 	}
 	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
 	reportPlacedFiles(ctx, restored)
 	if err != nil {
-		return settleRestoreError(err, stderr, attemptCertainty(restored))
+		return settleRestoreError(err, stderr, "git_restore", attemptCertainty(restored))
 	}
 	if staged {
 		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+	certainty := toolcontract.EffectCompleted
+	if !restored.Attempted {
+		certainty = toolcontract.EffectNone
+	}
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: certainty}, nil
+}
+
+func checkoutPaths(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, ref string, operands []string, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+	paths, err := restorePaths(ctx, p, dir, repo.Root, operands)
+	if err != nil {
+		return settleRestoreError(err, stderr, "git_checkout", toolcontract.EffectNone)
+	}
+	mut := p.mutations()
+	restored, written, err := mut.CheckoutPaths(ctx, tc, ref, paths)
+	reportPlacedFiles(ctx, restored)
+	if err != nil {
+		return settleRestoreError(err, stderr, "git_checkout", attemptCertainty(restored))
+	}
+	certainty := toolcontract.EffectCompleted
+	if !restored.Attempted {
+		certainty = toolcontract.EffectNone
+	}
+	if !has(p.Argv, "-q") {
+		noun := "paths"
+		if written == 1 {
+			noun = "path"
+		}
+		if ref == "" {
+			ref = "the index"
+		}
+		writeLine(out, fmt.Sprintf("Updated %d %s from %s", written, noun, ref))
+		if out.err != nil {
+			return settleMutationError(out.err, certainty)
+		}
+	}
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: certainty}, nil
 }
 
 func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
@@ -310,17 +342,9 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if len(before) > 1 {
 			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF before --"), toolcontract.EffectNone)
 		}
-		paths, err := repoRelPaths(ctx, p, dir, repo.Root, after)
-		if err != nil {
-			return settleMutationError(err, toolcontract.EffectNone)
-		}
-		req = git.OperationRequest{Kind: "checkout", Action: "paths", Ref: firstOrEmpty(before), Paths: paths}
+		return checkoutPaths(ctx, p, tc, dir, repo, firstOrEmpty(before), after, out, stderr)
 	case len(before) == 1 && before[0] == ".":
-		paths, err := repoRelPaths(ctx, p, dir, repo.Root, before)
-		if err != nil {
-			return settleMutationError(err, toolcontract.EffectNone)
-		}
-		req = git.OperationRequest{Kind: "checkout", Action: "paths", Paths: paths}
+		return checkoutPaths(ctx, p, tc, dir, repo, "", before, out, stderr)
 	case len(before) <= 1:
 		target := firstOrEmpty(before)
 		if target == "" {

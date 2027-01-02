@@ -32,7 +32,7 @@ func (s *Attachments) HandleUploadAttachment(w http.ResponseWriter, r *http.Requ
 	projectID := p.ID
 	filename := strings.TrimSpace(r.URL.Query().Get("filename"))
 	if filename == "" {
-		s.responses.InvalidQueryParam(w, "filename", "filename query parameter required")
+		s.responses.InvalidQueryParam(w, "filename", "is required")
 		return
 	}
 	reportedMIME := ""
@@ -95,14 +95,8 @@ func (s *Attachments) AttachmentStore(ctx context.Context, projectID string) (bl
 	}
 	store := blobstore.Store{
 		Root: root, Dir: tooloutput.AttachmentSpillDir,
-		StagedTTL: promptattach.StagedTTL,
-		MaintenanceLease: func() (func(), bool) {
-			lifecycle := bloblifecycle.ForDevice(s.DataDir)
-			if !lifecycle.TryLock() {
-				return nil, false
-			}
-			return lifecycle.Unlock, true
-		},
+		StagedTTL:        promptattach.StagedTTL,
+		MaintenanceLease: func() (func(), bool) { return bloblifecycle.TryReclaim(s.DataDir) },
 		Retained: func(blobID string) (bool, error) {
 			return s.AttachmentBlobs.PromptAttachmentBlobRetained(ctx, projectID, blobID)
 		},

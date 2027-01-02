@@ -34,15 +34,6 @@ const (
 	SpawnReasonCloseout     SpawnReason = "closeout"
 )
 
-// WorkerBlockerClass identifies a structured decision boundary.
-type WorkerBlockerClass string
-
-const (
-	WorkerBlockerDecision   WorkerBlockerClass = "decision"
-	WorkerBlockerCheckpoint WorkerBlockerClass = "checkpoint"
-	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
-)
-
 // WorkerCarriesOn reports a settled round that the worker's next round follows.
 func WorkerCarriesOn(nextRound int, nextRefused WorkerRoundNextRefused) bool {
 	return nextRound > 0 && nextRefused == ""
@@ -252,6 +243,8 @@ type WorkerMergeResult struct {
 	LandedPaths []string `json:"-"`
 	// Repositories says where commits are that the landing could not bring into the project.
 	Repositories string `json:"-"`
+	// PathDeltas are the changes of each path, for the readers that show a whole path.
+	PathDeltas map[string]WorkerPathDelta `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).
 	ChangedEntries []overlayChangedEntry `json:"-"`
 	SuggestedPaths []string              `json:"-"`
@@ -517,7 +510,7 @@ func (t WorkerTask) ChangesCanLand() bool {
 func (t WorkerTask) HasUnreadableChange() bool {
 	return t.Status.IsTerminal() &&
 		t.WorkspaceKind == WorkerWorkspaceKindUnreadable &&
-		(t.MergeStatusUnreadable || t.MergeStatus.IsUnclaimed())
+		(t.MergeStatusUnreadable || t.MergeStatus.IsInFlight())
 }
 
 // WorkerTaskOverlayOpen reports ended write workers whose branch changes are
@@ -545,6 +538,10 @@ type OverlayRebaseOutcome struct {
 	Status    WorkerMergeStatus `json:"status"`
 	Conflicts []string          `json:"conflicts,omitempty"`
 }
+
+// WorkerPathDelta says line by line what a worker and the project changed in a
+// path since the version that the worker started from.
+type WorkerPathDelta struct{ Worker, Project string }
 
 type WorkerMergeConflict struct {
 	Path              string                    `json:"path"`

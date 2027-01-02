@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
@@ -24,7 +25,7 @@ func (s *Removal) InitProjectRemoval() {
 		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database),
 		Hold: s.hold, Delete: s.remove, Tell: s.tell, CleanUp: s.cleanUp,
 		Extensions: s.Extensions.Owner,
-		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir},
+		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir, Projects: s.Registry},
 		SuggestionsApply: func(p project.Project) bool {
 			return s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, p)
 		},

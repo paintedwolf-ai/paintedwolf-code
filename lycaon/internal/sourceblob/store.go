@@ -271,7 +271,7 @@ func (s *Store) putFile(ctx context.Context, abs string, stat func(string) (os.F
 	if err != nil {
 		return Capture{}, err
 	}
-	if matched {
+	if matched && s.nameStable(out.Rel) {
 		out.Stored = staged.stored
 		return out, nil
 	}

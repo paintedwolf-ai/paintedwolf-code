@@ -1,4 +1,4 @@
-import { LycaonApiError } from "../../api/http.ts";
+import { hostErrorText, LycaonApiError } from "../../api/http.ts";
 import {
   flushEditorDocumentDraft,
   preserveEditorDocumentOperations,
@@ -28,8 +28,6 @@ export type WorktreeRemovalBlocker = {
   worktreeId?: string;
   rootId?: string;
   path?: string;
-  documentId?: string;
-  actorSessionId?: string;
 };
 
 export type WorktreeBlockerNavigation = {
@@ -82,23 +80,20 @@ function isWorktreeBlockerKind(value: string | undefined): value is WorktreeBloc
 }
 
 export function parseWorktreeRemovalBlocker(error: unknown): WorktreeRemovalBlocker {
-  const fallback = error instanceof Error
-    ? error.message
-    : "The action failed. Please try again.";
-  if (!(error instanceof LycaonApiError) || !isRecord(error.details)) {
-    return { message: fallback };
+  if (!(error instanceof LycaonApiError)) {
+    return { message: error instanceof Error ? error.message : "The action failed. Please try again." };
   }
+  const message = hostErrorText(error);
+  if (!isRecord(error.details)) return { message };
   const rawKind = stringField(error.details, "blocker");
   const kind = isWorktreeBlockerKind(rawKind) ? rawKind : undefined;
   return {
-    message: fallback,
+    message,
     kind,
     repoId: stringField(error.details, "repo_id"),
     worktreeId: stringField(error.details, "worktree_id"),
     rootId: stringField(error.details, "root_id"),
     path: stringField(error.details, "path"),
-    documentId: stringField(error.details, "document_id"),
-    actorSessionId: stringField(error.details, "actor_session_id"),
   };
 }
 

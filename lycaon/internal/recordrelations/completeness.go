@@ -1,7 +1,6 @@
 package recordrelations
 
 import (
-	"context"
 	"fmt"
 	"slices"
 )
@@ -96,14 +95,6 @@ type Incomplete struct {
 	Reason  IncompleteReason
 	Subject string
 	Count   int64
-}
-
-// CompleteReader is a reader of a relation that is read whole or not at all.
-func CompleteReader[T any](read func(context.Context, Request) ([]T, error)) func(context.Context, Request) ([]T, []Incomplete, error) {
-	return func(ctx context.Context, req Request) ([]T, []Incomplete, error) {
-		rows, err := read(ctx, req)
-		return rows, nil, err
-	}
 }
 
 // CoverageEntry is one row of records.coverage bound to the statement that read

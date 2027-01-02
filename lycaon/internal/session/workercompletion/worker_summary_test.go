@@ -117,7 +117,7 @@ func TestEvaluateWorkerSummaryGitDirtyAloneIsPartial(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "game.py"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager()}
+	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileImplementer,
 		Report:         workercompletion.WorkerCompletionReport{Brief: strings.Repeat("def game():\n", 80)},
@@ -148,7 +148,7 @@ func TestEvaluateWorkerSummaryCommandWithDirtyWorkspaceIsComplete(t *testing.T) 
 		},
 		{Role: api.MessageRoleTool, Content: "generated 1 file"},
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager()}
+	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileImplementer,
 		Report:         workercompletion.WorkerCompletionReport{Brief: "Ran code generator; new file landed on disk."},

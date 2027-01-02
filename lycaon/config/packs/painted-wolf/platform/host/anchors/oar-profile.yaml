@@ -3203,6 +3203,10 @@ host_facts:
    type: bool
    observation: The named scratch path holds no file, folder or link.
    diagnostic: true
+ - name: paintedwolf.handover_link
+   type: string
+   observation: The link in the named scratch path, or that path itself, whose target lies outside what was named.
+   diagnostic: true
  - name: paintedwolf.handover_clashes_with
    type: string
    observation: The earlier named scratch path whose last name is that of the refused one, apart from upper and lower case.

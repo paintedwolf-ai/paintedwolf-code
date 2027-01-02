@@ -1,6 +1,6 @@
 """Answer a protected workflow request in a disposable chat."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from hashlib import sha256
 import json
 import sqlite3
@@ -8,12 +8,23 @@ import threading
 import urllib.request
 from uuid import uuid4
 
+import record_rows
+
 from app_journeys import capability_metadata, _api, _application, _deliver, _idle, _register_primary
 from checker import Grade
 from sweep import encoded_forms
 from vault_recovery import recovery_result
 from wea.runner import _open_session, _send_tool_call, _wait_pending
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture, _api_call, _spawn_sidecar
+
+
+def _open_question(store, session):
+    """The run, the question and the declared scope of the secret that the chat asks for."""
+    with closing(sqlite3.connect(store.as_uri() + "?mode=ro", uri=True)) as db:
+        (run, ask), = db.execute("SELECT id, json_extract(vars_json, '$.coordinator_ask') FROM workflow_runs "
+                                 "WHERE session_id=? AND json_extract(vars_json, '$.coordinator_ask.state')='pending'", (session,))
+    ask = json.loads(ask)
+    return run, ask["id"], (ask.get("secret") or {}).get("scope")
 
 
 def protected_answer(args, scratch, tokens):
@@ -47,12 +58,8 @@ def protected_answer(args, scratch, tokens):
             _api(app, f"/v1/sessions/{session}/prompts", (200, 201, 202), {
                 "operation_id": str(uuid4()), "text": "Ask for a disposable qualification value.",
             })
-            _, result, _ = _send_tool_call(app, session, "ask_user", {
-                "prompt": marker, "response_type": "secret",
-                "secret": {"name": marker, "scope": "chat", "purpose": "local qualification"},
-            })
-            pending = json.loads(result["content"])
-            run, phase = pending["run_id"], pending["phase_id"]
+            _send_tool_call(app, session, "command", record_rows.ask_secret(marker, marker, "local qualification"))
+            run, phase, declared_scope = _open_question(scratch / "app/store.db", session)
             route = f"/v1/workflow-runs/{run}/feedback/{phase}"
             revision = _api(app, f"/v1/workflow-runs/{run}", (200,))["revision"]
             status, refusal = _api_call(app, route, {"expected_revision": revision, "response": "public text control"})
@@ -81,7 +88,7 @@ def protected_answer(args, scratch, tokens):
     actual = capability_metadata(item, include_version=False)
     message_bytes = json.dumps(messages, ensure_ascii=False).encode()
     facts = dict(actual, generic_refused=status >= 400 and refusal.get("code") == "not_choice_phase",
-                 declared_scope=pending["secret"].get("scope") == "chat", same_chat=item.get("chat_session_id") == session,
+                 declared_scope=declared_scope == "chat", same_chat=item.get("chat_session_id") == session,
                  projected_variables=ref in variables, projected_messages=ref.encode() in message_bytes,
                  drained_events=not reader.is_alive() and session.encode() in events and phase.encode() in events,
                  clean=not any(v in data for v in forms for data in

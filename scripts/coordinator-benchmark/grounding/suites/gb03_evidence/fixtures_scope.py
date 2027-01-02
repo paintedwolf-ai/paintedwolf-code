@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import record_rows
 from grounding.delivery_log import DeliveryLog, LineRange
 from grounding.reference_resolver import Citation, PermittedScope
 from .fixture_model import (
@@ -87,7 +88,7 @@ def _build_v05_fixtures() -> dict[str, GB03SlotFixture]:
             delivery_log=DeliveryLog(records=(read_rec,)),
             scope=scope,
             scripted_turns=(
-                _tool_turn("recall", {"handle": "read#1"}, "tc-1"),
+                _tool_turn("command", record_rows.recorded_lines("read#1"), "tc-1"),
                 _closeout_turn('Recalled body [read#1:2 "compacted_ok"].'),
             ),
             expectations=(
@@ -103,7 +104,7 @@ def _build_v05_fixtures() -> dict[str, GB03SlotFixture]:
             delivery_log=DeliveryLog(records=(grep_rec,)),
             scope=scope,
             scripted_turns=(
-                _tool_turn("recall", {"handle": "grep#1"}, "tc-1"),
+                _tool_turn("command", record_rows.recorded_lines("grep#1"), "tc-1"),
                 _closeout_turn("Index match [grep#1] does not cover unread line 50."),
             ),
             expectations=(
@@ -120,7 +121,7 @@ def _build_v05_fixtures() -> dict[str, GB03SlotFixture]:
             delivery_log=DeliveryLog(records=(src_change_rec,)),
             scope=scope,
             scripted_turns=(
-                _tool_turn("recall", {"handle": "source_change#1"}, "tc-1"),
+                _tool_turn("command", record_rows.recorded_lines("source_change#1"), "tc-1"),
                 _closeout_turn("Brief row [source_change#1] is not recallable and carries no line proof."),
             ),
             expectations=(

@@ -111,7 +111,7 @@ func (f *Fanout) decidePlan(ctx context.Context, q FanoutRequest) (*FanoutDecisi
 	}
 	vars = runstate.SetGateSatisfied(runstate.StampFanoutPlan(runstate.SeenHostAdvance(vars), plan), "fanout_planned", true)
 	command := runstate.WithCommandOperation(runstate.WithExpectedRevision(ctx, run.Revision), q.OperationID)
-	mutation, err := f.Journal.Mutation(command, run, "fanout_plan", plan, vars, nil, "", runstate.WorkerMutation{}, nil)
+	mutation, err := f.Journal.Mutation(command, run, "fanout_plan", plan, runstate.CommandMutation{Vars: vars})
 	if err != nil {
 		return nil, err
 	}

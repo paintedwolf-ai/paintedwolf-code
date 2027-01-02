@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -61,6 +62,18 @@ func (r *registry) remove(removal Removal) {
 	r.rows[p.ID] = &p
 }
 
+func (r *registry) HoldRoots(_ context.Context, fn func([]string) error) error {
+	if r.listError != nil {
+		return r.listError
+	}
+	var paths []string
+	for _, p := range r.rows {
+		for _, root := range p.Roots {
+			paths = append(paths, root.Path)
+		}
+	}
+	return fn(paths)
+}
 func fixture(t *testing.T) (*Owner, *registry, string) {
 	t.Helper()
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())

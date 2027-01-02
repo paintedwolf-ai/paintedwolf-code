@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -57,4 +58,25 @@ func track(t *testing.T, store *Store, ctx context.Context, rel, content string)
 func sha(content string) string {
 	sum := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(sum[:])
+}
+
+// A Git change that replaces an ignored file asks first whether its content is
+// kept.
+func TestGitMutationAsksWhatHistoryKeeps(t *testing.T) {
+	store, ctx, root := openLedgerOnDisk(t)
+	store.Git.SetGitReader(&fakeGitReader{})
+	store.SetContentWithheld(func(_ context.Context, projectID, rootID, rel string) (bool, error) {
+		return projectID == "p1" && rootID == "r1" && rel == "id_ed25519", nil
+	})
+	invocation := store.Git.GitMutationContext(ctx, "p1", onDiskRoots(root), Contributor{})
+	for path, want := range map[string]bool{"id_ed25519": false, "config": true} {
+		kept, err := gitstate.KeepsContent(invocation, root, path)
+		testutil.FailErr(t, "ask for "+path, err)
+		if kept != want {
+			t.Errorf("history keeps %s = %v, want %v", path, kept, want)
+		}
+	}
+	if _, err := gitstate.KeepsContent(invocation, t.TempDir(), "config"); err == nil {
+		t.Error("a folder outside the project has a history")
+	}
 }

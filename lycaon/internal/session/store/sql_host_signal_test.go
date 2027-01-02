@@ -33,7 +33,7 @@ func TestHostSignalIDRoundTrips(t *testing.T) {
 	patched := got[0]
 	patched.Kind = api.MessageKindCoordinatorGuidance
 	patched.HostSignalID = "PROGRESS_MISSING"
-	_, err = store.Transcript.UpdateMessage(context.Background(), sess.ID, patched.ID, patched)
+	_, err = replaceMessage(context.Background(), store.Transcript, sess.ID, patched.ID, patched)
 	testutil.FailErr(t, "update host signal", err)
 	got, err = store.Transcript.GetMessages(context.Background(), sess.ID)
 	testutil.FailErr(t, "get updated messages", err)

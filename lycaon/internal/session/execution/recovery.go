@@ -92,15 +92,15 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 // when its drafts or its last turn cannot be read.
 func (m *Recovery) idleLeftBusy(ctx context.Context, sessionID string) error {
 	draftErr := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID)
-	if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
-		return errors.Join(draftErr, err)
-	}
 	head, headErr := m.turnStore.LatestTurnHeadState(ctx, sessionID)
 	disposition := api.SessionIdleDispositionInterrupted
 	if headErr == nil && head.Status == store.TurnStatusComplete {
 		disposition = api.SessionIdleDispositionCompleted
 	}
-	m.status.PublishIdle(ctx, sessionID, disposition)
+	if err := m.sessionStore.SetSessionIdle(ctx, sessionID, disposition); err != nil {
+		return errors.Join(draftErr, headErr, err)
+	}
+	m.status.PublishIdle(ctx, sessionID)
 	return errors.Join(draftErr, headErr)
 }
 

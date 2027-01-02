@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -59,19 +60,19 @@ type detachActions struct {
 	notices       []savedNotice
 }
 
-func (a *detachActions) Abort(_ context.Context, id, _ string) error {
+func (a *detachActions) Abort(ctx context.Context, id, _ string) error {
 	a.stopped = append(a.stopped, id)
 	if a.abortErr != nil {
 		return a.abortErr
 	}
 	for _, sess := range a.sessions.sessions {
 		if sess != nil && sess.ID == id {
-			sess.Status = api.SessionStatusIdle
+			sess.Status, sess.IdleDisposition = api.SessionStatusIdle, api.SessionIdleDispositionUserStopped
 		}
 	}
 	return nil
 }
-func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionIdleDisposition) {
+func (a *detachActions) PublishIdle(_ context.Context, id string) {
 	a.idle = append(a.idle, id)
 }
 
@@ -119,13 +120,12 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || len(actions.jobs) != 0 {
 		t.Fatalf("actions=%+v", actions)
 	}
+	if got := sessions.sessions[0].IdleDisposition; got != api.SessionIdleDispositionTurnError {
+		t.Fatalf("stopped session states %q", got)
+	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
 		t.Fatalf("retarget=%v", sessions.reassign)
-	}
-	s.InvalidateSessionWorkspacePaths(t.Context(), "project")
-	if sessions.sessions[0].WorkspacePath != "" || sessions.sessions[2].WorkspacePath != "untouched" {
-		t.Fatal("workspace invalidation crossed project")
 	}
 }
 

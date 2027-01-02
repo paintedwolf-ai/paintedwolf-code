@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -387,15 +386,8 @@ func (s *Commands) settleOutside(ctx context.Context, w *openCommandWindow) {
 	if len(coverage) == 0 {
 		return
 	}
-	publish := context.WithoutCancel(ctx)
-	if err := s.storeWindowCoverage(publish, w.id, coverage); err != nil {
+	if err := s.publishCoverage(context.WithoutCancel(ctx), w, coverage, nil); err != nil {
 		slog.WarnContext(ctx, "command window outside coverage", "window_id", w.id, "err", err)
-		return
-	}
-	if signalRoots := projectSignalRoots(publish, s.queries, w); len(signalRoots) > 0 {
-		if err := sourcefeed.EmitProjectSignal(publish, w.projectID, signalRoots); err != nil {
-			slog.WarnContext(ctx, "command window outside publication", "window_id", w.id, "err", err)
-		}
 	}
 }
 

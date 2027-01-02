@@ -432,7 +432,7 @@ func pruneReadyRecoveries(root string, records []UpgradeRecovery) error {
 
 // ValidateLiveReferences checks retained file availability before upgrade readiness.
 func ValidateLiveReferences(ctx context.Context, database db.DBTX, dataDir string) error {
-	release := retainCaptureBodies(dataDir)
+	release := retainCapture(dataDir)
 	defer release()
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
