@@ -81,7 +81,9 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 					break
 				}
 			}
-			addIfWritable(recordrelations.BlueprintPlans)
+			if reader.SurfaceID() == "plan_execute" {
+				addIfWritable(recordrelations.BlueprintPlans)
+			}
 			addIfWritable(recordrelations.Plan)
 
 			if len(required) == 0 {
@@ -130,7 +132,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 					"fanout_plan":      "1. Area: **security-reviewer** [workflow_work_id=leg-1] — Trace boundary.",
 				})
 				testutil.FailErr(t, "vars "+m.ID+"/"+p.ID, err)
-				rendered, err := injRenderer.Render(ctx, inj.Render, vars)
+				rendered, err := injRenderer.RenderWithReader(ctx, inj.Render, reader, vars)
 				testutil.FailErr(t, "render inject "+inj.Render, err)
 				combined.WriteString(rendered)
 				combined.WriteByte('\n')
