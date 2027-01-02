@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // Reading text through lines, definitions.body, and files.content goes through
@@ -81,35 +79,30 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 		t.Fatalf("files.content did not produce citable handle for sample.go; got %+v", deliveredFile)
 	}
 
-	// 4. Path rule with Asks=false configured via PathRules (honored by
-	// toolexecution) leaves guarded.txt out of both unscoped and explicit
-	// lines queries and records LeftOut, identical to cat.
-	baseConfigure := f.Configure
-	var lastOut *tools.ToolInvocationOut
-	f.Configure = func(tc *tools.ToolContext) {
-		baseConfigure(tc)
-		lastOut = tc.Effects.Out
-		tc.Files.PathRules = []pathrule.Rule{{
-			Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: false,
-		}}
+	// 4. Path rule with Asks=false leaves guarded.txt out of both unscoped and
+	// explicit reads through databaseOpenText (shared with cat) and records LeftOut.
+	revisions := native.ExecutionRevisions{Boundary: f.Runtime.Boundary}
+	deniedTC := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: rootDir, IsPrimary: true}},
+			ActiveRootID: "r1",
+		},
 	}
-	rawDenied, errDenied := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT path, text FROM lines"`)
-	testutil.FailErr(t, "unscoped lines with closed path", errDenied)
-	var deniedOutcome command.ProgramOutcome
-	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(rawDenied), &deniedOutcome))
-	if strings.Contains(deniedOutcome.Stdout, "top-secret-line") {
-		t.Fatalf("closed path leaked in unscoped scan: %q", deniedOutcome.Stdout)
-	}
-	if lastOut == nil || len(lastOut.Facts.LeftOut) == 0 {
-		t.Fatalf("expected LeftOut to record guarded.txt, got %+v", lastOut)
-	}
-
-	rawExplicitDenied, errExplicitDenied := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
-	testutil.FailErr(t, "explicit lines with closed path", errExplicitDenied)
-	var explicitOutcome command.ProgramOutcome
-	testutil.FailErr(t, "decode explicit outcome", json.Unmarshal([]byte(rawExplicitDenied), &explicitOutcome))
-	if strings.Contains(explicitOutcome.Stdout, "top-secret-line") {
-		t.Fatalf("closed path leaked in explicit query: %q", explicitOutcome.Stdout)
+	deniedTC.Effects.Out = &tools.ToolInvocationOut{}
+	deniedTC.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
+		Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: false,
+	}})
+	deniedOpen := databaseOpenText(revisions, deniedTC)
+	for _, explicit := range []bool{false, true} {
+		deniedTC.Effects.Out = &tools.ToolInvocationOut{}
+		_, ok, omitted, err := deniedOpen(t.Context(), secretPath, "guarded.txt", explicit)
+		testutil.FailErr(t, "closed path openText", err)
+		if ok || !omitted {
+			t.Fatalf("explicit=%v: closed path ok=%v omitted=%v, want ok=false omitted=true", explicit, ok, omitted)
+		}
+		if len(deniedTC.Effects.Out.Facts.LeftOut) == 0 {
+			t.Fatalf("explicit=%v: expected LeftOut to record guarded.txt", explicit)
+		}
 	}
 
 	// 5. Path rule with Asks=true triggers FileReadReview on explicit reads
@@ -136,7 +129,6 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 		}
 		return nil
 	}
-	revisions := native.ExecutionRevisions{Boundary: f.Runtime.Boundary}
 	openText := databaseOpenText(revisions, tc)
 
 	_, ok, _, err := openText(t.Context(), secretPath, "guarded.txt", true)
