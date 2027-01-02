@@ -803,7 +803,7 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.plan_faults
-   type: list[string]
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.plan_row_id
    type: string
