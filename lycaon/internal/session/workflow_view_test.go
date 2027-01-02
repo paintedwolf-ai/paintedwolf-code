@@ -325,3 +325,23 @@ func TestWorkflowCompositionRequiresCompletionAndRecovery(t *testing.T) {
 		t.Fatal("retained detached workflow services")
 	}
 }
+
+func TestTranscriptReadsDoNotReconcileOrphanedRuns(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := NewHost(st, Models{Limits: settings.DefaultSessionLimits()}, nil)
+	view := &recordingWorkflowView{}
+	mgr.SetWorkflowDomains(workflowDomainFixture(view))
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	_, err = mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{})
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	err = mgr.Runner.Transcript.ReadWholeTranscript(ctx, sess.ID, func(api.SessionTranscriptPage) error { return nil })
+	testutil.FailErr(t, "ReadWholeTranscript", err)
+	for _, call := range view.calls {
+		if call == "ReconcileOrphanedRuns" {
+			t.Fatalf("transcript reads unexpectedly invoked ReconcileOrphanedRuns: %v", view.calls)
+		}
+	}
+}

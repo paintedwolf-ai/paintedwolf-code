@@ -63,3 +63,39 @@ func TestFailedTurnPreservesUndeliveredWaitResultWithoutRetry(t *testing.T) {
 		t.Fatalf("wait delivery: pending=%v resumes=%d", ok, resumes.Load())
 	}
 }
+
+func TestWorkflowReleaseWakesAfterFailedTurn(t *testing.T) {
+	t.Run("direct_workflow_release_bypasses_turn_block", func(t *testing.T) {
+		f := newQueuedWaitFixture(t)
+		var blocked atomic.Bool
+		blocked.Store(true)
+		f.deps.HostTurnBlocked = func(context.Context, string) bool { return blocked.Load() }
+		f.loop.SetDeps(f.deps)
+
+		f.loop.Nudges.ResumeWorkflow(t.Context(), "session", anchor.FeedbackReceived)
+		f.loop.Turns.WaitForAsyncTurns(t.Context())
+		if f.prompts.Load() != 1 || f.loop.Nudges.HasPendingLoopWakes("session") {
+			t.Fatalf("prompts=%d, pending=%v; want 1 prompt and no pending wakes", f.prompts.Load(), f.loop.Nudges.HasPendingLoopWakes("session"))
+		}
+	})
+
+	t.Run("deferred_workflow_release_drains_behind_held_auto_wake", func(t *testing.T) {
+		f := newQueuedWaitFixture(t)
+		var blocked atomic.Bool
+		blocked.Store(true)
+		f.deps.HostTurnBlocked = func(context.Context, string) bool { return blocked.Load() }
+		f.loop.SetDeps(f.deps)
+
+		finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
+		f.loop.Nudges.Nudge(t.Context(), "session", anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+		f.loop.Nudges.ResumeWorkflow(t.Context(), "session", anchor.FeedbackReceived)
+		f.drain(t, finish)
+
+		if f.prompts.Load() != 1 {
+			t.Fatalf("prompts=%d, want 1 for workflow release after failed turn", f.prompts.Load())
+		}
+		if !f.loop.Nudges.HasPendingLoopWakes("session") {
+			t.Fatal("expected non-release auto wake to remain held while turn is blocked")
+		}
+	})
+}

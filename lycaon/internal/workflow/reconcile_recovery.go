@@ -314,25 +314,31 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 	return unread
 }
 
-func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) {
+// HoldForRecovery places a recoverable pause hold on run when a required
+// post-commit step (such as topology launch) fails, returning the updated run.
+func (m *Children) HoldForRecovery(ctx context.Context, run *api.WorkflowRun, cause error) *api.WorkflowRun {
+	return m.holdUnrecoverableRun(ctx, run, cause)
+}
+
+func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) *api.WorkflowRun {
 	if m == nil || run == nil || cause == nil {
-		return
+		return nil
 	}
 	slog.WarnContext(ctx, "workflow recovery held run",
 		"run_id", run.ID, "phase", run.CurrentPhase, "status", run.Status, "error", cause)
 	if m.Journal == nil {
 		slog.WarnContext(ctx, "workflow recovery hold not saved: journal unavailable", "run_id", run.ID, "error", cause)
-		return
+		return nil
 	}
 	unlockVars := m.Vars.Lock(run.ID)
 	defer unlockVars()
 	current, err := m.Runs.Get(ctx, run.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "workflow recovery hold not saved: reload failed", "run_id", run.ID, "error", err)
-		return
+		return nil
 	}
 	if current == nil || current.Status.IsTerminal() {
-		return
+		return current
 	}
 	now := time.Now().UTC()
 	reason := PauseReasonRecoveryHeld
@@ -343,7 +349,8 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 	boundary := runstate.NewCommandBoundary(current, current.Revision, "paused", current.CurrentPhase, reason)
 	if err := m.Journal.Commit(ctx, current, "recovery_hold", struct{ Reason string }{Reason: reason}, nil, &boundary, "", runstate.WorkerMutation{HoldPending: true}, nil); err != nil {
 		slog.WarnContext(ctx, "workflow recovery could not persist hold", "run_id", current.ID, "error", err)
-		return
+		return nil
 	}
 	m.Publication.PublishSession(ctx, current)
+	return current
 }

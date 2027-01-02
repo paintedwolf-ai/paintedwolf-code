@@ -123,3 +123,55 @@ func TestReconcileOrphanedRunsProtectsOnLateGateReadErrorsAndControls(t *testing
 		})
 	}
 }
+
+type failingManifestRuns struct {
+	runstate.RunsRepository
+	err error
+}
+
+func (r failingManifestRuns) RunManifest(context.Context, string) (string, error) {
+	return "", r.err
+}
+
+type noopRecoveryReports struct{}
+
+func (noopRecoveryReports) RecoverReportDelivery(context.Context, *api.WorkflowRun) (bool, error) {
+	return false, nil
+}
+
+func TestReconcileOrphanedRunsUnreadableManifestDoesNotTearDown(t *testing.T) {
+	mgr, sessStore, _, _ := testManagerWithRegistry(t)
+	ctx := t.Context()
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	old := time.Now().UTC().Add(-time.Hour)
+	run := &api.WorkflowRun{
+		ID:              "run-unreadable-manifest",
+		SessionID:       sess.ID,
+		WorkflowID:      "plan",
+		WorkflowVersion: "1.0.1",
+		Status:          api.WorkflowRunStatusRunning,
+		CurrentPhase:    "research",
+		Revision:        1,
+		CreatedAt:       old,
+		UpdatedAt:       old,
+	}
+	testutil.FailErr(t, "create run", runstatetest.Start(ctx, mgr.Store, run, sess.WorkspacePath, nil))
+
+	mgr.Recovery.Busy = func(context.Context, string) bool { return false }
+	mgr.Recovery.Before = time.Now().UTC()
+	mgr.Recovery.Reports = noopRecoveryReports{}
+	mgr.Resolver.Runs = failingManifestRuns{
+		RunsRepository: mgr.Store.Runs,
+		err:            errors.New("manifest store temporarily unavailable"),
+	}
+
+	testutil.FailErr(t, "ReconcileOrphanedRuns", mgr.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
+
+	got, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get run", err)
+	if got.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("status = %q, want running when manifest is unreadable", got.Status)
+	}
+}

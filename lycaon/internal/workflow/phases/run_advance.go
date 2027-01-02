@@ -104,7 +104,15 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	if err != nil {
 		return &before, exit.entryID, err
 	}
-	return after, exit.entryID, nil
+	entryID := exit.entryID
+	if after != nil && after.Revision != exit.entryID {
+		if afterVars, vErr := m.Runs.GetScaffoldVars(ctx, after.ID); vErr == nil {
+			if id := runstate.PhaseWakeFromVars(afterVars, after).EntryID; id > 0 {
+				entryID = id
+			}
+		}
+	}
+	return after, entryID, nil
 }
 
 // settleAdvance decides what a met default transition leaves: the run in the
@@ -281,6 +289,15 @@ func (m *Service) finishPhaseEntry(
 		}
 		if reconciled != nil {
 			run = reconciled
+		}
+	}
+	if enterErr == nil && hasEnteredDef && !terminalSink && !pendingChildInvoke &&
+		enteredDef.HasOnEnterObligations() && !run.Status.IsTerminal() {
+		converged, _, err := m.convergeEnteredPhases(ctx, run, manifest, opts)
+		if err != nil {
+			enterErr = err
+		} else if converged != nil && (converged.CurrentPhase != run.CurrentPhase || converged.Status != run.Status || converged.Revision != run.Revision) {
+			return converged, nil
 		}
 	}
 	if chosen || prevPhase != run.CurrentPhase {

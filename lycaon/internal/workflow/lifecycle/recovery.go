@@ -2,11 +2,13 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -123,21 +125,38 @@ func (m *Recovery) interruptRun(ctx context.Context, run *api.WorkflowRun) error
 	if run.Status != api.WorkflowRunStatusRunning {
 		return nil
 	}
+	// Resolve teardown controls before mutating the run; an unreadable manifest
+	// is never permission to cancel workers or abort delegation.
+	var workers runstate.WorkerMutation
+	var abortDelegation bool
+	if m.Resolver == nil {
+		workers.CancelAll = true
+		abortDelegation = false
+	} else {
+		manifest, manifestErr := m.Resolver.ForRun(ctx, run)
+		switch {
+		case manifestErr == nil:
+			workers.CancelAll = true
+			abortDelegation = true
+			if ctrl := manifest.Controls.OnStop; ctrl != nil {
+				workers.CancelAll = ctrl.CancelWorkers
+				abortDelegation = ctrl.AbortDelegation
+			}
+		case errors.Is(manifestErr, workflowdef.ErrUnknownWorkflow):
+			workers.CancelAll = true
+			abortDelegation = false
+		default:
+			slog.WarnContext(ctx, "workflow manifest unreadable; leaving run intact rather than interrupting it",
+				"component", "workflow", "run_id", run.ID, "session_id", run.SessionID, "error", manifestErr)
+			return nil
+		}
+	}
 	now := time.Now().UTC()
 	run.Status = api.WorkflowRunStatusInterrupted
 	run.CompletedAt = &now
 	run.UpdatedAt = now
 	boundary := runstate.NewCommandBoundary(run, run.Revision, "interrupted", run.CurrentPhase, interruptOrphanReason)
 	run.EndMessageID = boundary.ID
-	// Persist worker state and cleanup intent from one control.
-	workers := runstate.WorkerMutation{CancelAll: true}
-	abortDelegation := true
-	if manifest, err := m.Resolver.ForRun(ctx, run); err == nil {
-		if ctrl := manifest.Controls.OnStop; ctrl != nil {
-			workers.CancelAll = ctrl.CancelWorkers
-			abortDelegation = ctrl.AbortDelegation
-		}
-	}
 	scope := runstate.WorkerCancelNone
 	if workers.CancelAll {
 		scope = runstate.WorkerCancelAll

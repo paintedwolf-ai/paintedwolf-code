@@ -178,6 +178,7 @@ func (s *BlueprintRoutes) HandleLaunchBlueprint(w http.ResponseWriter, r *http.R
 				"run_id", run.ID,
 				"error", err,
 			)
+			_ = rm.Children.HoldForRecovery(context.WithoutCancel(r.Context()), run, err)
 		}
 		resp.WorkflowRunID = run.ID
 	}
