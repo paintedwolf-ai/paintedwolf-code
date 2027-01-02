@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -167,10 +168,14 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 		if err := p.prepareWorktree(ctx); err != nil {
 			return nil, err
 		}
+		finding, err := gitexec.FindingChanges(ctx)
+		if err != nil {
+			return nil, err
+		}
 		for _, diff := range diffs {
 			args := append([]string{"diff", "--name-only", "-z"}, diff...)
 			var names bytes.Buffer
-			diagnostics, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, append(args, "--", ":(literal)"+rel), []string{"diff.renames=false"}, &names)
+			diagnostics, code, err := (git.CommandReader{}).ReadCommand(finding, repoRoot, append(args, "--", ":(literal)"+rel), []string{"diff.renames=false"}, &names)
 			if err != nil {
 				return nil, err
 			}

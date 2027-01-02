@@ -34,7 +34,7 @@ type gitChange struct {
 // gitChanges are forms of every Git command of the catalog that changes the
 // files of a repository. The branch theirs changes held.txt, and aside does not.
 var gitChanges = map[string][]gitChange{
-	"git restore":     {{command: "git restore held.txt", edited: true}, {command: "git restore --source theirs .", edited: true}},
+	"git restore":     {{command: "git restore held.txt", edited: true}, {command: "git restore .", edited: true}, {command: "git restore --source theirs .", edited: true}},
 	"git checkout":    {{command: "git checkout -- held.txt", edited: true}, {command: "git checkout theirs"}},
 	"git switch":      {{command: "git switch theirs"}, {command: "git switch aside"}},
 	"git merge":       {{command: "git merge theirs"}, {command: "git merge aside"}},

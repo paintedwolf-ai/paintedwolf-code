@@ -720,6 +720,10 @@ func renameSource(entry porcelainEntry) string {
 }
 
 func readPorcelainStatus(ctx context.Context, dir string, branch bool) (string, []porcelainEntry, error) {
+	ctx, err := gitexec.FindingChanges(ctx)
+	if err != nil {
+		return "", nil, err
+	}
 	// A status read must not write the index.
 	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"}
 	if branch {
