@@ -110,11 +110,16 @@ func bindReviewSubject(ctx context.Context, deps StartDeps, tctx tools.ToolConte
 	return &subject, nil
 }
 
-// A prerequisite follows its producer from its latest round onwards.
-func resolveTaskPrerequisites(ctx context.Context, deps StartDeps, tctx tools.ToolContext, after []string) ([]string, error) {
+// A prerequisite follows its producer from its latest round onwards. earlier are
+// the jobs of producers that the same commit starts, by name.
+func resolveTaskPrerequisites(ctx context.Context, deps StartDeps, tctx tools.ToolContext, after []string, earlier map[string]string) ([]string, error) {
 	actor := coordinatorActor(tctx)
 	jobs := make([]string, 0, len(after))
 	for _, name := range after {
+		if job, ok := earlier[name]; ok {
+			jobs = append(jobs, job)
+			continue
+		}
 		w, err := deps.WorkerRecords.Resolve(ctx, actor, name)
 		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"worker": name}}

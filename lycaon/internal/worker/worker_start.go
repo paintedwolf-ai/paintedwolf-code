@@ -51,6 +51,9 @@ type StartRequest struct {
 	// results it may deliver. Empty and nil leave both to the records.
 	workerID     string
 	resultsAhead *int64
+	// earlier are the jobs of the workers that the same commit starts before
+	// this one, by worker name.
+	earlier map[string]string
 }
 
 func newStartRequest(args map[string]any, tctx tools.ToolContext) (StartRequest, error) {
@@ -83,6 +86,15 @@ type PreparedStart struct {
 // actor is the coordinator that starts the worker.
 func (p PreparedStart) actor() workerrecords.Actor {
 	return sessionCoordinator(p.Task.ParentSessionID)
+}
+
+// worker is the name that the started worker has, empty where the records give
+// it one.
+func (p PreparedStart) worker() string {
+	if p.Planned != nil {
+		return p.Planned.Name
+	}
+	return p.New.Name
 }
 
 // PlannedWorker is a planned worker and what its start changes about it.
@@ -120,7 +132,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
+	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after, req.earlier); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := s.checkWorkspace(identity.AgentType, home); err != nil {

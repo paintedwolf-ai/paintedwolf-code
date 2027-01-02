@@ -135,7 +135,7 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 	if err := ApplyEnqueueDefaults(task, scope, DefaultWorkersConfig()); err != nil {
 		return err
 	}
-	if err := q.checkAdmission(ctx, task); err != nil {
+	if err := q.checkAdmission(ctx, task, nil); err != nil {
 		return err
 	}
 	if task.ID == "" {
@@ -148,8 +148,17 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 }
 
 // checkAdmission refuses a job whose prerequisites or workflow do not admit it.
-func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask) error {
-	if err := validatePrerequisites(ctx, *task, q.reads.Get); err != nil {
+// earlier are the jobs that the same commit adds before it.
+func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask, earlier []api.WorkerTask) error {
+	get := func(id string) (*api.WorkerTask, bool) {
+		for i := range earlier {
+			if earlier[i].ID == id {
+				return &earlier[i], true
+			}
+		}
+		return q.reads.Get(id)
+	}
+	if err := validatePrerequisites(ctx, *task, get); err != nil {
 		return err
 	}
 	if task.WorkflowRunID != "" {
@@ -173,9 +182,10 @@ func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask) err
 }
 
 // CheckStart refuses a prepared job whose prerequisites or workflow no longer
-// admit it. The caller holds the session's admission.
-func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
-	return q.checkAdmission(ctx, &task)
+// admit it. earlier are the jobs that the same commit adds before it. The caller
+// holds the session's admission.
+func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask, earlier []api.WorkerTask) error {
+	return q.checkAdmission(ctx, &task, earlier)
 }
 
 // InsertTaskTx adds a prepared task to the caller's transaction.
