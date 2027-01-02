@@ -105,6 +105,29 @@ func TestRetireForProjectDeleteIgnoresWorktreeBinding(t *testing.T) {
 	}
 }
 
+func TestRetireForProjectDeleteKeepsAChatWhoseWorkersDidNotStop(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, "p1")
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: "p1"}, "p1")
+	testutil.FailErr(t, "create session", err)
+	mgr := NewHost(sessionStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
+	stillRunning := errors.New("worker still running")
+	workers := &capturingWorkerAbort{err: stillRunning}
+	mgr.SetSessionWorkerAbort(workers)
+
+	if err := mgr.Chats.RetireForProjectDelete(ctx, "p1", nil); !errors.Is(err, stillRunning) {
+		t.Fatalf("retire = %v, want the failed worker stop", err)
+	}
+	_, err = sessionStore.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "read the chat of running workers", err)
+
+	workers.err = nil
+	testutil.FailErr(t, "retire once the workers stopped", mgr.Chats.RetireForProjectDelete(ctx, "p1", nil))
+	if _, err := sessionStore.Sessions.Get(ctx, sess.ID); !errors.Is(err, store.ErrSessionNotFound) {
+		t.Fatalf("chat after the retry: %v", err)
+	}
+}
+
 func attentionHasSession(view api.AttentionView, sessionID string) bool {
 	for _, row := range view.Rows {
 		if row.SessionID == sessionID {

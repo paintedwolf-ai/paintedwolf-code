@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,6 +191,18 @@ func TestResolveChainMetadataMissingFilesSkipped(t *testing.T) {
 	}
 	if chain[0].Path != "AGENTS.md" {
 		t.Fatalf("first path = %q, want AGENTS.md", chain[0].Path)
+	}
+}
+
+func TestResolveChainMetadataBelowAFileUsesTheFoldersAboveIt(t *testing.T) {
+	root := agentsMDFixture(t, "monorepo")
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "file"), []byte("text"), 0o600))
+	want, err := governance.ResolveChainMetadata(root, "file")
+	testutil.FailErr(t, "resolve the file", err)
+	got, err := governance.ResolveChainMetadata(root, "file/deep/b.txt")
+	testutil.FailErr(t, "resolve below the file", err)
+	if !slices.Equal(got, want) {
+		t.Fatalf("chain = %v, want %v", got, want)
 	}
 }
 

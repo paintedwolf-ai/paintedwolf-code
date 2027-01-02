@@ -296,6 +296,7 @@ type Git struct {
 	sqlDB           db.Handle
 	commands        gitCommandsPort
 	inventory       gitInventoryPort
+	withheld        func(ctx context.Context, projectID, rootID, rel string) (bool, error)
 }
 
 type gitCommandsPort interface {
@@ -304,4 +305,6 @@ type gitCommandsPort interface {
 
 type gitInventoryPort interface {
 	observePaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef, transitionByRoot map[string]string, actor *Contributor) (int, error)
+	readExactPaths(ctx context.Context, projectID string, root RootSpec, paths []string) ([]exactPath, error)
+	recordExactPaths(ctx context.Context, projectID string, root RootSpec, exact []exactPath, cause observationCause) error
 }

@@ -270,7 +270,7 @@ func TestCompleteStreamMissingTemplateFails(t *testing.T) {
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
-	_ = store.Sessions.UpdateSession(ctx, sess.ID, func(s *api.Session) { s.AgentType = "broken" })
+	storetest.SetAgentType(t, store, sess.ID, "broken")
 	if _, err := mgr.Submissions.Prompt(ctx, sess.ID, "hi"); err == nil {
 		t.Fatal("expected prompt error for missing template")
 	} else if !strings.Contains(err.Error(), "system prompt") {

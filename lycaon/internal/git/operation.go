@@ -420,7 +420,7 @@ func (p *preparedOperation) apply(ctx, changing context.Context, repo gitrepo.Re
 	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, gitstate.MutationPaths{Known: result.Paths})
 	if err != nil {
 		return result, err
 	}

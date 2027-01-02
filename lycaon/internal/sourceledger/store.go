@@ -71,7 +71,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s := &Store{sqlDB: sqlDB, queries: queries, people: peoplestore.New(sqlDB), Content: blobs, Baselines: baselines, Snapshots: snapshots}
 	s.Inventory = &Inventory{inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
 	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, sqlDB: sqlDB, snapshots: snapshots, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
-	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
+	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, withheld: s.contentWithheld}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
 	s.Walk = &Walk{queries: queries, reads: sqlDB}
 	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, rowReader: sqlDB}

@@ -202,6 +202,24 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
 				return err
 			}},
+		"the person's stash puts back a folder whose place it took": {file: "folder", refused: true,
+			prepare: func(t *testing.T, s changeScene) {
+				s.writeIn(t, "folder/tracked.txt", "tracked\n")
+				gittest.CommitAll(t, s.repo, "Folder")
+				testutil.FailErr(t, "make room", os.RemoveAll(filepath.Join(s.repo, "folder")))
+				s.ignore(t, "/folder")
+				s.write(t, "folder", private)
+			},
+			run: func(t *testing.T, s changeScene) error { return s.mgr.Stash(t.Context(), s.repo, "Work") }},
+		"resetting a tracked file that matches an ignore rule": {file: "kept.txt", content: "kept\n",
+			prepare: func(t *testing.T, s changeScene) {
+				s.ignore(t, "kept.txt")
+				s.write(t, "kept.txt", private)
+			},
+			run: func(t *testing.T, s changeScene) error {
+				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "reset", Mode: "hard", Ref: "HEAD"})
+				return err
+			}},
 		"a branch that only a remote has": {file: "feature.txt", refused: true,
 			prepare: func(t *testing.T, s changeScene) {
 				gittest.Run(t, s.repo, "update-ref", "refs/remotes/origin/feature", "feature")

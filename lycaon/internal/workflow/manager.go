@@ -114,7 +114,6 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Starts.Requests = manager.Requests
 	manager.Starts.Feedback = manager.Feedback
 	manager.Controls.Plans = manager.Blueprints
-	manager.Controls.Scaffold = scaffold
 	manager.Controls.Asks = manager.Asks
 	manager.Recovery.Requests = manager.Requests
 	manager.Recovery.Approvals = manager.Approvals

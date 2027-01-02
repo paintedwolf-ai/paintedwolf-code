@@ -519,7 +519,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, err
 	}
 	defer claim.stop()
-	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
+	revertPending := func() error { return claim.release(ctx) }
 	if work.checkpointID != "" {
 		var preview *checkpoint.PromotionPreview
 		if plans.bound != nil {
@@ -696,10 +696,10 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 
 	if work.checkpointID != "" {
 		if bound == nil || bound.preview == nil {
-			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, s.releaseMergeClaim(ctx, claim))
+			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, claim.release(ctx))
 		}
 		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, bound.preview); err != nil {
-			return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
+			return out, errors.Join(err, claim.release(ctx))
 		}
 	}
 	zeroTx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, nil, checkpoint.TransactionConfig{
@@ -709,7 +709,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	if err != nil {
 		return out, s.failedTransactionStart(ctx, claim, err)
 	}
-	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
+	revertPending := func() error { return claim.release(ctx) }
 	if work.checkpointID != "" {
 		if err := applyTaskCheckpoint(claimCtx, zeroTx, work.task, work.roots, bound); err != nil {
 			return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)

@@ -308,7 +308,7 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
