@@ -69,7 +69,8 @@ func publishLink(dir *os.Root, staged, name string, check func() error) error {
 			_, err := renameOver(parent, staged)
 			return err
 		}
-		return publishCompared(parent, staged, nil, check)
+		_, err := publishCompared(parent, staged, nil, check)
+		return err
 	})
 }
 

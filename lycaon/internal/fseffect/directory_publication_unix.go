@@ -195,7 +195,7 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) (err error) {
 			return err
 		}
 	} else if req.BeforeCommit != nil {
-		if err := publishCompared(dstParent, tmpName, nil, func() error {
+		if _, err := publishCompared(dstParent, tmpName, nil, func() error {
 			return req.BeforeCommit(targetAt{parent: dstParent})
 		}); err != nil {
 			return err
