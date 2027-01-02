@@ -480,6 +480,7 @@ func TestAFoldersAnswerDoesNotHoldForNamesInAnArchive(t *testing.T) {
 	admissiontest.Require(t)
 	files := map[string]string{
 		"into/kept.txt": plainText + "\n",
+		"new.patch":     "--- /dev/null\n+++ b/first.txt\n@@ -0,0 +1 @@\n+" + newText + "\n--- /dev/null\n+++ b/sub/second.txt\n@@ -0,0 +1 @@\n+" + newText + "\n",
 		"two.tar":       tarOf(t, "first.txt", "sub/second.txt"), "two.zip": zipOf(t, "first.txt", "sub/second.txt"),
 	}
 	for _, tc := range []struct{ name, command, rule, folder string }{
@@ -487,6 +488,8 @@ func TestAFoldersAnswerDoesNotHoldForNamesInAnArchive(t *testing.T) {
 		{"zip", "unzip -q two.zip -d into", "into/**", "into"},
 		{"new folder", "unzip -q two.zip -d fresh", "fresh/**", "fresh"},
 		{"every file", "tar -xf two.tar -C into", "**", "into"},
+		{"patch", "patch -p1 -d into < new.patch", "into/**", "into"},
+		{"git apply", "git apply --directory=into new.patch", "into/**", "into"},
 	} {
 		for _, approve := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/%t", tc.name, approve), func(t *testing.T) {
