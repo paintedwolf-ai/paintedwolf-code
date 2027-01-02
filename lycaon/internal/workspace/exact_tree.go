@@ -23,6 +23,8 @@ import (
 // captured before copying began.
 var ErrCopySourceChanged = errors.New("draft workspace changed while it was staged")
 
+var writeTreeXattrs = adapter.WritePathXattrs
+
 // CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
 // destination. When TempName is non-empty, each regular file is written under
 // TempName in its parent directory and atomically renamed to its planned name
@@ -244,8 +246,8 @@ func copyPlannedTreeExact(
 			if err := destination.Symlink(entry.Target, rel); err != nil {
 				return err
 			}
-			if err := adapter.WritePathXattrs(filepath.Join(destination.Name(), rel), xattrs); err != nil {
-				return err
+			if err := writeTreeXattrs(filepath.Join(destination.Name(), rel), xattrs); err != nil {
+				return fmt.Errorf("preserve extended attributes for %s: %w", entry.Rel, err)
 			}
 			if rec != nil && rec.OnSymlink != nil {
 				if err := rec.OnSymlink(entry.Rel, entry.Target); err != nil {
@@ -262,8 +264,8 @@ func copyPlannedTreeExact(
 	}
 	// Apply directory extended attributes and modes after their children are written.
 	for i := len(directories) - 1; i >= 0; i-- {
-		if err := adapter.WritePathXattrs(filepath.Join(destination.Name(), directories[i].path), directories[i].xattrs); err != nil {
-			return err
+		if err := writeTreeXattrs(filepath.Join(destination.Name(), directories[i].path), directories[i].xattrs); err != nil {
+			return fmt.Errorf("preserve extended attributes for %s: %w", filepath.ToSlash(directories[i].path), err)
 		}
 		if err := destination.Chmod(directories[i].path, directories[i].mode); err != nil {
 			return err
@@ -370,8 +372,8 @@ func copyPlannedRegularFile(
 	if err := output.Close(); err != nil {
 		return err
 	}
-	if err := adapter.WritePathXattrs(filepath.Join(destination.Name(), writeRel), xattrs); err != nil {
-		return err
+	if err := writeTreeXattrs(filepath.Join(destination.Name(), writeRel), xattrs); err != nil {
+		return fmt.Errorf("preserve extended attributes for %s: %w", entry.Rel, err)
 	}
 	if err := destination.Chmod(writeRel, entry.Mode); err != nil {
 		return err

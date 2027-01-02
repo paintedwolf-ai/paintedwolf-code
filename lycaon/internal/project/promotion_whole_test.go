@@ -16,8 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-// N497 & N509: after commit, the draft must not be removed unless the saved
-// folder still matches the recorded manifest digest (not merely non-empty).
+// N497 & N509: after commit, if the saved folder is still the right folder but
+// its manifest differs (for example after work in the saved folder), cleanup
+// keeps the draft intact, ends the save cleanly, and names the draft via
+// LeftoverDraft so the save does not stay stuck across restarts.
 func TestDraftStaysWhenSavedFolderManifestDiffers(t *testing.T) {
 	aside := func(f *promotionCrashFixture) string { return f.destination + ".aside" }
 	for _, tc := range []struct {
@@ -55,25 +57,37 @@ func TestDraftStaysWhenSavedFolderManifestDiffers(t *testing.T) {
 				name = tc.name + "/draft moved aside"
 			}
 			t.Run(name, func(t *testing.T) {
-				f, draft := newCommittedSave(t, moved)
+				f, _ := newCommittedSave(t, moved)
 				undo, err := tc.take(f)
 				t.Cleanup(func() { _ = undo() })
-				testutil.FailErr(t, "damage saved folder", err)
+				testutil.FailErr(t, "change saved folder", err)
 
-				_, err = f.recover(t)
-				var stepErr *PromotionStepError
-				if !errors.As(err, &stepErr) || stepErr.Code != PromotionRecoveryCleanupFailed {
-					t.Fatalf("recovery error = %v want %s", err, PromotionRecoveryCleanupFailed)
+				p, err := f.recover(t)
+				testutil.FailErr(t, "finish committed save with changed saved folder", err)
+				kept := promotedDraftRemovalPath(f.source)
+				if p.IsDraft || p.Promotion != nil || !SamePath(p.LeftoverDraft, kept) {
+					t.Fatalf("recovered project: isDraft=%t promotion=%#v leftover=%q want %q", p.IsDraft, p.Promotion, p.LeftoverDraft, kept)
 				}
-				if digest, err := workspace.TreeSHA256(t.Context(), draft); err != nil || digest != f.digest {
+				if digest, err := workspace.TreeSHA256(t.Context(), kept); err != nil || digest != f.digest {
 					t.Fatalf("draft was removed or modified: digest %q want %q err=%v", digest, f.digest, err)
 				}
-				if got := f.leftover(t); !SamePath(got, draft) {
-					t.Fatalf("leftover draft = %q want %q", got, draft)
+				if got := f.leftover(t); !SamePath(got, kept) {
+					t.Fatalf("leftover draft = %q want %q", got, kept)
 				}
 
-				testutil.FailErr(t, "restore saved folder", undo())
-				f.restart(t)
+				reopened := f.reopen(t)
+				if _, err := NewPromotionEngine(reopened, nil).Run(t.Context(), f.projectID); !errors.Is(err, ErrPromotionNotFound) {
+					t.Fatalf("run after restart error = %v want ErrPromotionNotFound", err)
+				}
+				afterRestart, err := reopened.Get(t.Context(), f.projectID)
+				testutil.FailErr(t, "get project after restart", err)
+				if afterRestart.IsDraft || afterRestart.Promotion != nil || !SamePath(afterRestart.LeftoverDraft, kept) {
+					t.Fatalf("after restart: isDraft=%t promotion=%#v leftover=%q want %q", afterRestart.IsDraft, afterRestart.Promotion, afterRestart.LeftoverDraft, kept)
+				}
+				testutil.FailErr(t, "remove kept draft", os.RemoveAll(kept))
+				if got := f.leftover(t); got != "" {
+					t.Fatalf("leftover draft = %q after removal", got)
+				}
 			})
 		}
 	}
@@ -269,16 +283,6 @@ func (f *swapOnRenameFiles) RenameGuarded(from, to, identity string) error {
 	return f.diskPromotionFiles.RenameGuarded(from, to, identity)
 }
 
-func (f *swapOnRenameFiles) MoveDraft(from, to, identity string) error {
-	if !f.swapped && filepath.Clean(from) == filepath.Clean(f.reservationPath) {
-		f.swapped = true
-		if err := f.swap(); err != nil {
-			return err
-		}
-	}
-	return f.diskPromotionFiles.MoveDraft(from, to, identity)
-}
-
 // N685: canceling a stopped save must not move an impostor folder at
 // ReservationPath into DestinationPath even if swapped after pre-check.
 func TestCancelRefusesSwappedReservationDuringRollback(t *testing.T) {
@@ -433,13 +437,6 @@ func (f *crashAfterNthFiles) FlushFolder(path string) error {
 
 func (f *crashAfterNthFiles) RenameGuarded(from, to, identity string) error {
 	if err := f.diskPromotionFiles.RenameGuarded(from, to, identity); err != nil {
-		return err
-	}
-	return f.hit()
-}
-
-func (f *crashAfterNthFiles) MoveDraft(from, to, identity string) error {
-	if err := f.diskPromotionFiles.MoveDraft(from, to, identity); err != nil {
 		return err
 	}
 	return f.hit()

@@ -32,6 +32,8 @@ func (o orderedFiles) step(verb, path string) error {
 		name = "chosen folder"
 	case SamePath(path, filepath.Dir(o.f.destination)):
 		name = "parent"
+	case SamePath(path, o.f.source):
+		name = "draft"
 	}
 	step := verb + " " + name
 	*o.steps = append(*o.steps, step)
@@ -83,7 +85,7 @@ func passes(string, bool) error { return nil }
 // power loss after the draft is gone finds the copy.
 func TestCopyIsOnTheDiskBeforeItsPhaseIsRecorded(t *testing.T) {
 	copied := []string{"flush all of copy", "flush names in parent", "record staged"}
-	installed := []string{"flush names in parent", "record installed", "record committed", "record " + writeIntentDeleted}
+	installed := []string{"flush names in parent", "record installed", "record committed", "move draft", "record " + writeIntentDeleted}
 	want := slices.Concat(copied, []string{"move chosen folder", "move copy"}, installed)
 
 	f, reg := newPromotionCrashFixture(t)

@@ -38,7 +38,6 @@ type promotionFiles interface {
 	// FlushFolder makes the names in one folder stable.
 	FlushFolder(path string) error
 	RenameGuarded(from, to, identity string) error
-	MoveDraft(from, to, identity string) error
 }
 
 type diskPromotionFiles struct{}
@@ -56,10 +55,6 @@ func (diskPromotionFiles) FlushFolder(path string) error {
 }
 
 func (diskPromotionFiles) RenameGuarded(from, to, identity string) error {
-	return fseffect.RenameGuarded(filepath.Dir(from), filepath.Base(from), filepath.Base(to), identity)
-}
-
-func (diskPromotionFiles) MoveDraft(from, to, identity string) error {
 	return fseffect.RenameGuarded(filepath.Dir(from), filepath.Base(from), filepath.Base(to), identity)
 }
 
@@ -546,7 +541,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	if err != nil || identity == "" {
 		return err
 	}
-	if err := e.files.MoveDraft(promotion.SourcePath, moved, identity); err != nil {
+	if err := e.files.RenameGuarded(promotion.SourcePath, moved, identity); err != nil {
 		if errors.Is(err, fseffect.ErrUnsupported) {
 			return nil
 		}
@@ -554,13 +549,16 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	}
 	_, err = e.removeUnchangedDraft(ctx, promotion, moved)
 	if err != nil {
-		restore := e.files.MoveDraft(moved, promotion.SourcePath, identity)
+		restore := e.files.RenameGuarded(moved, promotion.SourcePath, identity)
 		return errors.Join(err, restore)
 	}
 	return nil
 }
 
 func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
+	if promotion.ManifestSHA256 == "" {
+		return false, fmt.Errorf("%w: missing recorded manifest digest", ErrPromotionCleanupFailed)
+	}
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
 	folders := bloblifecycle.Folders(dataDir)
 	folders.Lock()
@@ -577,16 +575,14 @@ func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *P
 		return false, nil
 	}
 	other := survivingFolder{
-		path:            promotion.DestinationPath,
-		identity:        promotion.DestinationIdentity,
-		ctx:             ctx,
-		manifestSHA256:  promotion.ManifestSHA256,
-		requireManifest: true,
+		path:           promotion.DestinationPath,
+		identity:       promotion.DestinationIdentity,
+		manifestSHA256: promotion.ManifestSHA256,
 	}
-	if err := e.remove(tree, other, ""); err != nil {
+	if err := e.remove(ctx, tree, other, ""); err != nil {
 		// A refusal alone leaves the draft in place. A joined restore or
 		// rescue error also tells the user where their changes ended up.
-		for _, refusal := range []error{fseffect.ErrPostcondition, fseffect.ErrUnsupported} {
+		for _, refusal := range []error{fseffect.ErrPostcondition, fseffect.ErrUnsupported, errSurvivingManifestMismatch} {
 			if errorTreeAll(err, nil, func(leaf error) bool { return errors.Is(leaf, refusal) }) {
 				return false, nil
 			}

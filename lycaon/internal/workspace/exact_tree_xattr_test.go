@@ -5,8 +5,10 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -120,5 +122,38 @@ func TestCopyTreeExactRefusesChangedExtendedAttributes(t *testing.T) {
 	err = CopyTreeExact(ctx, source, destination, plan, rootMode, nil)
 	if !errors.Is(err, ErrCopySourceChanged) {
 		t.Fatalf("CopyTreeExact error = %v want ErrCopySourceChanged", err)
+	}
+}
+
+func TestCopyTreeExactUnsupportedXattrNamesFileAndAttribute(t *testing.T) {
+	ctx := context.Background()
+	parent := requireXattrDir(t)
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	nested := filepath.Join(source, "nested")
+	testutil.FailErr(t, "mkdir nested", os.MkdirAll(nested, 0o700))
+	filePath := filepath.Join(nested, "tagged.txt")
+	testutil.FailErr(t, "write file", os.WriteFile(filePath, []byte("hello"), 0o600))
+	testutil.FailErr(t, "set file xattr", unix.Lsetxattr(filePath, "user.pw_file", []byte("tag"), 0))
+
+	plan, rootMode, _, err := PlanTreeExact(ctx, source)
+	testutil.FailErr(t, "plan exact tree", err)
+
+	origWrite := writeTreeXattrs
+	t.Cleanup(func() { writeTreeXattrs = origWrite })
+	writeTreeXattrs = func(p string, xattrs map[string][]byte) error {
+		for name := range xattrs {
+			return fmt.Errorf("write xattr %q on %q: %w", name, p, syscall.ENOTSUP)
+		}
+		return nil
+	}
+
+	err = CopyTreeExact(ctx, source, destination, plan, rootMode, &CopyTreeRecorder{TempName: ".tmp-stage-file"})
+	if !errors.Is(err, syscall.ENOTSUP) {
+		t.Fatalf("CopyTreeExact error = %v want ENOTSUP", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "nested/tagged.txt") || !strings.Contains(msg, "user.pw_file") {
+		t.Fatalf("unsupported xattr error %q must name both file nested/tagged.txt and attribute user.pw_file", msg)
 	}
 }

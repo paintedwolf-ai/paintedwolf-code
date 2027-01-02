@@ -324,22 +324,7 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, draft str
 	engine := NewPromotionEngine(reg, initGitFn)
 
 	if point.committed {
-		if draft == "files" && mutated {
-			if act == actionCancel {
-				_, err := engine.Cancel(t.Context(), f.projectID)
-				if !errors.Is(err, ErrPromotionPhase) {
-					t.Fatalf("cancel at committed error = %v want ErrPromotionPhase", err)
-				}
-			}
-			_, err := engine.Run(t.Context(), f.projectID)
-			var stepErr *PromotionStepError
-			if !errors.As(err, &stepErr) || stepErr.Code != PromotionRecoveryCleanupFailed {
-				t.Fatalf("committed cleanup with changed saved folder = %v want %s", err, PromotionRecoveryCleanupFailed)
-			}
-			if got, err := workspace.TreeSHA256(t.Context(), f.source); err != nil || got != f.digest {
-				t.Fatalf("draft not preserved when saved folder changed: digest=%q err=%v", got, err)
-			}
-		} else if act == actionCancel {
+		if act == actionCancel {
 			_, err := engine.Cancel(t.Context(), f.projectID)
 			assertCancelRefusedCommitted(t, f, reg, err)
 		} else {
@@ -347,6 +332,21 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, draft str
 			testutil.FailErr(t, "finish committed cleanup", err)
 			if p.IsDraft || p.Promotion != nil {
 				t.Fatalf("committed project after run = %#v", p)
+			}
+		}
+		if draft == "files" && mutated {
+			kept := promotedDraftRemovalPath(f.source)
+			if got, err := workspace.TreeSHA256(t.Context(), kept); err != nil || got != f.digest {
+				t.Fatalf("draft not preserved when saved folder changed: digest=%q err=%v", got, err)
+			}
+			reopened := f.reopen(t)
+			afterRestart, err := reopened.Get(t.Context(), f.projectID)
+			testutil.FailErr(t, "get project after restart", err)
+			if afterRestart.IsDraft || afterRestart.Promotion != nil || !SamePath(afterRestart.LeftoverDraft, kept) {
+				t.Fatalf("after restart: isDraft=%t promotion=%#v leftover=%q want %q", afterRestart.IsDraft, afterRestart.Promotion, afterRestart.LeftoverDraft, kept)
+			}
+			if _, err := NewPromotionEngine(reopened, initGitFn).Run(t.Context(), f.projectID); !errors.Is(err, ErrPromotionNotFound) {
+				t.Fatalf("run after restart error = %v want ErrPromotionNotFound", err)
 			}
 		}
 		assertPromotionMatrixInvariants(t, f, reg, userFileRel, userFileBody, mutated)

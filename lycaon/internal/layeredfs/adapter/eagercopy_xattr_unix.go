@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -26,7 +27,13 @@ func readPathXattrs(p string) (map[string][]byte, error) {
 }
 
 func writePathXattrs(p string, xattrs map[string][]byte) error {
-	for k, v := range xattrs {
+	names := make([]string, 0, len(xattrs))
+	for k := range xattrs {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		v := xattrs[k]
 		if writePathXattrsHook != nil {
 			if err := writePathXattrsHook(p, k, v); err != nil {
 				return fmt.Errorf("write xattr %q on %q: %w", k, p, err)
