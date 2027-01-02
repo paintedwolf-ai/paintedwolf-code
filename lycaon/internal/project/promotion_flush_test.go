@@ -55,11 +55,11 @@ func (o orderedFiles) FlushFolder(path string) error {
 	return diskPromotionFiles{}.FlushFolder(path)
 }
 
-func (o orderedFiles) Rename(from, to string) error {
+func (o orderedFiles) RenameGuarded(from, to, identity string) error {
 	if err := o.step("move", from); err != nil {
 		return err
 	}
-	return diskPromotionFiles{}.Rename(from, to)
+	return diskPromotionFiles{}.RenameGuarded(from, to, identity)
 }
 
 // run runs the save with every step and every write in the returned list.

@@ -116,7 +116,11 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 }
 
 type survivingFolder struct {
-	path, identity string
+	path            string
+	identity        string
+	ctx             context.Context
+	manifestSHA256  string
+	requireManifest bool
 }
 
 func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, nonce string) error {
@@ -213,7 +217,7 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := e.remove(tree, survivingFolder{p.SourcePath, tree.SourceID}, state.TempName); err != nil {
+	if err := e.remove(tree, survivingFolder{path: p.SourcePath, identity: tree.SourceID}, state.TempName); err != nil {
 		if errors.Is(err, fseffect.ErrPostcondition) {
 			markStageRemovalRefused(p, e.stageHooks)
 		}
@@ -256,6 +260,29 @@ func (other survivingFolder) verify(removing string) error {
 	}
 	if empty {
 		return errors.New("folder is empty")
+	}
+	if other.requireManifest {
+		if other.manifestSHA256 == "" {
+			return errors.New("missing recorded manifest digest")
+		}
+		ctx := other.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		digest, err := workspace.TreeSHA256(ctx, path)
+		if err != nil {
+			return fmt.Errorf("hash folder: %w", err)
+		}
+		afterID, err := fspath.EntryIdentity(path)
+		if err != nil {
+			return fmt.Errorf("re-identify folder: %w", err)
+		}
+		if !fspath.SameEntryAcrossRestart(id, afterID) {
+			return errors.New("folder changed during verification")
+		}
+		if digest != other.manifestSHA256 {
+			return errors.New("folder manifest does not match recorded digest")
+		}
 	}
 	return nil
 }

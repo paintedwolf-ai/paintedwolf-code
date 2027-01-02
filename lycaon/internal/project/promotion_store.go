@@ -55,6 +55,15 @@ func (r *SQLRegistry) CreatePromotion(
 	if err != nil {
 		return nil, err
 	}
+	unlock, err := LockAttachmentPaths(ctx, folder)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	folder, err = resolvePromotionDestination(folder)
+	if err != nil {
+		return nil, err
+	}
 	destinationIdentity, err := fspath.EntryIdentity(folder)
 	if err != nil {
 		return nil, fmt.Errorf("identify promotion destination: %w", err)
@@ -84,6 +93,10 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	}
 	stagePath, reservationPath := promotionPaths(projectID, folder)
 	now := time.Now().UTC()
+	if !now.After(lock.lastPromotionAt) {
+		now = lock.lastPromotionAt.Add(time.Nanosecond)
+	}
+	lock.lastPromotionAt = now
 	if err := q.CreateProjectPromotion(ctx, db.CreateProjectPromotionParams{
 		ProjectID:           projectID,
 		RootID:              root.ID,

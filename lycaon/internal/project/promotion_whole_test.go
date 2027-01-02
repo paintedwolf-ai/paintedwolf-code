@@ -1,7 +1,9 @@
 package project
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -257,14 +259,14 @@ type swapOnRenameFiles struct {
 	swap            func() error
 }
 
-func (f *swapOnRenameFiles) Rename(from, to string) error {
+func (f *swapOnRenameFiles) RenameGuarded(from, to, identity string) error {
 	if !f.swapped && filepath.Clean(from) == filepath.Clean(f.reservationPath) {
 		f.swapped = true
 		if err := f.swap(); err != nil {
 			return err
 		}
 	}
-	return f.diskPromotionFiles.Rename(from, to)
+	return f.diskPromotionFiles.RenameGuarded(from, to, identity)
 }
 
 func (f *swapOnRenameFiles) MoveDraft(from, to, identity string) error {
@@ -334,5 +336,139 @@ func TestCleanupNonEmptyReservationReportsCleanupFailedAndNamesFolder(t *testing
 	}
 	if got := f.leftover(t); !SamePath(got, promo.ReservationPath) {
 		t.Fatalf("leftover draft = %q want reservation folder %q", got, promo.ReservationPath)
+	}
+}
+
+// N588: folders with pre-update .paintedwolf-promote-<id>.stage/.reservation
+// names recorded in SQLite and still on disk must finish or cancel cleanly.
+func TestPromotionLegacyWorkPathsRecoverAndCancel(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		name := "finish"
+		if cancel {
+			name = "cancel"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f, reg := newPromotionCrashFixture(t)
+			// Stage first so a prepared copy exists on disk.
+			_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), true, crash)}, nil).Run(ctx, f.projectID)
+			if !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("stage run error = %v want crash", err)
+			}
+			promo, err := reg.GetPromotion(ctx, f.projectID)
+			testutil.FailErr(t, "get promotion", err)
+
+			// Rewrite stage_path/reservation_path on disk and in SQLite to legacy names.
+			oldStage, oldReservation := legacyPromotionPaths(f.projectID, f.destination)
+			testutil.FailErr(t, "rename stage to legacy", os.Rename(promo.StagePath, oldStage))
+			_, err = f.store.DB().ExecContext(ctx,
+				`UPDATE project_promotions SET stage_path = ?, reservation_path = ? WHERE project_id = ?`,
+				oldStage, oldReservation, f.projectID,
+			)
+			testutil.FailErr(t, "update promotion to legacy paths", err)
+			// Rewrite stage manifest/state files so they reference the legacy stage path as they would pre-update.
+			for _, fname := range []string{stageManifestFilename, stageStateFilename} {
+				p := stageFilePath(promo, fname)
+				raw, readErr := os.ReadFile(p)
+				if readErr == nil {
+					updated := strings.ReplaceAll(string(raw), promo.StagePath, oldStage)
+					testutil.FailErr(t, "update "+fname, os.WriteFile(p, []byte(updated), 0o600))
+				}
+			}
+
+			reopened := f.reopen(t)
+			engine := NewPromotionEngine(reopened, nil)
+			if cancel {
+				p, err := engine.Cancel(ctx, f.projectID)
+				testutil.FailErr(t, "cancel legacy promotion", err)
+				if !p.IsDraft || p.Promotion != nil {
+					t.Fatalf("expected canceled draft, got isDraft=%v promo=%+v", p.IsDraft, p.Promotion)
+				}
+				if _, err := os.Lstat(oldStage); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("legacy stage remains after cancel: %v", err)
+				}
+				return
+			}
+			p, err := engine.Run(ctx, f.projectID)
+			testutil.FailErr(t, "finish legacy promotion", err)
+			f.requireInstalled(t, p)
+			for _, leftover := range []string{f.source, oldStage, oldReservation} {
+				if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("legacy path %s remains after finish: %v", leftover, err)
+				}
+			}
+		})
+	}
+}
+
+// crashAfterNthFiles fails right after the Nth filesystem operation completes,
+// simulating a crash between every adjacent pair of disk and store steps.
+type crashAfterNthFiles struct {
+	diskPromotionFiles
+	count  int
+	target int
+}
+
+func (f *crashAfterNthFiles) hit() error {
+	f.count++
+	if f.count == f.target {
+		return errPromotionCrash
+	}
+	return nil
+}
+
+func (f *crashAfterNthFiles) FlushTree(ctx context.Context, path string) error {
+	if err := f.diskPromotionFiles.FlushTree(ctx, path); err != nil {
+		return err
+	}
+	return f.hit()
+}
+
+func (f *crashAfterNthFiles) FlushFolder(path string) error {
+	if err := f.diskPromotionFiles.FlushFolder(path); err != nil {
+		return err
+	}
+	return f.hit()
+}
+
+func (f *crashAfterNthFiles) RenameGuarded(from, to, identity string) error {
+	if err := f.diskPromotionFiles.RenameGuarded(from, to, identity); err != nil {
+		return err
+	}
+	return f.hit()
+}
+
+func (f *crashAfterNthFiles) MoveDraft(from, to, identity string) error {
+	if err := f.diskPromotionFiles.MoveDraft(from, to, identity); err != nil {
+		return err
+	}
+	return f.hit()
+}
+
+// Decision 066 #3: crashing between every pair of filesystem steps must recover
+// cleanly to the exact installed tree with no leftover work paths.
+func TestPromotionRecoversFromCrashBetweenEveryPairOfSteps(t *testing.T) {
+	// Measure total disk steps in a clean save.
+	f0, reg0 := newPromotionCrashFixture(t)
+	counter := &crashAfterNthFiles{}
+	e0 := NewPromotionEngine(reg0, nil)
+	e0.files = counter
+	_, err := e0.Run(t.Context(), f0.projectID)
+	testutil.FailErr(t, "baseline run", err)
+	total := counter.count
+	if total < 5 {
+		t.Fatalf("expected at least 5 filesystem steps in a full save, got %d", total)
+	}
+	for step := 1; step <= total; step++ {
+		t.Run(fmt.Sprintf("after_disk_step_%d", step), func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			engine := NewPromotionEngine(reg, nil)
+			engine.files = &crashAfterNthFiles{target: step}
+			_, err := engine.Run(t.Context(), f.projectID)
+			if !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("step %d: run error = %v want crash", step, err)
+			}
+			f.restart(t)
+		})
 	}
 }

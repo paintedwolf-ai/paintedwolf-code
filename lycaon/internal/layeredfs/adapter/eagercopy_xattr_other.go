@@ -7,6 +7,10 @@ import (
 	"fmt"
 )
 
+func isXattrUnsupported(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported)
+}
+
 func readPathXattrs(p string) (map[string][]byte, error) {
 	if readPathXattrsHook != nil {
 		if err := readPathXattrsHook(p); err != nil {

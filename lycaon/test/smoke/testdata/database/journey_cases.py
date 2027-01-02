@@ -222,9 +222,9 @@ def recovered(script, client, session, url, root_id, moved, draft, promotion):
     require(project["promotion"] is None and not project["is_draft"]
             and [(r["id"], r["label"], r["path"]) for r in project["roots"]] == [(root_id, "Promoted", str(moved))],
             f"recovery left {project.get('promotion')}")
-    reservation = Path(promotion["destination_path"] + ".paintedwolf-promote-" + project["id"] + ".reservation")
-    stage = reservation.with_name(reservation.name.replace(".reservation", ".stage"))
-    require(not draft.exists() and not reservation.exists() and not stage.exists(), "promotion work area retained")
+    parent = Path(promotion["destination_path"]).parent
+    work_entries = [p for p in parent.iterdir() if ".paintedwolf-promote-" in p.name]
+    require(not draft.exists() and not work_entries, f"promotion work area retained: {work_entries}")
     read_queue(script, client, session, "Promoted.db", "Added:check-added:1,Before:check-before:1", "")
     require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
 

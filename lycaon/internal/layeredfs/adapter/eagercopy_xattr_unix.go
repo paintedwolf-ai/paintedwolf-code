@@ -3,12 +3,18 @@
 package adapter
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"golang.org/x/sys/unix"
 )
+
+func isXattrUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, errors.ErrUnsupported)
+}
 
 func readPathXattrs(p string) (map[string][]byte, error) {
 	if readPathXattrsHook != nil {
