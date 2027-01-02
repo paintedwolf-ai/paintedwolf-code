@@ -13,10 +13,10 @@ import (
 
 // DatabaseRefusal is one refused statement or commit during a Python run.
 type DatabaseRefusal struct {
-	Code      string
-	Text      string
-	Reject    *toolrejection.ToolReject
-	Uncertain bool
+	Code      string                    `json:"code,omitempty"`
+	Text      string                    `json:"text"`
+	Reject    *toolrejection.ToolReject `json:"-"`
+	Uncertain bool                      `json:"-"`
 }
 
 // DatabaseEffects holds host-observed statement commits and refusals during a

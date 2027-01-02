@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,8 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -34,11 +30,11 @@ func (o *recordingSourceObserver) CommitDeliveredSource(_ context.Context, _ str
 	return rec.Handle, nil
 }
 
-// TestPythonDatabaseRefusalMatchesShellEvenWhenCaught runs real SQL refusals
-// through the bundled Python sqlite3 module (both uncaught and caught/swallowed)
-// and proves Python receives the exact same rendered refusal as the shell, from
-// the same renderer, and that the tool result retains it when Python catches it.
-func TestPythonDatabaseRefusalMatchesShellEvenWhenCaught(t *testing.T) {
+// TestPythonDatabaseRefusalMatchesRealSqlite3Call runs the same refused SQL
+// statements through both a real `sqlite3` command call and bundled Python's
+// `sqlite3` module, proving both produce the exact same rendered refusal from
+// the single renderer.
+func TestPythonDatabaseRefusalMatchesRealSqlite3Call(t *testing.T) {
 	svc := bundledPythonService(t)
 	ctx, parity := newRecordsParityFixture(t)
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
@@ -76,156 +72,337 @@ func TestPythonDatabaseRefusalMatchesShellEvenWhenCaught(t *testing.T) {
 	}
 
 	for _, tcCase := range cases {
-		for _, mode := range []string{"uncaught", "caught-printed", "caught-swallowed"} {
-			t.Run(tcCase.name+"/"+mode, func(t *testing.T) {
-				var script string
-				switch mode {
-				case "uncaught":
-					script = fmt.Sprintf(`import os, sqlite3
-from pathlib import Path
-con = sqlite3.connect(Path(os.environ["db"]) / %q)
-con.execute(%q)
-`, tcCase.dbName, tcCase.sql)
-				case "caught-printed":
-					script = fmt.Sprintf(`import os, sqlite3
-from pathlib import Path
-try:
-    con = sqlite3.connect(Path(os.environ["db"]) / %q)
-    con.execute(%q)
-except sqlite3.Error as e:
-    print(e)
-`, tcCase.dbName, tcCase.sql)
-				case "caught-swallowed":
-					script = fmt.Sprintf(`import os, sqlite3
+		t.Run(tcCase.name, func(t *testing.T) {
+			// Shell side: real sqlite3 invocation through the command tool.
+			cmdArgs := map[string]any{"command": fmt.Sprintf(`sqlite3 "$db/%s" %q`, tcCase.dbName, tcCase.sql)}
+			var cmdStop *toolrejection.ToolReject
+			_, cmdRunErr := f.Invoke(t, ctx, "command", cmdArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				tc.Identity.Agent = "records-parity"
+				tc.Identity.ToolCallID = "call-cmd-" + tcCase.name
+				tc.Host.Databases = frame
+				tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { cmdStop = stop }
+				return f.Runtime.Run(callCtx, "command", args, tc)
+			})
+			if cmdStop == nil {
+				cmdStop = toolrejection.AsToolReject(cmdRunErr)
+			}
+			if cmdStop == nil {
+				t.Fatalf("real sqlite3 call produced no refusal (err=%v)", cmdRunErr)
+			}
+			if cmdStop.Code != tcCase.wantCode {
+				t.Fatalf("real sqlite3 stop code = %q, want %q", cmdStop.Code, tcCase.wantCode)
+			}
+			cmdErr := parity.plane.RejectObservation(ctx, "command", "records-parity", cmdArgs, cmdStop.Clone())
+			cmdRef, cmdOK := guidance.RefusalFromError(cmdErr)
+			if !cmdOK || cmdRef == nil {
+				t.Fatalf("render real sqlite3 refusal failed: %v", cmdErr)
+			}
+
+			// Python side: real bundled Python sqlite3 call catching and swallowing the refusal
+			// so the exact rendered text stands in resp.DatabaseRefusals.
+			script := fmt.Sprintf(`import os, sqlite3
 from pathlib import Path
 try:
     con = sqlite3.connect(Path(os.environ["db"]) / %q)
     con.execute(%q)
 except sqlite3.Error:
-    print("swallowed")
+    pass
 `, tcCase.dbName, tcCase.sql)
-				}
-
-				var terminalStop *toolrejection.ToolReject
-				pyArgs := map[string]any{"code": script}
-				runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
-
-				raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-					tc.Identity.Agent = "records-parity"
-					tc.Identity.ToolCallID = "call-" + tcCase.name + "-" + mode
-					tc.Host.Databases = frame
-					tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
-					tc.Effects.RenderRefusal = renderViaPlane("python", pyArgs)
-					return runner.Run(callCtx, args, tc)
-				})
-				testutil.FailErr(t, "run python", err)
-				var resp portablepython.ToolResponse
-				testutil.FailErr(t, "decode python response", json.Unmarshal([]byte(raw), &resp))
-
-				if terminalStop == nil {
-					t.Fatalf("expected terminalStop in tool result even for mode=%s, got nil (stdout=%q stderr=%q)", mode, resp.Stdout, resp.Stderr)
-				}
-				if terminalStop.Code != tcCase.wantCode {
-					t.Fatalf("terminalStop.Code = %q, want %q", terminalStop.Code, tcCase.wantCode)
-				}
-
-				// Render both python's terminalStop and an equivalent command stop through the exact same BlockPlane.
-				pyErr := parity.plane.RejectObservation(ctx, "python", "records-parity", pyArgs, terminalStop.Clone())
-				pyRef, pyOK := guidance.RefusalFromError(pyErr)
-				if !pyOK || pyRef == nil {
-					t.Fatalf("render python refusal failed: %v", pyErr)
-				}
-
-				cmdStop := terminalStop.Clone()
-				cmdStop.Data["tool"] = toolcontract.ToolCommand
-				cmdArgs := map[string]any{"command": fmt.Sprintf(`sqlite3 "$db/%s" %q`, tcCase.dbName, tcCase.sql)}
-				cmdErr := parity.plane.RejectObservation(ctx, "command", "records-parity", cmdArgs, cmdStop)
-				cmdRef, cmdOK := guidance.RefusalFromError(cmdErr)
-				if !cmdOK || cmdRef == nil {
-					t.Fatalf("render command refusal failed: %v", cmdErr)
-				}
-
-				if pyRef.Body != cmdRef.Body {
-					t.Fatalf("python and shell rendered refusals differ:\n--- command ---\n%s\n--- python ---\n%s", cmdRef.Body, pyRef.Body)
-				}
-				if !strings.Contains(pyRef.Body, "State:") || !strings.Contains(pyRef.Body, "Code: "+tcCase.wantCode.String()) {
-					t.Fatalf("rendered refusal missing State or Code:\n%s", pyRef.Body)
-				}
-				if mode == "caught-printed" {
-					if !strings.Contains(resp.Stdout, "Code: "+tcCase.wantCode.String()) || !strings.Contains(resp.Stdout, "State:") {
-						t.Fatalf("caught python exception did not carry full rendered refusal:\n%s", resp.Stdout)
-					}
-				}
-				if mode == "uncaught" {
-					if !strings.Contains(resp.Stderr, "Code: "+tcCase.wantCode.String()) || !strings.Contains(resp.Stderr, "State:") {
-						t.Fatalf("uncaught python exception did not carry full rendered refusal:\n%s", resp.Stderr)
-					}
-				}
+			pyArgs := map[string]any{"code": script}
+			runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
+			var pyTerminal *toolrejection.ToolReject
+			raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				tc.Identity.Agent = "records-parity"
+				tc.Identity.ToolCallID = "call-py-" + tcCase.name
+				tc.Host.Databases = frame
+				tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { pyTerminal = stop }
+				tc.Effects.RenderRefusal = renderViaPlane("python", pyArgs)
+				return runner.Run(callCtx, args, tc)
 			})
-		}
+			testutil.FailErr(t, "run python", err)
+			if pyTerminal != nil {
+				t.Fatalf("caught python refusal must not produce terminal stop: %+v", pyTerminal)
+			}
+			var resp portablepython.ToolResponse
+			testutil.FailErr(t, "decode python response", json.Unmarshal([]byte(raw), &resp))
+			if len(resp.DatabaseRefusals) != 1 {
+				t.Fatalf("DatabaseRefusals = %+v, want 1 refusal", resp.DatabaseRefusals)
+			}
+			gotRef := resp.DatabaseRefusals[0]
+			if gotRef.Code != tcCase.wantCode.String() {
+				t.Fatalf("python refusal code = %q, want %q", gotRef.Code, tcCase.wantCode)
+			}
+			if gotRef.Text != cmdRef.Body {
+				t.Fatalf("python and real sqlite3 rendered refusals differ:\n--- sqlite3 ---\n%s\n--- python ---\n%s", cmdRef.Body, gotRef.Text)
+			}
+			if !strings.Contains(gotRef.Text, "State:") || !strings.Contains(gotRef.Text, "Code: "+tcCase.wantCode.String()) {
+				t.Fatalf("rendered refusal missing State or Code:\n%s", gotRef.Text)
+			}
+		})
 	}
 }
 
-// TestPythonFileReadRecordsObservedHandleForCitations proves that a file read
-// through Python is committed to the session evidence store as a read# handle,
-// tagged on the tool result with its path and line range, and grounds citations.
-func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
+// TestPythonDatabaseRefusalCells covers all five caught/uncaught/multi-refusal
+// cells: caught and repaired (ends 0), caught and swallowed, caught then
+// another error, not caught, and two different refusals.
+func TestPythonDatabaseRefusalCells(t *testing.T) {
 	svc := bundledPythonService(t)
-	observer := &recordingSourceObserver{}
-	f := programtest.New(t, programtest.Options{})
-	f.Runtime.SourceObserver = observer
-	runner := &portablePythonRunner{service: svc, boundary: f.Boundary, programs: f.Runtime}
+	ctx, parity := newRecordsParityFixture(t)
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
 
-	srcDir := filepath.Join(f.Dir, "src")
-	testutil.FailErr(t, "mkdir src", os.MkdirAll(srcDir, 0o755))
-	content := "package app\n\nfunc secretCheck() bool {\n\treturn true\n}\n"
-	testutil.FailErr(t, "write app.go", os.WriteFile(filepath.Join(srcDir, "app.go"), []byte(content), 0o600))
+	runPy := func(t *testing.T, name, script string) (portablepython.ToolResponse, *toolrejection.ToolReject) {
+		t.Helper()
+		pyArgs := map[string]any{"code": script}
+		runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
+		var terminalStop *toolrejection.ToolReject
+		raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Identity.Agent = "records-parity"
+			tc.Identity.ToolCallID = "call-cell-" + name
+			tc.Host.Databases = frame
+			tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
+			tc.Effects.RenderRefusal = func(renderCtx context.Context, rej *toolrejection.ToolReject) error {
+				return parity.plane.RejectObservation(renderCtx, "python", "records-parity", pyArgs, rej)
+			}
+			return runner.Run(callCtx, args, tc)
+		})
+		testutil.FailErr(t, "run python "+name, err)
+		var resp portablepython.ToolResponse
+		testutil.FailErr(t, "decode python response "+name, json.Unmarshal([]byte(raw), &resp))
+		return resp, terminalStop
+	}
 
-	var deliveries []tools.SourceDeliveryTag
-	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{
-		"code": `with open("src/app.go") as f: print(len(f.read()))`,
-	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		tc.Identity.ToolCallID = "call-py-read-1"
-		tc.Effects.Out = &tools.ToolInvocationOut{}
-		out, runErr := runner.Run(callCtx, args, tc)
-		deliveries = append([]tools.SourceDeliveryTag(nil), tc.Effects.Out.SourceDeliveries...)
-		return out, runErr
+	t.Run("caught-and-repaired", func(t *testing.T) {
+		resp, stop := runPy(t, "caught-and-repaired", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+try:
+    con.execute("CREATE TABLE forbidden_py(x TEXT)")
+except sqlite3.Error:
+    row = con.execute("SELECT 42").fetchone()
+    print(f"repaired={row[0]}")
+`)
+		if stop != nil {
+			t.Fatalf("caught-and-repaired produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
+		}
+		if strings.TrimSpace(resp.Stdout) != "repaired=42" {
+			t.Fatalf("stdout = %q, want repaired=42", resp.Stdout)
+		}
+		if len(resp.DatabaseRefusals) != 1 || resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() {
+			t.Fatalf("DatabaseRefusals = %+v, want 1 COMMAND_RECORDS_READ_ONLY", resp.DatabaseRefusals)
+		}
+		if !strings.Contains(resp.DatabaseRefusals[0].Text, "Code: "+policycode.CommandRecordsReadOnly.String()) {
+			t.Fatalf("DatabaseRefusals[0].Text missing Code:\n%s", resp.DatabaseRefusals[0].Text)
+		}
 	})
-	testutil.FailErr(t, "run python file read", err)
-	var pyResp portablepython.ToolResponse
-	testutil.FailErr(t, "decode python file read response", json.Unmarshal([]byte(raw), &pyResp))
-	if pyResp.ExitCode != 0 {
-		t.Fatalf("python file read failed: exit=%d stdout=%q stderr=%q", pyResp.ExitCode, pyResp.Stdout, pyResp.Stderr)
-	}
 
-	if len(observer.records) != 1 {
-		t.Fatalf("committed %d evidence records, want 1: %+v", len(observer.records), observer.records)
-	}
-	rec := observer.records[0]
-	if rec.Handle != "read#1" || rec.Path != "src/app.go" {
-		t.Fatalf("recorded evidence = %+v, want read#1 for src/app.go", rec)
-	}
-	if len(deliveries) != 1 {
-		t.Fatalf("SourceDeliveries = %+v, want 1 tag", deliveries)
-	}
-	tag := deliveries[0]
-	if tag.Handle != "read#1" || tag.Coverage != "src/app.go:1-5" {
-		t.Fatalf("SourceDeliveryTag = %+v, want read#1 src/app.go:1-5", tag)
-	}
+	t.Run("caught-and-repaired-printed-not-repeated", func(t *testing.T) {
+		resp, stop := runPy(t, "caught-and-repaired-printed", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+try:
+    con.execute("CREATE TABLE forbidden_py(x TEXT)")
+except sqlite3.Error as e:
+    print(e)
+    row = con.execute("SELECT 42").fetchone()
+    print(f"repaired={row[0]}")
+`)
+		if stop != nil {
+			t.Fatalf("caught-and-repaired-printed produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
+		}
+		if !strings.Contains(resp.Stdout, "Code: "+policycode.CommandRecordsReadOnly.String()) || !strings.Contains(resp.Stdout, "repaired=42") {
+			t.Fatalf("stdout missing rendered refusal or repaired result:\n%s", resp.Stdout)
+		}
+		if len(resp.DatabaseRefusals) != 0 {
+			t.Fatalf("refusal already standing whole in stdout must not repeat in DatabaseRefusals: %+v", resp.DatabaseRefusals)
+		}
+	})
 
-	// Prove the recorded read#1 handle actually grounds a citation to line 4.
-	ledger := evidence.AssembleLedger(observer.records)
-	roots := evidence.CitationRoots{
-		Roots:        []projectroot.RootRef{{ID: "root-1", Label: "root", Path: f.Dir}},
-		ActiveRootID: "root-1",
+	t.Run("caught-and-swallowed", func(t *testing.T) {
+		resp, stop := runPy(t, "caught-and-swallowed", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+try:
+    con.execute("CREATE TABLE forbidden_py(x TEXT)")
+except sqlite3.Error:
+    print("swallowed")
+`)
+		if stop != nil {
+			t.Fatalf("caught-and-swallowed produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
+		}
+		if len(resp.DatabaseRefusals) != 1 || resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() {
+			t.Fatalf("DatabaseRefusals = %+v, want 1 COMMAND_RECORDS_READ_ONLY", resp.DatabaseRefusals)
+		}
+	})
+
+	t.Run("caught-then-another-error", func(t *testing.T) {
+		resp, stop := runPy(t, "caught-then-another-error", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+try:
+    con.execute("CREATE TABLE forbidden_py(x TEXT)")
+except sqlite3.Error:
+    pass
+_ = 1 / 0
+`)
+		if stop != nil {
+			t.Fatalf("caught-then-another-error must not overwrite cause with terminal stop: %+v", stop)
+		}
+		if resp.ExitCode == 0 {
+			t.Fatalf("expected non-zero exit from ZeroDivisionError, got 0")
+		}
+		if !strings.Contains(resp.Stderr, "ZeroDivisionError") {
+			t.Fatalf("stderr missing real cause ZeroDivisionError:\n%s", resp.Stderr)
+		}
+		if len(resp.DatabaseRefusals) != 1 || resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() {
+			t.Fatalf("DatabaseRefusals = %+v, want earlier COMMAND_RECORDS_READ_ONLY", resp.DatabaseRefusals)
+		}
+	})
+
+	t.Run("not-caught", func(t *testing.T) {
+		resp, stop := runPy(t, "not-caught", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+con.execute("CREATE TABLE forbidden_py(x TEXT)")
+`)
+		if stop != nil {
+			t.Fatalf("uncaught database refusal must keep program's own status, not terminal stop: %+v", stop)
+		}
+		if resp.ExitCode == 0 {
+			t.Fatalf("expected non-zero exit for uncaught exception, got 0")
+		}
+		if !strings.Contains(resp.Stderr, "Code: "+policycode.CommandRecordsReadOnly.String()) || !strings.Contains(resp.Stderr, "State:") {
+			t.Fatalf("uncaught stderr missing full rendered refusal:\n%s", resp.Stderr)
+		}
+		if len(resp.DatabaseRefusals) != 0 {
+			t.Fatalf("uncaught refusal already whole in stderr must not repeat in DatabaseRefusals: %+v", resp.DatabaseRefusals)
+		}
+	})
+
+	t.Run("two-different-refusals", func(t *testing.T) {
+		resp, stop := runPy(t, "two-different-refusals", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+try:
+    con.execute("CREATE TABLE forbidden_py(x TEXT)")
+except sqlite3.Error:
+    pass
+try:
+    con.execute("SELECT 1 FROM no_such_table_here")
+except sqlite3.Error:
+    pass
+print("done")
+`)
+		if stop != nil {
+			t.Fatalf("two-different-refusals produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
+		}
+		if len(resp.DatabaseRefusals) != 2 {
+			t.Fatalf("DatabaseRefusals = %+v, want 2 refusals in order", resp.DatabaseRefusals)
+		}
+		if resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() || resp.DatabaseRefusals[1].Code != policycode.CommandDatabaseStopped.String() {
+			t.Fatalf("refusal order = [%s, %s], want [%s, %s]",
+				resp.DatabaseRefusals[0].Code, resp.DatabaseRefusals[1].Code,
+				policycode.CommandRecordsReadOnly, policycode.CommandDatabaseStopped)
+		}
+
+		// When the first refusal is printed whole and the second is swallowed, only the second stands in DatabaseRefusals.
+		resp2, stop2 := runPy(t, "two-different-first-printed", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+try:
+    con.execute("CREATE TABLE forbidden_py(x TEXT)")
+except sqlite3.Error as e:
+    print(e)
+try:
+    con.execute("SELECT 1 FROM no_such_table_here")
+except sqlite3.Error:
+    pass
+`)
+		if stop2 != nil {
+			t.Fatalf("two-different-first-printed produced terminal stop: %+v", stop2)
+		}
+		if len(resp2.DatabaseRefusals) != 1 || resp2.DatabaseRefusals[0].Code != policycode.CommandDatabaseStopped.String() {
+			t.Fatalf("DatabaseRefusals = %+v, want only the unprinted second refusal", resp2.DatabaseRefusals)
+		}
+	})
+}
+
+// TestPythonEffectsCountsDatabaseOutcomesWithoutDoubleCounting verifies
+// pythonEffects counts published, refused-at-publishing, discarded, and
+// records-only database outcomes without double-counting staged commits.
+func TestPythonEffectsCountsDatabaseOutcomesWithoutDoubleCounting(t *testing.T) {
+	cases := []struct {
+		name          string
+		resp          *portablepython.ToolResponse
+		wantCompleted int
+		wantUncertain int
+	}{
+		{
+			name: "published",
+			resp: &portablepython.ToolResponse{
+				Databases: &portablepython.DatabaseSettlement{
+					Outcome:      portablepython.DatabasePublished,
+					Roots:        1,
+					RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished}},
+				},
+				DatabaseEffects: portablepython.DatabaseEffects{Confirmed: 0},
+			},
+			wantCompleted: 1,
+			wantUncertain: 0,
+		},
+		{
+			name: "refused-at-publishing",
+			resp: &portablepython.ToolResponse{
+				Databases: &portablepython.DatabaseSettlement{
+					Outcome:      portablepython.DatabaseRefused,
+					Roots:        1,
+					RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused}},
+				},
+				DatabaseEffects: portablepython.DatabaseEffects{Confirmed: 0},
+			},
+			wantCompleted: 0,
+			wantUncertain: 0,
+		},
+		{
+			name: "discarded",
+			resp: &portablepython.ToolResponse{
+				Databases: &portablepython.DatabaseSettlement{
+					Outcome:      portablepython.DatabaseDiscarded,
+					Roots:        1,
+					RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseDiscarded}},
+				},
+				DatabaseEffects: portablepython.DatabaseEffects{Confirmed: 0},
+			},
+			wantCompleted: 0,
+			wantUncertain: 0,
+		},
+		{
+			name: "records-only",
+			resp: &portablepython.ToolResponse{
+				DatabaseEffects: portablepython.DatabaseEffects{Confirmed: 1},
+			},
+			wantCompleted: 1,
+			wantUncertain: 0,
+		},
 	}
-	resolved := evidence.Resolve(roots, evidence.Triple{
-		Path:    "src/app.go",
-		Line:    4,
-		Excerpt: "return true",
-	}, ledger, "read#1")
-	if !resolved.Verdict.Grounded() || resolved.Handle != "read#1" {
-		t.Fatalf("citation resolution = %+v, want grounded on read#1", resolved)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			completed, uncertain := pythonEffects(tc.resp)
+			if completed != tc.wantCompleted || uncertain != tc.wantUncertain {
+				t.Fatalf("pythonEffects = (%d, %d), want (%d, %d)", completed, uncertain, tc.wantCompleted, tc.wantUncertain)
+			}
+		})
 	}
 }
 

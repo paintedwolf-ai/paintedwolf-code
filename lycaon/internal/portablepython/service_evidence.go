@@ -114,6 +114,7 @@ func (s *Service) finalizeResponse(
 		logPersistErr(ctx, scr, resp.ExecutionID, step, err)
 	}
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
+	populateDatabaseRefusals(resp)
 
 	submittedSource := req.Code
 	if submittedSource == "" {
@@ -376,6 +377,29 @@ func (s runEvidenceScreen) ScreenText(text string) (string, int) {
 		total += count
 	}
 	return text, total
+}
+
+// populateDatabaseRefusals copies refused statements and commits onto the tool
+// result in the order they occurred, omitting any refusal whose rendered text
+// already stands whole in the shown output.
+func populateDatabaseRefusals(resp *ToolResponse) {
+	if resp == nil || len(resp.DatabaseEffects.Refusals) == 0 {
+		return
+	}
+	var out []DatabaseRefusal
+	for _, ref := range resp.DatabaseEffects.Refusals {
+		if ref.Text == "" {
+			continue
+		}
+		if strings.Contains(resp.Stdout, ref.Text) || strings.Contains(resp.Stderr, ref.Text) {
+			continue
+		}
+		out = append(out, DatabaseRefusal{
+			Code: ref.Code,
+			Text: ref.Text,
+		})
+	}
+	resp.DatabaseRefusals = out
 }
 
 // ScreenableEnd returns an end that suits every screen, since where one stops can

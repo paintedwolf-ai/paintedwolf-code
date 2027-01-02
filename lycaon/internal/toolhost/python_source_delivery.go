@@ -25,9 +25,47 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// recordPythonSourceDeliveries commits workspace file reads that Python
-// actually delivered to guest code as observed read# evidence handles, and
-// tags the call's result with each handle and line range just as command does.
+type pythonReadGroupKey struct {
+	rootID       string
+	branch       string
+	relPath      string
+	diskSHA256   string
+	documentID   string
+	version      int64
+	unsavedDraft bool
+}
+
+type pythonReadGroup struct {
+	rec       pythondocuments.DocumentReadRecord
+	ranges    []pythondocuments.ByteRange
+	filter    pythondocuments.ReadLineFilter
+	hasFilter bool
+}
+
+type shownOutputIndex struct {
+	streams      [][]string
+	exactHashes  []uint64
+	windowHashes [9][]uint64
+}
+
+type sourceFileLine struct {
+	startByte      int64
+	contentEndByte int64
+	endByte        int64
+	text           string
+	delivered      bool
+	hasAlnum       bool
+}
+
+type lineRun struct {
+	start int
+	end   int
+}
+
+// recordPythonSourceDeliveries credits workspace file lines that Python both
+// read and showed in the tool result's output, committing them as read#
+// evidence handles and tagging the result with each handle and line range.
+// Files with nothing shown in the output are skipped without re-reading disk.
 func recordPythonSourceDeliveries(
 	ctx context.Context,
 	tc tools.ToolContext,
@@ -53,16 +91,29 @@ func recordPythonSourceDeliveries(
 	if len(reads) == 0 {
 		return
 	}
-	for _, rec := range reads {
-		if rec.BytesDeliveredToGuest <= 0 || len(rec.DeliveredRanges) == 0 || rec.Target.Namespace != pythonruntime.NamespaceWorkspace || rec.Revision.Absent {
+	groups := groupPythonReads(reads, resp.DocumentEvidence)
+	if len(groups) == 0 {
+		return
+	}
+	outIdx := buildShownOutputIndex(resp.Stdout, resp.Stderr, groups, true)
+	if len(outIdx.exactHashes) == 0 {
+		return
+	}
+
+	for _, group := range groups {
+		if group.hasFilter && !group.filter.MayMatchExact(outIdx.exactHashes) && !group.filter.MayMatchContained(outIdx.windowHashes) {
 			continue
 		}
-		displayPath, pin, raw, ok := loadPythonReadSource(ctx, tc, roots, rootSpecs, rec)
+		displayPath, pin, raw, ok := loadPythonReadSource(ctx, tc, roots, rootSpecs, group.rec)
 		if !ok || !utf8.Valid(raw) {
 			continue
 		}
-		for _, rng := range splitDeliveredRanges(raw, rec.DeliveredRanges) {
-			deliveryID := fmt.Sprintf("python:%s:%d:%d", rec.OperationID, rng.Start, rng.End)
+		matchedRanges := matchShownSourceRuns(raw, group.ranges, outIdx.streams, true)
+		if len(matchedRanges) == 0 {
+			continue
+		}
+		for _, rng := range splitDeliveredRanges(raw, matchedRanges) {
+			deliveryID := fmt.Sprintf("python:%s:%d:%d", group.rec.OperationID, rng.Start, rng.End)
 			mapping := toolcontract.StreamSourceMapping{
 				Source:          pin,
 				SourceStartByte: rng.Start,
@@ -91,6 +142,308 @@ func recordPythonSourceDeliveries(
 			}
 		}
 	}
+}
+
+func groupPythonReads(reads []pythondocuments.DocumentReadRecord, log *pythondocuments.EvidenceLog) []pythonReadGroup {
+	var groups []pythonReadGroup
+	byKey := make(map[pythonReadGroupKey]int, len(reads))
+	for _, rec := range reads {
+		if rec.BytesDeliveredToGuest <= 0 || len(rec.DeliveredRanges) == 0 || rec.Target.Namespace != pythonruntime.NamespaceWorkspace || rec.Revision.Absent {
+			continue
+		}
+		key := pythonReadGroupKey{
+			rootID:       rec.Target.RootID,
+			branch:       rec.Target.Branch,
+			relPath:      rec.Target.RelPath,
+			diskSHA256:   rec.Revision.DiskSHA256,
+			documentID:   rec.Revision.DocumentID,
+			version:      rec.Revision.Version,
+			unsavedDraft: rec.Revision.UnsavedDraft,
+		}
+		filter, ok := log.ReadFilter(rec.OperationID)
+		populated := ok && filter.Populated()
+		if idx, exists := byKey[key]; exists {
+			g := &groups[idx]
+			g.ranges = append(g.ranges, rec.DeliveredRanges...)
+			if g.hasFilter && populated {
+				g.filter.Merge(filter)
+			} else {
+				g.hasFilter = false
+			}
+			continue
+		}
+		byKey[key] = len(groups)
+		groups = append(groups, pythonReadGroup{
+			rec:       rec,
+			ranges:    append([]pythondocuments.ByteRange(nil), rec.DeliveredRanges...),
+			filter:    filter,
+			hasFilter: populated,
+		})
+	}
+	return groups
+}
+
+func splitOutputStreamLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	rawLines := strings.Split(s, "\n")
+	if len(rawLines) > 0 && rawLines[len(rawLines)-1] == "" {
+		rawLines = rawLines[:len(rawLines)-1]
+	}
+	for i, line := range rawLines {
+		rawLines[i] = strings.TrimSuffix(line, "\r")
+	}
+	return rawLines
+}
+
+func buildShownOutputIndex(stdout, stderr string, groups []pythonReadGroup, allowContained bool) shownOutputIndex {
+	var idx shownOutputIndex
+	for _, s := range []string{stdout, stderr} {
+		if lines := splitOutputStreamLines(s); len(lines) > 0 {
+			idx.streams = append(idx.streams, lines)
+		}
+	}
+	if len(idx.streams) == 0 {
+		return idx
+	}
+	seenExact := make(map[uint64]struct{})
+	var alnumOutLines []string
+	for _, lines := range idx.streams {
+		for _, line := range lines {
+			if !pythondocuments.HasLetterOrDigit(line) {
+				continue
+			}
+			alnumOutLines = append(alnumOutLines, line)
+			h := pythondocuments.LineHash(line)
+			if _, ok := seenExact[h]; !ok {
+				seenExact[h] = struct{}{}
+				idx.exactHashes = append(idx.exactHashes, h)
+			}
+		}
+	}
+	if len(idx.exactHashes) == 0 || !allowContained {
+		return idx
+	}
+
+	var neededShort uint8
+	needLong := false
+	for _, g := range groups {
+		if !g.hasFilter {
+			continue
+		}
+		neededShort |= g.filter.ShortMask()
+		if g.filter.HasLong() {
+			needLong = true
+		}
+	}
+	addWindowHashes := func(k int) {
+		seen := make(map[uint64]struct{})
+		for _, line := range alnumOutLines {
+			if len(line) < k {
+				continue
+			}
+			for i := 0; i+k <= len(line); i++ {
+				h := pythondocuments.LineHash(line[i : i+k])
+				if _, ok := seen[h]; !ok {
+					seen[h] = struct{}{}
+					idx.windowHashes[k] = append(idx.windowHashes[k], h)
+				}
+			}
+		}
+	}
+	if needLong {
+		addWindowHashes(8)
+	}
+	for k := 1; k <= 7; k++ {
+		if neededShort&(1<<(k-1)) != 0 {
+			addWindowHashes(k)
+		}
+	}
+	return idx
+}
+
+func mergeDeliveredByteRanges(size int64, ranges []pythondocuments.ByteRange) []pythondocuments.ByteRange {
+	if size == 0 || len(ranges) == 0 {
+		return nil
+	}
+	cleaned := make([]pythondocuments.ByteRange, 0, len(ranges))
+	for _, r := range ranges {
+		start := max(r.Start, 0)
+		end := min(r.End, size)
+		if end > start {
+			cleaned = append(cleaned, pythondocuments.ByteRange{Start: start, End: end})
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	sort.Slice(cleaned, func(i, j int) bool {
+		if cleaned[i].Start != cleaned[j].Start {
+			return cleaned[i].Start < cleaned[j].Start
+		}
+		return cleaned[i].End < cleaned[j].End
+	})
+	merged := []pythondocuments.ByteRange{cleaned[0]}
+	for _, r := range cleaned[1:] {
+		last := &merged[len(merged)-1]
+		if r.Start <= last.End {
+			last.End = max(last.End, r.End)
+		} else {
+			merged = append(merged, r)
+		}
+	}
+	return merged
+}
+
+func rangeCovers(merged []pythondocuments.ByteRange, start, end int64) bool {
+	if end <= start {
+		for _, r := range merged {
+			if r.Start <= start && start <= r.End {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range merged {
+		if r.Start <= start && end <= r.End {
+			return true
+		}
+		if r.Start > start {
+			return false
+		}
+	}
+	return false
+}
+
+func parseSourceFileLines(raw []byte, deliveredRanges []pythondocuments.ByteRange) []sourceFileLine {
+	merged := mergeDeliveredByteRanges(int64(len(raw)), deliveredRanges)
+	if len(merged) == 0 {
+		return nil
+	}
+	var lines []sourceFileLine
+	pos := int64(0)
+	size := int64(len(raw))
+	for pos < size {
+		nl := bytes.IndexByte(raw[pos:], '\n')
+		var contentEnd, end int64
+		if nl < 0 {
+			contentEnd = size
+			end = size
+		} else {
+			contentEnd = pos + int64(nl)
+			end = contentEnd + 1
+		}
+		textEnd := contentEnd
+		if textEnd > pos && raw[textEnd-1] == '\r' {
+			textEnd--
+		}
+		text := string(raw[pos:textEnd])
+		lines = append(lines, sourceFileLine{
+			startByte:      pos,
+			contentEndByte: contentEnd,
+			endByte:        end,
+			text:           text,
+			delivered:      rangeCovers(merged, pos, contentEnd),
+			hasAlnum:       pythondocuments.HasLetterOrDigit(text),
+		})
+		pos = end
+	}
+	return lines
+}
+
+func lineMatchesOutput(outLine, fileText string, allowContained bool) bool {
+	if outLine == fileText {
+		return true
+	}
+	if allowContained && len(fileText) > 0 && len(outLine) > len(fileText) {
+		return strings.Contains(outLine, fileText)
+	}
+	return false
+}
+
+// matchShownSourceRuns finds every consecutive run of delivered whole lines in
+// raw that stands in the shown output streams. Lines without a letter or digit
+// never start or form a run on their own.
+func matchShownSourceRuns(raw []byte, deliveredRanges []pythondocuments.ByteRange, streams [][]string, allowContained bool) []pythondocuments.ByteRange {
+	fileLines := parseSourceFileLines(raw, deliveredRanges)
+	if len(fileLines) == 0 {
+		return nil
+	}
+	exactMap := make(map[string][]int)
+	var alnumLines []int
+	for k, fl := range fileLines {
+		if !fl.delivered || !fl.hasAlnum {
+			continue
+		}
+		exactMap[fl.text] = append(exactMap[fl.text], k)
+		alnumLines = append(alnumLines, k)
+	}
+	if len(alnumLines) == 0 {
+		return nil
+	}
+
+	var runs []lineRun
+	for _, outLines := range streams {
+		active := make(map[int]int)
+		for _, outLine := range outLines {
+			nextActive := make(map[int]int)
+			for k, startK := range active {
+				if k+1 < len(fileLines) && fileLines[k+1].delivered && lineMatchesOutput(outLine, fileLines[k+1].text, allowContained) {
+					if prev, exists := nextActive[k+1]; !exists || startK < prev {
+						nextActive[k+1] = startK
+					}
+				} else {
+					runs = append(runs, lineRun{start: startK, end: k})
+				}
+			}
+			for _, k := range exactMap[outLine] {
+				if _, exists := nextActive[k]; !exists {
+					nextActive[k] = k
+				}
+			}
+			if allowContained && len(outLine) > 0 {
+				for _, k := range alnumLines {
+					ft := fileLines[k].text
+					if len(outLine) > len(ft) && strings.Contains(outLine, ft) {
+						if _, exists := nextActive[k]; !exists {
+							nextActive[k] = k
+						}
+					}
+				}
+			}
+			active = nextActive
+		}
+		for k, startK := range active {
+			runs = append(runs, lineRun{start: startK, end: k})
+		}
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].start != runs[j].start {
+			return runs[i].start < runs[j].start
+		}
+		return runs[i].end < runs[j].end
+	})
+	mergedRuns := []lineRun{runs[0]}
+	for _, r := range runs[1:] {
+		last := &mergedRuns[len(mergedRuns)-1]
+		if r.start <= last.end {
+			last.end = max(last.end, r.end)
+		} else {
+			mergedRuns = append(mergedRuns, r)
+		}
+	}
+	out := make([]pythondocuments.ByteRange, 0, len(mergedRuns))
+	for _, r := range mergedRuns {
+		out = append(out, pythondocuments.ByteRange{
+			Start: fileLines[r.start].startByte,
+			End:   fileLines[r.end].endByte,
+		})
+	}
+	return out
 }
 
 func loadPythonReadSource(
@@ -201,9 +554,8 @@ func pythonReadDisplayPath(tc tools.ToolContext, rootID, relSlash string) string
 	return relSlash
 }
 
-// splitDeliveredRanges coalesces overlapping byte ranges, aligns them to UTF-8
-// rune boundaries within raw, and splits ranges larger than the capture cap on
-// newline boundaries so every read line is recorded cleanly.
+// splitDeliveredRanges aligns byte ranges to UTF-8 rune boundaries within raw
+// and splits ranges larger than the capture cap on newline boundaries.
 func splitDeliveredRanges(raw []byte, ranges []pythondocuments.ByteRange) []pythondocuments.ByteRange {
 	size := int64(len(raw))
 	if size == 0 || len(ranges) == 0 {
@@ -226,24 +578,9 @@ func splitDeliveredRanges(raw []byte, ranges []pythondocuments.ByteRange) []pyth
 	if len(cleaned) == 0 {
 		return nil
 	}
-	sort.Slice(cleaned, func(i, j int) bool {
-		if cleaned[i].Start != cleaned[j].Start {
-			return cleaned[i].Start < cleaned[j].Start
-		}
-		return cleaned[i].End < cleaned[j].End
-	})
-	merged := []pythondocuments.ByteRange{cleaned[0]}
-	for _, r := range cleaned[1:] {
-		last := &merged[len(merged)-1]
-		if r.Start <= last.End {
-			last.End = max(last.End, r.End)
-		} else {
-			merged = append(merged, r)
-		}
-	}
 	const capBytes = int64(evidence.EvidenceCaptureBodyCapBytes)
 	var out []pythondocuments.ByteRange
-	for _, r := range merged {
+	for _, r := range cleaned {
 		for cur := r.Start; cur < r.End; {
 			end := min(cur+capBytes, r.End)
 			if end < r.End {

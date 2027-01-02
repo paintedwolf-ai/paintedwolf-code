@@ -38,8 +38,7 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse, tool string) *to
 }
 
 // pythonTerminalRejectionForTurn answers for a program that did not end well,
-// with what it changed all the same. A refused database statement or commit
-// stands in the tool result even when the program caught its exception.
+// with what it changed all the same.
 func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) *toolrejection.ToolReject {
 	if resp == nil {
 		return nil
@@ -49,15 +48,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
 		reject.Data["program_effects_final"] = true
 	} else if reject = pythonRunRejection(resp, tc); reject == nil {
-		if len(resp.DatabaseEffects.Refusals) == 0 {
-			return nil
-		}
-		last := resp.DatabaseEffects.Refusals[len(resp.DatabaseEffects.Refusals)-1]
-		if last.Reject == nil {
-			return nil
-		}
-		reject = last.Reject.Clone()
-		reject.Data["program_effects_final"] = true
+		return nil
 	}
 	if reject.Code == policycode.PythonDatabaseProtected {
 		reject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")

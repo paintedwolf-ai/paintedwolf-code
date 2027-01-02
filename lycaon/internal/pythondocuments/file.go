@@ -98,7 +98,7 @@ func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 		f.adapter.evidence.RecordDocumentReadBytes(f.readOpID, ByteRange{
 			Start: start,
 			End:   start + int64(n),
-		})
+		}, p[:n])
 	}
 	return n, pythonruntime.ErrnoSuccess
 }

@@ -258,8 +258,8 @@ func equalFactValue(a, b any) bool {
 }
 
 // TestPythonObservedRefusalsSurfaceInToolResult verifies at the response
-// boundary that a recorded database refusal stands in the tool result (even
-// when Python caught the exception), and that CopyRefused still takes priority.
+// boundary that a caught database refusal does not turn the program's ending
+// into a terminal rejection, while CopyRefused still takes priority.
 func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	var tc tools.ToolContext
@@ -273,10 +273,12 @@ func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 	}
 
 	caughtResp := &portablepython.ToolResponse{
-		ExitCode: 0,
+		ExitCode:        0,
+		CleanCompletion: true,
 		DatabaseEffects: portablepython.DatabaseEffects{
 			Refusals: []portablepython.DatabaseRefusal{{
 				Code: policycode.WorkerEvidenceHandleUnknown.String(),
+				Text: "Refusal body",
 				Reject: &toolrejection.ToolReject{
 					Code: policycode.WorkerEvidenceHandleUnknown,
 					Data: map[string]any{"offender_count": 1},
@@ -284,9 +286,8 @@ func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 			}},
 		},
 	}
-	caughtStop := pythonTerminalRejectionForTurn(caughtResp, tc, f.Boundary)
-	if caughtStop == nil || caughtStop.Code != policycode.WorkerEvidenceHandleUnknown {
-		t.Fatalf("caught database refusal stop = %+v, want WORKER_EVIDENCE_HANDLE_UNKNOWN", caughtStop)
+	if caughtStop := pythonTerminalRejectionForTurn(caughtResp, tc, f.Boundary); caughtStop != nil {
+		t.Fatalf("caught database refusal turned program into terminal stop: %+v", caughtStop)
 	}
 
 	copyResp := &portablepython.ToolResponse{

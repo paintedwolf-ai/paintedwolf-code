@@ -32,6 +32,9 @@ type workspaceConnection struct {
 	many    *shell.ManyStmt
 	// unstaged is why a writable database opened for reading only.
 	unstaged error
+	// directCommits is true only for connections whose commits are not decided
+	// by later settlement (session records).
+	directCommits bool
 }
 
 // refusal gives a refused write its real cause: a database that had no room
@@ -150,7 +153,9 @@ func (s *workspaceSession) closeConnection(id string) error {
 	}
 	delete(s.connections, id)
 	s.discardedWrites += conn.reader.UncommittedWrites()
-	s.confirmed += conn.reader.Result().Confirmed()
+	if conn.directCommits {
+		s.confirmed += conn.reader.Result().Confirmed()
+	}
 	err := conn.reader.Close()
 	s.unlisted = append(s.unlisted, conn.reader.UnlistedValues()...)
 	s.settle(err)
@@ -469,6 +474,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 	}
 	open := shell.OpenReader
 	var unstaged error
+	directCommits := false
 	if s.access.Writable[rootName] {
 		b, err := s.staged(q.Root)
 		switch {
@@ -484,6 +490,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 		// never shares a transaction with a record change.
 		in.Records = s.records
 		if s.access.writesRecords(rootName) {
+			directCommits = true
 			open = func(ctx context.Context, in shell.Invocation) (*shell.Reader, error) {
 				return shell.OpenSession(ctx, in, false)
 			}
@@ -494,7 +501,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 		return out, err
 	}
 	id := workspaceID()
-	s.connections[id] = &workspaceConnection{root: rootName, reader: r, unstaged: unstaged}
+	s.connections[id] = &workspaceConnection{root: rootName, reader: r, unstaged: unstaged, directCommits: directCommits}
 	out.Connection = id
 	inTx := r.InTransaction()
 	out.InTransaction = &inTx
