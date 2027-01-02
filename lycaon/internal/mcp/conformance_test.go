@@ -193,7 +193,8 @@ func newFixtureRegistry(t *testing.T, bin string) *Runtime {
 	reg.Catalog.deviceCatalog = []MergedMCPProviderEntry{{
 		MCPProviderEntry: MCPProviderEntry{ID: "fixture", Command: bin, Enabled: true},
 	}}
-	reg.Connections.SetDeviceProbeRoots(func() []string { return []string{t.TempDir()} })
+	probeRoot := t.TempDir()
+	reg.Connections.SetDeviceProbeRoots(func() []string { return []string{probeRoot} })
 	t.Cleanup(func() { _ = reg.Close(t.Context()) })
 	return reg
 }

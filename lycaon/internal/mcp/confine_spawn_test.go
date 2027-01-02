@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -46,6 +47,7 @@ func TestPrepareStdioCommandRefusesUnsafeProjectRoot(t *testing.T) {
 
 func TestPrepareStdioCommandConfinedWhenAvailable(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
+	admissiontest.Enable(t)
 	root := t.TempDir()
 	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", []string{"hi"}, stdioEnv{base: []string{"PATH=/usr/bin"}}, hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: []string{root}}))
 	testutil.FailErr(t, "prepare", err)
@@ -88,6 +90,7 @@ func TestRegisterStdioEgressAttributesTheServerLineage(t *testing.T) {
 // descendant.
 func TestPrepareStdioCommandHandsTheServerNoCredential(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
+	admissiontest.Enable(t)
 	restore := bindEgress
 	bindEgress = func(context.Context, *confine.Confinement, confine.EgressCommand) (func(), error) {
 		return func() {}, nil

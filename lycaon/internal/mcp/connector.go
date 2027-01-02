@@ -196,10 +196,10 @@ func prepareStdioCommand(
 		hardenSpawn(cmd)
 		return stdioSpawn{cmd: cmd, releaseEgress: releaseEgress, cleanup: cleanup}, nil
 	}
-	if confine.Available() && !confine.BypassEnabled() && !confine.SandboxDisabled() {
-		if len(req.Roots) == 0 && !req.ReadOnlyProject {
-			return stdioSpawn{}, fmt.Errorf("stdio MCP spawn requires project roots for confinement")
-		}
+	if confine.Available() && !confine.BypassEnabled() && !confine.SandboxDisabled() && len(req.Roots) == 0 && !req.ReadOnlyProject {
+		return stdioSpawn{}, fmt.Errorf("stdio MCP spawn requires project roots for confinement")
+	}
+	if confine.Enforcing() {
 		return stdioSpawn{}, fmt.Errorf("stdio MCP spawn could not prepare confinement")
 	}
 	cmd, cleanup, err := execpkg.PrepareCommand(lifetime, bin, args, execpkg.ExecOpts{
