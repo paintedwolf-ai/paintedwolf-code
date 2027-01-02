@@ -69,9 +69,8 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return image, err
 	}
 	if held.IsDir() {
-		if managedFolder(held) {
-			image.identity, _, err = targetFileIdentityAndLinks(file, held)
-		}
+		image.managed = managedFolder(held)
+		image.identity, _, err = targetFileIdentityAndLinks(file, held)
 		if err != nil {
 			return image, err
 		}
@@ -227,7 +226,7 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 				return err
 			}
 			if current.Kind != layeredfs.EntryAbsent {
-				if current.Kind == layeredfs.EntryDirectory && current.Mode&0700 != 0700 && current.identity != "" {
+				if current.Kind == layeredfs.EntryDirectory && current.Mode&0700 != 0700 && current.managed {
 					parents[path] = current
 				}
 				break

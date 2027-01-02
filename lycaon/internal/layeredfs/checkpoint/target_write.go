@@ -43,7 +43,7 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange, was targetIma
 		return err
 	}
 	defer at.close()
-	if ch.Action == ActionReplaceWithDirectory || ch.Action != ActionMkdir && was.Kind == layeredfs.EntryDirectory {
+	if ch.Action == ActionReplaceWithDirectory || removesTree(ch.Action) && was.Kind == layeredfs.EntryDirectory {
 		if err := clearTarget(at.parent, at.name, was); err != nil {
 			return err
 		}
@@ -109,7 +109,7 @@ func clearTarget(root *targetRoot, name string, was targetImage) error {
 	switch was.Kind {
 	case layeredfs.EntryRegular, layeredfs.EntrySymlink:
 	case layeredfs.EntryDirectory:
-		return root.RemoveAll(name)
+		return root.removeDirectory(name, was)
 	default:
 		return nil
 	}

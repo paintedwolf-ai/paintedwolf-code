@@ -26,7 +26,7 @@ func (image targetImage) workingMode() os.FileMode {
 }
 
 func (target *targetUndo) recordOpenModes() {
-	if target.Before.Kind == layeredfs.EntryDirectory && target.Before.workingMode() != target.Before.Mode {
+	if target.Before.Kind == layeredfs.EntryDirectory && target.Before.workingMode() != target.Before.Mode && target.Before.managed {
 		target.BeforeID = target.Before.identity
 		target.allowWorkingMode(target.Before)
 	}

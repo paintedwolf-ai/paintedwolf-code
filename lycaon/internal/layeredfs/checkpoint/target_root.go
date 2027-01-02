@@ -98,9 +98,24 @@ func (r *targetRoot) Remove(name string) error {
 	return r.root.Remove(name)
 }
 
-func (r *targetRoot) RemoveAll(name string) error {
+// removeDirectory removes a recorded directory tree without deleting any entry
+// that was added or changed since the tree was recorded.
+func (r *targetRoot) removeDirectory(name string, was targetImage) error {
 	r.observe.saw("remove")
-	return r.root.RemoveAll(name)
+	entries := was.tree
+	if entries == nil {
+		entries = map[string]fseffect.TreeEntry{
+			".": {Rel: ".", Kind: "dir", Mode: was.Mode.Perm()},
+		}
+	}
+	err := fseffect.TreeRemoval{Entries: entries}.Remove(fseffect.Location{Root: r.Name(), Rel: name}, was.identity)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if errors.Is(err, fseffect.ErrPostcondition) {
+		return errors.Join(ErrStalePreviewTargetChanged, err)
+	}
+	return err
 }
 
 // publish puts a staged entry at name, which was last seen to hold was. A newer entry stays.
