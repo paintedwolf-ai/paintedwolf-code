@@ -200,8 +200,9 @@ func commitOnBranch(t *testing.T, mgr *privategit.Manager, view *adapter.Prepare
 	if workDir == "" {
 		t.Fatalf("root %q not found in prepared view %s", rootID, view.ViewID)
 	}
-	privGitDir, err := mgr.InitRepo(ctx, viewID, ".")
+	_, err := mgr.InitRepo(ctx, viewID, ".")
 	testutil.FailErr(t, "InitRepo "+viewID, err)
+	privGitDir := filepath.Join(mgr.RepositoriesDir(viewID), "root", ".git")
 	raw, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: rootID, Rel: file})
 	testutil.FailErr(t, "read "+file, err)
 	writeFile(t, filepath.Join(workDir, filepath.FromSlash(file)), string(raw))
