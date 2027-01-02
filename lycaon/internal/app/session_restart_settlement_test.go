@@ -97,7 +97,10 @@ func TestEngineStartsBesideASaveItCannotRead(t *testing.T) {
 		"canceled save's folders": `UPDATE project_promotions SET stage_path = '/elsewhere', cancel_requested = 1 WHERE project_id = ?`,
 		"whole":                   "",
 	}
-	ids := map[string]string{}
+	ids, destinations := map[string]string{}, map[string]string{}
+	for name := range damages {
+		destinations[name] = t.TempDir()
+	}
 	if !t.Run("engine that ended", func(t *testing.T) {
 		seed := testdbfixture.OpenPath(t, cfg.DBPath)
 		projects := project.NewSQLRegistry(seed)
@@ -105,7 +108,7 @@ func TestEngineStartsBesideASaveItCannotRead(t *testing.T) {
 			draft, err := projects.Create(t.Context(), project.CreateParams{Draft: true})
 			testutil.FailErr(t, "create draft", err)
 			ids[name] = draft.ID
-			_, err = project.NewPromotionEngine(projects, nil).Create(t.Context(), draft.ID, t.TempDir(), false)
+			_, err = project.NewPromotionEngine(projects, nil).Create(t.Context(), draft.ID, destinations[name], false)
 			testutil.FailErr(t, "queue the save", err)
 			if damage != "" {
 				_, err = seed.ExecContext(t.Context(), damage, draft.ID)
