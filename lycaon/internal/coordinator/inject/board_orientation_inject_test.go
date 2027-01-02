@@ -115,7 +115,7 @@ func TestBoardSendsToTheWorkersItLeavesOut(t *testing.T) {
 		host := prompts.HostFacts{Profiles: profiles, RootCount: roots, SessionMode: "agent"}
 		unreadable := host
 		unreadable.RecordsUnreadable = true
-		for readable, facts := range map[bool]prompts.HostFacts{true: promptstest.WithRecords(host), false: unreadable, SessionMode: "agent"} {
+		for readable, facts := range map[bool]prompts.HostFacts{true: promptstest.WithRecords(host), false: unreadable} {
 			reader, err := prompts.NewReader(facts, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 			testutil.FailErr(t, "reader", err)
 			block, err := inject.RenderBoardOrientationInject(t.Context(), renderer, reader, "s", snap, packboard.InjectScopeFull, false, false, time.Now().UTC())

@@ -19,7 +19,6 @@ func testFacts() HostFacts {
 		OSVersion:     "12.7",
 		OSFloor:       "13.0",
 		Arch:          "arm64",
-		SessionMode:   "agent",
 	}
 }
 
