@@ -35,6 +35,13 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		return unusable, nil
 	}
 	proposed := pathSubject.Path
+	if confine.IsOneUseTempPath(proposed) {
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialOneUseTempPath,
+			ProposedReadPath: proposed,
+		}, nil
+	}
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
 		if !in.AfterRefusal && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)

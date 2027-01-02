@@ -100,6 +100,8 @@ func (t *CommandTool) runSnapshot(ctx context.Context, args map[string]any, tctx
 	}
 	program := maps.Clone(args)
 	delete(program, tools.CommandSnapshotCapture)
+	// A call asking for a snapshot never parks; until_complete has no effect beside it.
+	delete(program, "until_complete")
 	out, err := t.runProgram(ctx, program, tctx, shot.environment)
 	if err != nil {
 		return out, err
@@ -115,10 +117,13 @@ func (t *CommandTool) runSnapshot(ctx context.Context, args map[string]any, tctx
 	if ended.State != api.CommandProgramStateCompleted {
 		if ended.Handle != "" {
 			shot.noteRunning(tctx, ended.Handle)
+		} else {
+			shot.noteNotCaptured(tctx, ended.State == api.CommandProgramStateInterrupted)
 		}
 		return out, nil
 	}
 	if ended.Status != 0 {
+		shot.noteNotCaptured(tctx, false)
 		return out, nil
 	}
 	picture, err := shot.attach(tctx)
@@ -130,6 +135,19 @@ func (t *CommandTool) runSnapshot(ctx context.Context, args map[string]any, tctx
 		return "", fmt.Errorf("snapshot encode: %w", err)
 	}
 	return strings.TrimSuffix(out, "}") + `,"snapshot_capture":` + string(encoded) + "}", nil
+}
+
+// noteNotCaptured reports that a snapshot run ended or was interrupted without
+// producing an attached picture.
+func (s snapshotCapture) noteNotCaptured(tctx tools.ToolContext, interrupted bool) {
+	if tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.SnapshotNotCaptured, map[string]any{
+			"snapshot_not_captured": true, "snapshot_interrupted": interrupted, "env_var": s.envVar, "path": s.path,
+		}, nil)
+	})
 }
 
 // noteRunning says what a snapshot program that has not exited has left at the

@@ -35,6 +35,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedTerminalReadPaths) }),
 		bindScalar(KeyRefusedTerminalWritePaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedTerminalWritePaths) }),
+		bindScalar(KeyRefusedOneUseTempPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedOneUseTempPaths) }),
 		bindScalar(KeyRefusedRecoveryPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedRecoveryPaths) }),
 		bindScalar(KeyRefusedRulePaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

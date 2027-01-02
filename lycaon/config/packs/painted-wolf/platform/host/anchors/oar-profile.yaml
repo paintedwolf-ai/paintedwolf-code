@@ -333,6 +333,9 @@ host_facts:
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.refused_one_use_temp_paths
+   type: list<string>
+   observation: Kernel-observed per-run generated temporary paths or unlinked paths whose exact name cannot admit the next run.
  - name: paintedwolf.refused_recovery_paths
    type: list<string>
    observation: Paths in a project's recovery store, or the folder around it, that the kernel refused the invocation's processes to change; empty when none.
@@ -3348,6 +3351,12 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.snapshot_written
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_not_captured
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_interrupted
    type: bool
    diagnostic: true
  - name: paintedwolf.env_var

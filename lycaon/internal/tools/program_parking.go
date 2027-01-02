@@ -52,6 +52,9 @@ type ProgramPark struct {
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.
 	Resume func() json.RawMessage
+	// Detach continues the program as a background job and returns its handle
+	// and output so far, letting the chat go on while the program keeps running.
+	Detach func(context.Context) (PromotedProgram, error)
 	// Interrupt stops the program at its waiting statement and returns how it
 	// ended: interrupted or, when it ended first, complete.
 	Interrupt func(context.Context) ProgramReceipt
