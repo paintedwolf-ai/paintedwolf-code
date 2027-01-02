@@ -64,7 +64,6 @@ func ladderAction() hitl.ProposedAction {
 }
 
 func TestGrantOfferLadderShape(t *testing.T) {
-	approvals := ladderGate(t)
 	cases := []struct {
 		name     string
 		rule     ApprovalRule
@@ -168,7 +167,6 @@ func TestGrantOfferLadderShape(t *testing.T) {
 }
 
 func TestStructuredMCPGrantIdentityGetsMCPDeviceLadder(t *testing.T) {
-	approvals := ladderGate(t)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "mcp_docs_search",
@@ -203,7 +201,6 @@ func TestStructuredMCPGrantIdentityGetsMCPDeviceLadder(t *testing.T) {
 }
 
 func TestGrantOfferLadderRefusesCommandAndEmptyPatterns(t *testing.T) {
-	approvals := ladderGate(t)
 	action := ladderAction()
 	if offers := grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategoryCommand, Pattern: "git push"}, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
 		t.Fatalf("command minted offers: %+v", offers)
@@ -214,7 +211,6 @@ func TestGrantOfferLadderRefusesCommandAndEmptyPatterns(t *testing.T) {
 }
 
 func TestTimeRungIdentityDistinctFromScopeRungs(t *testing.T) {
-	approvals := ladderGate(t)
 	offers := grantOffersForPredicate(
 		ladderAction(),
 		ApprovalRule{Category: ApprovalCategoryHost, Pattern: "api.example.com"},
@@ -716,7 +712,6 @@ func TestFolderWithoutProjectIdentityKeepsTheDurableSlotDisabled(t *testing.T) {
 }
 
 func TestTaskCeilingKeepsDayRungOnCard(t *testing.T) {
-	approvals := ladderGate(t)
 	reuse := gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeChat}
 	offers := withinReuse(
 		grantOffersForPredicate(
