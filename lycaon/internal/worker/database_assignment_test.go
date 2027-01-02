@@ -154,6 +154,11 @@ func TestDatabaseAssignmentFollowsTheStatusOfTheJob(t *testing.T) {
 			} else {
 				requireNoDatabaseAssignment(t, t.Context(), q.reads, task.ProjectID, "parent", "child", workspace.ErrStale)
 			}
+			_, err = q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = ?", timelayout.Format(task.CreatedAt), task.ID)
+			testutil.FailErr(t, "request a stop", err)
+			requireNoDatabaseAssignment(t, t.Context(), q.reads, task.ProjectID, "parent", "child", workspace.ErrStale)
+			_, err = q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET cancel_requested_at = NULL WHERE id = ?", task.ID)
+			testutil.FailErr(t, "withdraw the stop", err)
 		}
 	}
 }
