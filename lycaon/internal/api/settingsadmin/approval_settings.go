@@ -248,7 +248,7 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			}
 			return nil
 		}); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.SettingsSaveError(w, r, err)
 			return
 		}
 		confine.SetEgressPosture(s.Service.Approvals.EgressPosture())

@@ -19,11 +19,11 @@ type ResultSource interface {
 	Decisions(ctx context.Context, sessionID string, relation recordrelations.Name) ([]resultdecisions.Decision, error)
 }
 
-func (d Deps) readResultChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.ResultChangesRow, error) {
+func (d Deps) readResultChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.ResultChangesRow, []recordrelations.Incomplete, error) {
 	overlayID, _ := req.Equal["overlay_id"].(string)
 	changes, err := d.Results.Changes(ctx, d.effectiveRootSession(), overlayID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	conflicts := map[string]api.WorkerMergeConflict{}
 	for _, c := range changes.Conflicts {
@@ -55,7 +55,23 @@ func (d Deps) readResultChanges(ctx context.Context, req recordrelations.Request
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	return out, d.unknownOverlaps(changes.UnknownOverlap), nil
+}
+
+// unknownOverlaps reports each pending result that overlapping_results may lack,
+// because its own changes could not be read.
+func (d Deps) unknownOverlaps(unknown *api.WorkerUnknownOverlap) []recordrelations.Incomplete {
+	if unknown == nil {
+		return nil
+	}
+	gaps := d.gap(recordrelations.ReasonUnreadable, unknown.ListUnread || unknown.UnnamedCount > 0)
+	if unknown.UnnamedCount > 0 {
+		gaps[0].Count = int64(unknown.UnnamedCount)
+	}
+	for _, worker := range unknown.Workers {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: worker, Count: 1})
+	}
+	return gaps
 }
 
 // resolutionOf is the choice that the host worked out, in the form that the
@@ -64,7 +80,7 @@ func resolutionOf(r api.WorkerReadyResolution) api.WorkerPromoteResolution {
 	return api.WorkerPromoteResolution{Path: r.Path, Action: r.Action, Content: r.ProposedContent, Hunks: r.SuggestedHunks}
 }
 
-func (d Deps) readLandings(ctx context.Context, _ recordrelations.Request) ([]recordrelations.LandingsRow, error) {
+func (d Deps) readLandings(ctx context.Context, _ recordrelations.Request) ([]recordrelations.LandingsRow, []recordrelations.Incomplete, error) {
 	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), recordrelations.Landings)
 	out := make([]recordrelations.LandingsRow, 0, len(decisions))
 	for _, e := range decisions {
@@ -79,10 +95,10 @@ func (d Deps) readLandings(ctx context.Context, _ recordrelations.Request) ([]re
 		}
 		out = append(out, row)
 	}
-	return out, err
+	return out, nil, err
 }
 
-func (d Deps) readRejections(ctx context.Context, _ recordrelations.Request) ([]recordrelations.RejectionsRow, error) {
+func (d Deps) readRejections(ctx context.Context, _ recordrelations.Request) ([]recordrelations.RejectionsRow, []recordrelations.Incomplete, error) {
 	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), recordrelations.Rejections)
 	out := make([]recordrelations.RejectionsRow, 0, len(decisions))
 	for _, e := range decisions {
@@ -92,10 +108,10 @@ func (d Deps) readRejections(ctx context.Context, _ recordrelations.Request) ([]
 			RequestedAt: e.RequestedAt, SettledAt: strPtr(e.SettledAt), RowUntrusted: true,
 		})
 	}
-	return out, err
+	return out, nil, err
 }
 
-func (d Deps) readShelvings(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ShelvingsRow, error) {
+func (d Deps) readShelvings(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ShelvingsRow, []recordrelations.Incomplete, error) {
 	decisions, err := d.Results.Decisions(ctx, d.effectiveRootSession(), recordrelations.Shelvings)
 	out := make([]recordrelations.ShelvingsRow, 0, len(decisions))
 	for _, e := range decisions {
@@ -105,5 +121,5 @@ func (d Deps) readShelvings(ctx context.Context, _ recordrelations.Request) ([]r
 			RequestedAt: e.RequestedAt, SettledAt: strPtr(e.SettledAt), RowUntrusted: true,
 		})
 	}
-	return out, err
+	return out, nil, err
 }

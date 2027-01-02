@@ -32,7 +32,6 @@ var queryRules = []invariants.Invariant{
 			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
 			invariants.Func("internal/worker/jobstate", "Reader.EnqueueJobEventTx"),
 			invariants.Func("internal/app", "newBlockedPrerequisites"),
-			invariants.Func("internal/worker", "latestAcceptedReport"),
 		},
 		Check: workerOutputOwner,
 	},
@@ -208,7 +207,6 @@ func workerOutputOwner(r *invariants.Run) {
 	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
 	events := r.FuncDecl("internal/worker/jobstate", "Reader.EnqueueJobEventTx")
 	poller := r.FuncDecl("internal/app", "newBlockedPrerequisites")
-	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
 	reads := map[string]int{}
 	for _, f := range production(r) {
 		if !f.Imports(wire) && !f.Imports(database) {
@@ -227,10 +225,6 @@ func workerOutputOwner(r *invariants.Run) {
 				if inside(reader) || inside(poller) || inside(events) {
 					return
 				}
-			case "LatestAcceptedWorkerReport":
-				if inside(report) {
-					return
-				}
 			}
 			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s bypasses the typed worker observation", name)
 		},
@@ -239,10 +233,9 @@ func workerOutputOwner(r *invariants.Run) {
 			invariants.Identity{Pkg: wire, Name: "WorkerOutputState"},
 			invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"},
 			invariants.Identity{Pkg: database, Recv: "Queries", Name: "WorkerPrerequisiteStates"},
-			invariants.Identity{Pkg: database, Recv: "Queries", Name: "LatestAcceptedWorkerReport"},
 		)
 	}
-	for _, name := range []string{"WorkerAssignmentState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
+	for _, name := range []string{"WorkerAssignmentState", "WorkerPrerequisiteStates"} {
 		r.Expect(reads[name], name+" observations")
 	}
 }

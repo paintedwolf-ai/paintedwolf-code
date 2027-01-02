@@ -36,10 +36,14 @@ func ReadDecisionRequests(ctx context.Context, rc ReaderContext, req recordrelat
 	}
 	out := make([]recordrelations.DecisionRequestsRow, 0, len(decisions))
 	for _, d := range decisions {
+		state, err := decisionState(d)
+		if err != nil {
+			return nil, err
+		}
 		row := recordrelations.DecisionRequestsRow{
 			RequestId: d.DecisionID, WorkerId: optString(d.WorkerID), Worker: optString(d.Worker), Question: d.Question,
 			BlockerClass: optString(d.BlockerClass), RetryOf: optString(d.RetryOf),
-			State: optString(decisionState(d.LatestState)), CreatedAt: optString(d.AskedAt), AnsweredAt: optString(d.AnsweredAt),
+			State: &state, CreatedAt: optString(d.AskedAt), AnsweredAt: optString(d.AnsweredAt),
 		}
 		if d.Round > 0 {
 			row.Round = &d.Round
@@ -63,14 +67,16 @@ func ReadDecisionRequests(ctx context.Context, rc ReaderContext, req recordrelat
 	return out, nil
 }
 
-func decisionState(latest questionledgers.DecisionTransition) string {
-	switch latest {
+func decisionState(d questionledgers.DecisionRecord) (string, error) {
+	switch d.LatestState {
 	case questionledgers.DecisionAnswered:
-		return questionAnswered
+		return questionAnswered, nil
 	case questionledgers.DecisionCleared:
-		return questionWithdrawn
+		return questionWithdrawn, nil
+	case questionledgers.DecisionOpened:
+		return questionWaiting, nil
 	}
-	return questionWaiting
+	return "", fmt.Errorf("decision %s has unknown transition %q", d.DecisionID, d.LatestState)
 }
 
 // ReadUserQuestions computes user_questions rows inside rc.Tx: what this chat's

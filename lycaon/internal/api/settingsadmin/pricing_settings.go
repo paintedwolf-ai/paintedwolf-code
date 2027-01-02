@@ -59,7 +59,7 @@ func (s *Handler) HandleUpdatePricingSettings(w http.ResponseWriter, r *http.Req
 			s.responses.Fail(w, wire.ApiErrorCodePricingSourceNotFound, "the pricing source is not configured")
 			return
 		}
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaPricing, "global", "", "updated")

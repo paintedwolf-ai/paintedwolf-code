@@ -33,7 +33,6 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/stops.go:MarkTextCopied", Reason: "marks that a stop's reason was copied from saved text; readers of the worker take it on their next request and no event payload carries it"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
-	{Call: "check", Finding: "violation", Key: "internal/session/progressclosure/rows.go:Apply", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:setChangeInTx", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_completion.go:MarkOutcomeDeliveredFor", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
@@ -53,11 +52,12 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/recording.go:recordBatchTx", Reason: "records a source-ledger batch; its projects write only allocates their source-history ordinals"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/store.go:trackFileTx", Reason: "tracks a source-ledger file; its projects write only allocates its source-history ordinal"},
 	{Call: "check", Finding: "violation", Key: "internal/editordoc/publication_failure.go:settle", Reason: "commits a held editor edit on publication failure; its projects write only allocates source-history ordinals"},
-	{Call: "check", Finding: "violation", Key: "internal/sourceledger/commandwindow_retention.go:pin", Reason: "pins private before-images until the window settles"},
+	{Call: "check", Finding: "violation", Key: "internal/sourceledger/commandwindow_retention.go:Retain", Reason: "keeps the private state a window began from until the window settles"},
+	{Call: "check", Finding: "violation", Key: "internal/sourceledger/commandwindow.go:RecoverInterruptedWindows", Reason: "ends the windows of an earlier launch at boot, before any subscriber"},
 
 	// The session plan is published through progress write observers.
 
-	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Apply", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Observe", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:BindRun", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:SeedIfMissing", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Clear", Reason: "clears visible rows while preserving next_item_seq; rewind announces through commitRewindSQL and post-commit observers invalidate the progress projection"},
@@ -71,6 +71,10 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/scan/ledger_ignore.go:InvalidateIgnoreDigest", Reason: "forces the next ledger read to re-apply the ignore file"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/store_execution.go:MarkDelta", Reason: "records a running scan's delta against its base; the scan's terminal transition announces it through emitScanTx"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/store_contexts.go:MarkWorkflowTerminalNotified", Reason: "acknowledges that a terminal scan reached its workflow run's gate; the acknowledgement is a delivery cursor off the scan wire, and the run announces its own gate refresh"},
+
+	// What a request turned into; the pass and the scans announce themselves.
+	{Call: "check", Finding: "violation", Key: "internal/scan/requests/rows.go:Start", Reason: "records why a request started nothing; its readers take the row on their next request, watches see the table change, and no event payload carries it"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/requests/rows.go:run", Reason: "records which scans a request started; the scans announce through emitScanTx, and no event payload carries the request"},
 
 	// Prompt submission receipts reach clients only as the reply to a prompt
 	// admission or its replay; the queue draft and the run announce the rest.

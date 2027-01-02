@@ -213,7 +213,7 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 	case errors.Is(err, hitl.ErrContentApplyHunkNotFound), errors.Is(err, hitl.ErrContentApplySelectionInvalid):
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approved_hunks"}, "approved_hunks does not match the proposed change")
 	default:
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 	}
 }
 

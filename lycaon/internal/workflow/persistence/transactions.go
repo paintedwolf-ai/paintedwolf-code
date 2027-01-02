@@ -180,7 +180,11 @@ func (s *Transactions) revisionConflict(ctx context.Context, runID string, expec
 	if err != nil {
 		return fmt.Errorf("%w: run %s expected revision %d", runstate.ErrRevisionConflict, runID, expected)
 	}
-	return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expected, row.Revision)
+	return revisionConflictAt(runID, expected, row.Revision)
+}
+
+func revisionConflictAt(runID string, expected, actual int64) error {
+	return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expected, actual)
 }
 
 func (s *Transactions) enqueueRunTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, event api.WorkflowEventKind, previousPhase string) error {
