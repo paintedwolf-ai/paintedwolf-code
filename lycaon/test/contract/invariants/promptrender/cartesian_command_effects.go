@@ -178,9 +178,22 @@ func checkRenderedRefusalCause(label string, cell oarproducers.AuthCell, reject 
 			return fmt.Errorf("%s: posture refusal falsely blamed Ask mode: %s", label, body)
 		}
 	case toolrejection.RefusalCauseStep:
-		want := fmt.Sprintf("step **%s**", cell.SurfaceID)
-		if !strings.Contains(body, want) {
-			return fmt.Errorf("%s: step refusal missing %q: %s", label, want, body)
+		phase, _ := reject.Data["phase"].(string)
+		if phase != "" {
+			want := fmt.Sprintf("step **%s**", phase)
+			if !strings.Contains(body, want) {
+				return fmt.Errorf("%s: step refusal missing %q: %s", label, want, body)
+			}
+		} else {
+			if !strings.Contains(strings.ToLower(body), "this step") {
+				return fmt.Errorf("%s: no-workflow step refusal missing \"this step\": %s", label, body)
+			}
+			if strings.Contains(body, "a later step of this workflow") {
+				return fmt.Errorf("%s: no-workflow step refusal falsely claimed a later step: %s", label, body)
+			}
+		}
+		if cell.SurfaceID != "" && cell.SurfaceID != phase && strings.Contains(body, cell.SurfaceID) {
+			return fmt.Errorf("%s: step refusal leaked surface ID %q: %s", label, cell.SurfaceID, body)
 		}
 		if strings.Contains(body, "Ask mode") {
 			return fmt.Errorf("%s: step refusal falsely blamed Ask mode: %s", label, body)
