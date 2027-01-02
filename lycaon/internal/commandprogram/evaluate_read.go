@@ -88,12 +88,18 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			ifs = defaultIFS
 		}
 		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && reader.raw, ifs)
+		f.state.vars.takes(streamOrigins(f.io.streams.Input))
 		for i, name := range names {
 			if err := f.state.vars.Assign(ctx, name, values[i]); err != nil {
 				return ownerResult(err), f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			}
 		}
-		return ordinaryResult(record.status()), nil
+		res := ordinaryResult(record.status())
+		if record.status() == 1 {
+			res.PublicationEligible = true
+			res.PublicationBasis = toolcontract.NativeComparisonPublication
+		}
+		return res, nil
 	})
 }
 

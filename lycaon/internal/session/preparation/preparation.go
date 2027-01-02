@@ -108,8 +108,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 		return zero, err
 	}
 	// Preload rendering resolves coordinator surface vars from the live
-	// surface; the prompt loop sets this later for tool calls.
+	// surface and the reader that chose the skill; the prompt loop refreshes
+	// the reader for each model request.
 	tctx.Turn.TurnSurfaceID = surfaceID
+	if decision != nil && decision.Reader().Valid() {
+		tctx.Turn.Reader = decision.Reader()
+	}
 	history = m.ViewContexts.Record(ctx, sess, viewcontext.Scope{Roots: tctx.Source.Roots, Outside: tctx.Source.OutsideRoot, ActiveRootID: tctx.Source.ActiveRootID, Branch: tctx.Source.ProjectSourceBranch}, openingMessageID, history)
 	m.Loading.Finish(ctx, sess, id, tctx, decision)
 	var trunkNotice *observation.TrunkChangedNotice
