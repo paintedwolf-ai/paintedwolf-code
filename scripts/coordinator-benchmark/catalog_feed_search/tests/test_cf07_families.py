@@ -14,9 +14,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from catalog_feed_search.families import cf07_g01, cf07_g02, cf07_g03, cf07_g04, cf07_harness, cf07_runner
+from catalog_feed_search.families import cf07_g01, cf07_g03, cf07_g04, cf07_harness, cf07_runner
 from catalog_feed_search.families.cf07_g01 import evaluate_g01_observation
-from catalog_feed_search.families.cf07_g02 import evaluate_g02_map, parse_survey_json
 from catalog_feed_search.families.cf07_g03 import evaluate_g03_refusal, inspect_model_facing_completeness
 from catalog_feed_search.families.cf07_g04 import (
     evaluate_g04_agreement,
@@ -81,17 +80,17 @@ class TestCF07RunnerReceipts(unittest.TestCase):
             with self.subTest(failed_edge=failed_edge), tempfile.TemporaryDirectory() as tmp, ExitStack() as scope:
                 root = Path(tmp)
                 out = root / "evidence"
-                family_counts = {"G01": 1, "G02": 2, "G03": 3, "G04": 4}
+                family_counts = {"G01": 1, "G03": 2, "G04": 4}
                 provenance = SimpleNamespace(to_dict=lambda: {"product": "fixture-build"})
                 sidecars = [SimpleNamespace(provenance=provenance, launch_receipt={"pid": number})
-                            for number in range(101, 105)]
+                            for number in range(101, 104)]
                 process = scope.enter_context(patch.object(cf07_runner, "D1SidecarProcess"))
                 process.return_value.__enter__.side_effect = sidecars
                 scope.enter_context(redirect_stdout(io.StringIO()))
                 scope.enter_context(redirect_stderr(io.StringIO()))
                 runners = {}
                 for family, count in family_counts.items():
-                    edge_verdict = "DEFECT" if failed_edge and family == "G02" else "PASS"
+                    edge_verdict = "DEFECT" if failed_edge and family == "G03" else "PASS"
                     runners[family] = scope.enter_context(patch.object(
                         cf07_runner, f"run_{family.lower()}_sidecar", return_value={
                             "planned_instances": count, "executed_instances": count,
@@ -103,12 +102,12 @@ class TestCF07RunnerReceipts(unittest.TestCase):
                 status = cf07_runner.main([
                     "--binary", str(root / "fixture-sidecar"), "--repo-root", str(root), "--out-dir", str(out),
                     "--d1-commit", "candidate-commit", "--d1-tree", "candidate-tree",
-                    "--g01-count", "1", "--g02-count", "2", "--g03-count", "3", "--g04-count", "4",
+                    "--g01-count", "1", "--g03-count", "2", "--g04-count", "4",
                 ])
                 self.assertEqual(status, int(failed_edge))
                 summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
                 self.assertEqual(summary["all_passed"], not failed_edge)
-                self.assertEqual(summary["families"]["G02"]["declared_gap_rate"], 0.5)
+                self.assertEqual(summary["families"]["G03"]["declared_gap_rate"], 0.5)
                 for family, runner in runners.items():
                     runner.assert_called_once()
                     self.assertEqual(runner.call_args.kwargs["instances"], family_counts[family])
@@ -206,7 +205,7 @@ class TestCF07HarnessParsing(unittest.TestCase):
             sidecar = SimpleNamespace(db_path=db_path, transport=SimpleNamespace(request=request))
             session = AgentToolSession(sidecar, "project")
             try:
-                captured = session.invoke_tool("command", {"command": "repo-map"})
+                captured = session.invoke_tool("command", {"command": "ls"})
             finally:
                 session.close()
 
@@ -503,151 +502,6 @@ class TestCF07G01Controls(unittest.TestCase):
             expected_wc_lines={2},
         )
         self.assertEqual(ev_wc["verdict"], "DEFECT")
-
-
-class TestCF07G02Controls(unittest.TestCase):
-    def test_g02_rejects_a_report_from_a_failed_route(self) -> None:
-        payload = json.dumps({"bundle": "layout_overview", "path": ".", "digest": "overview", "total": 1,
-                              "probes_run": 1, "inventory_entries": 1, "entries_examined": 1})
-        for repo_map in (
-            _make_call(outcome="rejected", stdout=payload),
-            _make_call(stdout=payload, status_code=2),
-            _make_call(stdout=payload, stop_code="COMMAND_STOPPED"),
-        ):
-            with self.subTest(repo_map=repo_map):
-                result = evaluate_g02_map(repo_map, ref_entries=[_walk_entry("entry.txt")])
-                self.assertEqual(result["verdict"], "DEFECT")
-                self.assertEqual(len(result["issues"]), 1)
-                self.assertIn("returned a report from an unsuccessful call", result["issues"][0])
-
-    def test_g02_rejects_empty_scope_when_the_workspace_inventory_is_populated(self) -> None:
-        payload = json.dumps({"bundle": "layout_overview", "path": "tree", "digest": "0 candidates",
-                              "total": 0, "probes_run": 1, "inventory_entries": 100})
-        report = _make_call(stdout=payload)
-        result = evaluate_g02_map(report, ref_entries=[_walk_entry("entry.txt")], scope_prefix="tree")
-        self.assertEqual(result["verdict"], "DEFECT")
-        self.assertTrue(result["empty_claim_violation"])
-        self.assertEqual(len(result["issues"]), 1)
-
-    def test_g02_runner_retains_matching_gap_and_rejected_batches(self) -> None:
-        calls = []
-        launched = []
-        for project_index in range(6):
-            launched.append(SimpleNamespace(close=lambda n=project_index: calls.append(("close", n))))
-
-        def attach(roots):
-            project = len([call for call in calls if call[0] == "attach"])
-            calls.append(("attach", roots[0].name))
-            if roots[0].name == "batch_000":
-                tree = roots[0] / "tree_000"
-                self.assertFalse((tree / ".git").exists())
-                self.assertTrue((tree / "subrepo" / ".git").is_dir())
-            return project, [f"root-{project}"]
-
-        def open_session(_sidecar, project):
-            def invoke(tool, args):
-                calls.append((project, tool, args))
-                command = args["command"]
-                path = command.split()[-1] if "--path" in command else "."
-                report = {"bundle": "layout_overview", "path": path, "digest": "overview", "total": 1,
-                          "probes_run": 1, "inventory_entries": 100, "entries_examined": 100}
-                if command == "repo-map --path tree_020":
-                    report["snapshot"] = [{"path": "tree_020/.paintedwolf/unexpected"}]
-                elif project == 4:
-                    report["snapshot"] = [{"path": ".github/workflows/ci.yml"}, {"path": "src/visible.go"}]
-                gaps = ("catalog_bounded",) if path == "tree_001" else ()
-                return _make_call(tool_name=tool, stdout=json.dumps(report), declared_gaps=gaps)
-
-            launched[project].invoke_tool = invoke
-            return launched[project]
-
-        sidecar = SimpleNamespace(driver=SimpleNamespace(attach_project=attach))
-        with patch.object(cf07_g02, "AgentToolSession", side_effect=open_session), \
-                patch.object(cf07_g02, "wait_catalog_settled") as settle:
-            report = cf07_g02.run_g02_sidecar(sidecar, base_seed="qualification", instances=21)
-
-        self.assertEqual(settle.call_count, 6)
-        self.assertEqual([item[1] for item in calls if item[0] == "attach"][:2], ["batch_000", "batch_020"])
-        self.assertEqual([item[1] for item in calls if item[0] == "close"], list(range(6)))
-        self.assertEqual(report["verdict_counts"], {"PASS": 19, "PASS_DECLARED_GAP": 1, "DEFECT": 1})
-        self.assertEqual(report["declared_gap_samples"][0]["instance"], 1)
-        self.assertEqual(report["defects"][0]["selector"]["instance_index"], 20)
-        self.assertEqual(len(report["edges"]), 4)
-        self.assertEqual(report["edges"][2]["evaluation"]["verdict"], "PASS")
-        self.assertEqual(report["edges"][-1]["repomap_cmd"], "repo-map --depth 1")
-
-    def test_g02_rejects_wrong_inventories_and_boundary_or_exclusion_leaks(self) -> None:
-        ref = [
-            _walk_entry("src", "dir"),
-            _walk_entry("src/app.go", "file"),
-            _walk_entry("src/util.go", "file"),
-            _walk_entry("node_modules", "dir", boundary=True),
-            _walk_entry("subrepo", "dir", boundary=True),
-        ]
-        # Healthy map -> PASS
-        good_payload = json.dumps(
-            {
-                "bundle": "layout_overview",
-                "path": ".",
-                "digest": "ok",
-                "total": 2,
-                "probes_run": 1,
-                "inventory_entries": 4,
-                "entries_examined": 4,
-                "snapshot": [{"handle": "h1", "kind": "dir", "path": "src"}],
-            }
-        )
-        r_call = _make_call(tool_name="command", stdout=good_payload)
-        self.assertIsNotNone(parse_survey_json(r_call))
-        self.assertEqual(evaluate_g02_map(r_call, ref_entries=ref)["verdict"], "PASS")
-
-        # A path that does not exist -> DEFECT
-        wrong_payload = json.dumps(
-            {
-                "bundle": "layout_overview",
-                "path": ".",
-                "digest": "same",
-                "total": 1,
-                "probes_run": 1,
-                "inventory_entries": 4,
-                "entries_examined": 4,
-                "snapshot": [{"handle": "h1", "kind": "file", "path": "phantom/missing.go"}],
-            }
-        )
-        w_call = _make_call(stdout=wrong_payload)
-        self.assertEqual(evaluate_g02_map(w_call, ref_entries=ref)["verdict"], "DEFECT")
-
-        # Boundary descent leak (node_modules/pkg/x.js) -> DEFECT
-        bleak_payload = json.dumps(
-            {
-                "bundle": "layout_overview",
-                "path": ".",
-                "digest": "b",
-                "total": 1,
-                "probes_run": 1,
-                "inventory_entries": 4,
-                "entries_examined": 4,
-                "snapshot": [{"handle": "h1", "kind": "file", "path": "node_modules/pkg/x.js"}],
-            }
-        )
-        b_call = _make_call(stdout=bleak_payload)
-        self.assertEqual(evaluate_g02_map(b_call, ref_entries=ref)["verdict"], "DEFECT")
-
-        # .paintedwolf path-component exclusion leak -> DEFECT
-        pw_payload = json.dumps(
-            {
-                "bundle": "layout_overview",
-                "path": ".",
-                "digest": "p",
-                "total": 1,
-                "probes_run": 1,
-                "inventory_entries": 4,
-                "entries_examined": 4,
-                "snapshot": [{"handle": "h1", "kind": "file", "path": "sub/.paintedwolf/policy.yaml"}],
-            }
-        )
-        p_call = _make_call(stdout=pw_payload)
-        self.assertEqual(evaluate_g02_map(p_call, ref_entries=ref)["verdict"], "DEFECT")
 
 
 class TestCF07G03AndG04Controls(unittest.TestCase):

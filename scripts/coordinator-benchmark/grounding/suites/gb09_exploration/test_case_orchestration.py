@@ -116,7 +116,7 @@ def make_store(path, provider=PROVIDER_ID):
             CREATE TABLE record_commits (tool_call_id TEXT, position INTEGER, commit_requests TEXT, commit_outcome TEXT, end_requests TEXT, end_outcome TEXT);
             CREATE TABLE compaction_views (session_id TEXT, generation INTEGER, view_json TEXT);
         """)
-        rejected = json.dumps({"outcome": "rejected", "tool": "inspect_source", "tool_call_id": "original-tool-call",
+        rejected = json.dumps({"outcome": "rejected", "tool": "command", "tool_call_id": "original-tool-call",
                                "codes": ["missing_ref"], "tool_args": {"path": "shipping.go"}, "dispatch": "host"})
         closeout = json.dumps({"retry_count": 2, "checks": [{"status": "failed"}]})
         db.executemany("""INSERT INTO messages

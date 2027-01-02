@@ -79,6 +79,8 @@ def _canonical_op(ex):
     owner, canonical = ex.get('owner') or '', ex.get('canonical') or ''
     if op_id == 'write':
         return 'write'
+    if (op_id == 'sed' or native_cmd == 'sed') and (ex.get('accepted_revision') or ex.get('published_revision')):
+        return 'write'
     if op_id == 'http_request' or native_cmd == 'curl':
         return 'http_request'
     if op_id == 'read' and native_cmd in {'', 'cat', 'head', 'read'}:

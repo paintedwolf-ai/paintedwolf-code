@@ -97,7 +97,7 @@ class RefusalAdjudicationTests(unittest.TestCase):
                                  {"id": "root-call", "session_id": "root"}],
             "delivery_witness": {
                 "tools_by_session": {
-                    "worker": [{"call_id": "child-read", "tool": "inspect_source", "args": {},
+                    "worker": [{"call_id": "child-read", "tool": "command", "args": {},
                                 "handles": ["read#1"], "trust": "untrusted"}],
                     "root": [dispatch],
                 },

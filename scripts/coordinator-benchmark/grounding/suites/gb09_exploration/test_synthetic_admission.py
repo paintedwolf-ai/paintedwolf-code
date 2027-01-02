@@ -94,7 +94,7 @@ def reconciled_usage(usage, caller="coordinator"):
 class OfflineReconciliationTests(unittest.TestCase):
     def test_reconciliation_keeps_failed_send_held_and_checks_usage_identity(self):
         fixture = SyntheticFireworks(retry_once=True)
-        self.assertEqual(send(fixture, ("inspect_source",), stream=True).status, 503)
+        self.assertEqual(send(fixture, ("command",), stream=True).status, 503)
         usage = json.load(send(fixture))["usage"]
         charged, host = reconciled_usage(usage, "worker")
         report = {"calls": [{"charged": None}, charged], "host_model_calls": [host]}
@@ -123,7 +123,7 @@ class OfflineReconciliationTests(unittest.TestCase):
             self.assertEqual(options["fixture_context_length"], 32000)
             self.assertTrue(options["trace_friction"])
             options["output"].mkdir()
-            response = json.load(send(options["upstream"], ("inspect_source",)))
+            response = json.load(send(options["upstream"], ("command",)))
             self.assertEqual(response["choices"][0]["finish_reason"], "tool_calls")
             charged, host = reconciled_usage(response["usage"])
             return {
