@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestEnqueueMatchingScannersFansOutPackCategories(t *testing.T) {
 		Trigger:    api.ScanTriggerScanPack,
 	}
 	selection := scan.SelectedScanners(t.Context(), reg, req.ProjectDir).ForCategories(req.Categories)
-	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
+	recs, err := requests.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
 	testutil.FailErr(t, "EnqueueMatchingScanners failed", err)
 	if len(recs) != 3 {
 		t.Fatalf("enqueue count = %d, want 3", len(recs))

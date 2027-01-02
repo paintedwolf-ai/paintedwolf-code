@@ -41,12 +41,12 @@ func ResolveScanCategories(in []api.ScanCategory) ([]api.ScanCategory, error) {
 		out = append(out, cat)
 	}
 	if wantAll {
-		return normalizeCategories(PackScanCategories()), nil
+		return NormalizeCategories(PackScanCategories()), nil
 	}
 	if len(out) == 0 {
 		return api.ScanCategoryRequestDefaultValues(), nil
 	}
-	return normalizeCategories(out), nil
+	return NormalizeCategories(out), nil
 }
 
 // SameCategories compares category sets as multisets, ignoring order.

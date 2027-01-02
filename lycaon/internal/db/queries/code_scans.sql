@@ -18,15 +18,6 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
 FROM code_scans
 WHERE id = ?;
 
--- name: ResolveCodeScanIDsByPrefix :many
-SELECT id
-FROM code_scans
-WHERE canonical_path = sqlc.arg(canonical_path)
-  AND id >= sqlc.arg(prefix)
-  AND id < sqlc.arg(prefix_end)
-ORDER BY id
-LIMIT 2;
-
 -- name: FindReusableScanByPathScanner :one
 SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, status, result_json, created_at,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,

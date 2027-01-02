@@ -356,7 +356,7 @@ func (p seriesPlanner) reconcileActive(ctx context.Context) {
 			slog.WarnContext(ctx, "read active scan series member", "scan_id", id, "error", getErr)
 			continue
 		}
-		if scan != nil && scanbase.StatusTerminal(scan.Status) {
+		if scan != nil && scan.Status.IsTerminal() {
 			p.c.OnTerminal(ctx, *scan)
 		}
 	}

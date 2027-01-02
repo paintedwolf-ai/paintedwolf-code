@@ -46,7 +46,7 @@ func LoadRunInventory(ctx context.Context, inv ScanInventory, runID string) (Run
 	}
 	out.Scans = scans
 	for _, s := range scans {
-		if !scan.StatusTerminal(s.Status) {
+		if !s.Status.IsTerminal() {
 			out.Settled = false
 		}
 	}

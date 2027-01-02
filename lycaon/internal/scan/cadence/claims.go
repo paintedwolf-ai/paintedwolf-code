@@ -475,7 +475,7 @@ func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRo
 	if err != nil {
 		return err
 	}
-	if latest != nil && scanbase.StatusTerminal(latest.Status) {
+	if latest != nil && latest.Status.IsTerminal() {
 		return planner.settleTerminal(ctx, *latest)
 	}
 	return nil

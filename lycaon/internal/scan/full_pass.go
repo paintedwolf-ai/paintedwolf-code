@@ -49,7 +49,7 @@ func (p FullPass) Finished() bool {
 		case api.FullPassMemberWaitingForScanner, api.FullPassMemberWaitingForPass:
 			return false
 		case api.FullPassMemberStarted:
-			if member.Scan == nil || !StatusTerminal(member.Scan.Status) {
+			if member.Scan == nil || !member.Scan.Status.IsTerminal() {
 				return false
 			}
 		case api.FullPassMemberNotStarted:

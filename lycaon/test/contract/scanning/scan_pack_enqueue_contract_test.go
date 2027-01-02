@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/registry"
+	"github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -33,7 +34,7 @@ func TestScanPackEnqueueFansOutBundledEngines(t *testing.T) {
 		Trigger:    wire.ScanTriggerScanPack,
 	}
 	selection := scan.SelectedScanners(t.Context(), reg, req.ProjectDir).ForCategories(req.Categories)
-	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
+	recs, err := requests.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
 	contractcheck.FailErr(t, "EnqueueMatchingScanners failed", err)
 
 	if len(recs) != 3 {

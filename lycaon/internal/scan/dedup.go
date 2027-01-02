@@ -8,7 +8,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func normalizeCategories(categories []api.ScanCategory) []api.ScanCategory {
+// NormalizeCategories sorts categories and drops repeats, so equal sets compare equal.
+func NormalizeCategories(categories []api.ScanCategory) []api.ScanCategory {
 	if len(categories) == 0 {
 		return nil
 	}
@@ -38,7 +39,7 @@ func NormalizeScanPaths(paths []string) []string {
 }
 
 func categoriesJSON(categories []api.ScanCategory) (string, error) {
-	norm := normalizeCategories(categories)
+	norm := NormalizeCategories(categories)
 	b, err := json.Marshal(norm)
 	if err != nil {
 		return "", err

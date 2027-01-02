@@ -160,7 +160,7 @@ func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scan
 			if err != nil {
 				return false, err
 			}
-			if StatusTerminal(api.CodeScanStatus(scan.Status)) {
+			if api.CodeScanStatus(scan.Status).IsTerminal() {
 				if err := owedresults.OpenTx(ctx, tx, sessionID, owedresults.Occurrence{
 					Kind: owedresults.KindScan, SourceID: scanID,
 				}, at); err != nil {

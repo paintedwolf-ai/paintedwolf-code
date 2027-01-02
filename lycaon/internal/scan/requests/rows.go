@@ -196,7 +196,7 @@ func (s *Rows) enqueue(ctx context.Context, sessionID string, t target) ([]*api.
 		}
 		scanners = append(scanners, selected[i])
 	}
-	return scanbase.EnqueueMatchingScanners(ctx, s.Coordinator, scanners, scanbase.EnqueueRequest{
+	return EnqueueMatchingScanners(ctx, s.Coordinator, scanners, scanbase.EnqueueRequest{
 		WorkerSource: t.Worker, ProjectDir: t.Folder, Paths: t.Paths, TargetKind: api.ScanTargetPaths,
 		SourceSnapshotID: t.SnapshotID, HeadSHA: t.HeadSHA, SessionID: sessionID, Trigger: api.ScanTriggerScanPack,
 	})

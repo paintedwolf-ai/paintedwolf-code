@@ -133,7 +133,7 @@ func scansOf(ctx context.Context, queries *db.Queries, item db.ScanRequests) (id
 				ids[i] = scan.ReplacementScanID
 				continue
 			}
-			settled = settled && scanbase.StatusTerminal(api.CodeScanStatus(scan.Status))
+			settled = settled && api.CodeScanStatus(scan.Status).IsTerminal()
 			break
 		}
 	}

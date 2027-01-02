@@ -55,7 +55,6 @@ type ScanCoordinator interface {
 	Enqueue(ctx context.Context, req EnqueueRequest) (*api.CodeScan, error)
 	Get(ctx context.Context, id string) (*api.CodeScan, error)
 	Summary(ctx context.Context, id string) (*api.CodeScan, error)
-	ResolveID(ctx context.Context, canonicalPath, prefix string) (string, error)
 	ListPage(ctx context.Context, canonicalPaths []string, query PageQuery) (api.CodeScanPage, error)
 	ListByWorkflowRunID(ctx context.Context, workflowRunID string) ([]api.CodeScan, error)
 	ListBySessionID(ctx context.Context, sessionID string) ([]api.CodeScan, error)
@@ -445,7 +444,7 @@ func (c *CoordinatorImpl) reportEnded(ctx context.Context, id string) {
 		slog.WarnContext(ctx, "read a scan that may have ended", "scan_id", id, "error", err)
 		return
 	}
-	if scan != nil && StatusTerminal(scan.Status) {
+	if scan != nil && scan.Status.IsTerminal() {
 		c.OnEnded(ctx, *scan)
 	}
 }

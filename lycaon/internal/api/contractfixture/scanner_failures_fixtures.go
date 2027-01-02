@@ -72,10 +72,6 @@ func (e *ErrScanCoordinator) PreviousComplete(ctx context.Context, _ wire.CodeSc
 	return nil, e.GetErr
 }
 
-func (e *ErrScanCoordinator) ResolveID(ctx context.Context, path, prefix string) (string, error) {
-	return "", nil
-}
-
 func (c *ErrScanCoordinator) SnapshotStore() *sourcesnapshot.Store { return nil }
 
 func NewWorkersServer(t *testing.T) (*api.Server, *worker.SQLQueue) {

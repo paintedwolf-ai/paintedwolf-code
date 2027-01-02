@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestEnqueueMatchingScannersSetsScannerIDWhenUnambiguous(t *testing.T) {
 		Categories: []api.ScanCategory{api.ScanCategorySCA},
 	}
 	selection := scan.SelectedScanners(t.Context(), reg, req.ProjectDir).ForCategories(req.Categories)
-	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
+	recs, err := requests.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
 	testutil.FailErr(t, "EnqueueMatchingScanners failed", err)
 	if len(recs) != 1 {
 		t.Fatalf("scan count = %d, want 1", len(recs))

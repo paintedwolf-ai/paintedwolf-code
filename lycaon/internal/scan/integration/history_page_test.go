@@ -66,15 +66,4 @@ func TestScanHistoryPagesSortGloballyAndResolveOldPrefixes(t *testing.T) {
 			})
 		}
 	}
-	coord := newTestCoordinator(t, store, nil)
-	id, err := scan.ResolveProjectScanID(t.Context(), coord, []string{root}, "00000000")
-	testutil.FailErr(t, "resolve old prefix", err)
-	if id != "00000000-0000-4000-8000-000000000000" {
-		t.Fatalf("old prefix = %q", id)
-	}
-	id, err = scan.ResolveProjectScanID(t.Context(), coord, []string{t.TempDir()}, id)
-	testutil.FailErr(t, "resolve another project", err)
-	if id != "" {
-		t.Fatalf("cross-project scan = %q", id)
-	}
 }

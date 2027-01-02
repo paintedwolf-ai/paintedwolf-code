@@ -37,13 +37,6 @@ func (r RequiredRoot) Name() string {
 	return strings.TrimSpace(r.CanonicalPath)
 }
 
-// RequiredRootIDs names the folders of one pass's required roots.
-func RequiredRootIDs(roots []RequiredRoot) FolderRootIDs {
-	ids := make(FolderRootIDs, len(roots))
-	ids.add(roots)
-	return ids
-}
-
 // ScanFolderRootIDs names the folders of scans from the passes they belong to.
 func ScanFolderRootIDs(ctx context.Context, passes *FullPassStore, records []*api.CodeScan) (FolderRootIDs, error) {
 	ids := make(FolderRootIDs, len(records))
