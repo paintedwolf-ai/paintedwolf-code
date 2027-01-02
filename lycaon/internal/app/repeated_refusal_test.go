@@ -57,6 +57,7 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 	testutil.FailErr(t, "scratch folder", os.MkdirAll(scratch, 0o700))
 	command(`while [ ! -e $scratch/end ]; do sleep 0.1; done &`)()
 	second := a.context.Source.Roots[1].Path
+	outsideDir := t.TempDir()
 
 	for _, tc := range []struct {
 		name    string
@@ -67,7 +68,8 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 		{name: "reading tool", between: func() {
 			testutil.FailErr(t, "record", guard.RecordAttempt(t.Context(), a.session.ID, response(), "terminal_read", nil, nil, false))
 		}},
-		{name: "reading command", between: command("ls && cat a.go | grep package && git --version")},
+		{name: "reading command", between: command("ls && cat a.go | grep package")},
+		{name: "command with uncertain effect", between: command("git --version"), passes: true},
 		{name: "reading loop", between: command("for f in *.go; do [ -f $f ] && wc -l $f; done; find . -name '*.go' -exec cat {} +")},
 		{name: "failed reading command", between: command("grep nothing a.go")},
 		{name: "changing command", between: command("echo x > $scratch/x"), passes: true},
@@ -96,6 +98,11 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 		{name: "file changed in another folder", between: func() {
 			testutil.FailErr(t, "change", os.WriteFile(filepath.Join(second, "a.go"), []byte("package theirs\n"), 0o644))
 		}, passes: true},
+		// Changes outside the attached folders are not observed by FolderContents,
+		// so a call waiting for one stays stopped.
+		{name: "file changed outside attached folders", between: func() {
+			testutil.FailErr(t, "change", os.WriteFile(filepath.Join(outsideDir, "wait.txt"), []byte("ready\n"), 0o644))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"command": "refused " + tc.name}

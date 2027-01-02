@@ -212,6 +212,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.Merge(child.Facts)
 		child.Facts.Codes, child.Facts.Feedback = nil, nil
 		o.Command.Started = o.Command.Started || child.Command.Started
+		o.Command.ChangedNothing = child.Command.ChangedNothing
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
 	}

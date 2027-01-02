@@ -10,12 +10,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A refusal is counted against the state it was given in. Another state starts the
-// count again, and one that cannot be read decides nothing.
+// A refusal is counted against the state it was given in. Another state or an
+// unknown state starts the count again, and an unreadable state decides nothing.
 func TestRefusalsCountOnlyInOneOutsideState(t *testing.T) {
 	g := NewMemoryDoomLoopGuard()
-	state, failure := "first", error(nil)
-	g.SetOutsideStateResolver(func(context.Context, string) (string, error) { return state, failure })
+	state, known, failure := "first", true, error(nil)
+	g.SetOutsideStateResolver(func(context.Context, string) (string, bool, error) { return state, known, failure })
 	args, responses := map[string]any{"command": "touch /x"}, 0
 	allowed := func() bool {
 		t.Helper()
@@ -47,6 +47,29 @@ func TestRefusalsCountOnlyInOneOutsideState(t *testing.T) {
 			t.Fatal("refusals of two states were added up")
 		}
 		refuse()
+	}
+	// When it is unknown whether something changed at check time, the call passes.
+	known = false
+	if !allowed() {
+		t.Fatal("unknown outside state at check time stopped the call")
+	}
+	// Repeated refusals while the outside state is unknown never stop the call.
+	for range DoomLoopMaxSameCodeRejects + 1 {
+		refuse()
+		if !allowed() {
+			t.Fatal("unknown outside state at refusal time stopped the call")
+		}
+	}
+	// Once the outside state is known again, counting starts fresh in that state.
+	known, state = true, "fifth"
+	for range DoomLoopMaxSameCodeRejects {
+		if !allowed() {
+			t.Fatal("refusal after unknown state was stopped early")
+		}
+		refuse()
+	}
+	if allowed() {
+		t.Fatal("not stopped in known state after unknown state")
 	}
 	failure = errors.New("unreadable")
 	if got, _, _, err := g.Check(t.Context(), "s", "check", "command", args, true, nil); got || !errors.Is(err, failure) {

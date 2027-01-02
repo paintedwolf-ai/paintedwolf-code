@@ -32,7 +32,8 @@ type doomLoopState struct {
 	seen           sessionEffects
 	readDocumentID string
 	// outside is the outside state at the last refusal.
-	outside string
+	outside      string
+	outsideKnown bool
 }
 
 // sessionEffects tracks consecutive effectful calls. Read-only calls preserve the count.
@@ -59,7 +60,7 @@ type MemoryDoomLoopGuard struct {
 	mu              sync.RWMutex
 	reviewIntent    func(context.Context, string) (string, error)
 	progressState   func(context.Context, string) (progress.PrerequisiteState, error)
-	outsideState    func(context.Context, string) (string, error)
+	outsideState    func(context.Context, string) (string, bool, error)
 	intents         scopedstore.LRU[string]
 	responseIntents scopedstore.LRU[string]
 	// pageTarget groups live handles by target; unresolved handles retain their ids.
@@ -135,25 +136,34 @@ func (g *MemoryDoomLoopGuard) doomLoopKey(sessionID, tool string, args map[strin
 	return key.With(fmt.Sprintf("%x", sum[:8])), nil
 }
 
+type refusedOutsideState struct {
+	value string
+	known bool
+}
+
 // Check blocks repeated identical calls or consecutive rejects sharing a code. A
-// refused call passes again once the outside state is another than at its refusal.
+// refused call passes again once the outside state is another than at its refusal
+// or when it is unknown whether something changed.
 func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, err error) {
 	allowed, count, repeatedCode, refusedIn, err := g.check(ctx, sessionID, responseID, tool, args, offered, reads)
 	if err != nil || allowed || refusedIn == nil {
 		return allowed, count, repeatedCode, err
 	}
-	outside, err := g.readOutsideState(ctx, sessionID)
+	if !refusedIn.known {
+		return true, 0, "", nil
+	}
+	outside, known, err := g.readOutsideState(ctx, sessionID)
 	if err != nil {
 		return false, 0, "", err
 	}
-	if outside != *refusedIn {
+	if !known || outside != refusedIn.value {
 		return true, 0, "", nil
 	}
 	return false, count, repeatedCode, nil
 }
 
 // check also returns the outside state of the last refusal when it blocks a refused call.
-func (g *MemoryDoomLoopGuard) check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, refusedIn *string, err error) {
+func (g *MemoryDoomLoopGuard) check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, refusedIn *refusedOutsideState, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, 0, "", nil, err
 	}
@@ -201,8 +211,7 @@ func (g *MemoryDoomLoopGuard) check(ctx context.Context, sessionID, responseID, 
 		counts = st.beforeResponse
 	}
 	if counts.lastCode != "" {
-		outside := st.outside
-		refusedIn = &outside
+		refusedIn = &refusedOutsideState{value: st.outside, known: st.outsideKnown}
 	}
 	if counts.lastCode != "" && counts.sameCodeRun >= DoomLoopMaxSameCodeRejects {
 		return false, counts.count, counts.lastCode, refusedIn, nil
@@ -273,9 +282,9 @@ func (g *MemoryDoomLoopGuard) recordAttempt(
 	if failure != nil {
 		rejectCode = strings.TrimSpace(failure.Code)
 	}
-	outside := ""
+	outside, outsideKnown := "", true
 	if rejectCode != "" {
-		if outside, err = g.readOutsideState(ctx, sessionID); err != nil {
+		if outside, outsideKnown, err = g.readOutsideState(ctx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -302,12 +311,13 @@ func (g *MemoryDoomLoopGuard) recordAttempt(
 		g.endCodeRunsLocked(sessionID, responseID, tool)
 	}
 	g.recordCodeRejectLocked(sessionID, responseID, tool, rejectCode)
-	answered := rejectCode != "" && st.lastCode != "" && st.outside != outside
+	answered := rejectCode != "" && st.lastCode != "" && (!outsideKnown || !st.outsideKnown || st.outside != outside)
 	if answered || g.supersededLocked(sessionID, key, st) {
 		*st = doomLoopState{}
 	}
 	if rejectCode != "" {
 		st.outside = outside
+		st.outsideKnown = outsideKnown
 	}
 	effects, _ := g.effects.Load(sessionID)
 	if ran {
