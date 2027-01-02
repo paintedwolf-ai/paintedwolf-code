@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -355,7 +354,7 @@ func TestInterruptedReturnOfAChangedFileIsFinished(t *testing.T) {
 					stop.arrange(t, row, path)
 					testutil.FailErr(t, "persist the stop", service.Journal.update(t.Context(), row))
 				}
-				restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+				restarted := restartSourceMutations(t, service)
 				installTestTrash(t, restarted)
 				testutil.FailErr(t, "recover", restarted.Recover(t.Context()))
 				settled, _, err := restarted.Journal.load(t.Context(), row.ID)
