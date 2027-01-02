@@ -5,6 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_ACCOUNTING_NOT_IN_WORKFLOW"
 effect: block

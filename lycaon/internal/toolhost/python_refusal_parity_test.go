@@ -108,19 +108,17 @@ except sqlite3.Error:
 
 				var terminalStop *toolrejection.ToolReject
 				pyArgs := map[string]any{"code": script}
-				f.Runtime.PortablePython = nil
 				runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
 
-				tc := f.ToolContext(t)
-				tc.Identity.SessionID = "sess-parity"
-				tc.Identity.Agent = "records-parity"
-				tc.Identity.ToolCallID = "call-" + tcCase.name + "-" + mode
-				tc.Host.Databases = frame
-				tc.Effects.Out = &tools.ToolInvocationOut{}
-				tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
-				tc.Effects.RenderRefusal = renderViaPlane("python", pyArgs)
-
-				raw, err := runner.Run(ctx, pyArgs, tc)
+				raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+					tc.Identity.SessionID = "sess-parity"
+					tc.Identity.Agent = "records-parity"
+					tc.Identity.ToolCallID = "call-" + tcCase.name + "-" + mode
+					tc.Host.Databases = frame
+					tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
+					tc.Effects.RenderRefusal = renderViaPlane("python", pyArgs)
+					return runner.Run(callCtx, args, tc)
+				})
 				testutil.FailErr(t, "run python", err)
 				var resp portablepython.ToolResponse
 				testutil.FailErr(t, "decode python response", json.Unmarshal([]byte(raw), &resp))
@@ -189,14 +187,18 @@ func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
 	content := "package app\n\nfunc secretCheck() bool {\n\treturn true\n}\n"
 	testutil.FailErr(t, "write app.go", os.WriteFile(filepath.Join(srcDir, "app.go"), []byte(content), 0o600))
 
-	tc := f.ToolContext(t)
-	tc.Identity.SessionID = "sess-py-read"
-	tc.Identity.ToolCallID = "call-py-read-1"
-	tc.Effects.Out = &tools.ToolInvocationOut{}
-
-	_, err := runner.Run(t.Context(), map[string]any{
+	var deliveries []tools.SourceDeliveryTag
+	_, err := f.Invoke(t, t.Context(), "python", map[string]any{
 		"code": `with open("src/app.go") as f: print(len(f.read()))`,
-	}, tc)
+	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Identity.SessionID = "sess-py-read"
+		tc.Identity.ToolCallID = "call-py-read-1"
+		out, runErr := runner.Run(callCtx, args, tc)
+		if tc.Effects.Out != nil {
+			deliveries = append([]tools.SourceDeliveryTag(nil), tc.Effects.Out.SourceDeliveries...)
+		}
+		return out, runErr
+	})
 	testutil.FailErr(t, "run python file read", err)
 
 	if len(observer.records) != 1 {
@@ -206,17 +208,20 @@ func TestPythonFileReadRecordsObservedHandleForCitations(t *testing.T) {
 	if rec.Handle != "read#1" || rec.Path != "src/app.go" {
 		t.Fatalf("recorded evidence = %+v, want read#1 for src/app.go", rec)
 	}
-	if len(tc.Effects.Out.SourceDeliveries) != 1 {
-		t.Fatalf("SourceDeliveries = %+v, want 1 tag", tc.Effects.Out.SourceDeliveries)
+	if len(deliveries) != 1 {
+		t.Fatalf("SourceDeliveries = %+v, want 1 tag", deliveries)
 	}
-	tag := tc.Effects.Out.SourceDeliveries[0]
+	tag := deliveries[0]
 	if tag.Handle != "read#1" || tag.Coverage != "src/app.go:1-5" {
 		t.Fatalf("SourceDeliveryTag = %+v, want read#1 src/app.go:1-5", tag)
 	}
 
 	// Prove the recorded read#1 handle actually grounds a citation to line 4.
 	ledger := evidence.AssembleLedger(observer.records)
-	roots := []projectroot.RootRef{{ID: "root-1", Label: "root", Path: f.Dir}}
+	roots := evidence.CitationRoots{
+		Roots:        []projectroot.RootRef{{ID: "root-1", Label: "root", Path: f.Dir}},
+		ActiveRootID: "root-1",
+	}
 	resolved := evidence.Resolve(roots, evidence.Triple{
 		Path:    "src/app.go",
 		Line:    4,
