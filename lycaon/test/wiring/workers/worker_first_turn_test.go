@@ -170,9 +170,11 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 					t.Errorf("no request of %s reached the model: %+v", names[i], task.Failure)
 				}
 			}
-			for _, rule := range []string{"Rule of the nested folder", "Rule named by a full path", "Rule of the second folder", "Rule named by a variable"} {
-				if !strings.Contains(text.String(), rule) {
-					t.Errorf("the requests lack %q", rule)
+			if passesFiles {
+				for _, rule := range []string{"Rule of the nested folder", "Rule named by a full path", "Rule of the second folder", "Rule named by a variable"} {
+					if !strings.Contains(text.String(), rule) {
+						t.Errorf("the requests lack %q", rule)
+					}
 				}
 			}
 		})

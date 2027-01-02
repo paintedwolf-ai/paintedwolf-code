@@ -110,7 +110,7 @@ func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolr
 	}
 	reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), WriteOperations: writes}
 	turnWrites := shell.TurnWrites{
-		Mode:   recordrelations.WriteModeAgent,
+		Mode:   recordrelations.WriteModeNormal,
 		Serves: func(string) bool { return true },
 	}
 	return StockToolReach(t, names...).WithProgramTable(
