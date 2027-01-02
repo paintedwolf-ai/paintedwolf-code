@@ -9,13 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
@@ -83,12 +82,11 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 			Checkpoints: s.checkpoints, Store: s.store.Sessions, Listen: s.listen, Loopback: s.loopback,
 			Provenance: denialInvariantProvenance{}, Posture: strict,
 		}
-		reg := toolstest.NewRegistry()
-		reg.Register(tools.ToolFunc{
-			Def: tools.Definition{Name: "command"},
-			Fn:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
-		})
-		exec := toolexecution.NewExecutor(reg, nil, "implement")
+		reg := tools.NewDefaultRegistry()
+		testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return "ok", nil
+		}))
+		exec := toolexecution.NewExecutor(nil, reg, "implement")
 		exec.Capabilities.SetLoopbackConnectGate(broker.LoopbackGate())
 		exec.Capabilities.SetLocalNetworkGate(broker)
 		exec.Capabilities.SetLocalListenGate(broker.ListenGate())
@@ -97,14 +95,9 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 			Identity: tools.InvocationIdentity{
 				SessionID: s.invokingSession, ToolCallID: "call-net-1", Agent: "implement",
 			},
-			Invocation: tools.InvocationMetadata{
-				ToolName: "command",
-				Contract: toolcontract.Contract{
-					Capabilities: toolcontract.CapabilityLocalListen | toolcontract.CapabilityLoopbackConnect,
-				},
-			},
-			Source: tools.SourceBinding{
-				ProjectDir: projectDir,
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "root", Path: projectDir, IsPrimary: true}},
+				ActiveRootID: "root",
 				WorkerViewBoundary: func() confine.ViewBoundary {
 					return confine.ViewBoundary{DeniedLoopbackPorts: []uint16{2049}}
 				},
@@ -119,7 +112,7 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 			t.Fatalf("ReviewHTTPPort on boundary-denied port raised %d cards, want 0", s.checkpoints.asks)
 		}
 
-		// Combined listen + connect via real Execute -> preflightLocalNetworkCapability -> real broker.
+		// Combined listen + connect via real Invoke -> preflightLocalNetworkCapability -> real broker.
 		args := map[string]any{
 			"command": "echo hi",
 			"capability_request": map[string]any{
@@ -127,8 +120,8 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 				"loopback_connect": map[string]any{"ports": []any{2049}},
 			},
 		}
-		if _, err := exec.Execute(s.ctx, "command", args, tc); err == nil {
-			t.Fatal("Execute allowed a combined request containing a boundary-denied loopback port")
+		if _, err := exec.Invoke(s.ctx, "command", args, tc); err == nil {
+			t.Fatal("Invoke allowed a combined request containing a boundary-denied loopback port")
 		}
 		if s.checkpoints.asks != 0 {
 			t.Fatalf("combined local_network on boundary-denied port raised %d cards, want 0", s.checkpoints.asks)
