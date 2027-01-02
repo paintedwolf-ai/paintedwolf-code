@@ -1,4 +1,4 @@
-package command_test
+package toolhost
 
 import (
 	"os"
@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -64,11 +63,10 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			f := newComposedProgramFixture(t)
 			out := &tools.ToolInvocationOut{}
 			out.MarkPendingLanding()
-			f := programtest.New(t, programtest.Options{
-				Context: func(_ string, tctx *tools.ToolContext) { tctx.Effects.Out = out },
-			})
+			f.Context = func(_ string, tctx *tools.ToolContext) { tctx.Effects.Out = out }
 			testutil.FailErr(t, "mkdir site", os.MkdirAll(filepath.Join(f.Dir, "site"), 0o755))
 			testutil.FailErr(t, "mkdir other", os.MkdirAll(filepath.Join(f.Dir, "other"), 0o755))
 			testutil.FailErr(t, "write site/index.html", os.WriteFile(filepath.Join(f.Dir, "site", "index.html"), []byte("hello world\n"), 0o644))
