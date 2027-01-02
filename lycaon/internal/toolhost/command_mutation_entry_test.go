@@ -3,6 +3,9 @@
 package toolhost
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
@@ -38,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -696,6 +701,95 @@ func TestACommandStopsBeforeItTakesAnUnreadChangeAway(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// packed is a tar or zip file that holds the one file name.
+func packed(t *testing.T, format, name, text string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if format == "zip" {
+		archive := zip.NewWriter(&out)
+		entry, err := archive.Create(name)
+		testutil.FailErr(t, "add the file", err)
+		_, err = entry.Write([]byte(text))
+		testutil.FailErr(t, "write the file", err)
+		testutil.FailErr(t, "close the archive", archive.Close())
+		return out.String()
+	}
+	archive := tar.NewWriter(&out)
+	testutil.FailErr(t, "add the file", archive.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text))}))
+	_, err := archive.Write([]byte(text))
+	testutil.FailErr(t, "write the file", err)
+	testutil.FailErr(t, "close the archive", archive.Close())
+	return out.String()
+}
+
+// Unpacking over a file, a patch that renames onto it, a write beside open
+// documents and a restored version take its content away as a redirect does.
+func TestEveryWayToReplaceAFileStopsAtAnUnreadChange(t *testing.T) {
+	restore := func(t *testing.T, u *unreadChange) *toolrejection.ToolReject {
+		head, err := u.ledger.ResolveHead(t.Context(), testdbseed.DefaultProjectID, sourcebranch.Trunk, "r1", "notes.txt")
+		testutil.FailErr(t, "find the file", err)
+		recorded, err := u.ledger.QueryFileVersions(t.Context(), testdbseed.DefaultProjectID, head.FileID, 10, 0)
+		testutil.FailErr(t, "find its versions", err)
+		first := recorded.Versions[len(recorded.Versions)-1]
+		_, err = u.Invoke(t, t.Context(), "restore_version", map[string]any{"path": "notes.txt", "version_id": first.ID}, (&native.RestoreVersionTool{Boundary: u.Boundary}).Run)
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			return reject
+		}
+		testutil.FailErr(t, "restore the version", err)
+		return nil
+	}
+	rename := "diff --git a/other.txt b/notes.txt\nrename from other.txt\nrename to notes.txt\n--- a/other.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-agent\n+helper\n"
+	for _, way := range []struct {
+		name, source, file, content string
+		documents                   bool
+	}{
+		{name: "unzip", source: "unzip -o -q a.zip", file: "a.zip", content: packed(t, "zip", "notes.txt", "agent\n")},
+		{name: "tar", source: "tar -xf a.tar", file: "a.tar", content: packed(t, "tar", "notes.txt", "agent\n")},
+		{name: "patch", source: "patch -p1 < rename.patch", file: "rename.patch", content: rename},
+		{name: "tee beside documents", source: takingCommands["tee"], documents: true},
+		{name: "restored version"},
+	} {
+		t.Run(way.name, func(t *testing.T) {
+			u := newUnreadChange(t)
+			if way.documents {
+				u.docs = newStubEditorDocs()
+			}
+			u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
+			u.record(t, "other.txt", api.SourceChangeOriginExternal, "", "", "agent\n")
+			if way.file != "" {
+				u.write(t, way.file, way.content)
+			}
+			u.run(t, "cat notes.txt")
+			u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, personText)
+			take := func() (code, answer string) {
+				if way.source == "" {
+					if reject := restore(t, u); reject != nil {
+						return reject.Code.String(), fmt.Sprintf("\n%v", reject.Data["change_text"])
+					}
+					return "", ""
+				}
+				out := u.run(t, way.source)
+				if out.Refusal != nil {
+					return out.Refusal.Code, out.Refusal.Feedback
+				}
+				if !ran(out) {
+					t.Fatalf("the command failed: %+v", out)
+				}
+				return "", ""
+			}
+			if code, answer := take(); code != policycode.FileChangeNotRead.String() || !strings.Contains(answer, "\nPERSON") || u.text("notes.txt") != personText {
+				t.Fatalf("the change was not shown: code %q, answer %q, file %q", code, answer, u.text("notes.txt"))
+			}
+			if way.source == "" {
+				u.run(t, "cat notes.txt")
+			}
+			if code, answer := take(); code != "" || u.text("notes.txt") == personText {
+				t.Fatalf("it did not go on after the change was shown: code %q, answer %q, file %q", code, answer, u.text("notes.txt"))
+			}
+		})
 	}
 }
 
