@@ -676,7 +676,7 @@ func validatePromotionPaths(promotion *Promotion) error {
 }
 
 func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(ctx context.Context, promotion *Promotion) error {
-	unlock, err := LockAttachmentPaths(ctx, promotion.DestinationPath)
+	unlock, err := LockAttachmentPaths(context.WithoutCancel(ctx), promotion.DestinationPath)
 	if err != nil {
 		return err
 	}
@@ -712,7 +712,7 @@ func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(ctx context.Co
 // in the prepared copy that the host did not write are kept and named, and do
 // not block putting the chosen folder back.
 func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promotion) error {
-	unlock, err := LockAttachmentPaths(ctx, promotion.DestinationPath)
+	unlock, err := LockAttachmentPaths(context.WithoutCancel(ctx), promotion.DestinationPath)
 	if err != nil {
 		return err
 	}

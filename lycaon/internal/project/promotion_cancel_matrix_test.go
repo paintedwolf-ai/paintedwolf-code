@@ -324,7 +324,22 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, draft str
 	engine := NewPromotionEngine(reg, initGitFn)
 
 	if point.committed {
-		if act == actionCancel {
+		if draft == "files" && mutated {
+			if act == actionCancel {
+				_, err := engine.Cancel(t.Context(), f.projectID)
+				if !errors.Is(err, ErrPromotionPhase) {
+					t.Fatalf("cancel at committed error = %v want ErrPromotionPhase", err)
+				}
+			}
+			_, err := engine.Run(t.Context(), f.projectID)
+			var stepErr *PromotionStepError
+			if !errors.As(err, &stepErr) || stepErr.Code != PromotionRecoveryCleanupFailed {
+				t.Fatalf("committed cleanup with changed saved folder = %v want %s", err, PromotionRecoveryCleanupFailed)
+			}
+			if got, err := workspace.TreeSHA256(t.Context(), f.source); err != nil || got != f.digest {
+				t.Fatalf("draft not preserved when saved folder changed: digest=%q err=%v", got, err)
+			}
+		} else if act == actionCancel {
 			_, err := engine.Cancel(t.Context(), f.projectID)
 			assertCancelRefusedCommitted(t, f, reg, err)
 		} else {
