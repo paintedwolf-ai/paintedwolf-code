@@ -645,7 +645,7 @@ func TestSkillsReadRejectsMissingOrErroredTemplateVars(t *testing.T) {
 			tool := &skilltools.SkillsReadTool{
 				Skills:       func(context.Context, tools.ToolContext) ([]skills.Skill, error) { return []skills.Skill{sk}, nil },
 				TemplateVars: tc.fn,
-			}, nil
+			}
 			_, err := tool.Run(t.Context(), map[string]any{"need": sk.Name}, tools.ToolContext{})
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.SkillTemplateInvalid {

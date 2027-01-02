@@ -69,6 +69,17 @@ func (targetSkillDecider) Available() bool                     { return true }
 func (targetSkillDecider) Loaded(decide.Head) bool             { return true }
 func (targetSkillDecider) Speed() time.Duration                { return 0 }
 
+type stubWorkerTasks struct {
+	task *api.WorkerTask
+}
+
+func (s stubWorkerTasks) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	if s.task != nil && s.task.ID == id {
+		return s.task, true, nil
+	}
+	return nil, false, nil
+}
+
 func TestPreparationBuildPreloadsSkillWithReaderFacts(t *testing.T) {
 	cat := extpackstest.StockCatalog(t)
 	root := configlayout.FindModuleRoot()
@@ -101,6 +112,13 @@ func TestPreparationBuildPreloadsSkillWithReaderFacts(t *testing.T) {
 		AgentType: "web-researcher",
 	})
 	testutil.FailErr(t, "create web-researcher session", err)
+	mgr.Coordinator.Loading.SetWorkers(stubWorkerTasks{task: &api.WorkerTask{
+		ID:              "job-web-1",
+		ParentSessionID: parent.ID,
+		ChildSessionID:  child.ID,
+		AgentType:       child.AgentType,
+		Prompt:          "Check the latest Go release date and cite official notes.",
+	}})
 
 	assembly, err := mgr.Runner.Preparation.Build(t.Context(), child, child.ID, promptinput.Input{
 		Text:        "Check the latest Go release date.",

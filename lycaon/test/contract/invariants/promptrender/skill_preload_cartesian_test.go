@@ -63,6 +63,17 @@ func (preloadCellDecider) Available() bool                     { return true }
 func (preloadCellDecider) Loaded(decide.Head) bool             { return true }
 func (preloadCellDecider) Speed() time.Duration                { return 0 }
 
+type preloadWorkerTasks struct {
+	task *api.WorkerTask
+}
+
+func (s preloadWorkerTasks) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	if s.task != nil && s.task.ID == id {
+		return s.task, true, nil
+	}
+	return nil, false, nil
+}
+
 func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 	cat := extpackstest.StockCatalog(t)
 	root := configlayout.FindModuleRoot()
@@ -139,6 +150,13 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 				testutil.FailErr(t, "create worker session", err)
 				sess = child
 				in.WorkerJobID = "job-cell-1"
+				mgr.Coordinator.Loading.SetWorkers(preloadWorkerTasks{task: &api.WorkerTask{
+					ID:              in.WorkerJobID,
+					ParentSessionID: parent.ID,
+					ChildSessionID:  child.ID,
+					AgentType:       child.AgentType,
+					Prompt:          "Perform the requested task with the offered tools.",
+				}})
 			}
 
 			assembly, err := mgr.Runner.Preparation.Build(t.Context(), sess, sess.ID, in, "msg-open-1")
