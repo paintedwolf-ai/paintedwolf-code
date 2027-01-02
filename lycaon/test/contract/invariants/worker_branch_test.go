@@ -62,8 +62,9 @@ func (*Queries) ReleaseWorkerPreparationFolder() {}
 `,
 		"lycaon/internal/workerrecords/branch_references.go": `package workerrecords
 import "github.com/lycaon/lycaon/internal/db"
-type Store struct{}
-func (*Store) ReleasedFolders() {}
+type Store struct{ WorkerFolders }
+type WorkerFolders struct{}
+func (*WorkerFolders) ReleasedFolders() {}
 func BranchReferences(q *db.Queries) { q.ListReferencedWorkerBranches() }
 func ReleaseBranchReference(q *db.Queries) {
 	q.ClearWorkerJobWorkspaceRoot()

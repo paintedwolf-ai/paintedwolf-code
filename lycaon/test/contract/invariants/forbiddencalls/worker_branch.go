@@ -15,7 +15,7 @@ var workerBranchReferences = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
-		invariants.Func("internal/workerrecords", "Store.ReleasedFolders"),
+		invariants.Func("internal/workerrecords", "WorkerFolders.ReleasedFolders"),
 		invariants.Func("internal/workerrecords", "ReleaseBranchReference"),
 		invariants.Func("internal/workspace", "InspectBranch"),
 		invariants.Func("internal/workspace", "JobMeta.folderState"),
@@ -195,7 +195,7 @@ func checkBranchReferences(r *invariants.Run) {
 		{Pkg: recovery, Recv: "WorkingProof", Name: "retireBacking"},
 		{Pkg: recovery, Name: "clearDirEntries"},
 	}
-	reader := invariants.Identity{Pkg: records, Recv: "Store", Name: "ReleasedFolders"}
+	reader := invariants.Identity{Pkg: records, Recv: "WorkerFolders", Name: "ReleasedFolders"}
 	sweeps := []invariants.Identity{
 		{Pkg: workspace, Name: "ReconcileStaleSandboxes"},
 		{Pkg: workspace, Name: "ReconcileSandboxRoots"},

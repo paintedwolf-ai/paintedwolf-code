@@ -107,6 +107,7 @@ var (
 type Store struct {
 	// Messages holds each side's delivery state and the stored history.
 	Messages *Messages
+	WorkerFolders
 
 	handle     db.Handle
 	tx         *sql.Tx
@@ -120,7 +121,7 @@ func New(handle db.Handle) *Store {
 	q := db.New(handle)
 	now := func() time.Time { return time.Now().UTC() }
 	return &Store{
-		Messages:   &Messages{handle: handle, q: q, now: now},
+		Messages: &Messages{handle: handle, q: q, now: now}, WorkerFolders: WorkerFolders{q: q},
 		handle:     handle,
 		q:          q,
 		now:        now,
@@ -132,7 +133,8 @@ func New(handle db.Handle) *Store {
 // own writes take effect together. The caller commits. The bound store carries
 // no Messages.
 func (s *Store) Within(tx *sql.Tx) *Store {
-	return &Store{handle: s.handle, tx: tx, q: s.q.WithTx(tx), now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
+	q := s.q.WithTx(tx)
+	return &Store{WorkerFolders: WorkerFolders{q: q}, handle: s.handle, tx: tx, q: q, now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }
