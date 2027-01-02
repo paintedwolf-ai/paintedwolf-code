@@ -423,8 +423,12 @@ func TestRestoreFolderRefusalsAndValidation(t *testing.T) {
 				if opErr.NestedKind != tc.kind {
 					t.Fatalf("NestedKind = %q, want %q", opErr.NestedKind, tc.kind)
 				}
-				if data := opErr.Data(); data["git_nested_repository_kind"] != string(tc.kind) {
-					t.Fatalf("Data[git_nested_repository_kind] = %v, want %q", data["git_nested_repository_kind"], tc.kind)
+				data := opErr.Data()
+				if gotLink, _ := data["git_nested_repository_is_link"].(bool); gotLink != (tc.kind == NestedGitLink) {
+					t.Fatalf("Data[git_nested_repository_is_link] = %v, want %v", data["git_nested_repository_is_link"], tc.kind == NestedGitLink)
+				}
+				if gotEntry, _ := data["git_nested_repository_is_entry"].(bool); gotEntry != (tc.kind == NestedGitEntry) {
+					t.Fatalf("Data[git_nested_repository_is_entry] = %v, want %v", data["git_nested_repository_is_entry"], tc.kind == NestedGitEntry)
 				}
 			})
 		}

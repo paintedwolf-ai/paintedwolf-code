@@ -279,9 +279,8 @@ func (e *OperationError) Data() map[string]any {
 		if len(e.Paths) >= 2 {
 			data["git_replaced_folder"], data["git_nested_repository"] = e.Paths[0], e.Paths[1]
 		}
-		if e.NestedKind != "" {
-			data["git_nested_repository_kind"] = string(e.NestedKind)
-		}
+		data["git_nested_repository_is_link"] = e.NestedKind == NestedGitLink
+		data["git_nested_repository_is_entry"] = e.NestedKind == NestedGitEntry
 	case RefusedFolderHoldsManyFiles:
 		if len(e.Paths) >= 1 {
 			data["git_replaced_folder"], data["git_replaced_folder_files"], data["max_paths"] = e.Paths[0], e.Files, DefaultGitRestoreMaxPaths
