@@ -333,9 +333,37 @@ con.execute("CREATE TABLE forbidden_py(x TEXT)")
 			t.Fatalf("uncaught refusal already whole in stderr must not repeat in DatabaseRefusals: %+v", resp.DatabaseRefusals)
 		}
 	})
+}
 
-	t.Run("two-different-refusals", func(t *testing.T) {
-		resp, stop := runPy(t, "two-different-refusals", `import os, sqlite3
+// TestPythonDatabaseTwoDifferentRefusals verifies that multiple refusals are
+// recorded in order and any refusal already printed whole is not repeated.
+func TestPythonDatabaseTwoDifferentRefusals(t *testing.T) {
+	svc := bundledPythonService(t)
+	ctx, parity := newRecordsParityFixture(t)
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+
+	runPy := func(t *testing.T, name, script string) (portablepython.ToolResponse, *toolrejection.ToolReject) {
+		t.Helper()
+		pyArgs := map[string]any{"code": script}
+		runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
+		var terminalStop *toolrejection.ToolReject
+		raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Identity.Agent = "records-parity"
+			tc.Identity.ToolCallID = "call-cell-" + name
+			tc.Host.Databases = frame
+			tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
+			tc.Effects.RenderRefusal = func(renderCtx context.Context, rej *toolrejection.ToolReject) error {
+				return parity.plane.RejectObservation(renderCtx, "python", "records-parity", pyArgs, rej)
+			}
+			return runner.Run(callCtx, args, tc)
+		})
+		testutil.FailErr(t, "run python "+name, err)
+		var resp portablepython.ToolResponse
+		testutil.FailErr(t, "decode python response "+name, json.Unmarshal([]byte(raw), &resp))
+		return resp, terminalStop
+	}
+
+	resp, stop := runPy(t, "two-different-refusals", `import os, sqlite3
 from pathlib import Path
 con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
 try:
@@ -348,23 +376,23 @@ except sqlite3.Error:
     pass
 print("done")
 `)
-		if stop != nil {
-			t.Fatalf("two-different-refusals produced terminal stop: %+v", stop)
-		}
-		if resp.ExitCode != 0 || !resp.CleanCompletion {
-			t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
-		}
-		if len(resp.DatabaseRefusals) != 2 {
-			t.Fatalf("DatabaseRefusals = %+v, want 2 refusals in order", resp.DatabaseRefusals)
-		}
-		if resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() || resp.DatabaseRefusals[1].Code != policycode.CommandDatabaseStopped.String() {
-			t.Fatalf("refusal order = [%s, %s], want [%s, %s]",
-				resp.DatabaseRefusals[0].Code, resp.DatabaseRefusals[1].Code,
-				policycode.CommandRecordsReadOnly, policycode.CommandDatabaseStopped)
-		}
+	if stop != nil {
+		t.Fatalf("two-different-refusals produced terminal stop: %+v", stop)
+	}
+	if resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
+	}
+	if len(resp.DatabaseRefusals) != 2 {
+		t.Fatalf("DatabaseRefusals = %+v, want 2 refusals in order", resp.DatabaseRefusals)
+	}
+	if resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() || resp.DatabaseRefusals[1].Code != policycode.CommandDatabaseStopped.String() {
+		t.Fatalf("refusal order = [%s, %s], want [%s, %s]",
+			resp.DatabaseRefusals[0].Code, resp.DatabaseRefusals[1].Code,
+			policycode.CommandRecordsReadOnly, policycode.CommandDatabaseStopped)
+	}
 
-		// When the first refusal is printed whole and the second is swallowed, only the second stands in DatabaseRefusals.
-		resp2, stop2 := runPy(t, "two-different-first-printed", `import os, sqlite3
+	// When the first refusal is printed whole and the second is swallowed, only the second stands in DatabaseRefusals.
+	resp2, stop2 := runPy(t, "two-different-first-printed", `import os, sqlite3
 from pathlib import Path
 con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
 try:
@@ -376,13 +404,12 @@ try:
 except sqlite3.Error:
     pass
 `)
-		if stop2 != nil {
-			t.Fatalf("two-different-first-printed produced terminal stop: %+v", stop2)
-		}
-		if len(resp2.DatabaseRefusals) != 1 || resp2.DatabaseRefusals[0].Code != policycode.CommandDatabaseStopped.String() {
-			t.Fatalf("DatabaseRefusals = %+v, want only the unprinted second refusal", resp2.DatabaseRefusals)
-		}
-	})
+	if stop2 != nil {
+		t.Fatalf("two-different-first-printed produced terminal stop: %+v", stop2)
+	}
+	if len(resp2.DatabaseRefusals) != 1 || resp2.DatabaseRefusals[0].Code != policycode.CommandDatabaseStopped.String() {
+		t.Fatalf("DatabaseRefusals = %+v, want only the unprinted second refusal", resp2.DatabaseRefusals)
+	}
 }
 
 // TestPythonEffectsCountsDatabaseOutcomesWithoutDoubleCounting verifies
