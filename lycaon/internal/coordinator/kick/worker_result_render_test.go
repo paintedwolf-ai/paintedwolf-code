@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func configRoot(t *testing.T) string {
@@ -74,6 +75,68 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 			if !offered {
 				if strings.Contains(out, "sqlite3") {
 					t.Fatalf("%s states a statement that the reader cannot run\n%s", name, out)
+				}
+			}
+		}
+	}
+}
+
+func TestCoordinatorNoticesRenderEveryNextRefusedReason(t *testing.T) {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	fullReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader full", err)
+	readOnlyReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Offered:   []string{"skills_read"},
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader readOnly", err)
+
+	for _, kickName := range []string{"coordinator-worker-task-finished", "coordinator-leg-finished"} {
+		seen := make(map[string]api.WorkerRoundNextRefused)
+		for _, refused := range api.AllWorkerRoundNextRefusedValues() {
+			for _, canWrite := range []bool{true, false} {
+				reader := readOnlyReader
+				if canWrite {
+					reader = fullReader
+				}
+				data := map[string]any{
+					"worker_result": map[string]any{
+						"worker":        "fixer",
+						"leg_status":    "partial",
+						"result_handle": "result-1",
+						"next_refused":  string(refused),
+					},
+				}
+				prompts.MergeCoordinatorKickVarsForTools(data, reader)
+				out, err := engine.RenderKick(t.Context(), reader, kickName, data)
+				testutil.FailErr(t, kickName+"/"+string(refused), err)
+				wantCode := "`" + string(refused) + "`"
+				if !strings.Contains(out, wantCode) {
+					t.Fatalf("%s (%s, canWrite=%v): missing typed reason %s\n%s", kickName, refused, canWrite, wantCode, out)
+				}
+				if !canWrite {
+					if strings.Contains(out, "instruct the worker") || strings.Contains(out, "instruct this worker") || strings.Contains(out, "Close this worker") {
+						t.Fatalf("%s (%s, readOnly): offered write action\n%s", kickName, refused, out)
+					}
+				} else {
+					if prev, dup := seen[out]; dup {
+						t.Fatalf("%s: %q and %q rendered identical text", kickName, prev, refused)
+					}
+					seen[out] = refused
 				}
 			}
 		}

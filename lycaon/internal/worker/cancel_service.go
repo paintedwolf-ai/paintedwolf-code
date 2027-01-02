@@ -59,6 +59,9 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
+	if task.Status == api.WorkerStatusCanceled {
+		return canceledResultForTask(*task), nil
+	}
 	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
 	if _, err := s.Queue.RequestCancellation(ctx, jobID, stop); err != nil {
 		return api.WorkerCancelResult{}, err
@@ -185,11 +188,29 @@ func requestWorkerCancellations(ctx context.Context, queue WorkerQueue, tasks []
 	return errors.Join(errs...)
 }
 
+func canceledResultForTask(task api.WorkerTask) api.WorkerCancelResult {
+	res := api.WorkerCancelResult{
+		JobID:     task.ID,
+		Status:    api.WorkerStatusCanceled,
+		AgentType: task.AgentType,
+	}
+	if task.Result != nil {
+		res.Result = *task.Result
+		if task.Result.ChangeReport != nil {
+			res.Report = *task.Result.ChangeReport
+		}
+	}
+	return res
+}
+
 func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
 	if task == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("task required")
 	}
 	jobID := strings.TrimSpace(task.ID)
+	if task.Status == api.WorkerStatusCanceled {
+		return canceledResultForTask(*task), nil
+	}
 	if task.Status.IsTerminal() {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{
 			"job_id": jobID,
@@ -253,9 +274,17 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
-	result := hostCancellationResult(settleCtx, *task, stop.Reason, s.reports())
-	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
-		return api.WorkerCancelResult{}, err
+	var result api.WorkerResult
+	if task.Status == api.WorkerStatusCanceled && task.Result != nil {
+		result = *task.Result
+		if result.ChangeReport == nil {
+			result.ChangeReport = &api.WorkerChangeReport{}
+		}
+	} else {
+		result = hostCancellationResult(settleCtx, *task, stop.Reason, s.reports())
+		if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
+			return api.WorkerCancelResult{}, err
+		}
 	}
 	report := *result.ChangeReport
 	if s.OnJobSettled != nil {

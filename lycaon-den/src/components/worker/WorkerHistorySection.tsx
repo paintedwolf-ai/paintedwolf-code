@@ -23,12 +23,15 @@ import {
   workerHistorySenderLabel,
   workerMessageReadStateLabel,
   workerReplyStateLabel,
+  workerRoundChangedFiles,
   workerRoundDisposition,
+  workerRoundNextRefusedLabel,
+  workerRoundStartedByLabel,
+  workerRoundStatusLabel,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
 import { workerKeptChangesLine } from "../../chat/worker/worker-state-presentation.ts";
 import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
-import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { revealDrawerTranscriptEntry } from "../../shell/drawer-transcript-scroll.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
@@ -391,6 +394,10 @@ export function WorkerHistorySection(props: {
             <ul class="den-worker-history-list">
               <For each={rounds()}>
                 {(round) => {
+                  const statusLabel = () => workerRoundStatusLabel(round);
+                  const startedByLabel = () => workerRoundStartedByLabel(round.started_by);
+                  const nextRefusedLabel = () => workerRoundNextRefusedLabel(round.next_refused);
+                  const changedFiles = () => workerRoundChangedFiles(round);
                   const disp = () => workerRoundDisposition(round);
                   const canToggleEarlier = () =>
                     Boolean(round.result_handle && round.result_handle !== props.worker().result_handle);
@@ -404,8 +411,27 @@ export function WorkerHistorySection(props: {
                     >
                       <div class="den-worker-history-meta">
                         <span class="den-worker-history-sender">Round {round.ordinal}</span>
-                        <Show when={round.status}>
-                          {(st) => <span class="den-worker-fact-badge">{formatSentenceCase(st())}</span>}
+                        <Show when={statusLabel()}>
+                          {(label) => (
+                            <span
+                              class="den-worker-fact-badge"
+                              data-testid="worker-round-status"
+                              data-leg-status={round.result?.completion_report?.leg_status}
+                            >
+                              {label()}
+                            </span>
+                          )}
+                        </Show>
+                        <Show when={startedByLabel()}>
+                          {(label) => (
+                            <span
+                              class="den-worker-fact-badge"
+                              data-testid="worker-round-started-by"
+                              data-started-by={round.started_by}
+                            >
+                              {label()}
+                            </span>
+                          )}
                         </Show>
                         <Show when={disp()} keyed>
                           {(d) => (
@@ -430,6 +456,17 @@ export function WorkerHistorySection(props: {
                           </button>
                         </Show>
                       </div>
+                      <Show when={nextRefusedLabel()}>
+                        {(line) => (
+                          <p
+                            class="den-worker-reviewed-subject"
+                            data-testid="worker-round-next-refused"
+                            data-next-refused={round.next_refused}
+                          >
+                            {line()}
+                          </p>
+                        )}
+                      </Show>
                       <Show when={workerKeptChangesLine(round)}>
                         {(line) => (
                           <p class="den-worker-reviewed-subject" data-testid="worker-round-kept-changes">{line()}</p>
@@ -439,6 +476,22 @@ export function WorkerHistorySection(props: {
                         {(reviewHandle) => (
                           <p class="den-worker-reviewed-subject" data-testid="worker-round-reviewed-subject">
                             Reviewed result · <code>{reviewHandle()}</code>
+                          </p>
+                        )}
+                      </Show>
+                      <Show when={changedFiles()}>
+                        {(files) => (
+                          <p class="den-worker-reviewed-subject" data-testid="worker-round-changed-files">
+                            Changed ·{" "}
+                            <For each={files().paths}>
+                              {(path, idx) => (
+                                <>
+                                  {idx() > 0 ? ", " : ""}
+                                  <code>{path}</code>
+                                </>
+                              )}
+                            </For>
+                            <Show when={files().omitted > 0}> and {files().omitted} more</Show>
                           </p>
                         )}
                       </Show>

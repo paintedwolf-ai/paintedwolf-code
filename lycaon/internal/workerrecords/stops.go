@@ -38,6 +38,7 @@ type JobStop struct {
 	// MessageSeq is the worker's last message at the latest stop.
 	MessageSeq          int64
 	ByCoordinator       bool
+	ByPerson            bool
 	coordinatorRequests []string
 	Reason              string
 }
@@ -73,6 +74,9 @@ func ReadJobStop(ctx context.Context, q *db.Queries, jobID string) (*JobStop, er
 		if StopRequester(row.RequestedBy) == StopByCoordinator {
 			out.ByCoordinator = true
 			out.coordinatorRequests = append(out.coordinatorRequests, row.ID)
+		}
+		if StopRequester(row.RequestedBy) == StopByPerson {
+			out.ByPerson = true
 		}
 		// The host fences a job for a stop it was asked for, which needs no reason of its own.
 		if row.Reason != "" || StopRequester(row.RequestedBy) != StopByHost {
@@ -213,4 +217,17 @@ func (r *Withdrawal) Settle(ctx context.Context, q *db.Queries, now string) erro
 		return nil
 	}
 	return closeWorker(ctx, q, r.workerID, r.session, r.reason, now)
+}
+
+// PersonWithdrawal closes an open worker for a person's stop when the worker
+// never started.
+func (s *JobStop) PersonWithdrawal(w db.Workers) *Withdrawal {
+	if s == nil || !s.ByPerson || w.ClosedAt.Valid {
+		return nil
+	}
+	reason := strings.TrimSpace(s.Reason)
+	if reason == "" {
+		reason = CloseWithdrawn
+	}
+	return &Withdrawal{workerID: w.ID, session: w.SessionID, reason: reason}
 }

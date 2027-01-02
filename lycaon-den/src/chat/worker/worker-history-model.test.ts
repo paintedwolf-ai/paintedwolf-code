@@ -5,13 +5,22 @@ import {
   allWorkerReplyStates,
 } from "../../api/enum-registries.ts";
 import {
+  COMPLETION_LEG_STATUS,
+  WORKER_ROUND_NEXT_REFUSED,
+  WORKER_ROUND_STARTED_BY,
+} from "../../api/vocab.generated.ts";
+import {
   mergeWorkerHistoryMessages,
   mergeWorkerHistoryRounds,
   workerHistorySectionId,
   workerHistorySenderLabel,
   workerMessageReadStateLabel,
   workerReplyStateLabel,
+  workerRoundChangedFiles,
   workerRoundDisposition,
+  workerRoundNextRefusedLabel,
+  workerRoundStartedByLabel,
+  workerRoundStatusLabel,
 } from "./worker-history-model.ts";
 
 describe("worker-history-model", () => {
@@ -119,5 +128,66 @@ describe("worker-history-model", () => {
       [1, undefined],
       [2, "landed"],
     ]);
+  });
+
+  it("maps round status, started_by, every next_refused reason, and per-round changed files", () => {
+    const base = { ordinal: 1, worker_id: "job-1", created_at: "2026-11-15T01:00:00Z" };
+    expect(workerRoundStatusLabel(base)).toBeUndefined();
+    expect(workerRoundStatusLabel({ ...base, status: "running" })).toBe("Running");
+    expect(workerRoundStatusLabel({ ...base, status: "complete" })).toBe("Complete");
+    expect(
+      workerRoundStatusLabel({
+        ...base,
+        status: "complete",
+        result: { completion_report: { leg_status: COMPLETION_LEG_STATUS.COMPLETE } },
+      }),
+    ).toBe("Complete");
+    expect(
+      workerRoundStatusLabel({
+        ...base,
+        status: "complete",
+        result: { completion_report: { leg_status: COMPLETION_LEG_STATUS.PARTIAL } },
+      }),
+    ).toBe("Partial");
+    expect(
+      workerRoundStatusLabel({
+        ...base,
+        status: "complete",
+        result: { completion_report: { leg_status: COMPLETION_LEG_STATUS.BLOCKED } },
+      }),
+    ).toBe("Blocked");
+
+    expect(workerRoundStartedByLabel(undefined)).toBeUndefined();
+    expect(workerRoundStartedByLabel(WORKER_ROUND_STARTED_BY.DISPATCH)).toBeUndefined();
+    expect(workerRoundStartedByLabel(WORKER_ROUND_STARTED_BY.INSTRUCTION)).toBeUndefined();
+    expect(workerRoundStartedByLabel(WORKER_ROUND_STARTED_BY.CONTINUATION)).toBe("Continued on its own");
+
+    expect(workerRoundNextRefusedLabel(undefined)).toBeUndefined();
+    const seen = new Set<string>();
+    for (const reason of Object.values(WORKER_ROUND_NEXT_REFUSED)) {
+      const label = workerRoundNextRefusedLabel(reason);
+      expect(label).toBeTruthy();
+      seen.add(label!);
+    }
+    expect(seen.size).toBe(Object.values(WORKER_ROUND_NEXT_REFUSED).length);
+
+    expect(workerRoundChangedFiles(base)).toBeUndefined();
+    expect(workerRoundChangedFiles({ ...base, result: { change_report: {} } })).toBeUndefined();
+    expect(
+      workerRoundChangedFiles({
+        ...base,
+        result: { change_report: { changed: { files: 4, sample: ["a.go", "b.go"], omitted: 2 } } },
+      }),
+    ).toEqual({ paths: ["a.go", "b.go"], omitted: 2 });
+    expect(
+      workerRoundChangedFiles({
+        ...base,
+        result: {
+          change_report: {
+            changed_paths: ["1.go", "2.go", "3.go", "4.go", "5.go", "6.go"],
+          },
+        },
+      }),
+    ).toEqual({ paths: ["1.go", "2.go", "3.go", "4.go", "5.go"], omitted: 1 });
   });
 });

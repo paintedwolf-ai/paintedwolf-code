@@ -161,6 +161,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if err != nil {
 		return settlementOutcome{}, err
 	}
+	if withdrawal == nil && stop != nil && stop.ByPerson && roundRow.Ordinal == 1 && !settledRow.StartedAt.Valid {
+		withdrawal = stop.PersonWithdrawal(w)
+	}
 	var opening workerrecords.OutstandingPage
 	var postStopCount int
 	if s.records != nil {

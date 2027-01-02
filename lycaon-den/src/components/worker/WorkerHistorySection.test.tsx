@@ -1831,4 +1831,62 @@ describe("WorkerHistorySection", () => {
     const line = await screen.findByTestId("worker-round-kept-changes");
     expect(line.textContent).toContain("intr-job-1");
   });
+
+  it("shows partial/blocked round status, self-continued rounds, next_refused reason, and per-round changed files", async () => {
+    const getWorkerHistory = vi.fn().mockResolvedValue({
+      worker_id: "w-1",
+      name: "fixer",
+      agent_type: "implementer",
+      state: "delivered",
+      messages: [],
+      rounds: [
+        {
+          ordinal: 1,
+          worker_id: "job-1",
+          status: "complete",
+          started_by: "dispatch",
+          next_round: 2,
+          result: {
+            summary: "First pass done.",
+            completion_report: { leg_status: "partial" },
+            change_report: { changed: { files: 3, sample: ["src/a.go", "src/b.go"], omitted: 1 } },
+          },
+          created_at: "2026-11-15T01:01:00Z",
+        },
+        {
+          ordinal: 2,
+          worker_id: "job-2",
+          status: "complete",
+          started_by: "continuation",
+          next_refused: "write_overlap",
+          result: {
+            summary: "Blocked on sibling changes.",
+            completion_report: { leg_status: "blocked" },
+            change_report: { changed_paths: ["src/c.go"] },
+          },
+          created_at: "2026-11-15T01:02:00Z",
+        },
+      ],
+    } satisfies WorkerHistoryResponse);
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    const statuses = await screen.findAllByTestId("worker-round-status");
+    expect(statuses.map((el) => el.textContent)).toEqual(["Partial", "Blocked"]);
+
+    const startedBy = screen.getAllByTestId("worker-round-started-by");
+    expect(startedBy).toHaveLength(1);
+    expect(startedBy[0].textContent).toBe("Continued on its own");
+    expect(startedBy[0].closest("[data-round-job-id]")?.getAttribute("data-round-job-id")).toBe("job-2");
+
+    const refused = screen.getByTestId("worker-round-next-refused");
+    expect(refused.getAttribute("data-next-refused")).toBe("write_overlap");
+    expect(refused.textContent).toContain("write paths overlap");
+
+    const changed = screen.getAllByTestId("worker-round-changed-files");
+    expect(changed.map((el) => el.textContent)).toEqual([
+      "Changed · src/a.go, src/b.go and 1 more",
+      "Changed · src/c.go",
+    ]);
+  });
 });

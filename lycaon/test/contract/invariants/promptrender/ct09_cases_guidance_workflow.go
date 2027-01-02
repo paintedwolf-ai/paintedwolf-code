@@ -385,6 +385,11 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
 		return fmt.Sprintf("%s|%v|%v", toolReachKey(cr.auth, "command"), cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"])
 	})
+	nextRefusedNames := make([]string, 0, len(api.AllWorkerRoundNextRefusedValues())+1)
+	nextRefusedNames = append(nextRefusedNames, "none")
+	for _, r := range api.AllWorkerRoundNextRefusedValues() {
+		nextRefusedNames = append(nextRefusedNames, string(r))
+	}
 	knobs := []casegen.Knob{
 		repKnob([]string{
 			"can_write.landings_insert", "can_write.instructions_insert", "can_write.workers_insert",
@@ -396,6 +401,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		indexKnob("acknowledged", []string{"worker_result.acknowledged"}, []string{"open", "acknowledged"}),
 		// A round can stop with work left and changes waiting to land.
 		indexKnob("report", []string{"worker_result.leg_status", "worker_result.disposition"}, []string{"complete", "partial", "failed", "partial-pending"}),
+		indexKnob("next_refused", []string{"worker_result.next_refused"}, nextRefusedNames),
 		{Name: "work_returns", Facts: []string{"direct_work_returns"}, Values: []any{false, true}},
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
@@ -423,6 +429,9 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			notice["leg_status"] = []string{"complete", "partial", "failed", "partial"}[report]
 			if report == 3 {
 				notice["disposition"] = "pending"
+			}
+			if idx := knobValue[int](knobs, set, "next_refused"); idx > 0 {
+				notice["next_refused"] = nextRefusedNames[idx]
 			}
 			switch knobValue[int](knobs, set, "changed") {
 			case 0:

@@ -1105,12 +1105,20 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		_, err = svc.CancelForSession(t.Context(), "rounds-parent", failedID, "too late")
 		roundsAssertRejectCode(t, err, policycode.WorkerCancelTerminal.String())
 
-		// Terminal canceled job.
+		// Terminal canceled job: a second stop gives the same answer as the first.
 		canceledID := roundsEnqueueTask(t, q, api.WorkerTask{})
-		_, err = svc.CancelJob(t.Context(), canceledID, "first cancel")
+		first, err := svc.CancelJob(t.Context(), canceledID, "first cancel")
 		testutil.FailErr(t, "first cancel", err)
-		_, err = svc.CancelForSession(t.Context(), "rounds-parent", canceledID, "second cancel")
-		roundsAssertRejectCode(t, err, policycode.WorkerCancelTerminal.String())
+		secondPerson, err := svc.CancelJob(t.Context(), canceledID, "second cancel")
+		testutil.FailErr(t, "second person cancel", err)
+		if secondPerson.JobID != first.JobID || secondPerson.Status != first.Status || secondPerson.Result.Summary != first.Result.Summary {
+			t.Fatalf("second person cancel = %+v, want %+v", secondPerson, first)
+		}
+		secondCoord, err := svc.CancelForSession(t.Context(), "rounds-parent", canceledID, "second cancel")
+		testutil.FailErr(t, "second coordinator cancel", err)
+		if secondCoord.JobID != first.JobID || secondCoord.Status != first.Status || secondCoord.Result.Summary != first.Result.Summary {
+			t.Fatalf("second coordinator cancel = %+v, want %+v", secondCoord, first)
+		}
 	})
 
 	t.Run("WORKER_CANCEL_NOT_RUNNING", func(t *testing.T) {

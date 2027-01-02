@@ -4,12 +4,23 @@ import type {
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerReplyState,
+  WorkerRoundNextRefused,
+  WorkerRoundStartedBy,
 } from "../../api/types.ts";
+import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import {
   workerDispositionPresentation,
   type WorkerDispositionBadge,
 } from "./worker-state-presentation.ts";
-import { WORKER_MESSAGE_READ_STATE, WORKER_MESSAGE_SENDER_ROLE, WORKER_REPLY_STATE } from "../../api/vocab.generated.ts";
+import {
+  COMPLETION_LEG_STATUS,
+  WORKER_MESSAGE_READ_STATE,
+  WORKER_MESSAGE_SENDER_ROLE,
+  WORKER_REPLY_STATE,
+  WORKER_ROUND_NEXT_REFUSED,
+  WORKER_ROUND_STARTED_BY,
+  WORKER_STATUS,
+} from "../../api/vocab.generated.ts";
 
 export const WORKER_HISTORY_PAGE_LIMIT = 20;
 
@@ -79,6 +90,63 @@ export function mergeWorkerHistoryRounds(
 
 export function workerRoundDisposition(round: WorkerHistoryRound): WorkerDispositionBadge | undefined {
   return workerDispositionPresentation(round);
+}
+
+export function workerRoundStatusLabel(round: WorkerHistoryRound): string | undefined {
+  if (!round.status) return undefined;
+  if (round.status === WORKER_STATUS.COMPLETE) {
+    const legStatus = round.result?.completion_report?.leg_status;
+    if (legStatus === COMPLETION_LEG_STATUS.PARTIAL) return "Partial";
+    if (legStatus === COMPLETION_LEG_STATUS.BLOCKED) return "Blocked";
+    return "Complete";
+  }
+  return formatSentenceCase(round.status);
+}
+
+export function workerRoundStartedByLabel(startedBy?: WorkerRoundStartedBy): string | undefined {
+  if (startedBy === WORKER_ROUND_STARTED_BY.CONTINUATION) {
+    return "Continued on its own";
+  }
+  return undefined;
+}
+
+const NEXT_REFUSED_LABEL = {
+  [WORKER_ROUND_NEXT_REFUSED.SPEND_LIMIT]: "No next round · spend limit reached",
+  [WORKER_ROUND_NEXT_REFUSED.WORKFLOW_STOPPED]: "No next round · workflow stopped",
+  [WORKER_ROUND_NEXT_REFUSED.APPROVAL_WITHDRAWN]: "No next round · blueprint approval withdrawn",
+  [WORKER_ROUND_NEXT_REFUSED.RESULTS_WAITING]: "No next round · earlier results waiting",
+  [WORKER_ROUND_NEXT_REFUSED.RESULT_UNSEALED]: "No next round · previous changes could not be sealed",
+  [WORKER_ROUND_NEXT_REFUSED.WRITE_OVERLAP]: "No next round · write paths overlap another worker",
+  [WORKER_ROUND_NEXT_REFUSED.COORDINATION_PROFILE_REQUIRED]: "No next round · coordination profile required",
+  [WORKER_ROUND_NEXT_REFUSED.INSTRUCTIONS_UNREADABLE]: "No next round · saved instructions unreadable",
+} as const satisfies Record<WorkerRoundNextRefused, string>;
+
+export function workerRoundNextRefusedLabel(reason?: WorkerRoundNextRefused): string | undefined {
+  return reason ? NEXT_REFUSED_LABEL[reason] : undefined;
+}
+
+const ROUND_CHANGED_FILES_SAMPLE_LIMIT = 5;
+
+export type WorkerRoundChangedFiles = {
+  paths: readonly string[];
+  omitted: number;
+};
+
+export function workerRoundChangedFiles(round: WorkerHistoryRound): WorkerRoundChangedFiles | undefined {
+  const report = round.result?.change_report;
+  if (!report) return undefined;
+  const sample = report.changed?.sample;
+  if (sample && sample.length > 0) {
+    return { paths: sample, omitted: report.changed?.omitted ?? 0 };
+  }
+  const paths = report.changed_paths;
+  if (paths && paths.length > 0) {
+    return {
+      paths: paths.slice(0, ROUND_CHANGED_FILES_SAMPLE_LIMIT),
+      omitted: Math.max(0, paths.length - ROUND_CHANGED_FILES_SAMPLE_LIMIT),
+    };
+  }
+  return undefined;
 }
 
 export function resolveHistoryFocusElement(
