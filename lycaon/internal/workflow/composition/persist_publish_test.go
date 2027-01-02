@@ -72,7 +72,7 @@ func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
 		projectDir := t.TempDir()
 		testutil.FailErr(t, "seed draft", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("alpha")), workflowdrafts.Coordinator, nil))
 
-		unlock, err := LockProject(t.Context(), projectDir)
+		unlock, err := lockProjectPublish(t.Context(), projectDir)
 		testutil.FailErr(t, "acquire project publish lock", err)
 
 		ctx, cancel := context.WithCancel(t.Context())

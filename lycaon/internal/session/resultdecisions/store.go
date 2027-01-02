@@ -33,6 +33,15 @@ const (
 	Interrupted Outcome = "interrupted"
 )
 
+// Relation is a relation whose rows are decisions on a worker's changes.
+type Relation string
+
+const (
+	Landings   = Relation(recordrelations.Landings)
+	Rejections = Relation(recordrelations.Rejections)
+	Shelvings  = Relation(recordrelations.Shelvings)
+)
+
 // Request is what the coordinator asked for.
 type Request struct {
 	ResultID     string          `json:"overlay_id"`
@@ -48,7 +57,7 @@ type Request struct {
 type Decision struct {
 	ID         string
 	SessionID  string
-	Relation   recordrelations.Name
+	Relation   Relation
 	Request    Request
 	ToolCallID string
 	Settlement
@@ -96,7 +105,7 @@ func (s *Store) Get(ctx context.Context, id string) (Decision, error) {
 }
 
 // List reads a session's decisions of one relation, oldest first.
-func (s *Store) List(ctx context.Context, sessionID string, relation recordrelations.Name) ([]Decision, error) {
+func (s *Store) List(ctx context.Context, sessionID string, relation Relation) ([]Decision, error) {
 	rows, err := s.queries.ListResultDecisions(ctx, db.ListResultDecisionsParams{SessionID: sessionID, Relation: string(relation)})
 	if err != nil {
 		return nil, fmt.Errorf("list the decisions on results: %w", err)
@@ -145,7 +154,7 @@ func (s *Store) settleLeft(ctx context.Context, id sql.NullString) error {
 
 func decode(row db.ResultDecisions) (Decision, error) {
 	d := Decision{
-		ID: row.ID, SessionID: row.SessionID, Relation: recordrelations.Name(row.Relation), ToolCallID: row.ToolCallID,
+		ID: row.ID, SessionID: row.SessionID, Relation: Relation(row.Relation), ToolCallID: row.ToolCallID,
 		Settlement:  Settlement{Outcome: Outcome(row.Outcome), Code: row.Code},
 		RequestedAt: row.RequestedAt, SettledAt: row.SettledAt.String,
 	}

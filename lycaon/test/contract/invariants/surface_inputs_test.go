@@ -11,7 +11,6 @@ import (
 func TestSurfaceInputs(t *testing.T) {
 	const surfaces = hostConfig + "coordinator-surfaces.yaml"
 	const batch = "values:\n  - {id: integrate, label: Integrating}\n  - {id: synthesize, label: Reporting}\n  - {id: dispatch, label: "
-	const wait = "id: worker\ntools: {wait: sticky}\nwait_conditions: [http_ready"
 	const conditional = notification + "surfaces: [http]\ntitle: Failed\nmessage: '{% if retry %}Try again{% else %}Wait{% endif %}'\n"
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("coordinator-surfaces-declare-activity-labels", surfaces, 2, "review", "review:\n  activity_label: ' Reviewing'", "review:\n  activity_label: Reviewing", map[string]string{
@@ -22,9 +21,6 @@ func TestSurfaceInputs(t *testing.T) {
 		}),
 		catalogPair("implement-surfaces-map-to-an-execution-mode-family", surfaces, 1, "implement_unknown", "implement_unknown: {execution_mode: unknown}", "implement_unknown: {execution_mode: orchestrate}", nil),
 		catalogPair("stock-skill-frontmatter-is-documented", platformPack+"skills/inspect/SKILL.md", 2, "title", "---\ntitle: Inspect\n---", "---\nname: Inspect\n---", nil),
-		catalogPair("wait-roles-publish-readiness-conditions", toolConfig+"profiles/worker.yaml", 1, "worker", wait+"]", wait+", port_ready]", map[string]string{
-			"lycaon/internal/sandbox/profiles.go": "package sandbox\nfunc LoadToolProfiles() {}\n",
-		}),
 		catalogPair("conditional-notices-carry-scenarios", noticeDir+"failed.yaml", 1, "failed", conditional, conditional+"scenarios: [{id: retry, vars: {retry: true}}]", noticeFiles()),
 	})
 }

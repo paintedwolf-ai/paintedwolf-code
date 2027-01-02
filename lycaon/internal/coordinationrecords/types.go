@@ -247,10 +247,10 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Deliveries = deps.readDeliveries
 	}
 	if deps.Results != nil {
-		target.ResultChanges = recordrelations.CompleteReader(deps.readResultChanges)
-		target.Landings = recordrelations.CompleteReader(deps.readLandings)
-		target.Rejections = recordrelations.CompleteReader(deps.readRejections)
-		target.Shelvings = recordrelations.CompleteReader(deps.readShelvings)
+		target.ResultChanges = deps.readResultChanges
+		target.Landings = deps.readLandings
+		target.Rejections = deps.readRejections
+		target.Shelvings = deps.readShelvings
 	}
 	if deps.Overlays != nil {
 		target.OverlayPaths = deps.readOverlayPaths

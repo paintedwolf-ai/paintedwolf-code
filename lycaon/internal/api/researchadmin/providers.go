@@ -44,7 +44,7 @@ func (s *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Runtime.Config.ApplyPrefs(req.Warming, req.GuessDomains, req.SearchEnabled, enabled); err != nil {
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	s.publishWebResearchEvent(r.Context(), "settings_updated", "")
@@ -77,7 +77,7 @@ func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Runtime.Config.SetProviderConfig(id, req.Config); err != nil {
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	s.Runtime.InvalidateProvider(id)

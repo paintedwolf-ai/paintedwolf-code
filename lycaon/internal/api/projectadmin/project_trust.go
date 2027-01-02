@@ -109,7 +109,7 @@ func (s *Trust) HandleUpdateTrustSettings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := s.Settings.TrustSurfaces.PutEnabled(req.Enabled); err != nil {
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	s.Extensions.InvalidateEffectiveCatalog(r.Context(), "")

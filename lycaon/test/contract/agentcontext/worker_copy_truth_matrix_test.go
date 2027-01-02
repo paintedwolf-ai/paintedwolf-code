@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -277,7 +278,7 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		}, false)
 		return err
 	}))
-	if rec.Outcome != api.WorkerInstructOutcomeStarted {
+	if rec.Outcome != recordrelations.InstructStarted {
 		t.Fatalf("outcome = %q, want started", rec.Outcome)
 	}
 }

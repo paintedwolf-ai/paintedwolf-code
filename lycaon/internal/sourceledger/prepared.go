@@ -583,11 +583,11 @@ func normalizedInput(in RecordInput) (RecordInput, error) {
 	var defaultCause, defaultCapture string
 	switch in.Origin {
 	case api.SourceChangeOriginAgent:
-		defaultCause, defaultCapture = "agent_tool", "exact"
+		defaultCause, defaultCapture = CauseAgentTool, "exact"
 	case api.SourceChangeOriginUser:
-		defaultCause, defaultCapture = "human_edit", "exact"
+		defaultCause, defaultCapture = CauseHumanEdit, "exact"
 	case api.SourceChangeOriginExternal:
-		defaultCause, defaultCapture = "external_observation", "observed"
+		defaultCause, defaultCapture = CauseExternalObservation, "observed"
 	default:
 		return RecordInput{}, fmt.Errorf("source history: unknown origin %q", in.Origin)
 	}

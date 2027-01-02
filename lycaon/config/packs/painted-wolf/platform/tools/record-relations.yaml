@@ -2655,7 +2655,7 @@ relations:
         round: host
         question: agent
         options: { authority: agent, shape: json }
-        blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }
+        blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }  # codegen:WorkerBlockerClass
         artifacts: { authority: agent, shape: json }
         retry_of: host
         state: host
@@ -2763,7 +2763,7 @@ relations:
           owner:
             - role: coordinator_session
           forms: [insert]
-          discriminator: { column: response_type, values: [text, single_choice, multi_choice], omitted: true }
+          discriminator: { column: response_type, values: [text, single_choice, multi_choice], omitted: true }  # codegen:FeedbackResponseType.visible
           settles: invocation_end
           turn: parks
           service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply

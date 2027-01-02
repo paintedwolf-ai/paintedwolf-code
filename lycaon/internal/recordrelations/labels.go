@@ -49,7 +49,7 @@ func (op WriteOperation) validateLabels() error {
 		return fmt.Errorf("write operation %q requires an approval title or a label, and not both", op.ID)
 	}
 	// A row that decides the turn is the only one of its call.
-	if (op.Several == "") != (op.Turn != TurnContinues) {
+	if (op.Several == "") != (op.Turn != "") {
 		return fmt.Errorf("write operation %q requires several unless its row decides the turn", op.ID)
 	}
 	set := 0

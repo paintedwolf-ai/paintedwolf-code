@@ -183,7 +183,6 @@ func (s *Transactions) revisionConflict(ctx context.Context, runID string, expec
 	return revisionConflictAt(runID, expected, row.Revision)
 }
 
-// revisionConflictAt reports that a run moved on from the revision it was read at.
 func revisionConflictAt(runID string, expected, actual int64) error {
 	return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expected, actual)
 }

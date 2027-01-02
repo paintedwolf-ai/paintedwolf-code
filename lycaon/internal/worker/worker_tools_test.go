@@ -202,7 +202,7 @@ func TestAnInstructionStartsTheNextRound(t *testing.T) {
 	testutil.FailErr(t, "instruct", err)
 	var receipt workerops.Receipt
 	testutil.FailErr(t, "decode", json.Unmarshal(row.Facts, &receipt))
-	if row.Outcome != string(api.WorkerInstructOutcomeStarted) || row.Round != 2 || receipt.Accounted != "result-job-1" {
+	if row.Outcome != string(recordrelations.InstructStarted) || row.Round != 2 || receipt.Accounted != "result-job-1" {
 		t.Fatalf("row = %+v receipt = %+v", row, receipt)
 	}
 	job, ok := f.queue.reads.Get(row.JobID)
@@ -262,7 +262,7 @@ func TestAnInstructionToAWorkingWorkerIsQueued(t *testing.T) {
 	startRunningRound(t, f, "job-running")
 	row, err := f.instruct(t, "call-queued", map[string]any{"worker_id": "surveyor", "text": "also check imports"})
 	testutil.FailErr(t, "instruct", err)
-	if row.Outcome != string(api.WorkerInstructOutcomeQueued) || countJobs(t, f.db) != 1 {
+	if row.Outcome != string(recordrelations.InstructQueued) || countJobs(t, f.db) != 1 {
 		t.Fatalf("row = %+v (jobs %d)", row, countJobs(t, f.db))
 	}
 }

@@ -91,7 +91,7 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 		if err := s.Service.Limits.UpdateGlobal(func(current settings.SessionLimits) settings.SessionLimits {
 			return applyLimitsPatch(current, settings.DefaultSessionLimits(), raw, req)
 		}); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.SettingsSaveError(w, r, err)
 			return
 		}
 	}

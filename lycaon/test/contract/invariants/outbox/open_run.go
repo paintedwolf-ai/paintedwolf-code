@@ -40,7 +40,6 @@ var runRecords = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/scan/store_contexts.go:bindScanRecipientsTx", Reason: "records which run asked for a scan or its full pass; the scan belongs to the project and goes on without the run"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/store_execution.go:MarkPendingSuperseded", Reason: "moves the record of who asked from a superseded scan to its replacement"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/full_pass.go:BindFullPassRequester", Reason: "records which run asked for a full pass; the pass belongs to the project and goes on without the run"},
-	{Call: "check", Finding: "violation", Key: "internal/worker/sql_landed_change.go:insertLandedChangeTx", Reason: "records a change that is already in the project, and the scan it needs whether or not the run goes on"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Observe", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:BindRun", Reason: "names the run beside the plan of the session, which outlives the run"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:SeedIfMissing", Reason: "names the run beside the plan of the session, which outlives the run"},

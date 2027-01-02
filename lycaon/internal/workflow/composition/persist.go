@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -242,16 +243,21 @@ var (
 	projectPublishLocks   = map[string]*projectPublishLock{}
 )
 
-// LockProject serializes workflow publication commits within one project
-// so concurrent publications cannot both pass trigger or catalog checks.
-func LockProject(ctx context.Context, projectDir string) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+func projectLockKey(projectDir string) string {
 	key := filepath.Clean(projectDir)
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
+	return key
+}
+
+// lockProjectPublish serializes workflow publication commits within one project
+// so concurrent publications cannot both pass trigger or catalog checks.
+func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := projectLockKey(projectDir)
 	projectPublishLocksMu.Lock()
 	entry := projectPublishLocks[key]
 	if entry == nil {
@@ -284,40 +290,68 @@ func LockProject(ctx context.Context, projectDir string) (func(), error) {
 	}
 }
 
-// Publish checks a prepared workflow and writes it under the project's
-// publication lock. Publishing the same workflow twice changes nothing.
+// Publish puts a prepared workflow into the project.
 func (p *Persister) Publish(ctx context.Context, pub Publication) error {
-	unlock, err := LockProject(ctx, pub.ProjectDir)
+	release, err := HoldProjects(ctx, pub.ProjectDir)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer release()
 	if err := p.Check(ctx, pub); err != nil {
 		return err
 	}
-	return pub.Write()
+	return pub.Write(ctx)
 }
 
-// Check reports what keeps a prepared workflow from being published now. It
-// loads every workflow of the project. Its answer holds while the caller keeps
-// the project locked.
-func (p *Persister) Check(ctx context.Context, pub Publication) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// HoldProjects keeps every other publication out of the projects until release
+// is called. What Check found then stays true of the app's own publications.
+func HoldProjects(ctx context.Context, projectDirs ...string) (release func(), err error) {
+	keys := make([]string, len(projectDirs))
+	for i, dir := range projectDirs {
+		keys[i] = projectLockKey(dir)
 	}
-	if err := pub.unmoved(); err != nil {
+	// One order for everyone, so two callers cannot wait for each other.
+	slices.Sort(keys)
+	var held []func()
+	release = func() {
+		for _, unlock := range held {
+			unlock()
+		}
+	}
+	for _, key := range slices.Compact(keys) {
+		unlock, err := lockProjectPublish(ctx, key)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, unlock)
+	}
+	return release, nil
+}
+
+// Check reports what keeps a prepared workflow from being published now.
+func (p *Persister) Check(ctx context.Context, pub Publication) error {
+	if err := pub.Unmoved(ctx); err != nil {
 		return err
 	}
 	return p.checkPublication(&pub)
 }
 
-// Write replaces the workflow file unless it changed after it was read. The
-// caller holds the project's lock and has checked the publication under it.
-func (p Publication) Write() error {
-	return replaceManifest(p.target(), []byte(p.YAML), func(fseffect.Target, fseffect.Result) error { return p.unmoved() })
+// Write puts a checked workflow into the project that its caller holds, over the
+// file it was prepared for and no other. Writing it twice changes nothing.
+func (p Publication) Write(ctx context.Context) error {
+	if err := p.Unmoved(ctx); err != nil {
+		return err
+	}
+	return replaceManifest(p.target(), []byte(p.YAML), func(fseffect.Target, fseffect.Result) error { return p.Unmoved(ctx) })
 }
 
-func (p Publication) unmoved() error {
+// Unmoved fails with ErrManifestMoved unless the project still holds the file
+// that the publication was prepared over, or already the published one.
+func (p Publication) Unmoved(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	current, exists, err := readManifest(p.target())
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"maps"
 	"regexp"
 	"slices"
@@ -14,17 +15,27 @@ import (
 type ApprovalTier string
 
 const (
-	TierReversible   ApprovalTier = "reversible"
-	TierRecoverable  ApprovalTier = "recoverable"
-	TierIrreversible ApprovalTier = "irreversible"
+	TierReversible   ApprovalTier = nativemanifest.TierReversible
+	TierRecoverable  ApprovalTier = nativemanifest.TierRecoverable
+	TierIrreversible ApprovalTier = nativemanifest.TierIrreversible
 )
 
-// validTiers are in order, the hardest to undo last.
-var validTiers = []ApprovalTier{TierReversible, TierRecoverable, TierIrreversible}
+// rank orders the tiers, the hardest to undo last. An unknown tier has none.
+func (t ApprovalTier) rank() int {
+	switch t {
+	case TierReversible:
+		return 1
+	case TierRecoverable:
+		return 2
+	case TierIrreversible:
+		return 3
+	}
+	return 0
+}
 
 // Harder returns the one of two tiers that is harder to undo.
 func (t ApprovalTier) Harder(other ApprovalTier) ApprovalTier {
-	if slices.Index(validTiers, other) > slices.Index(validTiers, t) {
+	if other.rank() > t.rank() {
 		return other
 	}
 	return t
@@ -53,7 +64,7 @@ func (a RowApproval) validate(effect EffectClass, cols map[string]WriteColumnSpe
 		}
 		return nil
 	}
-	if !slices.Contains(validTiers, a.Tier) {
+	if a.Tier.rank() == 0 {
 		return fmt.Errorf("approval has unknown tier %q", a.Tier)
 	}
 	if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Text) == "" {

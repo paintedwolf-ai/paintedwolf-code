@@ -118,7 +118,7 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 			s.responses.Fail(w, wire.ApiErrorCodeSourceWriteConflict, "review settings changed after they were loaded")
 			return
 		}
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaReview, string(scope), projectDir, "updated")
