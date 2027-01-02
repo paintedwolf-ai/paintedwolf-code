@@ -151,10 +151,10 @@ type recordsOnlyBroker struct {
 	sessionID string
 }
 
-func (b *recordsOnlyBroker) Open(_ context.Context, _ string, readonly bool) (*shell.Lease, error) {
+func (b *recordsOnlyBroker) Open(_ context.Context, _ string, _ bool) (*shell.Lease, error) {
 	return &shell.Lease{
 		RootID:        "records",
-		ReadOnly:      readonly,
+		ReadOnly:      true,
 		New:           true,
 		Memory:        true,
 		Records:       true,
