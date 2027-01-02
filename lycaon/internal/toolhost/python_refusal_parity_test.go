@@ -152,10 +152,13 @@ except sqlite3.Error:
 			}
 			var resp portablepython.ToolResponse
 			testutil.FailErr(t, "decode python response", json.Unmarshal([]byte(raw), &resp))
-			if len(resp.DatabaseRefusals) != 1 {
+			if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 1 {
 				t.Fatalf("DatabaseRefusals = %+v, want 1 refusal", resp.DatabaseRefusals)
 			}
-			gotRef := resp.DatabaseRefusals[0]
+			gotRef := resp.DatabaseRefusals.Entries[0]
+			if gotRef.Count != 1 {
+				t.Fatalf("python refusal count = %d, want 1", gotRef.Count)
+			}
 			if gotRef.Code != tcCase.wantCode.String() {
 				t.Fatalf("python refusal code = %q, want %q", gotRef.Code, tcCase.wantCode)
 			}
@@ -237,11 +240,11 @@ except sqlite3.Error:
 		if strings.TrimSpace(resp.Stdout) != "repaired=42" {
 			t.Fatalf("stdout = %q, want repaired=42", resp.Stdout)
 		}
-		if len(resp.DatabaseRefusals) != 1 || resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() {
-			t.Fatalf("DatabaseRefusals = %+v, want 1 COMMAND_RECORDS_READ_ONLY", resp.DatabaseRefusals)
+		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 1 || resp.DatabaseRefusals.Entries[0].Code != policycode.CommandRecordsReadOnly.String() || resp.DatabaseRefusals.Entries[0].Count != 1 {
+			t.Fatalf("DatabaseRefusals = %+v, want 1 COMMAND_RECORDS_READ_ONLY (count 1)", resp.DatabaseRefusals)
 		}
-		if !strings.Contains(resp.DatabaseRefusals[0].Text, "Code: "+policycode.CommandRecordsReadOnly.String()) {
-			t.Fatalf("DatabaseRefusals[0].Text missing Code:\n%s", resp.DatabaseRefusals[0].Text)
+		if !strings.Contains(resp.DatabaseRefusals.Entries[0].Text, "Code: "+policycode.CommandRecordsReadOnly.String()) {
+			t.Fatalf("DatabaseRefusals.Entries[0].Text missing Code:\n%s", resp.DatabaseRefusals.Entries[0].Text)
 		}
 	})
 
@@ -265,7 +268,7 @@ except sqlite3.Error as e:
 		if !strings.Contains(resp.Stdout, "Code: "+policycode.CommandRecordsReadOnly.String()) || !strings.Contains(resp.Stdout, "repaired=42") {
 			t.Fatalf("stdout missing rendered refusal or repaired result:\n%s", resp.Stdout)
 		}
-		if len(resp.DatabaseRefusals) != 0 {
+		if resp.DatabaseRefusals != nil {
 			t.Fatalf("refusal already standing whole in stdout must not repeat in DatabaseRefusals: %+v", resp.DatabaseRefusals)
 		}
 	})
@@ -285,7 +288,7 @@ except sqlite3.Error:
 		if resp.ExitCode != 0 || !resp.CleanCompletion {
 			t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
 		}
-		if len(resp.DatabaseRefusals) != 1 || resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() {
+		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 1 || resp.DatabaseRefusals.Entries[0].Code != policycode.CommandRecordsReadOnly.String() {
 			t.Fatalf("DatabaseRefusals = %+v, want 1 COMMAND_RECORDS_READ_ONLY", resp.DatabaseRefusals)
 		}
 	})
@@ -309,7 +312,7 @@ _ = 1 / 0
 		if !strings.Contains(resp.Stderr, "ZeroDivisionError") {
 			t.Fatalf("stderr missing real cause ZeroDivisionError:\n%s", resp.Stderr)
 		}
-		if len(resp.DatabaseRefusals) != 1 || resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() {
+		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 1 || resp.DatabaseRefusals.Entries[0].Code != policycode.CommandRecordsReadOnly.String() {
 			t.Fatalf("DatabaseRefusals = %+v, want earlier COMMAND_RECORDS_READ_ONLY", resp.DatabaseRefusals)
 		}
 	})
@@ -329,7 +332,7 @@ con.execute("CREATE TABLE forbidden_py(x TEXT)")
 		if !strings.Contains(resp.Stderr, "Code: "+policycode.CommandRecordsReadOnly.String()) || !strings.Contains(resp.Stderr, "State:") {
 			t.Fatalf("uncaught stderr missing full rendered refusal:\n%s", resp.Stderr)
 		}
-		if len(resp.DatabaseRefusals) != 0 {
+		if resp.DatabaseRefusals != nil {
 			t.Fatalf("uncaught refusal already whole in stderr must not repeat in DatabaseRefusals: %+v", resp.DatabaseRefusals)
 		}
 	})
@@ -382,12 +385,12 @@ print("done")
 	if resp.ExitCode != 0 || !resp.CleanCompletion {
 		t.Fatalf("expected clean exit 0, got exit=%d clean=%v", resp.ExitCode, resp.CleanCompletion)
 	}
-	if len(resp.DatabaseRefusals) != 2 {
+	if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 2 {
 		t.Fatalf("DatabaseRefusals = %+v, want 2 refusals in order", resp.DatabaseRefusals)
 	}
-	if resp.DatabaseRefusals[0].Code != policycode.CommandRecordsReadOnly.String() || resp.DatabaseRefusals[1].Code != policycode.CommandDatabaseStopped.String() {
+	if resp.DatabaseRefusals.Entries[0].Code != policycode.CommandRecordsReadOnly.String() || resp.DatabaseRefusals.Entries[1].Code != policycode.CommandDatabaseStopped.String() {
 		t.Fatalf("refusal order = [%s, %s], want [%s, %s]",
-			resp.DatabaseRefusals[0].Code, resp.DatabaseRefusals[1].Code,
+			resp.DatabaseRefusals.Entries[0].Code, resp.DatabaseRefusals.Entries[1].Code,
 			policycode.CommandRecordsReadOnly, policycode.CommandDatabaseStopped)
 	}
 
@@ -407,9 +410,135 @@ except sqlite3.Error:
 	if stop2 != nil {
 		t.Fatalf("two-different-first-printed produced terminal stop: %+v", stop2)
 	}
-	if len(resp2.DatabaseRefusals) != 1 || resp2.DatabaseRefusals[0].Code != policycode.CommandDatabaseStopped.String() {
+	if resp2.DatabaseRefusals == nil || len(resp2.DatabaseRefusals.Entries) != 1 || resp2.DatabaseRefusals.Entries[0].Code != policycode.CommandDatabaseStopped.String() {
 		t.Fatalf("DatabaseRefusals = %+v, want only the unprinted second refusal", resp2.DatabaseRefusals)
 	}
+}
+
+// TestPythonDatabaseRefusalDeduplicationAndCap verifies that repeated database
+// refusals are deduplicated while running (first-seen order with counts) and
+// bounded by the inline output budget with omitted distinct refusals reported.
+func TestPythonDatabaseRefusalDeduplicationAndCap(t *testing.T) {
+	svc := bundledPythonService(t)
+	ctx, parity := newRecordsParityFixture(t)
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+
+	runPy := func(t *testing.T, name, script string) (portablepython.ToolResponse, *toolrejection.ToolReject) {
+		t.Helper()
+		pyArgs := map[string]any{"code": script}
+		runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
+		var terminalStop *toolrejection.ToolReject
+		raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Identity.Agent = "records-parity"
+			tc.Identity.ToolCallID = "call-dedup-" + name
+			tc.Host.Databases = frame
+			tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
+			tc.Effects.RenderRefusal = func(renderCtx context.Context, rej *toolrejection.ToolReject) error {
+				return parity.plane.RejectObservation(renderCtx, "python", "records-parity", pyArgs, rej)
+			}
+			return runner.Run(callCtx, args, tc)
+		})
+		testutil.FailErr(t, "run python "+name, err)
+		var resp portablepython.ToolResponse
+		testutil.FailErr(t, "decode python response "+name, json.Unmarshal([]byte(raw), &resp))
+		return resp, terminalStop
+	}
+
+	t.Run("one-repeated-5000-times", func(t *testing.T) {
+		resp, stop := runPy(t, "repeat-5000", `import os, sqlite3
+from pathlib import Path
+target = Path(os.environ["db"]) / "does-not-exist.db"
+for _ in range(5000):
+    try:
+        sqlite3.connect(target)
+    except sqlite3.Error:
+        pass
+print("ok")
+`)
+		if stop != nil {
+			t.Fatalf("repeat-5000 produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
+		}
+		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 1 || resp.DatabaseRefusals.Omitted != 0 {
+			t.Fatalf("DatabaseRefusals = %+v, want 1 entry and 0 omitted", resp.DatabaseRefusals)
+		}
+		got := resp.DatabaseRefusals.Entries[0]
+		if got.Code != policycode.CommandDatabaseNameUnknown.String() || got.Count != 5000 {
+			t.Fatalf("entry = %+v, want code=%s count=5000", got, policycode.CommandDatabaseNameUnknown)
+		}
+	})
+
+	t.Run("two-different-alternating", func(t *testing.T) {
+		resp, stop := runPy(t, "alternating", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+for _ in range(40):
+    try:
+        con.execute("CREATE TABLE forbidden_py(x TEXT)")
+    except sqlite3.Error:
+        pass
+    try:
+        con.execute("SELECT 1 FROM no_such_table_here")
+    except sqlite3.Error:
+        pass
+print("ok")
+`)
+		if stop != nil {
+			t.Fatalf("alternating produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
+		}
+		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) != 2 || resp.DatabaseRefusals.Omitted != 0 {
+			t.Fatalf("DatabaseRefusals = %+v, want 2 entries and 0 omitted", resp.DatabaseRefusals)
+		}
+		first, second := resp.DatabaseRefusals.Entries[0], resp.DatabaseRefusals.Entries[1]
+		if first.Code != policycode.CommandRecordsReadOnly.String() || first.Count != 40 {
+			t.Fatalf("first entry = %+v, want COMMAND_RECORDS_READ_ONLY count=40", first)
+		}
+		if second.Code != policycode.CommandDatabaseStopped.String() || second.Count != 40 {
+			t.Fatalf("second entry = %+v, want COMMAND_DATABASE_STOPPED count=40", second)
+		}
+	})
+
+	t.Run("distinct-exceeding-cap", func(t *testing.T) {
+		resp, stop := runPy(t, "exceed-cap", `import os, sqlite3
+from pathlib import Path
+con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
+for i in range(120):
+    try:
+        con.execute(f"SELECT 1 FROM no_such_table_exceeding_refusal_budget_cap_{i:04d}")
+    except sqlite3.Error:
+        pass
+print("ok")
+`)
+		if stop != nil {
+			t.Fatalf("exceed-cap produced terminal stop: %+v", stop)
+		}
+		if resp.ExitCode != 0 || !resp.CleanCompletion {
+			t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
+		}
+		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) == 0 || resp.DatabaseRefusals.Omitted == 0 {
+			t.Fatalf("DatabaseRefusals = %+v, want non-empty entries and omitted > 0", resp.DatabaseRefusals)
+		}
+		if len(resp.DatabaseRefusals.Entries)+resp.DatabaseRefusals.Omitted != 120 {
+			t.Fatalf("kept (%d) + omitted (%d) = %d, want 120",
+				len(resp.DatabaseRefusals.Entries), resp.DatabaseRefusals.Omitted,
+				len(resp.DatabaseRefusals.Entries)+resp.DatabaseRefusals.Omitted)
+		}
+		totalBytes := 0
+		for _, entry := range resp.DatabaseRefusals.Entries {
+			totalBytes += len(entry.Text)
+			if entry.Count != 1 {
+				t.Fatalf("distinct entry count = %d, want 1", entry.Count)
+			}
+		}
+		if totalBytes > portablepython.DefaultInlineBudgetBytes {
+			t.Fatalf("retained refusal text bytes = %d, exceeds budget %d", totalBytes, portablepython.DefaultInlineBudgetBytes)
+		}
+	})
 }
 
 // TestPythonEffectsCountsDatabaseOutcomesWithoutDoubleCounting verifies

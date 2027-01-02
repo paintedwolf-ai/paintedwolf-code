@@ -3,6 +3,7 @@ package portablepython
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"maps"
@@ -75,10 +76,68 @@ type workspaceSession struct {
 	used            map[string]bool
 	discardedWrites int
 	unlisted        []shell.UnlistedValue
-	refusals        []DatabaseRefusal
+	refusals        databaseRefusalCollector
 	confirmed       int
 	// records is the call that every connection writes records through.
 	records *shell.RecordRequests
+}
+
+// databaseRefusalCollector deduplicates database refusals by rendered text as
+// they occur during a run, preserving first-seen order and occurrence counts
+// while bounding retained text to the run's inline output budget.
+type databaseRefusalCollector struct {
+	budget        int
+	bytes         int
+	entries       []DatabaseRefusal
+	byText        map[string]int
+	omitted       int
+	omittedHashes map[[16]byte]struct{}
+	uncertain     int
+}
+
+func (c *databaseRefusalCollector) record(ref DatabaseRefusal) {
+	if ref.Text == "" {
+		return
+	}
+	if ref.Uncertain {
+		c.uncertain++
+	}
+	if idx, ok := c.byText[ref.Text]; ok {
+		c.entries[idx].Count++
+		return
+	}
+	limit := c.budget
+	if limit <= 0 {
+		limit = DefaultInlineBudgetBytes
+	}
+	if len(c.entries) > 0 && c.bytes+len(ref.Text) > limit {
+		sum := sha256.Sum256([]byte(ref.Text))
+		var key [16]byte
+		copy(key[:], sum[:16])
+		if _, seen := c.omittedHashes[key]; !seen {
+			if c.omittedHashes == nil {
+				c.omittedHashes = make(map[[16]byte]struct{})
+			}
+			c.omittedHashes[key] = struct{}{}
+			c.omitted++
+		}
+		return
+	}
+	if c.byText == nil {
+		c.byText = make(map[string]int)
+	}
+	c.byText[ref.Text] = len(c.entries)
+	c.entries = append(c.entries, DatabaseRefusal{
+		Code:      ref.Code,
+		Text:      ref.Text,
+		Count:     1,
+		Uncertain: ref.Uncertain,
+	})
+	c.bytes += len(ref.Text)
+}
+
+func (c *databaseRefusalCollector) snapshot() (entries []DatabaseRefusal, omitted, uncertain int) {
+	return slices.Clone(c.entries), c.omitted, c.uncertain
 }
 
 // newWorkspaceSession answers a run's requests from d. A view it cannot serve
@@ -100,7 +159,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	if cs == nil {
 		cs = shell.NewCopyState()
 	}
-	return &workspaceSession{records: d.RecordRequests.Begin(d.ToolCallID), access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: cs, stages: map[string]shell.Staging{}, used: map[string]bool{}}
+	return &workspaceSession{records: d.RecordRequests.Begin(d.ToolCallID), access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: cs, stages: map[string]shell.Staging{}, used: map[string]bool{}, refusals: databaseRefusalCollector{budget: d.RefusalBudgetBytes}}
 }
 
 // frozen reports whether d is a complete view of uniquely named databases.
@@ -236,7 +295,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			ref := s.access.RefusalDetail(s.ctx, rootName, result, err)
 			code, reason = ref.Code, ref.Text
 			if ref.Reject != nil {
-				s.refusals = append(s.refusals, ref)
+				s.refusals.record(ref)
 			}
 		} else if s.access.Refusal != nil {
 			code, reason = s.access.Refusal(err)

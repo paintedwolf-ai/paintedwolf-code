@@ -43,9 +43,13 @@ type pythonReadGroup struct {
 }
 
 type shownOutputIndex struct {
-	streams      [][]string
-	exactHashes  []uint64
-	windowHashes [9][]uint64
+	streams     [][]string
+	probeHashes []uint64
+}
+
+type numberedLineCandidate struct {
+	num  int
+	text string
 }
 
 type sourceFileLine struct {
@@ -95,20 +99,20 @@ func recordPythonSourceDeliveries(
 	if len(groups) == 0 {
 		return
 	}
-	outIdx := buildShownOutputIndex(resp.Stdout, resp.Stderr, groups, true)
-	if len(outIdx.exactHashes) == 0 {
+	outIdx := buildShownOutputIndex(resp.Stdout, resp.Stderr)
+	if len(outIdx.probeHashes) == 0 {
 		return
 	}
 
 	for _, group := range groups {
-		if group.hasFilter && !group.filter.MayMatchExact(outIdx.exactHashes) && !group.filter.MayMatchContained(outIdx.windowHashes) {
+		if group.hasFilter && !group.filter.MayMatch(outIdx.probeHashes) {
 			continue
 		}
 		displayPath, pin, raw, ok := loadPythonReadSource(ctx, tc, roots, rootSpecs, group.rec)
 		if !ok || !utf8.Valid(raw) {
 			continue
 		}
-		matchedRanges := matchShownSourceRuns(raw, group.ranges, outIdx.streams, true)
+		matchedRanges := matchShownSourceRuns(raw, group.ranges, outIdx.streams)
 		if len(matchedRanges) == 0 {
 			continue
 		}
@@ -197,7 +201,63 @@ func splitOutputStreamLines(s string) []string {
 	return rawLines
 }
 
-func buildShownOutputIndex(stdout, stderr string, groups []pythonReadGroup, allowContained bool) shownOutputIndex {
+func numberedLineCandidates(outLine string) []numberedLineCandidate {
+	var cands []numberedLineCandidate
+	add := func(num int, text string) {
+		for _, existing := range cands {
+			if existing.num == num && existing.text == text {
+				return
+			}
+		}
+		cands = append(cands, numberedLineCandidate{num: num, text: text})
+	}
+	for i := 0; i < len(outLine); {
+		if outLine[i] < '0' || outLine[i] > '9' {
+			i++
+			continue
+		}
+		start := i
+		for i < len(outLine) && outLine[i] >= '0' && outLine[i] <= '9' {
+			i++
+		}
+		rest := outLine[i:]
+		if len(rest) == 0 {
+			continue
+		}
+		num, err := strconv.Atoi(outLine[start:i])
+		if err != nil {
+			continue
+		}
+		switch rest[0] {
+		case '\t':
+			add(num, rest[1:])
+		case ':', '|':
+			add(num, rest[1:])
+			if len(rest) > 1 && (rest[1] == ' ' || rest[1] == '\t') {
+				add(num, rest[2:])
+			}
+		case ' ':
+			add(num, rest[1:])
+			trimmed := strings.TrimLeft(rest, " ")
+			if len(trimmed) > 0 && (trimmed[0] == '|' || trimmed[0] == ':') {
+				after := trimmed[1:]
+				add(num, after)
+				if len(after) > 0 && (after[0] == ' ' || after[0] == '\t') {
+					add(num, after[1:])
+				}
+			} else if trimmed != rest[1:] {
+				add(num, trimmed)
+			}
+		case ')', ']':
+			if len(rest) > 1 && (rest[1] == ' ' || rest[1] == '\t') {
+				add(num, rest[2:])
+			}
+		}
+	}
+	return cands
+}
+
+func buildShownOutputIndex(stdout, stderr string) shownOutputIndex {
 	var idx shownOutputIndex
 	for _, s := range []string{stdout, stderr} {
 		if lines := splitOutputStreamLines(s); len(lines) > 0 {
@@ -207,57 +267,23 @@ func buildShownOutputIndex(stdout, stderr string, groups []pythonReadGroup, allo
 	if len(idx.streams) == 0 {
 		return idx
 	}
-	seenExact := make(map[uint64]struct{})
-	var alnumOutLines []string
+	seen := make(map[uint64]struct{})
+	addProbe := func(s string) {
+		if !pythondocuments.HasLetterOrDigit(s) {
+			return
+		}
+		h := pythondocuments.LineHash(s)
+		if _, ok := seen[h]; !ok {
+			seen[h] = struct{}{}
+			idx.probeHashes = append(idx.probeHashes, h)
+		}
+	}
 	for _, lines := range idx.streams {
 		for _, line := range lines {
-			if !pythondocuments.HasLetterOrDigit(line) {
-				continue
+			addProbe(line)
+			for _, cand := range numberedLineCandidates(line) {
+				addProbe(cand.text)
 			}
-			alnumOutLines = append(alnumOutLines, line)
-			h := pythondocuments.LineHash(line)
-			if _, ok := seenExact[h]; !ok {
-				seenExact[h] = struct{}{}
-				idx.exactHashes = append(idx.exactHashes, h)
-			}
-		}
-	}
-	if len(idx.exactHashes) == 0 || !allowContained {
-		return idx
-	}
-
-	var neededShort uint8
-	needLong := false
-	for _, g := range groups {
-		if !g.hasFilter {
-			continue
-		}
-		neededShort |= g.filter.ShortMask()
-		if g.filter.HasLong() {
-			needLong = true
-		}
-	}
-	addWindowHashes := func(k int) {
-		seen := make(map[uint64]struct{})
-		for _, line := range alnumOutLines {
-			if len(line) < k {
-				continue
-			}
-			for i := 0; i+k <= len(line); i++ {
-				h := pythondocuments.LineHash(line[i : i+k])
-				if _, ok := seen[h]; !ok {
-					seen[h] = struct{}{}
-					idx.windowHashes[k] = append(idx.windowHashes[k], h)
-				}
-			}
-		}
-	}
-	if needLong {
-		addWindowHashes(8)
-	}
-	for k := 1; k <= 7; k++ {
-		if neededShort&(1<<(k-1)) != 0 {
-			addWindowHashes(k)
 		}
 	}
 	return idx
@@ -352,34 +378,35 @@ func parseSourceFileLines(raw []byte, deliveredRanges []pythondocuments.ByteRang
 	return lines
 }
 
-func lineMatchesOutput(outLine, fileText string, allowContained bool) bool {
+func lineMatchesShown(outLine string, cands []numberedLineCandidate, k int, fileText string) bool {
 	if outLine == fileText {
 		return true
 	}
-	if allowContained && len(fileText) > 0 && len(outLine) > len(fileText) {
-		return strings.Contains(outLine, fileText)
+	for _, c := range cands {
+		if (c.num == k+1 || c.num == k) && c.text == fileText {
+			return true
+		}
 	}
 	return false
 }
 
 // matchShownSourceRuns finds every consecutive run of delivered whole lines in
-// raw that stands in the shown output streams. Lines without a letter or digit
-// never start or form a run on their own.
-func matchShownSourceRuns(raw []byte, deliveredRanges []pythondocuments.ByteRange, streams [][]string, allowContained bool) []pythondocuments.ByteRange {
+// raw that stands in the shown output streams, either verbatim or carrying that
+// line's number (1-based or 0-based) followed by separators and the whole line.
+// Lines without a letter or digit never start or form a run on their own.
+func matchShownSourceRuns(raw []byte, deliveredRanges []pythondocuments.ByteRange, streams [][]string) []pythondocuments.ByteRange {
 	fileLines := parseSourceFileLines(raw, deliveredRanges)
 	if len(fileLines) == 0 {
 		return nil
 	}
 	exactMap := make(map[string][]int)
-	var alnumLines []int
 	for k, fl := range fileLines {
 		if !fl.delivered || !fl.hasAlnum {
 			continue
 		}
 		exactMap[fl.text] = append(exactMap[fl.text], k)
-		alnumLines = append(alnumLines, k)
 	}
-	if len(alnumLines) == 0 {
+	if len(exactMap) == 0 {
 		return nil
 	}
 
@@ -387,9 +414,10 @@ func matchShownSourceRuns(raw []byte, deliveredRanges []pythondocuments.ByteRang
 	for _, outLines := range streams {
 		active := make(map[int]int)
 		for _, outLine := range outLines {
+			cands := numberedLineCandidates(outLine)
 			nextActive := make(map[int]int)
 			for k, startK := range active {
-				if k+1 < len(fileLines) && fileLines[k+1].delivered && lineMatchesOutput(outLine, fileLines[k+1].text, allowContained) {
+				if k+1 < len(fileLines) && fileLines[k+1].delivered && lineMatchesShown(outLine, cands, k+1, fileLines[k+1].text) {
 					if prev, exists := nextActive[k+1]; !exists || startK < prev {
 						nextActive[k+1] = startK
 					}
@@ -402,10 +430,18 @@ func matchShownSourceRuns(raw []byte, deliveredRanges []pythondocuments.ByteRang
 					nextActive[k] = k
 				}
 			}
-			if allowContained && len(outLine) > 0 {
-				for _, k := range alnumLines {
-					ft := fileLines[k].text
-					if len(outLine) > len(ft) && strings.Contains(outLine, ft) {
+			for _, c := range cands {
+				if c.num >= 1 && c.num-1 < len(fileLines) {
+					k := c.num - 1
+					if fl := fileLines[k]; fl.delivered && fl.hasAlnum && fl.text == c.text {
+						if _, exists := nextActive[k]; !exists {
+							nextActive[k] = k
+						}
+					}
+				}
+				if c.num >= 0 && c.num < len(fileLines) {
+					k := c.num
+					if fl := fileLines[k]; fl.delivered && fl.hasAlnum && fl.text == c.text {
 						if _, exists := nextActive[k]; !exists {
 							nextActive[k] = k
 						}
