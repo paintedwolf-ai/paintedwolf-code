@@ -72,7 +72,7 @@ func TestDetachedExternalLaunchAfterEvaluationRecordsObservation(t *testing.T) {
 	// The detached job waits on a native read of the FIFO until AFTER the
 	// foreground call has returned and settled its window, then launches an
 	// external process.
-	src := fmt.Sprintf("(read _ < %s; external -- /bin/sh -c true) &", strconv.Quote(fifo))
+	src := fmt.Sprintf("head -n 1 %s && external -- /bin/sh -c true &", strconv.Quote(fifo))
 	out, err := f.call(t, t.Context(), src)
 	testutil.FailErr(t, "launch detached delayed external job", err)
 	outcome := decodeOutcome(t, out)
