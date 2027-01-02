@@ -122,6 +122,11 @@ func TestWorkerReportRefusesAResultThatIsNotTheWorkersEarlier(t *testing.T) {
 	if record != nil || !errors.As(err, &reject) || reject.Code != policycode.CompleteLegResultNotEarlier {
 		t.Fatalf("foreign result citation accepted: %+v, %v", record, err)
 	}
+	// CheckDelivery must not clear CitedResults on SettleCitedResults refusal and
+	// trigger a spurious second refusal from AcceptWorkerReport.
+	if strings.Contains(err.Error(), "\n\n") {
+		t.Fatalf("expected single refusal from SettleCitedResults, got combined error: %v", err)
+	}
 }
 
 // A delivery takes the handle of every settled result, and no other kind of

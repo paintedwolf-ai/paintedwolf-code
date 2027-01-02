@@ -29,12 +29,12 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 		},
 		{
 			name:      "grep searches folder not pattern",
-			cmd:       "grep site/index.html other",
+			cmd:       "grep -r site/index.html other",
 			wantReads: []string{"other"},
 		},
 		{
 			name:      "grep searches landed folder",
-			cmd:       "grep hello site",
+			cmd:       "grep -r hello site",
 			wantReads: []string{"site", "site/index.html"},
 		},
 		{
@@ -66,10 +66,15 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out := &tools.ToolInvocationOut{}
-			out.MarkPendingLanding()
+			var programOut *tools.ToolInvocationOut
 			f := programtest.New(t, programtest.Options{
-				Context: func(_ string, tctx *tools.ToolContext) { tctx.Effects.Out = out },
+				Context: func(_ string, tctx *tools.ToolContext) {
+					tctx.Host.RecordRequestsInto = func(out *tools.ToolInvocationOut) tools.RecordRequestSink {
+						programOut = out
+						out.MarkPendingLanding()
+						return nil
+					}
+				},
 			})
 			testutil.FailErr(t, "mkdir site", os.MkdirAll(filepath.Join(f.Dir, "site"), 0o755))
 			testutil.FailErr(t, "mkdir other", os.MkdirAll(filepath.Join(f.Dir, "other"), 0o755))
@@ -80,7 +85,10 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 			_, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": tc.cmd}, tool.Run)
 			testutil.FailErr(t, "run "+tc.cmd, err)
 
-			got := out.ReadsAfterPendingLanding()
+			if programOut == nil {
+				t.Fatalf("%s: programOut was not bound", tc.cmd)
+			}
+			got := programOut.ReadsAfterPendingLanding()
 			slices.Sort(got)
 			want := slices.Clone(tc.wantReads)
 			slices.Sort(want)

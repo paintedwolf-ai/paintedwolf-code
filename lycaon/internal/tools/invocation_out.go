@@ -275,6 +275,14 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Command.Started = o.Command.Started || child.Command.Started
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
+		if child.pendingLanding {
+			o.pendingLanding = true
+		}
+		for _, p := range child.readsAfterPendingLanding {
+			if p != "" && !slices.Contains(o.readsAfterPendingLanding, p) {
+				o.readsAfterPendingLanding = append(o.readsAfterPendingLanding, p)
+			}
+		}
 	}
 }
 

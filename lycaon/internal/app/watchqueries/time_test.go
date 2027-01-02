@@ -316,3 +316,36 @@ func TestALookGoesOnInsideASkippedHour(t *testing.T) {
 		t.Fatalf("read %v, want %v", got, want)
 	}
 }
+
+// A watch on worker_rounds wakes and fires when one of the tables its reader
+// consults (such as wait_leases) advances.
+func TestWatchFiresOnChangeInPreviouslyMissingTable(t *testing.T) {
+	f := newWatchEngineFixture(t)
+	var settled int64
+	f.tools.Host.RecordReaders.WorkerRounds = func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.WorkerRoundsRow{{
+			WorkerId: "w-1",
+			Round:    new(int64(1)),
+			Seq:      new(int64(1)),
+			Settled:  new(settled),
+		}}, nil, nil
+	}
+	_, refusal := f.register(t, queryengine.RegisterInput{
+		WatchID: "rounds-wait-lease",
+		Request: sqlshape.AnalyzeRequest{
+			Mode: sqlshape.ModePredicate,
+			SQL:  "SELECT worker_id, round FROM worker_rounds WHERE settled = 1",
+		},
+	})
+	if refusal != nil || len(f.fired) != 0 {
+		t.Fatalf("registration: refusal %v, deliveries %+v", refusal, f.fired)
+	}
+	settled = 1
+	f.engine.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "wait_leases", ProjectID: f.route.ProjectID})
+	var wg sync.WaitGroup
+	f.engine.StartEvaluations(t.Context(), &wg)
+	wg.Wait()
+	if len(f.fired) != 1 {
+		t.Fatalf("after wait_leases advance: %d deliveries, want 1", len(f.fired))
+	}
+}

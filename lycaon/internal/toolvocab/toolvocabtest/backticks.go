@@ -474,7 +474,7 @@ func (v *BacktickVocab) classifyToolOrCall(s string) (BacktickKind, string, bool
 		if v.catalog.KnownName(callee) || v.operations[callee] || v.retiredTools[callee] || v.commands[callee] {
 			return BacktickToolOrOperation, "tool call example", true
 		}
-		if rel, ok := recordrelations.Lookup(recordrelations.Name(callee)); ok && len(rel.Arguments) > 0 {
+		if rel, ok := recordrelations.Lookup(callee); ok && len(rel.Arguments) > 0 {
 			return BacktickToolOrOperation, "record relation call example", true
 		}
 		return BacktickUnclassified, fmt.Sprintf("unknown callable %q in call span", callee), true

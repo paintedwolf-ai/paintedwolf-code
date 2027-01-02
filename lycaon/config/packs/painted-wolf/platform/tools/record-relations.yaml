@@ -839,7 +839,11 @@ relations:
       revision_scope: session
       revision_inputs:
         - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_reads, contract: transactional }
         - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_reply_requests, contract: transactional }
+        - { store: main, table: worker_result_dispositions, contract: transactional }
+        - { store: main, table: worker_results, contract: transactional }
         - { store: main, table: worker_rounds, contract: transactional }
         - { store: main, table: workers, contract: transactional }
         - { store: main, table: worker_round_openings, contract: transactional }
