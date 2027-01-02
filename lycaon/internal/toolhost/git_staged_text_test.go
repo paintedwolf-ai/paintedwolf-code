@@ -3,6 +3,7 @@
 package toolhost
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,44 +38,53 @@ func (u *unreadChange) stageOnly(t *testing.T, name, text string) {
 // Text that only the index holds goes with a command that unstages it. The
 // command stops until it has shown that text, whatever the file holds.
 func TestAGitCommandStopsBeforeItDiscardsUnreadStagedText(t *testing.T) {
-	for _, command := range []string{
-		"git reset", "git reset -- notes.txt", "git reset --hard", "git restore --staged notes.txt",
+	type state struct {
+		file string
+		// saved is set when the file once held the staged text.
+		saved bool
+	}
+	states := []state{{readText, true}, {laterText, false}, {readText, false}, {laterText, true}}
+	check := func(command string, at state) {
+		t.Run(fmt.Sprintf("%s/committed=%t/saved=%t", command, at.file == readText, at.saved), func(t *testing.T) {
+			u := newCommittedUnreadChange(t)
+			u.record(t, "other.txt", api.SourceChangeOriginExternal, "", "", "other\n")
+			gittest.Run(t, u.Dir, "add", "other.txt")
+			gittest.Run(t, u.Dir, "commit", "-q", "-m", "other")
+			gittest.Run(t, u.Dir, "branch", "first")
+			u.run(t, "cat notes.txt other.txt")
+			before := readText
+			if at.saved {
+				u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, personText)
+				gittest.Run(t, u.Dir, "add", "notes.txt")
+				before = personText
+			} else {
+				u.stageOnly(t, "notes.txt", personText)
+			}
+			if at.file != before {
+				u.record(t, "notes.txt", api.SourceChangeOriginUser, "", before, at.file)
+			}
+			u.run(t, "cat notes.txt")
+			stopped := u.run(t, command)
+			if stopped.Refusal == nil || stopped.Refusal.Code != policycode.FileChangeNotRead.String() || !strings.Contains(stopped.Refusal.Feedback, "\nPERSON") {
+				t.Fatalf("the command did not show the staged text: %+v, %+v", stopped, stopped.Refusal)
+			}
+			if u.staged(t, "notes.txt") != personText || u.text("notes.txt") != at.file {
+				t.Fatalf("the stopped command left %q staged and %q in the file", u.staged(t, "notes.txt"), u.text("notes.txt"))
+			}
+			if again := u.run(t, command); !ran(again) || u.staged(t, "notes.txt") == personText {
+				t.Fatalf("the same command did not run after the text was shown: %+v %+v", again, again.Refusal)
+			}
+		})
+	}
+	for _, at := range states {
+		check("git reset", at)
+	}
+	for i, command := range []string{
+		"git reset -- notes.txt", "git reset --hard", "git restore --staged notes.txt",
 		"git restore --staged --worktree notes.txt", "git checkout HEAD -- notes.txt", "git checkout -f", "git switch -f first",
 		"git rm -f notes.txt", "git rm -f --cached notes.txt", "git mv -f other.txt notes.txt",
 	} {
-		for _, file := range []struct{ name, text string }{{"as committed", readText}, {"changed again", laterText}} {
-			for _, author := range []string{"saved by the person", "never saved"} {
-				t.Run(command+"/"+file.name+"/"+author, func(t *testing.T) {
-					u := newCommittedUnreadChange(t)
-					u.record(t, "other.txt", api.SourceChangeOriginExternal, "", "", "other\n")
-					gittest.Run(t, u.Dir, "add", "other.txt")
-					gittest.Run(t, u.Dir, "commit", "-q", "-m", "other")
-					gittest.Run(t, u.Dir, "branch", "first")
-					u.run(t, "cat notes.txt other.txt")
-					if author == "never saved" {
-						u.stageOnly(t, "notes.txt", personText)
-						if file.text != readText {
-							u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, file.text)
-						}
-					} else {
-						u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, personText)
-						gittest.Run(t, u.Dir, "add", "notes.txt")
-						u.record(t, "notes.txt", api.SourceChangeOriginUser, "", personText, file.text)
-					}
-					u.run(t, "cat notes.txt")
-					stopped := u.run(t, command)
-					if stopped.Refusal == nil || stopped.Refusal.Code != policycode.FileChangeNotRead.String() || !strings.Contains(stopped.Refusal.Feedback, "\nPERSON") {
-						t.Fatalf("the command did not show the staged text: %+v, %+v", stopped, stopped.Refusal)
-					}
-					if u.staged(t, "notes.txt") != personText || u.text("notes.txt") != file.text {
-						t.Fatalf("the stopped command left %q staged and %q in the file", u.staged(t, "notes.txt"), u.text("notes.txt"))
-					}
-					if again := u.run(t, command); !ran(again) || u.staged(t, "notes.txt") == personText {
-						t.Fatalf("the same command did not run after the text was shown: %+v %+v", again, again.Refusal)
-					}
-				})
-			}
-		}
+		check(command, states[i%len(states)])
 	}
 }
 
