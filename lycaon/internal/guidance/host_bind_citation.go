@@ -10,6 +10,24 @@ import (
 
 // bindLooseCitation binds an unverifiable citation to a unique matching ledger record.
 func bindLooseCitation(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, res evidence.Resolution) evidence.Resolution {
+	bound := bindLooseCitationAsWritten(roots, finding, ev, res)
+	if bound.Verdict != evidence.VerdictUnverifiable {
+		return bound
+	}
+	if decoded, ok := evidence.DecodeEscapedExcerpt(finding.Excerpt); ok {
+		decodedFinding := finding
+		decodedFinding.Excerpt = decoded
+		if decodedBound := bindLooseCitationAsWritten(roots, decodedFinding, ev, res); decodedBound.Verdict != evidence.VerdictUnverifiable {
+			if decodedBound.Verdict.Grounded() {
+				decodedBound.Excerpt = decoded
+			}
+			return decodedBound
+		}
+	}
+	return bound
+}
+
+func bindLooseCitationAsWritten(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, res evidence.Resolution) evidence.Resolution {
 	candidates := ledgerRecordsMatching(roots, finding, ev)
 	switch len(candidates) {
 	case 0:

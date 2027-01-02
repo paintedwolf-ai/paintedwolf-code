@@ -436,26 +436,31 @@ func dropUnobservedLines(report *WorkerCompletionReport, roots evidence.Citation
 	return dropped
 }
 
-// applyLineCorrections writes host-corrected lines back onto the citations
-// they resolved; resolutions are index-aligned with workerReportCitations.
+// applyLineCorrections writes host-corrected lines and decoded excerpts back
+// onto the citations they resolved; resolutions are index-aligned with
+// workerReportCitations.
 func applyLineCorrections(report *WorkerCompletionReport, resolutions []evidence.Resolution) int {
 	next, corrected := 0, 0
-	correct := func(line *int) {
+	correct := func(line *int, excerpt *string) {
 		if next < len(resolutions) {
-			if res := resolutions[next]; res.LineCorrectedFrom != 0 {
+			res := resolutions[next]
+			if res.LineCorrectedFrom != 0 {
 				*line = res.Line
 				corrected++
+			}
+			if res.Verdict.Grounded() && *excerpt != "" && res.Excerpt != "" && res.Excerpt != strings.TrimSpace(*excerpt) {
+				*excerpt = res.Excerpt
 			}
 		}
 		next++
 	}
 	for i := range report.Findings {
-		correct(&report.Findings[i].Line)
+		correct(&report.Findings[i].Line, &report.Findings[i].Excerpt)
 	}
 	if report.CoverageReview != nil {
 		for a := range report.CoverageReview.Assessments {
 			for c := range report.CoverageReview.Assessments[a].CitedEvidence {
-				correct(&report.CoverageReview.Assessments[a].CitedEvidence[c].Line)
+				correct(&report.CoverageReview.Assessments[a].CitedEvidence[c].Line, &report.CoverageReview.Assessments[a].CitedEvidence[c].Excerpt)
 			}
 		}
 	}

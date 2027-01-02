@@ -50,7 +50,6 @@ schema:
                   description: Identifier of the obligation.
               cited_evidence:
                 type: array
-                maxItems: 12
                 description: Evidence references backing this assessment.
                 items:
                   type: object
@@ -97,8 +96,7 @@ schema:
       description: What the coordinator reads first, and whole. No file dumps. One too long for its context is refused with the limit.
     findings:
       type: array
-      maxItems: 12
-      description: Strongest source citations or observed non-source handles — not an inventory.
+      description: Source citations or observed non-source handles, strongest first.
       items:
         type: object
         properties:
@@ -139,26 +137,22 @@ schema:
         additionalProperties: false
     cited_urls:
       type: array
-      maxItems: 12
       items:
         type: string
       description: Exact URLs your web tools returned.
     cited_results:
       type: array
-      maxItems: 12
       items:
         type: string
         pattern: '^(migrated-result-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       description: Results you delivered in earlier rounds that this report builds on, by the handles your round lists. Leave it out in your first round; tool results are cited in findings. Historical evidence only; a claim about current source still cites a fresh observation.
     objectives_met:
       type: array
-      maxItems: 12
       items:
         type: string
       description: Short narrative bullets — no path:line or URLs.
     remaining_risk:
       type: array
-      maxItems: 12
       items:
         type: string
       description: Residual risk or proof gap.

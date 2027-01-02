@@ -451,6 +451,9 @@ func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindin
 	finding.Evidence = ""
 	res := resolveCitationAsNamed(roots, finding, ev)
 	rec, ok := evidence.ResolveHandle(ev, res.Handle)
+	if res.Excerpt != "" {
+		finding.Excerpt = res.Excerpt
+	}
 	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 || !holdsQuotation(rec, res.Path, finding) {
 		return evidence.Resolution{}, false
 	}
