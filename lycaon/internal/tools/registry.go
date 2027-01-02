@@ -360,8 +360,6 @@ type InvocationSource struct {
 	AskMode             bool
 	ProjectSourceBranch sourcebranch.ID
 	ProjectRootBranches map[string]sourcebranch.ID
-	// ModelSourceContext is the source context of the request that proposed this call.
-	ModelSourceContext *api.SourceContext
 	// EditorReadBases freezes reads known before this response; accepted writes advance it.
 	EditorReadBases *AgentReadBases
 	Roots           []projectroot.RootRef

@@ -291,7 +291,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	}
 	ready = true
 	staged := &Replacement{result: result, close: cleanup}
-	staged.publish = func() (Result, error) {
+	staged.publish = func(folderSync) (Result, error) {
 		unlock := lockTarget(req.Location)
 		defer unlock()
 		mode, err := req.resolvedMode(windowsTarget{parent: parent, name: parent.name})
