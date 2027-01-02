@@ -317,40 +317,38 @@ func TestALookGoesOnInsideASkippedHour(t *testing.T) {
 	}
 }
 
-// A watch on worker_rounds wakes and fires when one of the tables its reader
-// consults (such as wait_leases) advances.
+// A watch on notes wakes and fires when one of the tables its reader consults
+// (such as landed_changes) advances.
 func TestWatchFiresOnChangeInPreviouslyMissingTable(t *testing.T) {
 	f := newWatchEngineFixture(t)
-	var settled int64
-	f.tools.Host.RecordReaders.WorkerRounds = func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
-		return []recordrelations.WorkerRoundsRow{{
-			WorkerId: "w-1",
-			Round:    new(int64(1)),
-			Seq:      new(int64(1)),
-			Settled:  new(settled),
+	text := "pending"
+	f.tools.Host.RecordReaders.Notes = func(context.Context, recordrelations.Request) ([]recordrelations.NotesRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.NotesRow{{
+			NoteId: "note-1",
+			Text:   text,
 		}}, nil, nil
 	}
 	_, refusal := f.register(t, queryengine.RegisterInput{
-		WatchID: "rounds-wait-lease",
+		WatchID: "notes-landed-changes",
 		Request: sqlshape.AnalyzeRequest{
 			Mode: sqlshape.ModeSatisfied,
-			SQL:  "SELECT worker_id, round FROM worker_rounds WHERE settled = 1",
+			SQL:  "SELECT note_id FROM notes WHERE text = 'ready'",
 		},
 	})
 	if refusal != nil || len(f.fired) != 0 {
 		t.Fatalf("registration: refusal %v, deliveries %+v", refusal, f.fired)
 	}
-	settled = 1
+	text = "ready"
 	_, err := f.store.ExecContext(t.Context(), `
 INSERT INTO watch_table_revisions (table_name, revision)
-VALUES ('wait_leases', 1)
+VALUES ('landed_changes', 1)
 ON CONFLICT(table_name) DO UPDATE SET revision = revision + 1`)
-	testutil.FailErr(t, "advance wait_leases revision", err)
-	f.engine.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "wait_leases", ProjectID: f.route.ProjectID})
+	testutil.FailErr(t, "advance landed_changes revision", err)
+	f.engine.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "landed_changes", ProjectID: f.route.ProjectID})
 	var wg sync.WaitGroup
 	f.engine.StartEvaluations(t.Context(), &wg)
 	wg.Wait()
 	if len(f.fired) != 1 {
-		t.Fatalf("after wait_leases advance: %d deliveries, want 1", len(f.fired))
+		t.Fatalf("after landed_changes advance: %d deliveries, want 1", len(f.fired))
 	}
 }
