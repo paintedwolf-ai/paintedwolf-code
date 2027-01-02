@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -236,8 +237,8 @@ func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
 		if rec.ToolCallID != "call-9" {
 			t.Fatalf("record[%d] tool_call_id=%q want call-9", i, rec.ToolCallID)
 		}
-		if rec.ToolName != "promote_overlay" {
-			t.Fatalf("record[%d] tool_name=%q want promote_overlay", i, rec.ToolName)
+		if rec.ToolName != toolcontract.ToolCommand {
+			t.Fatalf("record[%d] tool_name=%q want %q", i, rec.ToolName, toolcontract.ToolCommand)
 		}
 		if rec.JobID != "job-feed" {
 			t.Fatalf("record[%d] job_id=%q want job-feed", i, rec.JobID)

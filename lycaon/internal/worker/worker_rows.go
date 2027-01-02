@@ -568,6 +568,7 @@ type storedStart struct {
 	New     workerrecords.WorkerSpec `json:"new"`
 
 	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
+	Reviewed api.ResultWorkerState        `json:"reviewed,omitzero"`
 	Review   *storedReview                `json:"review,omitempty"`
 	Handover []scratch.HandoverEntry      `json:"handover,omitempty"`
 	OpID     string                       `json:"op_id"`
@@ -608,7 +609,7 @@ type storedReview struct {
 func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
-		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, Handover: p.Handover, OpID: p.opID,
+		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, Reviewed: p.Reviewed, Handover: p.Handover, OpID: p.opID,
 		Host: hostOf(t),
 	}
 	if p.Review != nil {
@@ -630,7 +631,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 		return errors.New("prepared worker start is incomplete")
 	}
 	*p = PreparedStart{
-		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, Handover: in.Handover, opID: in.OpID,
+		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, Reviewed: in.Reviewed, Handover: in.Handover, opID: in.OpID,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}
