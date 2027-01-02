@@ -1,5 +1,7 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { disclosureToggle } from "../../test/transcript-disclosure-fixture.ts";
 import type { Message, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { AssistantChatTurn } from "./AssistantChatTurn.tsx";
@@ -497,8 +499,7 @@ describe("AssistantChatTurn checks in grounded dropdown", () => {
       controller.attachStream(container.querySelector<HTMLElement>(".den-chat-stream")!);
 
       const chicklet = screen.getByTestId("citation-evidence-chicklet");
-      const toggle = chicklet.querySelector<HTMLButtonElement>("button")!;
-      fireEvent.click(toggle);
+      flush(() => disclosureToggle(chicklet).click());
 
       const sources = screen.getByTestId("citation-evidence-chicklet-panel");
       const checks = screen.getByTestId("citation-evidence-checks");

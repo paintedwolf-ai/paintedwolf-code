@@ -3,7 +3,7 @@ import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { CitationEvidenceChicklet } from "./CitationEvidenceChicklet.tsx";
-import { createNoticeReporter, NoticeProvider } from "../../notices/notice-reporter.tsx";
+import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import {
   createTranscriptViewportController,
   registerTranscriptViewport,
@@ -178,14 +178,14 @@ describe("CitationEvidenceChicklet", () => {
   });
 
   it("renders checks after sources when expanded, omits internal bookkeeping, and notifies when a check call is missing", async () => {
-    const reporter = createNoticeReporter();
-    const publishSpy = vi.spyOn(reporter, "publish");
+    const publishSpy = vi.fn();
+    const reporter = { reportError: vi.fn(), publish: publishSpy };
     const controller = createTranscriptViewportController({ sessionId: () => "s1" });
     const release = registerTranscriptViewport(controller);
     vi.spyOn(controller, "revealAnchor").mockResolvedValue("missing");
     try {
       const { container } = render(() => (
-        <NoticeProvider reporter={reporter}>
+        <NoticeReporterProvider reporter={reporter}>
           <div class="den-chat-stream" data-session-id="s1">
             <CitationEvidenceChicklet
               grounding={{
@@ -264,7 +264,7 @@ describe("CitationEvidenceChicklet", () => {
               revealSessionId="s1"
             />
           </div>
-        </NoticeProvider>
+        </NoticeReporterProvider>
       ));
       controller.attachStream(container.querySelector<HTMLElement>(".den-chat-stream")!);
 
