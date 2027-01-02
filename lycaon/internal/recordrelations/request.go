@@ -274,14 +274,19 @@ func plainNumbers(v any) any {
 	return v
 }
 
-// HostOwnedError reports a write that named a host-owned column or rowid alias
-// (COMMAND_DATABASE_HOST_OWNED).
+// HostOwnedError reports a write that named one or more host-owned columns or
+// rowid aliases (COMMAND_DATABASE_HOST_OWNED).
 type HostOwnedError struct {
-	Table  string
-	Column string
+	Table   string
+	Column  string
+	Columns []string
+	Allowed []string
 }
 
 func (e *HostOwnedError) Error() string {
+	if len(e.Columns) > 1 {
+		return fmt.Sprintf("host-owned columns %s (%s) cannot be written", e.Table, strings.Join(e.Columns, ", "))
+	}
 	return fmt.Sprintf("host-owned column %s.%s cannot be written", e.Table, e.Column)
 }
 

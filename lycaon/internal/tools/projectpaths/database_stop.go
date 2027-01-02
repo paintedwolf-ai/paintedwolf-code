@@ -149,7 +149,18 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.DatabaseHostOwned:
 		if hostOwned, ok := shell.DatabaseHostOwnedRefusal(err); ok {
 			data["database_relation"] = hostOwned.Table
-			data["database_column"] = hostOwned.Column
+			if len(hostOwned.Columns) > 0 {
+				data["database_column"] = strings.Join(hostOwned.Columns, ", ")
+			} else {
+				data["database_column"] = hostOwned.Column
+			}
+			if len(hostOwned.Allowed) > 0 {
+				allowed := make([]string, len(hostOwned.Allowed))
+				for i, c := range hostOwned.Allowed {
+					allowed[i] = codeSpan(c)
+				}
+				data["database_columns"] = allowed
+			}
 		}
 		code = policycode.CommandDatabaseHostOwned
 	case shell.PlanInvalid:

@@ -46,6 +46,38 @@ func DeviceDatabaseOperand(paths *ProgramPaths, args []string) (string, bool) {
 	return opts.Operand, true
 }
 
+// MissingReadOnlyDatabaseFile reports whether args invoke sqlite3 -readonly on
+// a workspace path where no file exists. Such a call cannot open a device
+// database and is answered by the native database owner with the databases that
+// exist rather than as an external program.
+func MissingReadOnlyDatabaseFile(paths *ProgramPaths, args []string) bool {
+	if paths == nil {
+		return false
+	}
+	opts, err := shell.Parse(args)
+	if err != nil || !opts.ReadOnly {
+		return false
+	}
+	operand := opts.Operand
+	if operand == "" || operand == ":memory:" || IsNullOperand(operand) || DatabaseAddress(paths, operand) {
+		return false
+	}
+	if decoded, uri := databaseURI(operand); uri {
+		operand = decoded
+	}
+	bound, err := paths.Bind(context.Background(), operand, false)
+	if err != nil {
+		return false
+	}
+	root, err := bound.openRoot()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	_, err = root.Stat(bound.exactRelative)
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // CheckDeviceDatabase consults held metadata only for the decoded file
 // operand. Resolution here must neither create the file nor issue a grant.
 func (p *ProgramPaths) CheckDeviceDatabase(ctx context.Context, argv []string) error {

@@ -334,6 +334,25 @@ var recordDatabaseFacts = []struct {
 	{ReaderFactCoordinationRecords, recordrelations.Workers},
 }
 
+func formatFolderDatabases(host HostFacts, view readerView) string {
+	if !host.FolderDatabase || !view.queriesDatabases() {
+		return ""
+	}
+	if len(host.FolderDatabases) == 0 {
+		return "`\"$db/<folder>.db\"`"
+	}
+	parts := make([]string, 0, len(host.FolderDatabases))
+	for _, op := range host.FolderDatabases {
+		if op = strings.TrimSpace(op); op != "" {
+			parts = append(parts, "`"+op+"`")
+		}
+	}
+	if len(parts) == 0 {
+		return "`\"$db/<folder>.db\"`"
+	}
+	return strings.Join(parts, ", ")
+}
+
 func publishTurnReaderScalars(
 	buildPub *ReaderSourcePublisher,
 	host HostFacts,
@@ -377,6 +396,9 @@ func publishTurnReaderScalars(
 		if err := PublishReaderScalar(buildPub, fact.key, operand); err != nil {
 			return err
 		}
+	}
+	if err := PublishReaderScalar(buildPub, ReaderFactFolderDatabases, formatFolderDatabases(host, view)); err != nil {
+		return err
 	}
 	if slices.Contains(readable, string(recordrelations.Workers)) {
 		orientTools = append(orientTools, "command")

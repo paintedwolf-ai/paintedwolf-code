@@ -802,6 +802,9 @@ host_facts:
  - name: paintedwolf.database_trigger
    type: string
    diagnostic: true
+ - name: paintedwolf.plan_faults
+   type: list[string]
+   diagnostic: true
  - name: paintedwolf.plan_row_id
    type: string
    diagnostic: true
@@ -1085,6 +1088,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_calls_limit
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_file_not_found
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_files_read
    type: int
