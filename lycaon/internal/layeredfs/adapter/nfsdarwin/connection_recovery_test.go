@@ -138,12 +138,55 @@ func TestRecordedConnectionSettlesOnlyByItsIdentity(t *testing.T) {
 	if got, err := later.SettleRecordedConnection(ctx, rec); err != nil || got.Disposition != adapter.ConnectionAbsent || !got.Settled() {
 		t.Fatalf("settling again: %+v err=%v", got, err)
 	}
-	liveServer, err := adapter.CurrentProcessIdentity(os.Getpid())
-	testutil.FailErr(t, "current process identity", err)
+	other := exec.Command("/bin/sleep", "60")
+	testutil.FailErr(t, "start other process", other.Start())
+	t.Cleanup(func() {
+		_ = other.Process.Kill()
+		_ = other.Wait()
+	})
+	liveServer, err := adapter.CurrentProcessIdentity(other.Process.Pid)
+	testutil.FailErr(t, "other process identity", err)
 	absentAlive := rec
 	absentAlive.Server = liveServer
 	if got, err := later.SettleRecordedConnection(ctx, absentAlive); err != nil || got.Disposition != adapter.ConnectionServerAlive || got.Settled() {
-		t.Fatalf("absent mount with live server: %+v err=%v", got, err)
+		t.Fatalf("absent mount with another live server: %+v err=%v", got, err)
+	}
+}
+
+func TestSettleRecordedConnectionOwnProcessMountGoneAndReleasedRecord(t *testing.T) {
+	ctx := t.Context()
+
+	// Case 1: Mount goes away underneath the running app (external umount -f).
+	v1 := prepareRealMount(t, nfsdarwin.Config{}, map[string]string{"f": "x"})
+	recorded1, err := adapter.LoadRecordedConnections(filepath.Join(v1.runtimeDir, v1.id))
+	testutil.FailErr(t, "load records 1", err)
+	if len(recorded1) != 1 || recorded1[0].Server.PID != os.Getpid() {
+		t.Fatalf("expected one connection owned by current PID %d, got %+v", os.Getpid(), recorded1)
+	}
+	if got, err := v1.adp.SettleRecordedConnection(ctx, recorded1[0]); err != nil || got.Disposition != adapter.ConnectionServerAlive {
+		t.Fatalf("while live: %+v err=%v", got, err)
+	}
+	if out, uErr := exec.Command(nfsdarwin.DefaultUmountBin, "-f", v1.mountPath).CombinedOutput(); uErr != nil {
+		t.Fatalf("external umount -f failed: %v: %s", uErr, out)
+	}
+	if got, err := v1.adp.SettleRecordedConnection(ctx, recorded1[0]); err != nil || got.Disposition != adapter.ConnectionAbsent || !got.Settled() {
+		t.Fatalf("after mount went away underneath running app: %+v err=%v", got, err)
+	}
+
+	// Case 2: Release completed, but its connection record was left behind.
+	v2 := prepareRealMount(t, nfsdarwin.Config{}, map[string]string{"f": "x"})
+	recorded2, err := adapter.LoadRecordedConnections(filepath.Join(v2.runtimeDir, v2.id))
+	testutil.FailErr(t, "load records 2", err)
+	if len(recorded2) != 1 {
+		t.Fatalf("expected one connection for view 2, got %+v", recorded2)
+	}
+	rcpt, err := v2.adp.Release(ctx, v2.id)
+	testutil.FailErr(t, "release view 2", err)
+	if !rcpt.Settled {
+		t.Fatalf("expected release to settle view 2: %+v", rcpt)
+	}
+	if got, err := v2.adp.SettleRecordedConnection(ctx, recorded2[0]); err != nil || got.Disposition != adapter.ConnectionAbsent || !got.Settled() {
+		t.Fatalf("after release with record left behind: %+v err=%v", got, err)
 	}
 }
 
