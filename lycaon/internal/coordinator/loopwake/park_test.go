@@ -663,8 +663,9 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 	if len(ended) != 1 || ended[0].Outcome != awaitstore.OutcomeSatisfied || ended[0].Code != "" {
 		t.Fatalf("PhaseAdvanced ended waits = %+v, want single satisfied wait with empty code", ended)
 	}
-	if text := WaitEndedText(ended[0]); strings.Contains(text, "interrupted") || strings.Contains(text, policycode.ToolOwnerInterrupted.String()) {
-		t.Fatalf("PhaseAdvanced WaitEndedText = %q, must not report interrupted or TOOL_OWNER_INTERRUPTED", text)
+	header, _, _ := strings.Cut(WaitEndedText(ended[0]), "\n")
+	if header != "Wait ended: program_done (satisfied)" {
+		t.Fatalf("PhaseAdvanced WaitEndedText header = %q, want %q", header, "Wait ended: program_done (satisfied)")
 	}
 }
 

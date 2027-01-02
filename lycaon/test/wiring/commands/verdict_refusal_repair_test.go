@@ -12,43 +12,41 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/vocabulary"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func surveyVerdictRepairManifest() workflowdef.Manifest {
-	return workflowdef.Manifest{
+	return workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:                 "survey-verdict-repair",
 		Version:            "1.0.0",
 		Name:               "Survey Verdict Repair",
-		InitialPhase:       "claims",
 		CoordinatorProfile: "coordinator",
+		Controls:           workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
-				ID:            "claims",
-				Name:          "Claims",
-				AdvancePolicy: wire.AdvanceWhenGateMetAuto,
+				ID:           "claims",
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"evidence_passed:claims_ok"},
+				Next:         "challenge",
 				ReviewLoop: &workflowdef.ReviewLoopDef{
 					EvidenceKey:   "claims_ok",
-					MaxIterations: 3,
-					ClaimStatuses: []string{"claimed"},
+					IterationCap:  3,
+					ClaimStatuses: map[string]workflowdef.ClaimClass{"claimed": workflowdef.ClaimHeld},
 					VerdictSchema: map[string]string{
 						"verdict":    "CLAIMED",
 						"claims":     "claims",
 						"set_asides": "set_asides",
 					},
 				},
-				Gate: &workflowdef.GateDef{
-					AllOf: []workflowdef.GateAtom{{Type: "evidence_passed", Key: "claims_ok"}},
-				},
-				Transitions: []workflowdef.TransitionDef{{ID: "next", To: "challenge"}},
 			},
 			{
-				ID:       "challenge",
-				Name:     "Challenge",
-				Terminal: true,
+				ID:           "challenge",
+				Terminal:     true,
+				CompleteWhen: "orchestration_complete",
 			},
 		},
-	}
+	})
 }
 
 func startSurveyRepairRun(t *testing.T, s *commandProgramSession) *wire.WorkflowRun {
