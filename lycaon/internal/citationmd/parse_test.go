@@ -55,6 +55,7 @@ func TestParseCitationForms(t *testing.T) {
 		{"path coordinate", "[internal/a.go:42]", Options{}, []Citation{{Path: "internal/a.go", Line: 42}}},
 		{"path range", "[internal/a.go:42-58]", Options{}, []Citation{{Path: "internal/a.go", Line: 42, EndLine: 58}}},
 		{"AC-AST-03 root label", "[@shared/lib/sec.go:12]", Options{}, []Citation{{Path: "@shared/lib/sec.go", Line: 12}}},
+		{"folder variable", "[$scratch/notes.md:3]", Options{}, []Citation{{Path: "$scratch/notes.md", Line: 3}}},
 		{"observed bare path", "[internal/a.go]", knownNames("internal/a.go"), []Citation{{Path: "internal/a.go"}}},
 		{"AC-AST-16 single segment attempt", "[a.go:42]", Options{}, []Citation{{Path: "a.go", Line: 42}}},
 		{"AC-AST-16 multi-segment attempt", "[x/y.go:42]", Options{}, []Citation{{Path: "x/y.go", Line: 42}}},

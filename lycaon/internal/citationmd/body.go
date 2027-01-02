@@ -23,6 +23,7 @@ var (
 	linesAmongWords = regexp.MustCompile(`(?i)\blines?\b.*\pN`)
 	linesOnly       = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
 	coordinateTail  = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
+	folderVariable  = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*/`)
 	artifactID      = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	repairTarget    = regexp.MustCompile(`^c[1-9][0-9]*$`)
 )
@@ -479,8 +480,9 @@ func splitCoordinate(lexeme string) (path, start, end string, ok bool) {
 }
 
 // validBarePath checks the workspace-path grammar by rune. It carries no
-// extension or vocabulary rule.
+// extension or vocabulary rule. A path may start from a folder variable.
 func validBarePath(path string) bool {
+	path = folderVariable.ReplaceAllString(path, "")
 	for _, r := range path {
 		switch {
 		case r == unicode.ReplacementChar:

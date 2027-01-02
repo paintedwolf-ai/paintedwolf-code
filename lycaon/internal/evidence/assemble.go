@@ -3,6 +3,8 @@ package evidence
 import (
 	"slices"
 	"sort"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // MergeLedger unions src into dst.
@@ -35,6 +37,9 @@ func MergeLedger(dst *Ledger, src Ledger) {
 	}
 	for path, tier := range src.PathFidelity {
 		dst.PathFidelity[path] = mergePathFidelity(dst.PathFidelity[path], tier)
+	}
+	if dst.ownAreas == (projectroot.SessionAreas{}) {
+		dst.ownAreas = src.ownAreas
 	}
 	for path, digests := range src.ownWrites {
 		if dst.ownWrites == nil {
