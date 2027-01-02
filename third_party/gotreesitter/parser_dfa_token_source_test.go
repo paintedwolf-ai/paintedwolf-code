@@ -863,6 +863,9 @@ func TestNextTokenKeepsExternalTokenWhenEveryActingStateGetsIt(t *testing.T) {
 	if got, want := tok.Symbol, Symbol(2); got != want {
 		t.Fatalf("token symbol = %d (%q), want %d (%q)", got, lang.SymbolNames[got], want, lang.SymbolNames[want])
 	}
+	if got, want := tok.EndByte, uint32(3); got != want {
+		t.Fatalf("token end = %d, want %d", got, want)
+	}
 }
 
 func TestBashGeneratedShellOperatorsDoNotRequireArithmeticContext(t *testing.T) {

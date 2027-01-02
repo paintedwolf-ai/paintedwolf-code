@@ -97,6 +97,9 @@ func TestSwiftExpressionGrouping(t *testing.T) {
 		{"repeat { } while a && b { c }", "call_expression", []string{"b { c }"}},
 		{"let r = unsafe (a) + unsafe -b", "unsafe_expression", []string{"unsafe (a) + unsafe -b", "unsafe -b"}},
 		{"let r = unsafe(a) + copy (b)", "call_expression", []string{"unsafe(a)", "copy (b)"}},
+		{"let r = unsafe ≥ b", "infix_expression", []string{"unsafe ≥ b"}},
+		{"let r = unsafe ..< b", "range_expression", []string{"unsafe ..< b"}},
+		{"let r = unsafe .b", "unsafe_expression", []string{"unsafe .b"}},
 	} {
 		t.Run(strings.ReplaceAll(test.source, "/", "|"), func(t *testing.T) {
 			src := []byte(test.source + "\n")
