@@ -9,14 +9,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Reasons of SUBMIT_VERDICT_REVIEW_REQUIRED.
+const (
+	reviewNotStarted = "review_not_started"
+	reviewRunning    = "review_running"
+)
+
 func rejectReviewQuestion(reason, id string) error {
 	switch reason {
 	case "current_review_required":
-		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": "dispatch_work", "work_ids": []string{questionReviewWorkID(id)}, "question_id": id}}
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"reason": reviewNotStarted, "workflow_work_id": questionReviewWorkID(id), "question_id": id}}
 	case "investigation_required":
-		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": "dispatch_work", "work_ids": []string{id}, "question_id": id}}
-	case "work_active":
-		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": "wait_for_work", "work_ids": []string{id, questionReviewWorkID(id)}, "question_id": id}}
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"reason": reviewNotStarted, "workflow_work_id": id, "question_id": id}}
+	case "review_active":
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"reason": reviewRunning, "workflow_work_id": questionReviewWorkID(id), "question_id": id}}
+	case "investigation_active":
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"reason": reviewRunning, "workflow_work_id": id, "question_id": id}}
 	}
 	var subjects []string
 	if id != "" {

@@ -824,6 +824,8 @@ func (l *programLifetime) settled() {
 // version, and a pass of a program the host stopped, are unverifiable. A check
 // that started in another state, or checks that ran in different folders, are
 // recorded as the whole program: one text and one folder would not say what ran.
+// Checks that judged only changes of the session's own records checked nothing,
+// so the run is no check.
 // A program whose & jobs outlive its call is stamped once they settle.
 func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, paths *projectpaths.ProgramPaths, outcome ProgramOutcome, sources *checkSources, checks *programChecks) {
 	if tc.Effects.Out == nil {
@@ -844,19 +846,20 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		}
 		stopped = stopped && verdict != api.SourceVerdictFailed
 	}
+	isCheck := tc.Execution.VerificationCheck && !checks.stated.OnlyBookkeeping()
 	identity, start, changed := sources.version()
 	if changed || stopped {
 		verdict = api.SourceVerdictUnverifiable
 	}
 	capture := &tools.SourceRunCapture{
-		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
+		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: isCheck,
 		Command: command, ExitCode: status, Verdict: verdict, Cwd: cwd,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
 		VerificationStart: start,
 	}
 	capture.SourceRevision, capture.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = capture
-	if tc.Execution.VerificationCheck && verdict == api.SourceVerdictUnverifiable {
+	if isCheck && verdict == api.SourceVerdictUnverifiable {
 		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(policycode.VerifyUnverifiable).Merge(tc.Effects.Out.Facts)
 	}
 }

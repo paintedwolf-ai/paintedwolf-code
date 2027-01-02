@@ -190,6 +190,8 @@ type Result struct {
 	// Ran distinguishes an admission refusal from a stop during execution,
 	// including read-only and rolled-back work.
 	Ran bool
+	// changedRecords and didOther say what the admitted statements were for.
+	changedRecords, didOther bool
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
@@ -244,6 +246,12 @@ type StatementResult struct {
 	LimitedFiles       int64
 	LimitedUnscoped    bool
 	Read               api.CommandDatabaseStatement
+}
+
+// OnlyChangedRecords reports that every statement asked for a change of record
+// rows, also when it matched none. Transaction control and ATTACH do not count.
+func (r Result) OnlyChangedRecords() bool {
+	return r.changedRecords && !r.didOther
 }
 
 // PrefixNarrows reports files left out at the resource limit only by reads

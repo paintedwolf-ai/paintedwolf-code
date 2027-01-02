@@ -108,14 +108,15 @@ func (s sourceDeliveries) CommitDeliveredSource(_ context.Context, _ string, obs
 	return fmt.Sprintf("read#%d", len(s.fixture.delivered)), nil
 }
 
-// LastDeliveredSource finds the newest confirmed delivery of a file.
-func (f *Fixture) LastDeliveredSource(_ context.Context, _, _, path string) (toolcontract.SourcePin, bool, error) {
+// DeliveredSources returns the sources of a file's confirmed deliveries, newest first.
+func (f *Fixture) DeliveredSources(_ context.Context, _, _, path string) ([]toolcontract.SourcePin, error) {
+	var pins []toolcontract.SourcePin
 	for _, rec := range slices.Backward(f.Delivered()) {
 		if rec.Path == path && rec.SourceDelivery != nil {
-			return rec.SourceDelivery.Source, true, nil
+			pins = append(pins, rec.SourceDelivery.Source)
 		}
 	}
-	return toolcontract.SourcePin{}, false, nil
+	return pins, nil
 }
 
 // DeliveredSourcePaths names the files in one folder with a confirmed delivery.

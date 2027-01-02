@@ -4,6 +4,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // ResolveHandle returns the ledger record for handle.
@@ -130,6 +132,7 @@ func IsLegNamespacedHandle(handle string) bool {
 
 // NamespaceLedger prefixes every handle with legID for synthesis union merges. The
 // leg's own writes stay behind: they are not the writes of the session that reads it.
+// Files in the leg's own folders get keys that name no file of that session.
 func NamespaceLedger(ev Ledger, legID string) Ledger {
 	legID = strings.TrimSpace(legID)
 	if legID == "" {
@@ -142,6 +145,14 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 		prefixed := legID + ":" + handle
 		cloned := cloneRecord(rec)
 		cloned.Handle = prefixed
+		for _, p := range IndexedPathsForRecord(rec) {
+			if key := ev.legFileKey(legID, p); key != p && slices.Contains(rec.pathRootIDs(p), "") {
+				if cloned.paths.display == nil {
+					cloned.paths.display = map[PathIdentity]string{}
+				}
+				cloned.paths.display[PathIdentity{ScopeRel: p}] = key
+			}
+		}
 		if cloned.SupersededBy != "" {
 			cloned.SupersededBy = legID + ":" + cloned.SupersededBy
 		}
@@ -161,21 +172,24 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 		}
 	}
 	for path, handles := range ev.ByPath {
+		key := ev.legFileKey(legID, path)
 		for _, handle := range handles {
 			if prefixed, ok := handleMap[handle]; ok {
-				out.ByPath[path] = append(out.ByPath[path], prefixed)
+				out.ByPath[key] = append(out.ByPath[key], prefixed)
 			}
 		}
 	}
 	for path, handles := range ev.byPathOrder {
+		key := ev.legFileKey(legID, path)
 		for _, handle := range handles {
 			if prefixed, ok := handleMap[handle]; ok {
-				out.byPathOrder[path] = append(out.byPathOrder[path], prefixed)
+				out.byPathOrder[key] = append(out.byPathOrder[key], prefixed)
 			}
 		}
 	}
 	for path, tier := range ev.PathFidelity {
-		out.PathFidelity[path] = mergePathFidelity(out.PathFidelity[path], tier)
+		key := ev.legFileKey(legID, path)
+		out.PathFidelity[key] = mergePathFidelity(out.PathFidelity[key], tier)
 	}
 	if len(ev.unavailableBodies) > 0 {
 		out.unavailableBodies = make(map[string]struct{}, len(ev.unavailableBodies))
@@ -188,6 +202,14 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 		}
 	}
 	return out
+}
+
+// legFileKey is the key under which another session holds what the leg holds under key.
+func (ev Ledger) legFileKey(legID, key string) string {
+	if _, _, own := projectroot.SessionAddress(key); !own {
+		return key
+	}
+	return FileInSession(legID, key, AreaPath(ev.ownAreas, key)).identityFor("").ScopeRel
 }
 
 func cloneRecord(rec Record) Record {

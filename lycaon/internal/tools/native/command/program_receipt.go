@@ -116,6 +116,9 @@ type ProgramVerification struct {
 	RunDisposition string `json:"run_disposition,omitempty"`
 	// SourceChanged reports that files changed while the checks ran.
 	SourceChanged bool `json:"source_changed,omitempty"`
+	// OnlyChangedRecords reports that the checked commands only changed the
+	// session's own records, so nothing was checked.
+	OnlyChangedRecords bool `json:"only_changed_records,omitempty"`
 }
 
 // ProgramExecutionOutcome identifies a child without repeating its output body.
@@ -202,7 +205,7 @@ func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
 	}
 	out.Outcome = widest(api.AllVerificationObservedVerdictValues())
 	out.Verification = f.checks.verification(out.ProgramID, out.Outcome, api.VerificationDecision(widest(api.AllVerificationDecisionValues())))
-	out.Verification.SourceChanged = true
+	out.Verification.SourceChanged, out.Verification.OnlyChangedRecords = true, true
 }
 
 func widest[T ~string](values []T) string {

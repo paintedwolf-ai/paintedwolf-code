@@ -139,6 +139,15 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		}
 		return bp.renderUndecided(ctx, gc.ObservedRejectCode, tr)
 	}
+	if res == nil || !res.Enforced {
+		return nil
+	}
+	if res.Decision == nil && anchor == oar.AnchorToolRejected && !gc.ObservedRejectCode.IsZero() {
+		res, err = bp.Pipeline.RenderObservedRule(ctx, anchor, gc)
+		if err != nil {
+			return bp.renderUndecided(ctx, gc.ObservedRejectCode, tr)
+		}
+	}
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil
 	}
@@ -204,6 +213,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 		gc.PutRejectData(code.String(), tr.Data)
 		if base := stringFromMap(tr.Data, "base_overlay_id"); base != "" {
 			gc.Workers.BaseOverlayID = base
+		}
+		if phase := stringFromMap(tr.Data, "phase"); phase != "" && gc.Session.Phase == "" {
+			gc.Session.Phase = phase
 		}
 		if gc.Invocation.Tool == "command" && stringFromMap(gc.ObservationData, "command") == "" {
 			if stage := stringFromMap(tr.Data, "stopped_operation"); stage != "" {

@@ -12,7 +12,7 @@ message: The cookie jar is unavailable
 what: The host could not open or update the named cookie jar.
 cause: The jar may have expired, been revoked or become unavailable in the vault.
 fix: Check the jar state and command receipt before retrying. Use --managed-cookie-jar with the intended session name.
-instead: Inspect the named cookie jar in the capability inventory.
+instead: Do not assume that the jar holds the cookies of this request.
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -216,14 +216,14 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 		return fmt.Errorf("path contains NUL byte")
 	}
 	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
-		return newOutsideReadScope(relPath, profileID)
+		return newOutsideReadScope(relPath, profileID, nil)
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if !resolveScope(ctx, prof.ReadGlobs).allows(relPath) {
-		return newOutsideReadScope(relPath, profileID)
+	if scope := resolveScope(ctx, prof.ReadGlobs); !scope.allows(relPath) {
+		return newOutsideReadScope(relPath, profileID, scope.patterns)
 	}
 	return nil
 }

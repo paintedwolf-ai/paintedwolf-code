@@ -208,7 +208,7 @@ func investigateSecurityQuestion(t *testing.T, h *Harness, ctx context.Context, 
 	verdict["coverage"] = securityCoverageFixture(t, h, ctx, runID)
 	out, err = h.Workflows.Manager.Verdicts.RecordReviewLoopVerdict(ctx, sess.ID, verdict, nil, nil)
 	testutil.FailErr(t, "reject uninvestigated question", err)
-	if out.Valid || out.QuestionIssue == nil || out.QuestionIssue.Code != policycode.SubmitVerdictReviewRequired || out.QuestionIssue.Data["action"] != "dispatch_work" {
+	if out.Valid || out.QuestionIssue == nil || out.QuestionIssue.Code != policycode.SubmitVerdictReviewRequired || out.QuestionIssue.Data["reason"] != "review_not_started" {
 		t.Fatalf("uninvestigated question outcome = %+v, want investigation-required rejection", out)
 	}
 	appendSucceededReviewAgent(t, h, ctx, sess, "repo-researcher", "question/c1")

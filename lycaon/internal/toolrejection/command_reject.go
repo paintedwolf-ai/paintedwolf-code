@@ -2,7 +2,7 @@ package toolrejection
 
 import (
 	"errors"
-
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -66,12 +66,26 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 		"tool": toolName,
 		"path": path,
 	}
+	if code == policycode.CoordinatorReadOutsideScope {
+		data["patterns_list"] = PatternsList(scopeErr.Allowed)
+	}
 	if code == policycode.CoordinatorInvestigateDeniedPath {
 		for k, v := range coordinatorInvestigateDenyData(path) {
 			data[k] = v
 		}
 	}
 	return &ToolReject{Code: code, Data: data}
+}
+
+// PatternsList writes path patterns as the list a refusal shows.
+func PatternsList(patterns []string) string {
+	var b strings.Builder
+	for _, pattern := range patterns {
+		if pattern = strings.TrimSpace(pattern); pattern != "" {
+			fmt.Fprintf(&b, "- `%s`\n", pattern)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func coordinatorScopeRejectCode(toolName, turnSurfaceID string, kind sandbox.ScopeKind) policycode.Code {
