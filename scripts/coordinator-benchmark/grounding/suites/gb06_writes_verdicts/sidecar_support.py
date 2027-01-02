@@ -43,13 +43,13 @@ _PNG_1X1_BYTES = bytes(
 
 
 def _build_gb06_review_workflow_manifest() -> dict[str, Any]:
-    """Minimal project-local review_loop workflow exposing `submit_verdict` on `decision_adjudicate`."""
+    """Minimal project-local review_loop workflow whose review phase takes a verdict."""
     done = done_phase("Done")
     return {
         "id": _GB06_REVIEW_WORKFLOW_ID,
         "version": _GB06_REVIEW_WORKFLOW_VERSION,
         "name": "GB06 Review Verdict Harness",
-        "description": "Minimal review_loop workflow for GB06 submit_verdict verification.",
+        "description": "Minimal review_loop workflow for GB06 verdict verification.",
         "trigger": f"/{_GB06_REVIEW_WORKFLOW_ID}",
         "request": {"question": "What should this review verify?"},
         "initial_posture": "build",
@@ -103,7 +103,7 @@ def _init_git_workspace(workspace: pathlib.Path, *, init_git: bool = True) -> No
     prompt_dir = workspace / ".paintedwolf" / "prompt_files" / "agents"
     prompt_dir.mkdir(parents=True, exist_ok=True)
     (prompt_dir / "gb06_review.md").write_text(
-        "Inspect core.go and record the review verdict with submit_verdict.\n",
+        "Inspect core.go and record the review verdict as a row of verdicts.\n",
         encoding="utf-8",
     )
 
@@ -130,25 +130,6 @@ def _query_visual_artifact_ids(db_path: pathlib.Path, session_id: str) -> list[s
                     ).fetchall()
                     ids.extend(str(r["id"]) for r in rows if r["id"])
     return ids
-
-
-def _query_worker_jobs(db_path: pathlib.Path, parent_session_id: str) -> list[dict[str, Any]]:
-    if not db_path.is_file():
-        return []
-    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "worker_jobs" not in tables:
-            return []
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(worker_jobs)").fetchall()}
-        want = [c for c in ("id", "parent_session_id", "child_session_id", "agent_type", "status", "merge_status", "error") if c in cols]
-        if "parent_session_id" not in want:
-            return []
-        rows = conn.execute(
-            f"SELECT {', '.join(want)} FROM worker_jobs WHERE parent_session_id = ? ORDER BY rowid",
-            (parent_session_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
 
 
 def _answer_tool(

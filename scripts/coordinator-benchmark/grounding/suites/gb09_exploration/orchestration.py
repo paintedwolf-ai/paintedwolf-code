@@ -14,6 +14,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from harness_requests import failed_tool_outcome
+from record_outcomes import refused_writes
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
 from grounding.sidecar_driver import IsolatedSidecarProcess, SidecarSessionClient, extract_product_observations
 
@@ -115,6 +116,9 @@ def _tool_refusals(db_path: Path, session_id: str) -> list[dict]:
         result = json.loads(raw)
         if failed_tool_outcome(result.get("outcome")):
             receipts.append({"message_id": message_id, **{name: result[name] for name in fields if name in result}})
+        for refused in refused_writes(db_path, str(result.get("tool_call_id") or "")):
+            receipts.extend({"message_id": message_id, "tool": result.get("tool"), "tool_call_id": result["tool_call_id"],
+                             "tool_args": row, "outcome": "rejected", "codes": [refused["code"]]} for row in refused["rows"])
     return receipts
 
 
@@ -175,9 +179,7 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
             ).to_dict(),
         }
         if member != session:
-            receipts[member]["worker_report"] = probe_worker_report_refusals(
-                sidecar.store_db_path, member, include_legacy_text=False,
-            ).to_dict()
+            receipts[member]["worker_report"] = probe_worker_report_refusals(sidecar.store_db_path, member).to_dict()
     return receipts
 
 

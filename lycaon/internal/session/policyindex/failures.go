@@ -8,8 +8,7 @@ import (
 )
 
 type scopeLimitError struct {
-	Count int `json:"scope_count"`
-	Limit int `json:"scope_limit"`
+	Count, Limit int
 }
 
 func (e *scopeLimitError) Error() string {

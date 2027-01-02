@@ -121,6 +121,7 @@ x-paintedwolf-reasons:
       fix: 'Give one --param for each value, in the order of the placeholders.'
     other:
       cause: 'The host cannot tell when the answer of this query changes.'
+      fix: 'Run the query without the watch, or watch a simpler one that reads one relation.'
 x-paintedwolf-scenarios:
   - id: invalid_sql
     vars:

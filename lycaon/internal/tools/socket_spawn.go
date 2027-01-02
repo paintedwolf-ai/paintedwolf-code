@@ -107,7 +107,7 @@ func ConfineRequestForSpawn(ctx context.Context, tctx ToolContext, overlayWriteR
 	if reject := ValidateAttachedRootsForAction(req.Roots); reject != nil {
 		return confine.Request{}, reject
 	}
-	if reject := ValidateGrantedRootsForAction(req.GrantedWriteRoots); reject != nil {
+	if reject := ValidateGrantedRootsForAction(req.GrantedWriteRoots, req.SessionScratchRoot); reject != nil {
 		return confine.Request{}, reject
 	}
 	grants, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)

@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Python run is not clear
+message: >-
+  More than one Python run in this chat matches, so none was shown.
+suggested_action: Open the run from the message that started it.
+scenarios:
+  - id: default
+    vars: {}

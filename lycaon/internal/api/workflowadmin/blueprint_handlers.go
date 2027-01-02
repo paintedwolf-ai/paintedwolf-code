@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/blueprint"
@@ -26,7 +27,7 @@ func (s *BlueprintRoutes) HandleCreateBlueprint(w http.ResponseWriter, r *http.R
 	projectID := chi.URLParam(r, "id")
 	req.Title = strings.TrimSpace(req.Title)
 	if req.Title == "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "title"}, "title is required")
+		s.responses.InvalidField(w, "title", "is required")
 		return
 	}
 	if _, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID); !ok {
@@ -36,9 +37,7 @@ func (s *BlueprintRoutes) HandleCreateBlueprint(w http.ResponseWriter, r *http.R
 	out, err := s.Blueprints.Create(r.Context(), projectID, req.Title, req.Path, req.SourceWorkflowID, "")
 	if err != nil {
 		if errors.Is(err, blueprint.ErrInvalidBlueprintPath) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
-				map[string]any{"field": "path", "reason": "must be a blueprint path inside the project"},
-				"path must be a blueprint path inside the project")
+			s.responses.InvalidField(w, "path", "must be a blueprint path inside the project")
 			return
 		}
 		if errors.Is(err, blueprint.ErrPathTaken) {

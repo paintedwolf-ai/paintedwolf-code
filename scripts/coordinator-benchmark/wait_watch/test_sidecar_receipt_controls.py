@@ -40,10 +40,7 @@ class CommandHandoffControls(unittest.TestCase):
                         patch.object(suite_ww04, "WaitWatchDriver", return_value=sidecar):
                     bundle = suite_ww04.run_slot_c12(root, engine_bin=None, seed=1, timeout_s=1)
 
-                sidecar.call_wait.assert_called_once_with(
-                    [{"kind": "process_done", "handles": ["bg-one", "bg-two"]}],
-                    until_complete=True, timeout_ms=1000, reason="WW04 C12 wait for bg group",
-                )
+                sidecar.call_wait.assert_called_once_with("wait bg-one bg-two", timeout_ms=1000)
                 self.assertTrue(bundle["checks"]["quoted_ampersand_stays_foreground"])
                 self.assertTrue(bundle["checks"]["two_bg_jobs_launched"])
                 self.assertEqual(bundle["checks"]["shell_status_separate_from_delivery"], qualified)
@@ -101,22 +98,16 @@ class WatchStorageControls(unittest.TestCase):
                 untouched = db.execute("SELECT status FROM prompt_submissions WHERE session_id='other'").fetchone()
                 self.assertEqual(untouched, ("running",))
 
-    def test_cold_restart_delivery_accepts_coalescing_and_requires_the_explicit_match_once(self):
-        row = {"delivery_id": "receipt", "watch_ids_json": '["derived", "explicit"]'}
-        for match_ids, qualified in (
-            (["derived-match", "explicit-match"], True),
-            (["derived-match"], False),
-            (["explicit-match", "explicit-match"], False),
+    def test_cold_restart_needs_one_delivery_that_was_read(self):
+        read = {"presentation_id": "before", "shown_ref": "call"}
+        for deliveries, qualified in (
+            ([read], True), ([], False), ([read, {**read, "presentation_id": "after"}], False),
+            ([{**read, "presentation_id": "after"}], False), ([{**read, "shown_ref": None}], False),
         ):
-            with self.subTest(match_ids=match_ids):
+            with self.subTest(deliveries=deliveries):
                 checks, errors = {}, []
-                delivery = {**row, "match_ids_json": json.dumps(match_ids)}
-                suite_ww06._check_cold_restart_delivery(
-                    [delivery], "receipt", "explicit", "explicit-match", checks, errors,
-                )
-                self.assertEqual(checks["committed_delivery_count"], 1)
-                self.assertTrue(checks["receipt_correlated_to_sqlite_delivery"])
-                self.assertEqual(checks["sqlite_delivery_contains_match"], qualified)
+                suite_ww06._check_cold_restart_delivery(deliveries, "before", checks, errors)
+                self.assertEqual(checks["delivery_count"], len(deliveries))
                 self.assertEqual(not errors, qualified)
 
     def test_standing_watch_audit_scopes_rows_and_orders_restarted_runs(self):
@@ -169,12 +160,11 @@ class SelectionAndBudgetControls(unittest.TestCase):
         request = {
             "messages": [{"role": "system", "content": message}, {"role": "developer", "content": message},
                          {"role": "user", "content": "é"}],
-            "tools": ["watch"],
-            "tool_schemas": [{"name": "watch", "schema": {"description": "é"}}],
+            "tools": ["command"],
+            "tool_schemas": [{"name": "command", "schema": {"description": "é"}}],
         }
         measurement = suite_ww08._measure_pending_payload(request)
         self.assertEqual(measurement["system_prompt_bytes"], 2 * len(message.encode("utf-8")))
         self.assertEqual(measurement["non_system_messages_bytes"], 2)
         self.assertEqual(measurement["redundant_reminder_count"], 1)
-        self.assertGreater(measurement["watch_schema_bytes"], 0)
-        self.assertEqual(measurement["watch_control_schema_bytes"], 0)
+        self.assertGreater(measurement["tool_surface_bytes"], 0)

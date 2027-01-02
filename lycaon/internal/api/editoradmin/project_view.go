@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -35,7 +37,7 @@ func (s *Handler) HandleReplaceProjectView(w http.ResponseWriter, r *http.Reques
 	}
 	err := s.ProjectViews.Replace(p.ID, requestscope.Caller(r).ID, req)
 	if errors.Is(err, viewstate.ErrClientIdentity) {
-		s.responses.Fail(w, wire.ApiErrorCodeEditorReplicaIdentity, "This window belongs to another person.")
+		s.responses.Refuse(w, refusal.WindowIdentityMismatch{})
 		return
 	}
 	if err != nil {

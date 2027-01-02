@@ -114,7 +114,12 @@ func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, find
 }
 
 func projectUnseen(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
-	return projectAbsent(ctx, qtx, scan, finding, observedAt, scan.CoverageStatus)
+	coverage := scan.CoverageStatus
+	if coverageProvesAbsence(scan.TargetKind, coverage) {
+		// The scan covered what it was given, but not all of this finding.
+		coverage = api.ScanCoveragePartial
+	}
+	return projectAbsent(ctx, qtx, scan, finding, observedAt, coverage)
 }
 
 func projectAbsent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, coverage api.ScanCoverageStatus) error {

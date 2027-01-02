@@ -29,6 +29,9 @@ type RuledChange struct {
 	// Before and After are the contents, where the command has them before its
 	// first change.
 	Before, After []byte
+	// Found reports that neither the command nor a person chose the name, which
+	// for one comes from an archive.
+	Found bool
 }
 
 // ReviewsTogether reports whether a change of this kind can hold a file that
@@ -54,7 +57,8 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 	defer r.release()
 	copies := false
 	for _, change := range changes {
-		r.op, r.before, r.after = change.Op, change.Before, change.After
+		r.op, r.before, r.after, r.found = change.Op, change.Before, change.After, change.Found
+		r.entryOnly = change.Op == api.SourceChangeOpWrite && !change.Whole
 		if change.Op == api.SourceChangeOpCreate && !copies {
 			// The files that a copy names were asked about before it started,
 			// and what it reads from them stays as the call has it.
@@ -157,10 +161,14 @@ func ruledFilesIn(ctx context.Context, tc tools.ToolContext, memory *toolcontrac
 // a rule denies. Of a moved folder it also collects the files that steer agents
 // before or after the move, which the approval gate asks about by their place.
 type ruledReview struct {
-	tc               tools.ToolContext
-	memory           *toolcontract.ProgramMemory
-	op               api.SourceChangeOp
-	before, after    []byte
+	tc            tools.ToolContext
+	memory        *toolcontract.ProgramMemory
+	op            api.SourceChangeOp
+	before, after []byte
+	found         bool
+	// entryOnly leaves what lies below a place on the card closed. A folder that
+	// an archive makes says nothing of the files that it puts there.
+	entryOnly        bool
 	sources, targets *pathrule.Closed
 	// steersAgents classifies a place, and steers reports that a walk found one.
 	steersAgents func(string) (hitl.AgentPolicyTarget, bool)
@@ -175,6 +183,16 @@ type ruledReview struct {
 type ruledPlace struct {
 	path   string
 	access pathrule.Access
+	// alone opens the place without what lies below it.
+	alone bool
+}
+
+// in returns the closed places after the approval of this one.
+func (p ruledPlace) in(closed *pathrule.Closed) *pathrule.Closed {
+	if p.alone {
+		return closed.OpenEntry(p.path, p.access)
+	}
+	return closed.Open(p.path, p.access)
 }
 
 func newRuledReview(tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp) ruledReview {
@@ -220,11 +238,11 @@ func (r *ruledReview) take(ctx context.Context, from, to string, info os.FileInf
 	if err := r.show(ctx, from, to, info); err != nil {
 		return err
 	}
-	r.sources = r.sources.Open(from, r.taken())
-	r.opened = append(r.opened, ruledPlace{from, r.taken()})
+	r.opened = append(r.opened, ruledPlace{from, r.taken(), r.entryOnly})
+	r.sources = r.opened[len(r.opened)-1].in(r.sources)
 	if to != "" {
 		r.targets = r.targets.Open(to, pathrule.Write)
-		r.opened = append(r.opened, ruledPlace{to, pathrule.Write})
+		r.opened = append(r.opened, ruledPlace{to, pathrule.Write, false})
 	}
 	return nil
 }
@@ -243,7 +261,7 @@ func (r *ruledReview) show(ctx context.Context, from, to string, info os.FileInf
 // isSteering reports whether a moved file steers agents where it lies or will lie.
 func (r *ruledReview) isSteering(from, to string) bool {
 	if r.steersAgents == nil {
-		r.steersAgents = hitl.AgentPolicyTargetClassifier(tools.HostWriteRoot(r.tc), tools.ConfineRootsForAction(r.tc)...)
+		r.steersAgents = hitl.AgentPolicyTargetClassifier(tools.ProjectWriteRoot(r.tc), tools.ConfineRootsForAction(r.tc)...)
 	}
 	_, steers := r.steersAgents(from)
 	if !steers {
@@ -337,13 +355,13 @@ func ruleDenies(path string, rule pathrule.Rule) *toolrejection.ToolReject {
 func (r *ruledReview) open() tools.ToolContext {
 	tc := r.tc
 	for _, place := range r.opened {
-		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(place.path, place.access)
+		tc.Files.ClosedPlaces = place.in(tc.Files.ClosedPlaces)
 	}
 	return tc
 }
 
 func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange {
-	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete, Announced: true}
+	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete, Announced: true, FoundName: r.found}
 	if to == "" {
 		change.Path, change.FromPath = from, ""
 	}

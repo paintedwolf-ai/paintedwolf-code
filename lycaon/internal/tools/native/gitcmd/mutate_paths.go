@@ -121,7 +121,30 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 	return out, nil
 }
 
-func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string, source string) ([]string, error) {
+// restoreDiffs are the comparisons whose differences a restore takes back: the
+// working tree, the index, or both with what they are restored from.
+func restoreDiffs(source string, staged, worktree bool) [][]string {
+	from := func(args ...string) []string {
+		if source != "" {
+			args = append(args, source)
+		} else if staged && worktree {
+			args = append(args, "HEAD")
+		}
+		return args
+	}
+	var diffs [][]string
+	if worktree || !staged {
+		diffs = append(diffs, from())
+	}
+	if staged {
+		diffs = append(diffs, from("--cached"))
+	}
+	return diffs
+}
+
+// expandRestorePaths names the files that a restore of a folder changes. Git
+// refuses a file it does not track by name, and leaves one in a folder alone.
+func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string, diffs [][]string) ([]string, error) {
 	rels, err := repoRelPaths(ctx, p, dir, repoRoot, rawPaths)
 	if err != nil {
 		return nil, err
@@ -129,15 +152,14 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 	seen := map[string]bool{}
 	var out []string
 	add := func(rel string) {
-		rel = filepath.ToSlash(rel)
-		if rel != "" && rel != "." && !seen[rel] {
+		if rel = filepath.ToSlash(rel); rel != "" && rel != "." && !seen[rel] {
 			seen[rel] = true
 			out = append(out, rel)
 		}
 	}
 	for _, rel := range rels {
 		full := filepath.Join(repoRoot, filepath.FromSlash(rel))
-		info, statErr := os.Stat(full)
+		info, statErr := os.Lstat(full)
 		if rel != "." && (statErr != nil || !info.IsDir()) {
 			add(rel)
 			continue
@@ -145,27 +167,18 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 		if err := p.prepareWorktree(ctx); err != nil {
 			return nil, err
 		}
-		changed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range changed {
-			if matchesDirPrefix(c, rel) {
-				add(c)
+		for _, diff := range diffs {
+			args := append([]string{"diff", "--name-only", "-z"}, diff...)
+			var names bytes.Buffer
+			diagnostics, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, append(args, "--", ":(literal)"+rel), []string{"diff.renames=false"}, &names)
+			if err != nil {
+				return nil, err
 			}
-		}
-		if strings.TrimSpace(source) != "" {
-			for _, diffArgs := range [][]string{{"diff", "--name-only", source}, {"diff", "--cached", "--name-only", source}} {
-				var buf bytes.Buffer
-				args := append([]string{}, diffArgs...)
-				if rel != "." {
-					args = append(args, "--", rel)
-				}
-				if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err == nil && code == 0 {
-					for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-						add(strings.TrimSpace(line))
-					}
-				}
+			if code != 0 {
+				return nil, errors.New(strings.TrimPrefix(strings.TrimSpace(string(diagnostics)), "fatal: "))
+			}
+			for _, name := range strings.Split(names.String(), "\x00") {
+				add(name)
 			}
 		}
 	}
@@ -274,16 +287,9 @@ func withRepoRoot(tc tools.ToolContext, repoRoot string) (tools.ToolContext, err
 		roots[matchIdx].Path = cleanRepo
 		tc.Source.ActiveRootID = roots[matchIdx].ID
 	} else {
-		updated := false
-		for i := range roots {
-			if roots[i].ID == tc.Source.ActiveRootID || (tc.Source.ActiveRootID == "" && roots[i].IsPrimary) {
-				roots[i].Path = cleanRepo
-				updated = true
-			}
-		}
-		if !updated && len(roots) > 0 {
-			roots[0].Path = cleanRepo
-		}
+		// A repository in scratch or an approved folder is not the project's.
+		roots = append(roots, projectroot.RootRef{ID: projectroot.OutsideRepositoryRootID, Path: cleanRepo, External: true})
+		tc.Source.ActiveRootID = projectroot.OutsideRepositoryRootID
 	}
 	tc.Source.Roots = roots
 	return tc, nil

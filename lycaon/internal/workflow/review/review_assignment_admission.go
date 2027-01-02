@@ -121,11 +121,11 @@ func (r Assignments) validate(ctx context.Context, run *api.WorkflowRun, def wor
 			return a.binding.Purpose == reviewcoverage.IndependentReview && applicableReview(a, completed, current)
 		})
 		if !accepted {
-			action := "dispatch_work"
+			reason := reviewNotStarted
 			if len(active) > 0 {
-				action = "wait_for_work"
+				reason = reviewRunning
 			}
-			return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": action, "work_ids": []string{reviewWorkID(agent)}, "agent": agent, "job_ids": active}}, nil
+			return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"reason": reason, "workflow_work_id": reviewWorkID(agent), "agent_type": agent}}, nil
 		}
 	}
 	vars, err := r.Runs.GetScaffoldVars(ctx, run.ID)
@@ -143,17 +143,13 @@ func (r Assignments) validate(ctx context.Context, run *api.WorkflowRun, def wor
 		}
 		for _, agent := range def.CoverageReviewers {
 			if !questionSubjectCurrent(assessed[agent], current, q.ID) {
-				action := "dispatch_work"
-				var active []string
+				reason := reviewNotStarted
 				for _, task := range tasks {
 					if task.WorkflowPhase == run.CurrentPhase && task.AgentType == agent && task.WorkflowWorkID == questionReviewWorkID(q.ID) && !task.Status.IsTerminal() {
-						active = append(active, task.ID)
+						reason = reviewRunning
 					}
 				}
-				if len(active) > 0 {
-					action = "wait_for_work"
-				}
-				return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": action, "work_ids": []string{questionReviewWorkID(q.ID)}, "agent": agent, "job_ids": active}}, nil
+				return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"reason": reason, "workflow_work_id": questionReviewWorkID(q.ID), "agent_type": agent}}, nil
 			}
 		}
 	}

@@ -141,7 +141,7 @@ func commandSourceDocument(ctx context.Context, tc ToolContext, documents Editor
 // mapping. An admitted outside read is captured by absolute path; only its
 // delivered bytes may establish the outside document's conversational basis.
 func commandReadDocumentLocation(tc ToolContext, sourceID string) (rootID, path string, ok bool) {
-	if location, found := tc.ResolveSourceCapture(sourceID); found {
+	if location, found := tc.ResolveSourceCapture(sourceID); found && location.RootID != "" {
 		return location.RootID, location.Path, true
 	}
 	abs, rootless := strings.CutPrefix(sourceID, "disk:/")

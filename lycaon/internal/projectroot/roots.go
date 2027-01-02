@@ -107,6 +107,11 @@ const WorkerBranchRootID = "worker-branch"
 // probe.
 const SingleRootID = "primary"
 
+// OutsideRepositoryRootID identifies a Git repository outside every attached
+// folder while an operation works in it. Such a root is External: it holds no
+// project identity, history or instructions.
+const OutsideRepositoryRootID = "outside-repository"
+
 var (
 	ErrNoProjectRoots   = errors.New("project has no folder roots")
 	ErrInvalidRootSet   = errors.New("project root set is invalid")

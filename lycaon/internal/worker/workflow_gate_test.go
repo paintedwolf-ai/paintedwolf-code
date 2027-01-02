@@ -55,7 +55,7 @@ func TestQueueWorkflowAdmissionContract(t *testing.T) {
 			if tc.missingTask {
 				domains.Tasks = nil
 			}
-			var prepare func(context.Context, string, *api.WorkerTask) error
+			var prepare func(context.Context, string, *api.WorkerTask, ...api.WorkerTask) error
 			var lookup func(string) (*api.WorkerTask, bool)
 
 			q := NewSQLServices(testdbfixture.Open(t, "store.db"), 1).Queue

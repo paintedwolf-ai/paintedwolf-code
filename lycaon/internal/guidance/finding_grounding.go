@@ -46,7 +46,7 @@ func EvaluateFindingSummary(roots evidence.CitationRoots, summary, ref string, e
 	if evidenceRef := noteEvidenceTypedCitation(ref); len(evidenceRef) > 0 {
 		typed = evidenceRef
 	}
-	return evaluateNarrative(roots, strings.TrimSpace(summary), typed, ev)
+	return evaluateNarrative(ev.WithOwnFolders(roots), strings.TrimSpace(summary), typed, ev)
 }
 
 func noteEvidenceTypedCitation(ref string) []TypedCitation {

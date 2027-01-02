@@ -453,7 +453,6 @@ func callRecordStates() []map[string]any {
 		{"worker": "path-explorer-1"},
 		{"instruction": "queued"},
 		{"step_done": true},
-		{"verdict": "approve"},
 		{"report_accepted": true},
 		{"operation": "overlay_promotion", "state": "promoted"},
 	}

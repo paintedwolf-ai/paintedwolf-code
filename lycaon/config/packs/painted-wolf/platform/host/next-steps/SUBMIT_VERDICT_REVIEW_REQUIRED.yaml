@@ -1,4 +1,6 @@
 steps:
-  - record: "review_runs"
-    say: "Read the reviews and their exact work ids with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "Take the exact work ids from the returned action."
+  - when: "paintedwolf.rejection_reason == 'review_not_started'"
+    record: "workers"
+    set: {workflow_work_id: "{{ paintedwolf.workflow_work_id }}"}
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to start the assignment{% if paintedwolf.agent_type %} with the agent {{ paintedwolf.agent_type }}{% endif %}."
+    otherwise: "Start {{ paintedwolf.workflow_work_id }} when you can start workers."

@@ -249,7 +249,7 @@ func TestRedirectReportsOnlyUsableScopePatterns(t *testing.T) {
 		if tokens.Self == "alice" || tokens.Job == "alice" {
 			want = []string{"work/alice/**"}
 		}
-		if rejection.Data["patterns_count"] != len(want) || rejection.Data["patterns_list"] != formatGlobsMarkdown(want) {
+		if rejection.Data["patterns_count"] != len(want) || rejection.Data["patterns_list"] != toolrejection.PatternsList(want) {
 			t.Errorf("tokens %+v, report %v", tokens, rejection.Data)
 		}
 	}

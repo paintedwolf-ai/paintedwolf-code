@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -84,7 +85,7 @@ func enclosingWorkTreeOrDir(path string) string {
 			}
 			continue
 		}
-		if refused, _ := confine.GrantedWriteRootRefused(dir); refused {
+		if refused, _ := confine.GrantedWriteRootRefused(dir, ""); refused {
 			return containing
 		}
 		return dir

@@ -134,9 +134,11 @@ type targetImage struct {
 	HardLinkSource *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`
 	HardLinkGroup  string                   `json:"hard_link_group,omitempty"`
 	RetainedSlot   string                   `json:"retained_slot,omitempty"`
-	body           []byte
-	identity       string
-	links          uint64
+	// entries is what a folder about to be taken away held when it was last looked at.
+	entries  map[string]targetImage
+	body     []byte
+	identity string
+	links    uint64
 }
 
 type refUndo struct {
@@ -391,16 +393,34 @@ func (txn *Transaction) verifyRecorded(change PlannedChange) (targetImage, error
 	if change.Action == ActionNoop || change.Action == ActionMkdir {
 		return targetImage{}, nil
 	}
-	current, err := txn.captureTarget(change.Path)
+	if _, known := txn.index[change.Path]; !known {
+		return targetImage{}, fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
+	}
+	return txn.lookAtRecorded(change.Path, removesTree(change.Action))
+}
+
+// lookAtRecorded returns what path holds, with everything beneath it when tree is set. Another
+// program's change or addition is refused.
+func (txn *Transaction) lookAtRecorded(path layeredfs.QualifiedPath, tree bool) (targetImage, error) {
+	current, err := txn.captureTarget(path)
 	if err != nil {
 		return current, err
 	}
-	idx, known := txn.index[change.Path]
-	if !known {
-		return current, fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
+	if idx, known := txn.index[path]; !known || !txn.journal.Targets[idx].holds(current) {
+		return current, fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(path))
 	}
-	if !txn.journal.Targets[idx].holds(current) {
-		return current, fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(change.Path))
+	if !tree || current.Kind != layeredfs.EntryDirectory {
+		return current, nil
+	}
+	children, err := txn.folderEntries(path)
+	if err != nil {
+		return current, err
+	}
+	current.entries = make(map[string]targetImage, len(children))
+	for _, child := range children {
+		if current.entries[filepath.Base(child.Rel)], err = txn.lookAtRecorded(child, true); err != nil {
+			return current, err
+		}
 	}
 	return current, nil
 }

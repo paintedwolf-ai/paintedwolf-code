@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,12 +87,11 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "LoadToolProfiles", err)
-	commandFree := 0
 	for _, profile := range profiles {
-		if profile.Tools["command"] {
-			continue
-		}
-		commandFree++
+		profile.Tools = maps.Clone(profile.Tools)
+		delete(profile.Tools, "command")
+		profile.StickyTools = maps.Clone(profile.StickyTools)
+		delete(profile.StickyTools, "command")
 		t.Run(profile.ID, func(t *testing.T) {
 			t.Parallel()
 			reader, err := prompts.NewReader(prompts.HostFacts{
@@ -115,8 +115,5 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 			_, err = engine.Render(context.Background(), prompts.AgentToolSurfacePartialRef, vars)
 			contractcheck.FailErr(t, "Render agent-tool-surface", err)
 		})
-	}
-	if commandFree == 0 {
-		t.Fatal("no command-free tool profile loaded")
 	}
 }

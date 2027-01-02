@@ -103,7 +103,8 @@ func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
 		}
 	}
 
-	status.PublishIdle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted)
+	testutil.FailErr(t, "end turn", sessionStore.Sessions.SetSessionIdle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted))
+	status.PublishIdle(t.Context(), sess.ID)
 	fallbackEv := readSessionEvent("PublishIdle")
 	if fallbackEv.ID != sess.ID || fallbackEv.Status != api.SessionStatusIdle || fallbackEv.IdleDisposition != api.SessionIdleDispositionCompleted {
 		t.Fatalf("PublishIdle event = %+v, want idle/completed for %s", fallbackEv, sess.ID)
@@ -113,7 +114,7 @@ func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
 	}
 
 	const override = "Workflow phase plan is waiting on open gate(s): test (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT)."
-	status.PublishIdleWithMessage(t.Context(), sess.ID, api.SessionIdleDispositionCompleted, "  "+override+"  ")
+	status.PublishIdleWithMessage(t.Context(), sess.ID, "  "+override+"  ")
 	overrideEv := readSessionEvent("PublishIdleWithMessage")
 	if overrideEv.ID != sess.ID || overrideEv.Status != api.SessionStatusIdle || overrideEv.IdleDisposition != api.SessionIdleDispositionCompleted {
 		t.Fatalf("PublishIdleWithMessage event = %+v, want idle/completed for %s", overrideEv, sess.ID)

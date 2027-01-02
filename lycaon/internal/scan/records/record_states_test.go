@@ -13,6 +13,9 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/scan/requests"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -571,6 +574,18 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 
 	readers := func(relation recordrelations.Name, state string) *recordrelations.Readers {
 		scan, recorded := scans[state]
+		if relation == recordrelations.ScanRequests {
+			if state == nothing {
+				return requestReaders(t, "", nil)
+			}
+			if state == never {
+				return requestReaders(t, requests.StateFailed, nil)
+			}
+			if !recorded {
+				return requestReaders(t, requests.StateRequested, nil)
+			}
+			return requestReaders(t, requests.StateStarted, &scan)
+		}
 		var held []api.CodeScan
 		if recorded {
 			held = append(held, scan)
@@ -631,6 +646,15 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		comparison = "SELECT rule_id FROM scan_comparison('scan-1', 'scan-0')"
 		status     = "SELECT DISTINCT state, open_count IS NULL FROM scan_status"
 	)
+	// A request names its scans, whatever became of them.
+	const asked = "SELECT state, scan_ids FROM scan_requests"
+	table[recordrelations.ScanRequests] = map[string]recordtest.Answer{
+		nothing: {SQL: asked}, waiting: {SQL: asked, Rows: 1, First: "requested|[]"}, never: {SQL: asked, Rows: 1, First: "failed|[]"},
+		running: {SQL: asked, Rows: 1, First: `started|["scan-1"]`},
+	}
+	for _, state := range []string{failed, canceled, pruned, hidden} {
+		table[recordrelations.ScanRequests][state] = recordtest.Answer{SQL: asked, Rows: 1, First: `settled|["scan-1"]`}
+	}
 	table[recordrelations.ScanRuns] = map[string]recordtest.Answer{
 		nothing: {SQL: runs}, waiting: {SQL: runs}, never: {SQL: runs}, running: {SQL: runs, Rows: 1, First: "running|"}, failed: {SQL: runs, Rows: 1, First: "failed|"},
 		canceled: {SQL: runs, Rows: 1, First: "canceled|"}, pruned: {SQL: runs, Rows: 1, First: "complete|"},
@@ -692,4 +716,27 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		hidden: {SQL: details, Rows: 1, First: "scan-1|0", Lacks: withheld},
 	}
 	recordtest.CheckEveryState(t, []string{"scans"}, []string{nothing, waiting, never, running, failed, canceled, pruned, hidden}, table, readers)
+}
+
+// requestReaders reads one session's request, or none where state is empty.
+func requestReaders(t *testing.T, state requests.State, scan *api.CodeScan) *recordrelations.Readers {
+	t.Helper()
+	store := testdbfixture.Open(t, "requests.db")
+	testdbseed.InsertSession(t, store, "sess", testdbseed.DefaultProjectID)
+	ids, fault := "[]", ""
+	if scan != nil {
+		testdbseed.InsertScan(t, store, scan.ID, scan.Status)
+		ids = `["` + scan.ID + `"]`
+	}
+	if state == requests.StateFailed {
+		fault = "no scanner could start"
+	}
+	if state != "" {
+		_, err := store.ExecContext(t.Context(), `INSERT INTO scan_requests (id, session_id, categories_json, start_json, state, scan_ids_json, error, created_at)
+			VALUES ('request-1', 'sess', '["sast"]', '{}', ?, ?, ?, '2026-12-22T01:00:00Z')`, string(state), ids, fault)
+		testutil.FailErr(t, "insert request", err)
+	}
+	readers := &recordrelations.Readers{}
+	(&requests.Rows{Database: store}).BindReader(readers, "sess")
+	return readers
 }
