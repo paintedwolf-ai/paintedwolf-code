@@ -21,7 +21,7 @@ import (
 // discarded staged write (0), and session records write only (1).
 func TestDatabaseEffectsConfirmedOnlyCountsDirectRecordCommits(t *testing.T) {
 	svc := newRealPortablePythonService(t)
-	var dbOnly changeShape
+	var dbOnly change
 	for _, shape := range changeShapes() {
 		if shape.databases == 1 && len(shape.after) == 0 {
 			dbOnly = shape
@@ -46,7 +46,7 @@ func TestDatabaseEffectsConfirmedOnlyCountsDirectRecordCommits(t *testing.T) {
 	})
 
 	t.Run("refused-at-publishing", func(t *testing.T) {
-		var dbAndFile changeShape
+		var dbAndFile change
 		for _, shape := range changeShapes() {
 			if shape.databases == 1 && len(shape.after) > 0 {
 				dbAndFile = shape
