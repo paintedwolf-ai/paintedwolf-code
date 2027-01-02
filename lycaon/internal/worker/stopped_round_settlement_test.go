@@ -1090,16 +1090,16 @@ func TestPersonStopClosesUnstartedWorkerAndKeepsStartedWorkerOpen(t *testing.T) 
 	t.Run("held round 1 closes worker", func(t *testing.T) {
 		ctx := t.Context()
 		f := newSettlementFixture(t, 1)
-		f.seedRound(t, api.WorkerTask{ID: "job-held", Status: api.WorkerStatusHeld}, nil)
+		f.holdRound(t)
 		svc := &CancelService{Queue: f.q, Tasks: f.q.reads}
-		first, err := svc.CancelJob(ctx, "job-held", "not needed")
+		first, err := svc.CancelJob(ctx, "job-1", "not needed")
 		testutil.FailErr(t, "person stop held worker", err)
 		w, err := f.records.Worker(ctx, f.coord, f.worker.WorkerID)
 		testutil.FailErr(t, "read worker", err)
 		if w.ClosedAt == "" || w.ClosedReason != "not needed" {
 			t.Fatalf("worker after person stop of held round 1 = %+v, want closed with reason", w)
 		}
-		second, err := svc.CancelJob(ctx, "job-held", "again")
+		second, err := svc.CancelJob(ctx, "job-1", "again")
 		testutil.FailErr(t, "second person stop", err)
 		if second.JobID != first.JobID || second.Status != first.Status || second.Result.Summary != first.Result.Summary {
 			t.Fatalf("second stop = %+v, want %+v", second, first)
@@ -1109,9 +1109,17 @@ func TestPersonStopClosesUnstartedWorkerAndKeepsStartedWorkerOpen(t *testing.T) 
 	t.Run("pending round 1 closes worker with default withdrawn reason", func(t *testing.T) {
 		ctx := t.Context()
 		f := newSettlementFixture(t, 1)
-		f.seedRound(t, api.WorkerTask{ID: "job-pending", Status: api.WorkerStatusPending}, nil)
+		testutil.FailErr(t, "insert pending job", f.q.store.InsertTask(ctx, api.WorkerTask{
+			ID: "job-pending", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+			AgentType: "implementer", Brief: "Ship the parser", Prompt: "Implement part 1", ExecutionTarget: api.ExecutionTargetLocal,
+			Status: api.WorkerStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}))
+		_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-pending"}, f.worker.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-pending", StartedBy: api.WorkerRoundStartedByDispatch, ExecutionTarget: string(api.ExecutionTargetLocal),
+		})
+		testutil.FailErr(t, "admit pending round", err)
 		svc := &CancelService{Queue: f.q, Tasks: f.q.reads}
-		_, err := svc.CancelJob(ctx, "job-pending", "")
+		_, err = svc.CancelJob(ctx, "job-pending", "")
 		testutil.FailErr(t, "person stop pending worker", err)
 		w, err := f.records.Worker(ctx, f.coord, f.worker.WorkerID)
 		testutil.FailErr(t, "read worker", err)
