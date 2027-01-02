@@ -62,16 +62,14 @@ func testProjectRoot(t *testing.T) (root, secretFile, publicFile string) {
 }
 
 func toolContextForProject(projectRoot string) tools.ToolContext {
-	return tools.ToolContext{
-		Identity: tools.IdentityContext{ProjectID: "proj-file-rules"},
-		Source: tools.SourceContext{
-			Roots: []projectroot.RootRef{{
-				ID:        "root-1",
-				Path:      projectRoot,
-				IsPrimary: true,
-			}},
-		},
-	}
+	var tc tools.ToolContext
+	tc.Identity.ProjectID = "proj-file-rules"
+	tc.Source.Roots = []projectroot.RootRef{{
+		ID:        "root-1",
+		Path:      projectRoot,
+		IsPrimary: true,
+	}}
+	return tc
 }
 
 func TestStdioMCPKeepsUserPathRules(t *testing.T) {
@@ -90,7 +88,7 @@ func TestStdioMCPKeepsUserPathRules(t *testing.T) {
 		t.Fatal("expected confinement for control cat command")
 	}
 	cmd, cleanup, err := execpkg.PrepareCommand(t.Context(), catBin, []string{secretFile}, execpkg.ExecOpts{
-		Launch: execpkg.AgentLaunch(execpkg.LaunchCommand, "control-cat", box),
+		Launch: execpkg.AgentLaunch(execpkg.LaunchAgentCommand, "control-cat", box),
 		Env:    []string{"PATH=" + os.Getenv("PATH")},
 	})
 	testutil.FailErr(t, "prepare control cat", err)
