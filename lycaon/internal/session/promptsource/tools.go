@@ -135,12 +135,13 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 	if chatID == "" || chatID == sessionID {
 		return nil
 	}
-	rec := evidence.BuildEvidenceRecord(projectDir, toolName, args, content)
-	paths := evidence.IndexedPathsForRecord(rec)
+	refs, active := m.Workspace.DisplayRoots(ctx, sessionID)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{Roots: refs, ActiveRootID: active, ProjectDir: projectDir}, toolName, args, content)
+	paths := evidence.DisplayPathsForRecord(rec)
 	if !rec.Custody.External || len(paths) == 0 {
 		return nil
 	}
-	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
+	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, WriterID: sessionID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
 		ObservedURLs: evidence.ObservedURLsForRecord(rec),
 		CustodyPaths: paths,
 	})

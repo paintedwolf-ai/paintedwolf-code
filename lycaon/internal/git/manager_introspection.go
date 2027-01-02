@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -115,7 +116,7 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 }
 
 // Restore applies Git's native restore modes to explicit paths.
-func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
+func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (err error) {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -136,49 +137,48 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	prepared, err := prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
+	if err != nil {
+		return err
+	}
+	defer prepared.close()
+	if len(prepared.named) == 0 {
+		return nil
+	}
 	if opts.Review != nil {
-		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
-		if err != nil {
-			return err
-		}
-		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return err
 		}
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
-		if err := prepared.validate(ctx, dir); err != nil {
-			return err
-		}
-		source = prepared.source
-	} else {
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
-		frozenSource, err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths)
-		if err != nil {
-			return err
-		}
-		source = frozenSource
 	}
-	args := []string{"--literal-pathspecs", "restore"}
-	if source != "" {
-		args = append(args, "--source="+source)
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return err
 	}
+	defer release()
+	if err := prepared.validate(ctx, dir); err != nil {
+		return err
+	}
+	args := []string{"--literal-pathspecs", "restore", "--source=" + prepared.source, "--pathspec-from-file=-", "--pathspec-file-nul"}
 	if staged {
 		args = append(args, "--staged")
 	}
 	if worktree {
 		args = append(args, "--worktree")
 	}
-	args = append(args, "--")
-	args = append(args, opts.Paths...)
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{Exact: prepared.worktreePaths()})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if historyErr := finish(ctx); historyErr != nil {
+			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
+		}
+	}()
+	// Git gets the compared files, not the folders: it cannot reach a file the
+	// review did not show.
+	run := hermeticOpts(0)
+	run.Input = []byte(strings.Join(prepared.named, "\x00"))
+	out, code, err := gitexec.Run(ctx, dir, args, run)
 	if err != nil {
 		return err
 	}
@@ -246,29 +246,29 @@ func (m *gitBranchManager) Branches(ctx context.Context, projectDir string, maxB
 	if curErr != nil {
 		current = ""
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"for-each-ref",
+	var branches []GitBranchEntry
+	diag, code, err := gitexec.RunLines(ctx, dir, []string{"for-each-ref",
 		"--format=%(refname:short)",
 		"refs/heads/",
-	}, hermeticOpts(0))
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(out)))
-	}
-	var branches []GitBranchEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		name := strings.TrimSpace(line)
+	}, hermeticOpts(0), func(line []byte) error {
+		if len(branches) >= maxBranches {
+			return nil
+		}
+		name := strings.TrimSpace(string(line))
 		if name == "" {
-			continue
+			return nil
 		}
 		branches = append(branches, GitBranchEntry{
 			Name:    name,
 			Current: name == current,
 		})
-		if len(branches) >= maxBranches {
-			break
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(diag)))
 	}
 	return branches, nil
 }

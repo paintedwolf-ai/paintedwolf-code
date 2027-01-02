@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -185,6 +186,14 @@ type ProgramProvenanceTarget struct {
 	SessionID     string
 	ChatSessionID string
 	ProjectDir    string
+	// WriterID is the session whose folder the paths start from, if that is
+	// not SessionID.
+	WriterID string `json:",omitempty"`
+}
+
+// PathSession is the session whose folder the provenance's paths start from.
+func (t ProgramProvenanceTarget) PathSession() string {
+	return cmp.Or(t.WriterID, t.SessionID)
 }
 
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/version"
@@ -19,6 +20,9 @@ import (
 
 func (b *Runtime) openUpgradeableStore(ctx context.Context, path string) (*db.Store, error) {
 	if err := db.CheckStoreHealth(path); err != nil {
+		return nil, err
+	}
+	if err := localdata.RefuseStoreLoss(path); err != nil {
 		return nil, err
 	}
 	hooks := db.UpgradeHooks{
@@ -84,7 +88,11 @@ func (b *Runtime) prepareUpgradeReadiness(ctx context.Context, database *db.Stor
 	recoveryDir := filepath.Join(dataDir, db.UpgradeRecoveryDirName)
 	pending := filepath.Join(recoveryDir, "pending.json")
 	if _, err := os.Stat(pending); err == nil {
-		if err := backup.ValidateLiveReferences(ctx, database, dataDir); err != nil {
+		err := backup.ValidateLiveReferences(ctx, database, dataDir)
+		if err != nil && !errors.Is(err, backup.ErrInvalid) && !errors.Is(err, backup.ErrCaptureIncomplete) {
+			return fmt.Errorf("check retained files after the upgrade: %w", err)
+		}
+		if err != nil {
 			return &db.StoreIncompatibleError{Reason: db.RecoveryReasonIntegrityFailed, StoreSchemaVersion: db.SchemaVersion,
 				Detail: fmt.Sprintf("upgraded history has unavailable retained files: %v", err)}
 		}

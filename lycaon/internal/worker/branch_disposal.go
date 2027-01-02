@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -103,9 +104,14 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	}
 	var task *api.WorkerTask
 	if row.ID != "" {
-		task, err = s.jobs.FromRow(ctx, s.db, row)
+		read, readErr := s.jobs.FromRow(ctx, s.db, row)
+		task, err = jobstate.ReadableTask(read, readErr)
 		if err != nil {
 			return false, err
+		}
+		// Without its folder and records nothing can show what would be lost.
+		if readErr != nil && task.WorkspaceRoot == "" {
+			return false, readErr
 		}
 	}
 	empty := row.ID != "" && !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String))

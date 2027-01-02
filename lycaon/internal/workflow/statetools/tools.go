@@ -56,7 +56,9 @@ func runStateStartTool(ctx context.Context, deps StateToolDeps, args map[string]
 	run, err := deps.Starts.Start(ctx, tctx.Identity.SessionID, req)
 	if err != nil {
 		if errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
-			_ = deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion)
+			if err := deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion); err != nil {
+				return "", fmt.Errorf("record workflow proposal: %w", err)
+			}
 			return "", &toolrejection.ToolReject{
 				Code: policycode.WorkflowStartRequiresHumanApproval,
 				Data: map[string]any{"workflow_id": req.WorkflowID},

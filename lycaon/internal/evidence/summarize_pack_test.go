@@ -33,7 +33,7 @@ func TestSummarizePackHighlightRecords_callSite(t *testing.T) {
 
 func TestPopulateSummarizePackRecord_indexesIdentityPaths(t *testing.T) {
 	content := `{"task":"t","pack":{"identity":[{"path":"packages/core/package.json","kind":"file"},{"path":"packages","kind":"dir_map"}]}}`
-	rec := evidence.BuildEvidenceRecord("", "summarize", map[string]any{"path": "packages"}, content)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "summarize", map[string]any{"path": "packages"}, content)
 	paths := evidence.IndexedPathsForRecord(rec)
 	if len(paths) < 2 {
 		t.Fatalf("paths = %v", paths)

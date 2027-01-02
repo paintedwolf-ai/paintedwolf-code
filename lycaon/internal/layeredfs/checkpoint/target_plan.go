@@ -508,7 +508,8 @@ func (p *targetPlan) currentAt(path layeredfs.QualifiedPath) (currentFolder, err
 	var current currentFolder
 	info, err := root.Lstat(path.Rel)
 	switch {
-	case isAbsent(err):
+	case isAbsent(err), errors.Is(err, fs.ErrPermission):
+		// What is in a folder that this user cannot enter is unreadable, not a link to follow.
 	case err != nil:
 		return currentFolder{}, err
 	case info.Mode()&fs.ModeSymlink != 0:

@@ -49,7 +49,7 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Tasks.ReadTask(ctx, jobID)
+	task, ok, err := readTaskForStop(ctx, s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -66,7 +66,7 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Tasks.ReadTask(ctx, jobID)
+	task, ok, err := readTaskForStop(ctx, s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -99,7 +99,7 @@ func (s *CancelService) AbortWorkerJobs(ctx context.Context, projectID string, j
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
+	tasks, err := s.Tasks.ListToStop(fenceCtx, StopScope{ProjectID: projectID})
 	if err != nil {
 		return err
 	}
@@ -124,12 +124,7 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Tasks.ListBySession(
-		fenceCtx,
-		projectID,
-		sessionID,
-		api.WorkerStatusUnsettledValues()...,
-	)
+	tasks, err := s.Tasks.ListToStop(fenceCtx, StopScope{ProjectID: projectID, SessionID: sessionID})
 	if err != nil {
 		return err
 	}
@@ -203,7 +198,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			if current, ok, readErr := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID); readErr != nil {
+			if current, ok, readErr := readTaskForStop(context.WithoutCancel(ctx), s.Tasks, jobID); readErr != nil {
 				return api.WorkerCancelResult{}, readErr
 			} else if ok {
 				task = current
@@ -217,7 +212,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -248,7 +243,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		s.Events.Terminal(settleCtx, sessionID, jobID)
 	}
-	got, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	got, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}

@@ -1180,7 +1180,7 @@
       "branch_instruction": "Branch on Code; fix args and retry once",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "git_restore received {{ paintedwolf.requested }} paths; the current bound is {{ paintedwolf.max_paths }}."
+      "summary": "This restore would change {{ paintedwolf.requested }} files; one restore may change at most {{ paintedwolf.max_paths }}. Nothing was changed."
     },
     "GIT_RESTORE_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",

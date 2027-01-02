@@ -15,17 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 )
 
-// BuildEvidenceRecord constructs one evidence row from a captured tool result.
-// Paths resolve against projectDir alone; use BuildEvidenceRecordRooted when
-// the session's workspace roots are available.
-func BuildEvidenceRecord(projectDir, toolName string, args map[string]any, content string) Record {
-	return BuildEvidenceRecordRooted(CitationRoots{ProjectDir: projectDir}, toolName, args, content)
-}
-
-// BuildEvidenceRecordRooted constructs one evidence row from a captured tool
+// BuildEvidenceRecord constructs one evidence row from a captured tool
 // result, resolving every observed path to its durable (root, scope-relative)
 // identity under the session's workspace roots.
-func BuildEvidenceRecordRooted(roots CitationRoots, toolName string, args map[string]any, content string) Record {
+func BuildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, content string) Record {
 	rec := buildEvidenceRecord(roots, toolName, args, content)
 	if rec.Kind == "" {
 		return Record{}

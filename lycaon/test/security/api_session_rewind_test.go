@@ -132,16 +132,18 @@ func TestRewindRefusedWhileSessionBusy(t *testing.T) {
 	})
 }
 
-func TestRewindRestoresFilesAndTruncatesTranscript(t *testing.T) {
-	f := newRewindFixture(t)
+// changeNote lets a turn change note.txt from "before" to "after", and returns the file,
+// the turn's message and a request that rewinds it.
+func (f rewindFixture) changeNote(t *testing.T) (target, anchorID, operationID, request string) {
+	t.Helper()
 	ctx := context.Background()
 
-	target := filepath.Join(f.projectDir, "note.txt")
+	target = filepath.Join(f.projectDir, "note.txt")
 	testutil.FailErr(t, "seed file", os.WriteFile(target, []byte("before"), 0o644))
 
 	// Prompt execution captures the checkpoint for its visible user row.
 	acceptPromptOpenAPI(t, f.base, f.sessionID, `{"text":"change the note"}`)
-	anchorID := lastVisibleUserMessageID(t, f.base, f.sessionID)
+	anchorID = lastVisibleUserMessageID(t, f.base, f.sessionID)
 
 	// Mutation capture retains the bytes from before the write.
 	f.h.Sessions.Manager.Chats.Captures.RecordPrimaryMutation(ctx, f.sessionID, "", "note.txt")
@@ -156,11 +158,17 @@ func TestRewindRestoresFilesAndTruncatesTranscript(t *testing.T) {
 	testutil.FailErr(t, "record agent effect", ledger.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "note.txt"}, ProjectID: f.projectID, Origin: wire.SourceChangeOriginAgent, Op: wire.SourceChangeOpWrite, SessionID: f.sessionID, Turn: turn, Before: []byte("before"), After: []byte("after")}))
 
+	operationID = uuid.NewString()
+	preview := OpenAPIPostJSON[wire.RewindPreviewResponse](t, f.base, "/v1/sessions/{id}/rewind/preview", map[string]string{"id": f.sessionID}, `{"message_id":"`+anchorID+`"}`, http.StatusOK)
+	return target, anchorID, operationID, `{"operation_id":"` + operationID + `","message_id":"` + anchorID + `","plan_digest":"` + preview.PlanDigest + `"}`
+}
+
+func TestRewindRestoresFilesAndTruncatesTranscript(t *testing.T) {
+	f := newRewindFixture(t)
+	target, anchorID, operationID, bodyJSON := f.changeNote(t)
+
 	before := listMessagesOpenAPI(t, f.base, map[string]string{"id": f.sessionID}, http.StatusOK)
 
-	operationID := uuid.NewString()
-	preview := OpenAPIPostJSON[wire.RewindPreviewResponse](t, f.base, "/v1/sessions/{id}/rewind/preview", map[string]string{"id": f.sessionID}, `{"message_id":"`+anchorID+`"}`, http.StatusOK)
-	bodyJSON := `{"operation_id":"` + operationID + `","message_id":"` + anchorID + `","plan_digest":"` + preview.PlanDigest + `"}`
 	got := OpenAPIPostJSON[wire.RewindSessionResponse](t, f.base, "/v1/sessions/{id}/rewind",
 		map[string]string{"id": f.sessionID}, bodyJSON, http.StatusOK)
 

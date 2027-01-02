@@ -72,8 +72,9 @@ func (p *rpcProcess) exitFailure() error {
 	return errors.New("native generation: process is closed")
 }
 
-func (p *rpcProcess) reap() {
+func (p *rpcProcess) reap(output *engineOutput) {
 	waitErr := p.cmd.Wait()
+	output.engineEnded()
 	p.cleanup()
 	_ = p.input.Close()
 

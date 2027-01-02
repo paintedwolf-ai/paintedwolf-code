@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	bundleddriver "github.com/lycaon/lycaon/internal/scan/drivers/bundled"
@@ -39,7 +40,7 @@ func TestOpenGrepBundledAdapterFixture(t *testing.T) {
 		Manifest: manifest,
 	})
 
-	fixture := t.TempDir()
+	fixture := fspath.CanonicalPath(t.TempDir())
 	for name, source := range map[string]string{
 		"main.rs":        "use reqwest::Client;\nfn main() { let client = Client::builder().danger_accept_invalid_certs(true); }",
 		"app.vue":        "<template><div>Hi</div></template>\n<script setup lang=\"ts\">const code: string = location.hash; eval(code);</script>",

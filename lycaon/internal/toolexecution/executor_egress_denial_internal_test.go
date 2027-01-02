@@ -134,7 +134,7 @@ func TestUntrustedReadThenNewHostAsksOnce(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal untrusted page", err)
 	rec := evidence.BuildEvidenceRecord(
-		projectDir,
+		evidence.CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://untrusted.example/article"},
 		string(pageBody),

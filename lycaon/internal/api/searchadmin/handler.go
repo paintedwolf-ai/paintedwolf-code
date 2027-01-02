@@ -15,6 +15,7 @@ import (
 
 type Dependencies struct {
 	Database         db.Handle
+	MutationGate     *project.MutationGate
 	Projects         project.Registry
 	SessionStore     requestscope.Sessions
 	Rerank           decide.Reranker
@@ -26,6 +27,7 @@ type Dependencies struct {
 
 type Handler struct {
 	database         db.Handle
+	mutationGate     *project.MutationGate
 	projectRegistry  project.Registry
 	sessionStore     requestscope.Sessions
 	rerank           decide.Reranker
@@ -39,7 +41,7 @@ type Handler struct {
 }
 
 func New(responses *httpio.Responder, deps Dependencies) Handler {
-	return Handler{database: deps.Database, projectRegistry: deps.Projects, sessionStore: deps.SessionStore, rerank: deps.Rerank,
+	return Handler{database: deps.Database, mutationGate: deps.MutationGate, projectRegistry: deps.Projects, sessionStore: deps.SessionStore, rerank: deps.Rerank,
 		editorDocuments: deps.EditorDocuments, sourceMutations: deps.SourceMutations, chatAffiliation: deps.ChatAffiliation, writeSourceError: deps.WriteSourceError,
 		responses: responses, searchPages: newSearchPageCache(), symbolExecutor: sourceapi.NewSymbolExecutor(deps.Projects)}
 }

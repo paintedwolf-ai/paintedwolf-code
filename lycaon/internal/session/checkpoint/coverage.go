@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
@@ -125,7 +127,7 @@ func CheckCoverage(ctx context.Context, stateRoot string, repository References,
 }
 
 func rewindCoversPath(op *sourcerewind.Operation, root, path string) bool {
-	for _, f := range op.Files {
+	for _, f := range slices.Concat(op.Files, op.Settled) {
 		if filepath.Clean(f.RootPath) == filepath.Clean(root) && (f.Expected.Path == path || f.Target.Path == path) {
 			return true
 		}
@@ -144,7 +146,7 @@ func checkpointPathUnchanged(root, path string, entry PathEntry) bool {
 	defer func() { _ = dir.Close() }()
 	info, err := dir.Lstat(path)
 	if entry.Op == OpAbsent {
-		return errors.Is(err, os.ErrNotExist)
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 	}
 	if err != nil || !info.Mode().IsRegular() || entry.Op != OpSnapshot {
 		return false

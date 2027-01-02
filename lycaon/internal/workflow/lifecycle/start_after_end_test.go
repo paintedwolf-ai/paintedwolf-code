@@ -26,7 +26,7 @@ func (r *endedBeforeRead) Get(ctx context.Context, runID string) (*api.WorkflowR
 	if r.at == 0 {
 		run, err := r.RunReader.Get(ctx, runID)
 		testutil.FailErr(r.t, "read the run", err)
-		_, err = r.mgr.Store.Commands.CancelActiveTree(ctx, run, "ended elsewhere", "", nil)
+		_, err = r.mgr.Store.Commands.CancelActiveTree(ctx, run, runstate.TreeExit{Reason: "ended elsewhere"})
 		testutil.FailErr(r.t, "end the run elsewhere", err)
 	}
 	return r.RunReader.Get(ctx, runID)

@@ -255,7 +255,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	if err != nil {
 		return "", content, err
 	}
-	rec := evidence.BuildEvidenceRecordRooted(roots, toolName, args, content)
+	rec := evidence.BuildEvidenceRecord(roots, toolName, args, content)
 	if rec.Kind == "" {
 		return "", content, nil
 	}

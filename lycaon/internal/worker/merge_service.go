@@ -40,10 +40,17 @@ type MergeStore interface {
 	BeginMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
 	RenewMergeApply(ctx context.Context, jobID, claimToken string) (bool, error)
 	ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error
+	// ExpireMergeApply ends the claim of a landing that stays interrupted.
+	ExpireMergeApply(ctx context.Context, jobID, claimToken string) error
 	ReclaimExpiredMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
+	// ReadableJob reads a job, a damaged one as far as it can be read.
+	ReadableJob(ctx context.Context, jobID string) (*api.WorkerTask, error)
+	// GiveUpChanges gives up changes that cannot be read or whose landing was
+	// interrupted. The caller holds the promotion lock.
+	GiveUpChanges(ctx context.Context, jobID string) error
 	// LaterRounds reports the worker's later rounds carrying this job's
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)

@@ -80,7 +80,7 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}); err != nil {
 		return false, err
 	}
-	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
+	if err := s.enqueueReadableJobEventTx(ctx, tx, id); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

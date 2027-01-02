@@ -220,7 +220,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	finish, err := gitstate.BeginMutation(ctx, repo.Root, gitstate.MutationPaths{Known: result.Paths})
 	if err != nil {
 		return result, err
 	}

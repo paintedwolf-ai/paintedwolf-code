@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,6 +79,49 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			}
 		}
 		return nil
+	})
+}
+
+// ReadableJob reads a job, a damaged one as far as it can be read.
+func (s *SQLStore) ReadableJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	row, err := s.queries.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	return jobstate.ReadableTask(s.jobs.FromRow(ctx, s.db, row))
+}
+
+// GiveUpChanges gives up changes that cannot be read or whose landing was
+// interrupted. It refuses changes that can be decided or are decided.
+func (s *SQLStore) GiveUpChanges(ctx context.Context, jobID string) error {
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		row, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		job, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, tx, row))
+		if err != nil {
+			return err
+		}
+		if !job.HasUnreadableChange() && job.MergeStatus != api.WorkerMergeStatusApplying {
+			return fmt.Errorf("worker job %s has no unreadable or interrupted changes to give up", jobID)
+		}
+		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: jobID,
+		}); err != nil {
+			return err
+		}
+		if err := disposeWorkerRound(ctx, q, jobID, api.WorkerMergeStatusOrphaned, ""); err != nil {
+			return err
+		}
+		if row.ParentSessionID.Valid {
+			if err := q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{
+				SessionID: row.ParentSessionID, Agent: jobID,
+			}); err != nil {
+				return err
+			}
+		}
+		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
 	})
 }
 

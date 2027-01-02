@@ -176,7 +176,11 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	statement := s
 	statement.Background = false
 	releaseDescriptors := job.io.retain()
-	started, err := f.e.ports.Supervision.StartJob(ctx, run.inv, job.starts, func(jobCtx context.Context, handle string, streams Streams) (toolcontract.ProducerResult, error) {
+	invocation := run.inv
+	if dir, ok := job.state.dispatch.(DirectoryFrame); ok {
+		invocation.Scope.Directory = dir.Directory()
+	}
+	started, err := f.e.ports.Supervision.StartJob(ctx, invocation, job.starts, func(jobCtx context.Context, handle string, streams Streams) (toolcontract.ProducerResult, error) {
 		defer release()
 		defer job.wait.finish()
 		job.wait.Job(handle)

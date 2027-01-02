@@ -2,18 +2,21 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// List returns jobs for a project with optional status filter.
+// List returns jobs for a project with optional status filter. A damaged job
+// still has to be seen, so its readable part is listed, marked as unreadable.
 func (s *SQLStore) List(ctx context.Context, projectID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{projectID: projectID}, statuses...)
+	return s.list(ctx, workerListScope{projectID: projectID, damagedToo: true}, statuses...)
 }
 
 // ListBySession returns jobs for a project scoped to a coordinator session.
@@ -26,9 +29,28 @@ func (s *SQLStore) ListByWorkflowRunID(ctx context.Context, runID string, status
 	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID)}, statuses...)
 }
 
-func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID), cancellationRequestedOnly: true},
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
+// StopScope selects the jobs of one project, chat or workflow run that a stop or pause covers.
+type StopScope struct {
+	ProjectID, SessionID, WorkflowRunID string
+	// Requested narrows the list to jobs whose cancellation is requested, and
+	// adds those already canceled.
+	Requested bool
+}
+
+// ListToStop returns the unsettled jobs of a scope. One damaged job must not
+// keep the others running, so its readable part is listed too.
+func (s *SQLStore) ListToStop(ctx context.Context, scope StopScope) ([]api.WorkerTask, error) {
+	if scope.ProjectID == "" && scope.SessionID == "" && scope.WorkflowRunID == "" {
+		return nil, errors.New("a stop needs a project, chat or workflow run")
+	}
+	statuses := api.WorkerStatusUnsettledValues()
+	if scope.Requested {
+		statuses = append(statuses, api.WorkerStatusCanceled)
+	}
+	return s.list(ctx, workerListScope{
+		projectID: scope.ProjectID, sessionID: scope.SessionID, workflowRunID: scope.WorkflowRunID,
+		cancellationRequestedOnly: scope.Requested, damagedToo: true,
+	}, statuses...)
 }
 
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
@@ -59,6 +81,7 @@ func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 type workerListScope struct {
 	projectID, sessionID, workflowRunID string
 	cancellationRequestedOnly           bool
+	damagedToo                          bool
 }
 
 func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -94,6 +117,9 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 			continue
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)
+		if scope.damagedToo {
+			task, err = jobstate.ReadableTask(task, err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -120,6 +146,15 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 		return nil, false, err
 	}
 	return task, true, nil
+}
+
+// readTaskForStop reads a job that is to be stopped, a damaged one as far as it can be read.
+func readTaskForStop(ctx context.Context, tasks interface {
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+}, jobID string) (*api.WorkerTask, bool, error) {
+	read, _, readErr := tasks.ReadTask(ctx, jobID)
+	task, err := jobstate.ReadableTask(read, readErr)
+	return task, task != nil, err
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.

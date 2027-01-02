@@ -1,17 +1,15 @@
 package gitcmd
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -117,55 +115,33 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 	return out, nil
 }
 
-func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string, source string) ([]string, error) {
-	rels, err := repoRelPaths(ctx, p, dir, repoRoot, rawPaths)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(rel string) {
-		rel = filepath.ToSlash(rel)
-		if rel != "" && rel != "." && !seen[rel] {
-			seen[rel] = true
-			out = append(out, rel)
-		}
-	}
-	for _, rel := range rels {
-		full := filepath.Join(repoRoot, filepath.FromSlash(rel))
-		info, statErr := os.Stat(full)
-		if rel != "." && (statErr != nil || !info.IsDir()) {
-			add(rel)
+// restorePaths also accepts a file whose folder a file or link replaced: the
+// restore removes that entry, so the path is admitted through it.
+func restorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string) ([]string, error) {
+	out := make([]string, 0, len(rawPaths))
+	for _, raw := range rawPaths {
+		named, err := repoRelPaths(ctx, p, dir, repoRoot, []string{raw})
+		if err == nil {
+			out = append(out, named...)
 			continue
 		}
-		if err := p.prepareWorktree(ctx); err != nil {
+		target := raw
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		rel, relErr := filepath.Rel(repoRoot, target)
+		if relErr != nil || sandbox.HasParentTraversal(rel) {
 			return nil, err
 		}
-		changed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
-		if err != nil {
+		blocker, blockerErr := fspath.FolderBlocker(repoRoot, rel)
+		if blockerErr != nil || blocker == "" {
 			return nil, err
 		}
-		for _, c := range changed {
-			if matchesDirPrefix(c, rel) {
-				add(c)
-			}
+		if _, err := repoRelPaths(ctx, p, dir, repoRoot, []string{filepath.Join(repoRoot, blocker)}); err != nil {
+			return nil, err
 		}
-		if strings.TrimSpace(source) != "" {
-			for _, diffArgs := range [][]string{{"diff", "--name-only", source}, {"diff", "--cached", "--name-only", source}} {
-				var buf bytes.Buffer
-				args := append([]string{}, diffArgs...)
-				if rel != "." {
-					args = append(args, "--", rel)
-				}
-				if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err == nil && code == 0 {
-					for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-						add(strings.TrimSpace(line))
-					}
-				}
-			}
-		}
+		out = append(out, filepath.ToSlash(rel))
 	}
-	sort.Strings(out)
 	return out, nil
 }
 

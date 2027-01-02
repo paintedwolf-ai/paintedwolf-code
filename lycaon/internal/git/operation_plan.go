@@ -34,8 +34,6 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 	switch req.Kind {
 	case "checkout":
 		switch req.Action {
-		case "paths":
-			err = p.checkoutPaths(ctx, dir)
 		case "detach":
 			err = p.detach(ctx, dir)
 		default:

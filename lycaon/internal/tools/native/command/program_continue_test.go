@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -96,6 +98,9 @@ func TestProgramContinuationPreservesSequenceAndOutput(t *testing.T) {
 			}
 			if _, err := f.Background.Snapshot(t.Context(), "another-session", running.Handle, 4096); err == nil {
 				t.Fatal("another session inspected the handle")
+			}
+			if !worksInMovedFolder(t, f, "r1", running.Handle) {
+				t.Fatal("the continued program is not in its folder")
 			}
 			cancel()
 			select {
@@ -366,5 +371,37 @@ func awaitProgramResult(t *testing.T, done <-chan callResult) callResult {
 	case <-t.Context().Done():
 		t.Fatalf("timed out waiting for command call: %v", t.Context().Err())
 		return callResult{}
+	}
+}
+
+// worksInMovedFolder reports whether a command is found in a project folder after
+// the folder has moved.
+func worksInMovedFolder(t *testing.T, f *programtest.Fixture, rootID, handle string) bool {
+	t.Helper()
+	sessions := map[string]struct{}{f.Session: {}}
+	commands := f.Background.ProjectProcessesUnderRoot(t.Context(), "", sessions, bgprocess.Folder{RootID: rootID, Dir: t.TempDir()})
+	return slices.ContainsFunc(commands, func(command bgprocess.ProjectProcess) bool { return command.Handle == handle })
+}
+
+func TestABackgroundJobBelongsToTheFolderItStartsIn(t *testing.T) {
+	docs := t.TempDir()
+	for source, want := range map[string]string{"sleep 60 &": "r1", "cd " + docs + "; sleep 60 &": "docs"} {
+		t.Run(want, func(t *testing.T) {
+			f := programtest.New(t, programtest.Options{})
+			f.Configure = func(tc *tools.ToolContext) {
+				tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "docs", Label: "docs", Path: docs})
+			}
+			raw, err := f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "start job", err)
+			started := f.Background.ProjectProcessesUnderRoot(t.Context(), "", map[string]struct{}{f.Session: {}}, bgprocess.Folder{})
+			if len(started) != 1 {
+				t.Fatalf("running commands = %+v after %s", started, raw)
+			}
+			for _, folder := range []string{"r1", "docs"} {
+				if got := worksInMovedFolder(t, f, folder, started[0].Handle); got != (folder == want) {
+					t.Errorf("job in folder %s: %v", folder, got)
+				}
+			}
+		})
 	}
 }

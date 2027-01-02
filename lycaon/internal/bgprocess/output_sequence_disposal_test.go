@@ -185,7 +185,7 @@ func TestDisposeProjectPreservesOutputSequenceUntilChatDeleted(t *testing.T) {
 	testutil.WaitFor(t, "project admits commands again", func() bool {
 		reg.jobs.mu.Lock()
 		defer reg.jobs.mu.Unlock()
-		_, admitted := reg.jobs.checkAdmissionLocked("proj-abort", sessionID, sessionID, "")
+		_, admitted := reg.jobs.checkAdmissionLocked("proj-abort", sessionID, sessionID, Folder{})
 		return admitted
 	})
 	_ = runCompletedProgramChunk(t, reg, sessionID, "proj-abort", "after-abort\n")

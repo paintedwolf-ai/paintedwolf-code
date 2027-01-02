@@ -153,7 +153,7 @@ func TestSurveyRepoOrientationEnvelope(t *testing.T) {
 	if len(resp.Snapshot) == 0 {
 		t.Fatal("expected snapshot entries")
 	}
-	rec := evidence.BuildEvidenceRecord(dir, "survey_repo", map[string]any{"bundle": "ssot_drift", "path": "."}, out)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "survey_repo", map[string]any{"bundle": "ssot_drift", "path": "."}, out)
 	if rec.Kind != "survey" || !rec.Survey {
 		t.Fatalf("evidence = kind=%q survey=%v want survey/survey-grade", rec.Kind, rec.Survey)
 	}

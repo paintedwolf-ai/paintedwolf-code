@@ -17,8 +17,10 @@ import (
 // Request runs one or more host command stages in projectDir.
 type Request struct {
 	ProjectDir string
-	ProfileID  string
-	Stages     []exec.Stage
+	// RootID names the attached folder that ProjectDir lies in, if any.
+	RootID    string
+	ProfileID string
+	Stages    []exec.Stage
 	IOParams
 	// Launch is the mandatory process authority and confinement for every stage.
 	Launch exec.LaunchPlan

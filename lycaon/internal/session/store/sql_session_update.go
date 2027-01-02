@@ -58,8 +58,6 @@ func updateSession(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	unlock := s.lockMutation(id)
-	defer unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -125,8 +123,6 @@ func (s *sqlSessions) UpdateTitleIfUnset(ctx context.Context, id, title string) 
 		return false, err
 	}
 	core := s.core
-	unlock := core.lockMutation(id)
-	defer unlock()
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

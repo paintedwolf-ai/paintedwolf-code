@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
@@ -36,6 +37,13 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer release()
+	if !force {
+		// A request such as a rewind ends by itself and must not lose its folder halfway.
+		if err := s.MutationGate.AwaitRequests(r.Context(), id); err != nil {
+			s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, fmt.Sprintf("could not wait for project work to finish: %v", err))
+			return
+		}
+	}
 	before, err := s.Registry.Get(r.Context(), id)
 	if err != nil {
 		s.responses.ProjectLookupError(w, r, err)
@@ -48,7 +56,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 	}
-	unfenceBg := s.Sessions.ProjectControl.FenceRootBackground(id, detachedPath)
+	unfenceBg := s.Sessions.ProjectControl.FenceRootBackground(id, bgprocess.Folder{RootID: rootID, Dir: detachedPath})
 	defer unfenceBg()
 	dependents, err := s.Sessions.ProjectControl.RootDependents(r.Context(), id, rootID)
 	if err != nil {
@@ -134,7 +142,6 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	afterRoots := change.After.SourceRoots()
 	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(r.Context(), id, rootID, afterRoots)
-	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
 	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), afterRoots)
 	if detachedPath != "" {
 		s.releaseUnattachedSourceRoots(r.Context(), []string{detachedPath})

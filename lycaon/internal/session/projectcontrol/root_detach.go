@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -121,11 +122,10 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 			handles = append(handles, bgprocess.RootProcess{
 				Handle:    proc.Handle,
 				SessionID: proc.SessionID,
-				Cwd:       proc.Cwd,
 			})
 		}
 		recordStop()
-		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason); err != nil {
+		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), bgprocess.Folder{RootID: rootID, Dir: detachedPath}, handles, stopReason); err != nil {
 			stopErrs = append(stopErrs, err)
 		}
 	}
@@ -203,17 +203,29 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		}
 		sessionID := strings.TrimSpace(overlay.SessionID)
 		overlayID := strings.TrimSpace(overlay.OverlayID)
-		if sessionID == "" || overlayID == "" {
+		var err error
+		switch {
+		case overlay.Unreadable:
+			if m.overlayPromoter == nil {
+				return errors.New("worker results are not configured")
+			}
+			err = m.overlayPromoter.GiveUpChanges(ctx, overlay.SessionID, overlay.JobID)
+		case sessionID == "" || overlayID == "":
 			continue
+		default:
+			_, err = m.RejectOverlay(ctx, sessionID, overlayID, reason)
+			if err != nil && overlay.Landing && m.overlayPromoter != nil {
+				err = m.overlayPromoter.GiveUpChanges(ctx, sessionID, overlay.JobID)
+			}
 		}
-		if _, err := m.RejectOverlay(ctx, sessionID, overlayID, reason); err != nil {
+		if err != nil {
 			after, recheckErr := m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
 			if recheckErr != nil {
 				return recheckErr
 			}
 			if containsOverlay(after.Overlays, overlayID) {
 				return &ForceStopError{
-					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", overlayID, err),
+					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", cmp.Or(overlay.Worker, overlayID), err),
 					Err:     err,
 				}
 			}

@@ -3,14 +3,10 @@ package store
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -120,7 +116,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 	if err != nil {
 		return writes, err
 	}
-	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, target.ProjectDir, prov, reservation.primary)
+	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, target, prov, reservation.primary)
 	if err != nil || !intent.sharesCustody() {
 		return writes, err
 	}
@@ -132,7 +128,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 		return writes, fmt.Errorf("program provenance spans different projects")
 	}
 	prov.UntrustedContent = false
-	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target.ProjectDir, prov, reservation.shared)
+	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target, prov, reservation.shared)
 	return writes, err
 }
 
@@ -156,14 +152,12 @@ func (s *sqlCore) lockProvenanceTarget(sessionID, chatID string, shared bool) fu
 	}
 }
 
-func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID, projectDir string, prov evidence.ProgramHTTPProvenance, nextSeq int) ([]evidence.Record, error) {
-	roots, err := sessionCitationRoots(ctx, q, sessionID, projectDir)
+func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID string, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance, nextSeq int) ([]evidence.Record, error) {
+	// The chat may work in another folder than the worker that wrote the files.
+	roots, err := sessionCitationRoots(ctx, q, target.PathSession(), target.ProjectDir)
 	if err != nil {
 		return nil, err
 	}
-	prov.CustodyPaths = pathsFromFolder(roots, projectDir, prov.CustodyPaths)
-	prov.CustodyTrees = pathsFromFolder(roots, projectDir, prov.CustodyTrees)
-	prov.ClearedPaths = pathsFromFolder(roots, projectDir, prov.ClearedPaths)
 	recs := programProvenanceRecords(roots, prov)
 	var inserted []evidence.Record
 	for i := range recs {
@@ -193,40 +187,30 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// ExternalCustodyForPaths returns the external content any of paths holds in sessionID.
-func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error) {
+// ExternalCustodyForPaths returns the external content any of paths holds in the
+// ledgers of the target's session and of its chat.
+func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, target evidence.ProgramProvenanceTarget, paths []string) (evidence.ExternalContent, error) {
 	if len(paths) == 0 {
 		return evidence.ExternalContent{}, nil
 	}
-	roots, err := sessionCitationRoots(ctx, ev.core.queries, sessionID, projectDir)
+	// The chat may work in another folder than the session whose paths these are.
+	roots, err := sessionCitationRoots(ctx, ev.core.queries, target.PathSession(), target.ProjectDir)
 	if err != nil {
 		return evidence.ExternalContent{}, err
 	}
-	metaLedger, err := loadMetadataLedger(ctx, ev.core.queries, sessionID, roots)
-	if err != nil {
-		return evidence.ExternalContent{}, err
+	sessions := []string{target.SessionID}
+	if target.ChatSessionID != "" && target.ChatSessionID != target.SessionID {
+		sessions = append(sessions, target.ChatSessionID)
 	}
-	return evidence.ExternalCustody(metaLedger, custodyQueryKeys(roots, pathsFromFolder(roots, projectDir, paths))), nil
-}
-
-// pathsFromFolder spells paths that are relative to projectDir for a session that
-// may work in another project folder, as a chat does for its worker. Absolute and
-// labeled paths already name their folder.
-func pathsFromFolder(roots evidence.CitationRoots, projectDir string, paths []string) []string {
-	folder := slices.IndexFunc(roots.Roots, func(root projectroot.RootRef) bool {
-		return filepath.Clean(root.Path) == filepath.Clean(projectDir)
-	})
-	if folder < 0 || roots.Roots[folder].ID == roots.ActiveRootID {
-		return paths
-	}
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "@") {
-			p = projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, roots.Roots[folder].ID, evidence.NormalizeLedgerPath(p))
+	var content evidence.ExternalContent
+	for _, sessionID := range sessions {
+		ledger, err := loadMetadataLedger(ctx, ev.core.queries, sessionID, roots)
+		if err != nil {
+			return evidence.ExternalContent{}, err
 		}
-		out = append(out, p)
+		content.Add(evidence.ExternalCustody(ledger, custodyQueryKeys(roots, paths)))
 	}
-	return out
+	return content, nil
 }
 
 // custodyQueryKeys maps path tokens to the keys custody is indexed under, so

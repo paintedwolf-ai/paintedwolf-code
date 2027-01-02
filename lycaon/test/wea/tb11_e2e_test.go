@@ -103,6 +103,11 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 	s.commits++
 	return nil
 }
+func (s *stubMergeStore) ExpireMergeApply(context.Context, string, string) error { return nil }
+func (s *stubMergeStore) ReadableJob(context.Context, string) (*api.WorkerTask, error) {
+	return nil, sql.ErrNoRows
+}
+func (s *stubMergeStore) GiveUpChanges(context.Context, string) error { return nil }
 func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	return nil
 }
