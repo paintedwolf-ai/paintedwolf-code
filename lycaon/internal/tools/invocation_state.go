@@ -57,7 +57,7 @@ func (r *WrittenReads) OpenWritten(path string) {
 	entry := pathgrant.Path{Path: canonical, Access: pathgrant.AccessRead}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !slices.ContainsFunc(r.paths, entry.Equal) {
+	if !slices.Contains(r.paths, entry) {
 		r.paths = append(r.paths, entry)
 	}
 }
@@ -75,7 +75,7 @@ func (f *InvocationFiles) AdoptWrittenReads() {
 	}
 	access := slices.Clone(f.ApprovedFileAccess)
 	for _, entry := range r.paths {
-		if !slices.ContainsFunc(access, entry.Equal) {
+		if !slices.Contains(access, entry) {
 			access = append(access, entry)
 		}
 	}
