@@ -277,6 +277,12 @@ func (c *StatusCache) snapshotLocked(key string, ent *statusCacheEntry, hit bool
 	}
 }
 
+// StatusWatchRoot returns the directory whose watch StatusCache opens for dir:
+// the containing repository root when dir lies inside a repository, or dir itself.
+func StatusWatchRoot(dir string) string {
+	return cacheKey(dir)
+}
+
 // Roots in one repository share status and invalidation; non-repository paths key themselves.
 func cacheKey(dir string) string {
 	if filepath.Clean(strings.TrimSpace(dir)) == "." {

@@ -8,12 +8,31 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
+
+// StatusWatchRootAttached reports whether any attached project root uses
+// watchRoot as its Git status watch directory.
+func StatusWatchRootAttached(projects []project.Project, watchRoot string) bool {
+	want := gitrepo.CanonicalDir(watchRoot)
+	if want == "" {
+		return false
+	}
+	for i := range projects {
+		for _, root := range projects[i].Roots {
+			if git.StatusWatchRoot(root.Path) == want {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // releaseUnattachedSourceRoots gives up per-root source state for candidates
 // no project attaches any more. Call it after the registry write, so the
@@ -31,7 +50,13 @@ func (s *Roots) releaseUnattachedSourceRoots(ctx context.Context, candidates []s
 }
 
 func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) error {
-	unlock, err := project.LockAttachmentPaths(ctx, path)
+	watchRoot := git.StatusWatchRoot(path)
+	parentRepoWatch := watchRoot != "" && watchRoot != gitrepo.CanonicalDir(path)
+	lockPaths := []string{path}
+	if parentRepoWatch {
+		lockPaths = append(lockPaths, watchRoot)
+	}
+	unlock, err := project.LockAttachmentPaths(ctx, lockPaths...)
 	if err != nil {
 		return err
 	}
@@ -50,6 +75,9 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	// watch while the root was attached; closing the watch then covers it.
 	releaseErr := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path)
 	repochange.ReleaseRoot(path)
+	if parentRepoWatch && !project.HasPath(projects, watchRoot) && !StatusWatchRootAttached(projects, watchRoot) {
+		repochange.ReleaseRoot(watchRoot)
+	}
 	if releaseErr != nil || s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {
 		return errors.Join(retireErr, releaseErr)
 	}
