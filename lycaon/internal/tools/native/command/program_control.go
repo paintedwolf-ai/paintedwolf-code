@@ -147,6 +147,9 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
+		if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && spec.Name != "sqlite3" {
+			recordPendingLandingReads(d.run.programOut, tc.ActiveRootPath(), d.paths.Cwd().Abs, prepared.Review.PathTargets, request.Argv.Values()[1:])
+		}
 		if !prefixCommands[spec.Name] {
 			noteJobNative(ctx, request.Argv.Values())
 		}

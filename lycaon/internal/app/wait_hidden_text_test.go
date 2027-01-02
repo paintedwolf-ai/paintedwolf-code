@@ -60,7 +60,7 @@ func TestAWaitWhoseConditionIsAlreadyMetIsNotRefusedForHiddenText(t *testing.T) 
 
 	a.run(t, `sqlite3 "$db/watched.db" "CREATE TABLE items(id INTEGER PRIMARY KEY, done INTEGER NOT NULL); INSERT INTO items VALUES(1, 1)"`)
 
-	const metWait = `wait --on "$db/watched.db" "SELECT id FROM items WHERE done = 1"`
+	const metWait = `wait "$db/watched.db" "SELECT id FROM items WHERE done = 1"`
 	a.says(t, "Checking whether the item is already done.", metWait)
 	history, err := sessionstore.NewSQL(a.DB).Transcript.GetMessages(t.Context(), a.session.ID)
 	testutil.FailErr(t, "load history", err)
@@ -73,7 +73,7 @@ func TestAWaitWhoseConditionIsAlreadyMetIsNotRefusedForHiddenText(t *testing.T) 
 	}
 
 	// Contrast: an unmet wait with the same unpublished text is still refused.
-	const unmetWait = `wait --on "$db/watched.db" "SELECT id FROM items WHERE done = 0"`
+	const unmetWait = `wait "$db/watched.db" "SELECT id FROM items WHERE done = 0"`
 	a.says(t, "Still waiting on unfinished item.", unmetWait)
 	status, _, raw = a.execute(t, unmetWait)
 	if status == 0 || !strings.Contains(raw, policycode.WaitHiddenText.String()) {
