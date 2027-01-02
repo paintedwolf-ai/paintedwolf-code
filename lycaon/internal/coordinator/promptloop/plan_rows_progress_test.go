@@ -1,4 +1,4 @@
-package promptloop
+package promptloop_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -23,6 +24,36 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type scriptedPlanLLM struct {
+	turns [][]api.ToolCall
+	step  int
+}
+
+func (c *scriptedPlanLLM) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.step >= len(c.turns) {
+		return &modelcall.Completion{Content: "Done."}, nil
+	}
+	calls := c.turns[c.step]
+	c.step++
+	return &modelcall.Completion{ToolCalls: calls}, nil
+}
+
+func (c *scriptedPlanLLM) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	ch := make(chan modelcall.StreamChunk)
+	go func() {
+		defer close(ch)
+		comp, err := c.Complete(ctx, req)
+		if err != nil {
+			return
+		}
+		ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
+	}()
+	return ch, nil
+}
 
 func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 	ctx := t.Context()
@@ -72,10 +103,13 @@ func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			guard := loopguard.NewMemoryDoomLoopGuard()
-			sessionID := "sess-" + tc.name
+			msgStore := storetest.New(t, testdbseed.DefaultProjectID)
+			sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
 			// Seed a prior read so we can observe whether the plan command renews
 			// repetition context in the real doom-loop guard.
-			testutil.FailErr(t, "seed prior read", guard.RecordAttempt(ctx, sessionID, "resp-0", "read", surveyArgs, nil, false))
+			testutil.FailErr(t, "seed prior read", guard.RecordAttempt(ctx, sess.ID, "resp-0", "read", surveyArgs, nil, false))
 
 			reg := toolstest.NewRegistry()
 			testutil.FailErr(t, "register command", reg.Register("command", func(ctx context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
@@ -104,27 +138,31 @@ func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 			exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 			exec.Records.SetWrites(toolexecution.RecordWrites{Store: &recordcommits.Store{}})
 
-			loop := NewPromptLoopForTest(PromptLoopDeps{
-				Context: ContextDeps{Tools: exec},
-				Nudges:  NudgesDeps{DoomLoop: guard},
-				Projection: ProjectionDeps{
-					AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
-				},
+			client := &scriptedPlanLLM{
+				turns: [][]api.ToolCall{{
+					{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "plan-write"}},
+				}},
+			}
+			deps := promptloop.StoreDeps(msgStore)
+			deps.Model.LLM = client
+			deps.Context.Tools = exec
+			deps.Context.Policy = &recordingToolPolicy{}
+			deps.Nudges.DoomLoop = guard
+
+			loop := promptloop.NewPromptLoopForTest(deps)
+			res, err := loop.Run(ctx, promptloop.PromptRunInput{
+				SessionID: sess.ID,
+				Session:   sess,
+				History:   userHistory("update plan"),
+				ProfileID: "coordinator",
+				ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"}},
 			})
-
-			call := api.ToolCall{ID: "call-1", Name: "command", Args: map[string]any{"command": "plan-write"}}
-			sess := &api.Session{ID: sessionID, Posture: api.SessionPostureBuild}
-			history := []api.Message{{ID: "resp-1", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{call}}}
-			batch, err := loop.Batch.executeToolCallsInTurn(ctx, sess, sessionID, []api.ToolCall{call}, tools.ToolContext{
-				Identity: tools.InvocationIdentity{SessionID: sessionID, Agent: "coordinator"},
-			}, history, "work", "resp-1", "", nil)
-			testutil.FailErr(t, "execute batch", err)
-
-			if batch.progress.Advanced != tc.wantAdvance {
-				t.Fatalf("batch.progress.Advanced = %v, want %v", batch.progress.Advanced, tc.wantAdvance)
+			testutil.FailErr(t, "loop.Run", err)
+			if res.LastAssistantContent != "Done." {
+				t.Fatalf("last content = %q, want %q", res.LastAssistantContent, "Done.")
 			}
 
-			allowed, count, _, err := guard.Check(ctx, sessionID, "resp-2", "read", surveyArgs, false, nil)
+			allowed, count, _, err := guard.Check(ctx, sess.ID, "resp-after", "read", surveyArgs, false, nil)
 			testutil.FailErr(t, "check prior read count", err)
 			if !allowed {
 				t.Fatalf("unexpected block on prior read")
@@ -134,40 +172,10 @@ func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 				wantCount = 0
 			}
 			if count != wantCount {
-				t.Fatalf("prior read repeat count after command = %d, want %d (renewed=%v)", count, wantCount, tc.wantAdvance)
+				t.Fatalf("prior read repeat count after command = %d, want %d (wantAdvance=%v)", count, wantCount, tc.wantAdvance)
 			}
 		})
 	}
-}
-
-type scriptedPlanLLM struct {
-	turns [][]api.ToolCall
-	step  int
-}
-
-func (c *scriptedPlanLLM) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if c.step >= len(c.turns) {
-		return &modelcall.Completion{Content: "Done."}, nil
-	}
-	calls := c.turns[c.step]
-	c.step++
-	return &modelcall.Completion{ToolCalls: calls}, nil
-}
-
-func (c *scriptedPlanLLM) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	ch := make(chan modelcall.StreamChunk)
-	go func() {
-		defer close(ch)
-		comp, err := c.Complete(ctx, req)
-		if err != nil {
-			return
-		}
-		ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
-	}()
-	return ch, nil
 }
 
 func TestFirstPlanOfChatGetsNoRepetitionNotice(t *testing.T) {
@@ -203,9 +211,10 @@ func TestFirstPlanOfChatGetsNoRepetitionNotice(t *testing.T) {
 	}
 	var doomRejects int
 	var observedCounts []int
-	deps := StoreDeps(msgStore)
+	deps := promptloop.StoreDeps(msgStore)
 	deps.Model.LLM = client
 	deps.Context.Tools = exec
+	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Nudges.DoomLoop = guard
 	deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, _ string) (*guidance.Refusal, error) {
 		doomRejects++
@@ -216,11 +225,11 @@ func TestFirstPlanOfChatGetsNoRepetitionNotice(t *testing.T) {
 		return output, facts
 	}
 
-	loop := NewPromptLoopForTest(deps)
-	res, err := loop.Run(ctx, PromptRunInput{
+	loop := promptloop.NewPromptLoopForTest(deps)
+	res, err := loop.Run(ctx, promptloop.PromptRunInput{
 		SessionID: sess.ID,
 		Session:   sess,
-		History:   []api.Message{{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "make a plan"}},
+		History:   userHistory("make a plan"),
 		ProfileID: "coordinator",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"}},
 	})

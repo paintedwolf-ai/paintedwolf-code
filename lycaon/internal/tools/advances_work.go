@@ -36,12 +36,12 @@ func (o *ToolInvocationOut) hasOtherWorkEffectLocked() bool {
 		return true
 	}
 	for _, rel := range o.recordsWritten {
-		if !isPlanBookkeepingRelation(recordrelations.Name(rel)) {
+		if !isPlanProgressRelation(recordrelations.Name(rel)) {
 			return true
 		}
 	}
 	for _, w := range o.Facts.RowWrites {
-		if w.Changed > 0 && !isPlanBookkeepingRelation(w.Relation) {
+		if w.Changed > 0 && !isPlanProgressRelation(w.Relation) {
 			return true
 		}
 	}
@@ -53,18 +53,18 @@ func (o *ToolInvocationOut) onlyPlanRowWritesLocked() bool {
 		return false
 	}
 	for _, rel := range o.recordsWritten {
-		if !isPlanBookkeepingRelation(recordrelations.Name(rel)) {
+		if !isPlanProgressRelation(recordrelations.Name(rel)) {
 			return false
 		}
 	}
 	for _, w := range o.Facts.RowWrites {
-		if !isPlanBookkeepingRelation(w.Relation) {
+		if !isPlanProgressRelation(w.Relation) {
 			return false
 		}
 	}
 	return true
 }
 
-func isPlanBookkeepingRelation(rel recordrelations.Name) bool {
-	return rel == recordrelations.Plan || rel == recordrelations.PlanChecks
+func isPlanProgressRelation(rel recordrelations.Name) bool {
+	return rel == recordrelations.Plan || rel == recordrelations.PlanChecks || rel == recordrelations.ResultAcknowledgements
 }
