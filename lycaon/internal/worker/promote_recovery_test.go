@@ -472,7 +472,7 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 
 func promoteTestDir(t *testing.T, svc *MergeService, task *api.WorkerTask) string {
 	t.Helper()
-	dir, err := svc.hostDataDirFor(task)
+	dir, err := svc.landings().dirFor(task)
 	testutil.FailErr(t, "promotion directory", err)
 	return dir
 }

@@ -14,20 +14,25 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// The lock, journal and spilled result belong to the same host directory.
-func (s *MergeService) hostDataDirFor(task *api.WorkerTask) (string, error) {
+// landingStorage finds where landings keep their lock, journal and spilled result, which belong to
+// one host directory for each project.
+type landingStorage struct{ dataDir string }
+
+func (s *MergeService) landings() landingStorage { return landingStorage{dataDir: s.DataDir} }
+
+func (l landingStorage) dirFor(task *api.WorkerTask) (string, error) {
 	if task == nil {
 		return "", errors.New("promotion requires a worker task")
 	}
 	id := strings.TrimSpace(task.ProjectID)
 	if id == "" {
-		path := project.PathKeyedHostDataDir(s.DataDir, task.WorkspacePath)
+		path := project.PathKeyedHostDataDir(l.dataDir, task.WorkspacePath)
 		if path == "" {
 			return "", errors.New("no project or path for promotion")
 		}
 		id = filepath.Base(path)
 	}
-	dir, err := project.EnsureHostDataDir(s.DataDir, id)
+	dir, err := project.EnsureHostDataDir(l.dataDir, id)
 	if err != nil {
 		return "", err
 	}
@@ -41,8 +46,8 @@ func (s *MergeService) hostDataDirFor(task *api.WorkerTask) (string, error) {
 	return dir, nil
 }
 
-func (s *MergeService) lockPromotion(ctx context.Context, task *api.WorkerTask) (*promoteFileLock, error) {
-	dir, err := s.hostDataDirFor(task)
+func (l landingStorage) lock(ctx context.Context, task *api.WorkerTask) (*promoteFileLock, error) {
+	dir, err := l.dirFor(task)
 	if err != nil {
 		return nil, err
 	}
@@ -52,12 +57,12 @@ func (s *MergeService) lockPromotion(ctx context.Context, task *api.WorkerTask) 
 // Shipped builds could use a path key even for a project with an ID.
 // The project may since have moved. Check every possible store and both
 // formats before allowing the first rollback to change a file.
-func (s *MergeService) landingJournal(ctx context.Context, task *api.WorkerTask, jobID string) (string, error) {
-	current, err := s.hostDataDirFor(task)
+func (l landingStorage) journal(ctx context.Context, task *api.WorkerTask, jobID string) (string, error) {
+	current, err := l.dirFor(task)
 	if err != nil {
 		return "", err
 	}
-	dirs, err := project.PathKeyedHostDataDirs(s.DataDir)
+	dirs, err := project.PathKeyedHostDataDirs(l.dataDir)
 	if err != nil {
 		return "", err
 	}
@@ -85,7 +90,7 @@ func (s *MergeService) landingJournal(ctx context.Context, task *api.WorkerTask,
 }
 
 func (s *MergeService) recoverLanding(ctx context.Context, task *api.WorkerTask, jobID string) error {
-	journal, err := s.landingJournal(ctx, task, jobID)
+	journal, err := s.landings().journal(ctx, task, jobID)
 	if err != nil || journal == "" {
 		return err
 	}
@@ -100,19 +105,19 @@ func (s *MergeService) recoverLanding(ctx context.Context, task *api.WorkerTask,
 	return err
 }
 
-// inspectLanding reports what a crash left of a job's landing. It changes
+// inspect reports what a crash left of a job's landing. It changes
 // nothing.
-func (s *MergeService) inspectLanding(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) checkpoint.TransactionRemains {
-	journal, err := s.landingJournal(ctx, task, task.ID)
+func (l landingStorage) inspect(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) checkpoint.TransactionRemains {
+	journal, err := l.journal(ctx, task, task.ID)
 	if err != nil || journal == "" {
 		return checkpoint.TransactionRemains{Blocked: err}
 	}
 	return inspectPromoteTransaction(journal, task.ID, PromoteRootsForTask(task, roots), task)
 }
 
-// removeLandingRecord drops the journal of a job whose end is recorded.
-func (s *MergeService) removeLandingRecord(ctx context.Context, task *api.WorkerTask) error {
-	journal, err := s.landingJournal(ctx, task, task.ID)
+// removeRecord drops the journal of a job whose end is recorded.
+func (l landingStorage) removeRecord(ctx context.Context, task *api.WorkerTask) error {
+	journal, err := l.journal(ctx, task, task.ID)
 	if err != nil || journal == "" {
 		return err
 	}

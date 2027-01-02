@@ -167,7 +167,7 @@ func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason stri
 			return api.OverlayRejectOutcome{MergedFiles: merged}, err
 		}
 		out.MergedFiles = merged
-		if err := s.removeLandingRecord(ctx, task); err != nil {
+		if err := s.landings().removeRecord(ctx, task); err != nil {
 			slog.WarnContext(ctx, "merge journal of a given up change kept", "job_id", task.ID, "err", err)
 		}
 		return out, nil
@@ -184,7 +184,7 @@ func endInterruptedMerge(s *MergeService, ctx context.Context, task *api.WorkerT
 			return false, nil, context.Cause(ctx)
 		}
 		slog.WarnContext(ctx, "interrupted merge cannot be rolled back; its files stay as they are", "job_id", task.ID, "err", err)
-		return false, projectroot.DisplayMergedFiles(roots, s.inspectLanding(ctx, task, roots).Changed), nil
+		return false, projectroot.DisplayMergedFiles(roots, s.landings().inspect(ctx, task, roots).Changed), nil
 	}
 	return true, nil, nil
 }
@@ -213,7 +213,7 @@ func (s *MergeService) LeftByInterruptedMerge(ctx context.Context, overlayID str
 		return nil, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	remains := s.inspectLanding(ctx, task, roots)
+	remains := s.landings().inspect(ctx, task, roots)
 	if remains.Blocked == nil {
 		return nil, nil
 	}
@@ -244,7 +244,7 @@ func withLockedOverlay(s *MergeService, ctx context.Context, overlayID string, a
 	if !ok || task == nil {
 		return notFound()
 	}
-	lock, err := s.lockPromotion(ctx, task)
+	lock, err := s.landings().lock(ctx, task)
 	if err != nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("acquire promote lock: %w", err)
 	}

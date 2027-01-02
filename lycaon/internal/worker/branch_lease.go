@@ -434,7 +434,7 @@ func (s *MergeService) repairOrphanedApply(ctx context.Context, id string) (bool
 	if task.MergeStatus != api.WorkerMergeStatusApplying {
 		return false, nil
 	}
-	lock, err := s.lockPromotion(ctx, task)
+	lock, err := s.landings().lock(ctx, task)
 	if err != nil {
 		return false, err
 	}

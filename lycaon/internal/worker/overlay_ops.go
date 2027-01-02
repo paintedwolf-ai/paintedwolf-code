@@ -92,7 +92,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	if !ok || lockTask == nil {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
-	lock, err := s.lockPromotion(ctx, lockTask)
+	lock, err := s.landings().lock(ctx, lockTask)
 	if err != nil {
 		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
 	}

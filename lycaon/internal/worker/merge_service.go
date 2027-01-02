@@ -176,7 +176,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if !ok || task == nil {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
 	}
-	lock, err := s.lockPromotion(ctx, task)
+	lock, err := s.landings().lock(ctx, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
