@@ -50,9 +50,10 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 			loaded[name] = true
 		}
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			WebSearch: true,
+			Profiles:    profiles,
+			RootCount:   1,
+			WebSearch:   true,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: id,
@@ -104,10 +105,11 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 		for _, viewKind := range []string{"materialized", "mounted"} {
 			for _, hasGit := range []bool{false, true} {
 				workerReader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:  []sandbox.ToolProfile{profile},
-					RootCount: 1,
-					HasGit:    hasGit,
-					WebSearch: true,
+					Profiles:    []sandbox.ToolProfile{profile},
+					RootCount:   1,
+					HasGit:      hasGit,
+					WebSearch:   true,
+					SessionMode: "agent",
 				}, prompts.TurnProjection{
 					ProfileID: profile.ID,
 					Plan:      toolsurface.Compile(reachable, nil),
@@ -154,9 +156,10 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		loaded[name] = true
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surface.SurfaceImplementOverlayPromote,

@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -146,6 +147,11 @@ func (s *Views) HandleGetSourceView(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeSourceViewError(w, r, err)
 		return
+	}
+	if state.Tree != nil && state.Tree.State == wire.SourceViewStatePreparing {
+		view.mu.Lock()
+		view.published = [sha256.Size]byte{}
+		view.mu.Unlock()
 	}
 	httpio.WriteJSON(w, http.StatusOK, state)
 	s.Trees.rereadUnread(view) //nolint:contextcheck // The reread outlives the request that shows it is wanted.

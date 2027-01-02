@@ -173,86 +173,6 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         }
       });
     });
-    let replayScopeKey = "";
-    let savedChatDisclosures: ReturnType<typeof restoredWorkerTreeDisclosures> = [];
-    const acceptedReplayKeys = new Set<string>();
-    const inFlightReplayKeys = new Set<string>();
-    createEffect(() => {
-      const view = sourceView();
-      const current = state();
-      const chat = props.chatId;
-      const workspace = props.workspaceId;
-      const workers = current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [];
-      const locations = current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [];
-      const scratchWorkers = new Set(locations.flatMap(location => location.workspace_key ?? []));
-      return { view, viewId: current?.id ?? "", chat, workspace, workers, locations, scratchWorkers, intentDisclosures: current?.intent.disclosures };
-    }, ({ view, viewId, chat, workspace, workers, locations, scratchWorkers, intentDisclosures }) => {
-      if (!view || !viewId || !chat || !workspace || (workers.length === 0 && locations.length === 0)) return;
-      const scopeKey = `${viewId}\0${workspace}\0${chat}`;
-      if (replayScopeKey !== scopeKey) {
-        replayScopeKey = scopeKey;
-        savedChatDisclosures = restoredWorkerTreeDisclosures(workspace, chat);
-        acceptedReplayKeys.clear();
-        inFlightReplayKeys.clear();
-      }
-      const saved = savedChatDisclosures;
-      const existing = new Set((intentDisclosures ?? []).map(d => `${d.address.workspace_key ?? ""}\0${d.address.root_id}\0${d.address.path}`));
-      const batchKeys: string[] = [];
-      const toReplay: typeof saved = [];
-      for (const ws of workers) {
-        if (ws.state !== WORKER_WORKSPACE_STATE.READY && !scratchWorkers.has(ws.workspace_key)) continue;
-        const wsKey = ws.workspace_key;
-        const replayKey = `worker:${wsKey}`;
-        if (acceptedReplayKeys.has(replayKey) || inFlightReplayKeys.has(replayKey)) continue;
-        const allowed = new Set([wsKey, ...ws.roots.map(r => r.captured_root_id)]);
-        const rules = saved.filter(rule =>
-          rule.address.workspace_key === wsKey &&
-          rule.open &&
-          allowed.has(rule.address.root_id) &&
-          !existing.has(`${wsKey}\0${rule.address.root_id}\0${rule.address.path}`),
-        );
-        if (rules.length === 0) {
-          acceptedReplayKeys.add(replayKey);
-          continue;
-        }
-        batchKeys.push(replayKey);
-        toReplay.push(...rules);
-      }
-      for (const location of locations) {
-        if (!location.available || location.hidden) continue;
-        const replayKey = `location:${location.id}`;
-        if (acceptedReplayKeys.has(replayKey) || inFlightReplayKeys.has(replayKey)) continue;
-        const rules = saved.filter(rule =>
-          !rule.address.workspace_key &&
-          rule.open &&
-          rule.address.root_id === location.id &&
-          !existing.has(`\0${rule.address.root_id}\0${rule.address.path}`),
-        );
-        if (rules.length === 0) {
-          acceptedReplayKeys.add(replayKey);
-          continue;
-        }
-        batchKeys.push(replayKey);
-        toReplay.push(...rules);
-      }
-      if (!toReplay.length) return;
-      for (const key of batchKeys) inFlightReplayKeys.add(key);
-      void view.command({ kind: "disclose", disclosures: toReplay }, undefined).then(
-        () => {
-          if (replayScopeKey !== scopeKey) return;
-          for (const key of batchKeys) {
-            inFlightReplayKeys.delete(key);
-            acceptedReplayKeys.add(key);
-          }
-        },
-        (error) => {
-          if (replayScopeKey === scopeKey) {
-            for (const key of batchKeys) inFlightReplayKeys.delete(key);
-          }
-          reportTreeError(error);
-        },
-      );
-    });
     createEffect(() => ({
       project: props.projectId,
       workspace: props.workspaceId,
@@ -263,9 +183,11 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       if (!project || !workspace || !client) { setSourceView(undefined); return; }
       const held = untrack(() => {
         const roots = new Set(props.roots.map(root => root.id));
-        const disclosures = restoredFilesTreeDisclosures(workspace)?.filter(rule => !rule.address.workspace_key && roots.has(rule.address.root_id));
+        const projectDisclosures = restoredFilesTreeDisclosures(workspace)?.filter(rule => !rule.address.workspace_key && roots.has(rule.address.root_id)) ?? [];
+        const chatDisclosures = props.chatId ? restoredWorkerTreeDisclosures(workspace, props.chatId).filter(rule => rule.open) : [];
+        const disclosures = [...projectDisclosures, ...chatDisclosures];
         return retainFilesTreeSession(client, project, workspace, session, {
-          chat_id: props.chatId, include_workers: true, disclosures, review: props.reviewScope,
+          chat_id: props.chatId, include_workers: true, disclosures: disclosures.length ? disclosures : undefined, review: props.reviewScope,
         }, worktrees);
       });
       if (seededWorkspaceKey !== workspace) {
@@ -340,8 +262,10 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         void view.open().then(current => {
           if (abort.signal.aborted) return;
           const refresh = reopening || (earlier?.view === view && (earlier.epoch !== epoch || earlier.workerEpoch !== workerEpoch));
-          if (current.intent.chat_id === chat && (!refresh || !chat)) return;
-          return view.command({ kind: "select_chat", chat_id: chat }, undefined, abort.signal);
+          const switchingChat = current.intent.chat_id !== chat;
+          if (!switchingChat && (!refresh || !chat)) return;
+          const disclosures = switchingChat && chat ? restoredWorkerTreeDisclosures(props.workspaceId, chat).filter(rule => rule.open) : undefined;
+          return view.command({ kind: "select_chat", chat_id: chat, ...(disclosures?.length ? { disclosures } : {}) }, undefined, abort.signal);
         }).catch(error => {
           if (abort.signal.aborted) return;
           if (chatSyncSeq === syncToken) setChatSyncFailed(true);

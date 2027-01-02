@@ -76,7 +76,7 @@ func TestATerminalIsAdmittedWhereCommandStartsPrograms(t *testing.T) {
 			}
 			holders[holder]++
 			for _, data := range []map[string]any{got.Data, want.Data} {
-				if (data["denied_by_posture"] == true) != (holder == "posture") || (data["denied_by_step"] == true) != (holder == "step") {
+				if data["refusal_cause"] != holder {
 					t.Errorf("%s as %s on %q with %v, posture holding %v: the %s withholds the launch, refusal says %v", tool, profile, surfaceID, effects.Names(), held.Names(), holder, data)
 				}
 			}

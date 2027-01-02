@@ -581,7 +581,7 @@ func TestSkillsReadUsesCallerAgentProfile(t *testing.T) {
 	}{
 		{
 			name: "coordinator surface",
-			host: prompts.HostFacts{Profiles: profiles, HasGit: true, RootCount: 2, WebSearch: true},
+			host: prompts.HostFacts{Profiles: profiles, HasGit: true, RootCount: 2, WebSearch: true, SessionMode: "agent"},
 			turn: prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: "implement_routing",
@@ -592,7 +592,7 @@ func TestSkillsReadUsesCallerAgentProfile(t *testing.T) {
 		},
 		{
 			name: "worker readonly leg",
-			host: prompts.HostFacts{Profiles: profiles, OnWorkerBranch: true, HasGit: true, RootCount: 1, WebSearch: true},
+			host: prompts.HostFacts{Profiles: profiles, OnWorkerBranch: true, HasGit: true, RootCount: 1, WebSearch: true, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: "worker_readonly", Offered: []string{"command", "summarize", "recall"}, Declared: true},
 			want: "caller:worker spawn:no branch:isolated git:yes",
 		},

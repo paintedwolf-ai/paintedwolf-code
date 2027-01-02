@@ -185,6 +185,7 @@ describe("ProjectFolderZone", () => {
     return calls;
   };
   const promotion = (over: Partial<ProjectPromotion>): ProjectPromotion => ({
+    promotion_id: "00000000-0000-0000-0000-000000000001",
     destination_path: "/Users/me/site", init_git: false, phase: "queued", updated_at: "2025-01-01T00:00:00Z", ...over,
   });
 

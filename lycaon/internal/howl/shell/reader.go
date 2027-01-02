@@ -85,6 +85,16 @@ func (r *Reader) UnlistedValues() []UnlistedValue {
 	return r.unlisted
 }
 
+// Result returns a snapshot of the reader's current statement result.
+func (r *Reader) Result() Result {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil {
+		return Result{}
+	}
+	return r.s.result
+}
+
 // Conn returns the reader's pinned SQLite connection.
 func (r *Reader) Conn() *sql.Conn { return r.s.store.c }
 

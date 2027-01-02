@@ -283,15 +283,6 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 		Status:         "complete",
 	})
 	testutil.FailErr(t, "AppendWorkerSummary", err)
-	var artifact api.CitationGroundingCheckStatus
-	for _, check := range grounding.Checks {
-		if check.ID == "implementer_artifact" {
-			artifact = check.Status
-		}
-	}
-	if artifact != api.CitationGroundingCheckStatusAdvisory {
-		t.Fatalf("historical worker artifact = %q, want unknown", artifact)
-	}
 	if status != "open" {
 		t.Fatalf("status = %q want open", status)
 	}
@@ -309,6 +300,13 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 	}
 	if summary.Status != api.WorkerSummaryStatusOpen {
 		t.Fatalf("worker_summary.status = %q", summary.Status)
+	}
+	parsed, ok := workercompletion.ParseWorkerCompletionEnvelope(summary.Envelope)
+	if !ok {
+		t.Fatalf("parse historical envelope: %q", summary.Envelope)
+	}
+	if parsed.Proof.Changed != nil || len(parsed.Proof.ChangedPaths) != 0 || parsed.Proof.RoundChanges != workercompletion.RoundChangesUnknown {
+		t.Fatalf("historical round without stored inspection claimed changes: %+v", parsed.Proof)
 	}
 }
 
@@ -625,14 +623,12 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, checked b
 		if summary.Grounding == nil {
 			t.Fatal("missing worker audit")
 		}
-		var status api.CitationGroundingCheckStatus
-		for _, check := range summary.Grounding.Checks {
-			if check.ID == "implementer_artifact" {
-				status = check.Status
-			}
+		parsed, ok := workercompletion.ParseWorkerCompletionEnvelope(summary.Envelope)
+		if !ok {
+			t.Fatalf("parse recovered envelope: %q", summary.Envelope)
 		}
-		if status != api.CitationGroundingCheckStatusAdvisory {
-			t.Fatalf("artifact audit = %q, want unknown", status)
+		if parsed.Proof.Changed != nil || len(parsed.Proof.ChangedPaths) != 0 || parsed.Proof.WorkspaceDirty {
+			t.Fatalf("recovered round without stored inspection claimed changes: %+v", parsed.Proof)
 		}
 	}
 	if summaries != 1 {

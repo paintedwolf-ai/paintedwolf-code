@@ -59,6 +59,7 @@ type BytePipe struct {
 	terminalError error
 	mapping       pipeMappings
 	origins       ContentOrigins
+	onOrigins     []func(bool, []string)
 	// originSource is asked before each write, when the writer is an operand.
 	originSource func() ContentOrigins
 	negotiation  *stageNegotiation
@@ -270,8 +271,35 @@ func (p *BytePipe) AddOrigins(held bool, urls []string) {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	beforeHeld := p.origins.Held
+	beforeLen := len(p.origins.URLs)
 	p.origins.Add(ContentOrigins{Held: true, URLs: urls})
+	changed := !beforeHeld || len(p.origins.URLs) != beforeLen
+	var listeners []func(bool, []string)
+	if changed && len(p.onOrigins) > 0 {
+		listeners = slices.Clone(p.onOrigins)
+	}
+	currentURLs := slices.Clone(p.origins.URLs)
+	p.mu.Unlock()
+	for _, fn := range listeners {
+		fn(true, currentURLs)
+	}
+}
+
+// OnOrigins calls fn when external origins arrive on this pipe, including any
+// already recorded.
+func (p *BytePipe) OnOrigins(fn func(held bool, urls []string)) {
+	if fn == nil {
+		return
+	}
+	p.mu.Lock()
+	p.onOrigins = append(p.onOrigins, fn)
+	held := p.origins.Held
+	urls := slices.Clone(p.origins.URLs)
+	p.mu.Unlock()
+	if held {
+		fn(true, urls)
+	}
 }
 
 // Origins returns whether this pipe carries external content and any origin URLs.
@@ -321,6 +349,9 @@ func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
 
 // Origins returns whether this pipe carries external content and any origin URLs.
 func (c pipeConsumer) Origins() (bool, []string) { return c.pipe.Origins() }
+
+// OnOrigins forwards late external origins from this pipe.
+func (c pipeConsumer) OnOrigins(fn func(held bool, urls []string)) { c.pipe.OnOrigins(fn) }
 
 // SettledSourceMappings implements MappedInput.
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {

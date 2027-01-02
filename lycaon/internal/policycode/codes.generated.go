@@ -632,7 +632,6 @@ var (
 	WorkerCompletionReportMissing               = Code{"WORKER_COMPLETION_REPORT_MISSING", api.ToolResultUiVisibilityBenign}
 	WorkerEvidenceHandleUnknown                 = Code{"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
-	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerLaneWorkspaceMismatch                 = Code{"WORKER_LANE_WORKSPACE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerMessageTooLarge                       = Code{"WORKER_MESSAGE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
@@ -642,7 +641,6 @@ var (
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerScratchHandoverRefused                = Code{"WORKER_SCRATCH_HANDOVER_REFUSED", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
-	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	WorkerTurnNoProse                           = Code{"WORKER_TURN_NO_PROSE", api.ToolResultUiVisibilityBenign}
 	WorkerTypeUnavailable                       = Code{"WORKER_TYPE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}

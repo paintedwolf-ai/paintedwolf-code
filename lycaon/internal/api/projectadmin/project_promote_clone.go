@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
@@ -33,7 +34,21 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 		s.responses.ProjectRegistryError(w, r, err)
 		return
 	}
-	if before.Promotion == nil {
+	retryID := strings.TrimSpace(req.PromotionID)
+	if retryID != "" {
+		if before.Promotion == nil {
+			if before.IsDraft {
+				s.responses.Fail(w, wire.ApiErrorCodePromotionConflict, "the queued save was canceled; save again to start a new save")
+				return
+			}
+			httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(before))
+			return
+		}
+		if before.Promotion.ID != retryID || !project.SamePath(before.Promotion.DestinationPath, req.RootPath) || before.Promotion.InitGit != req.InitGit {
+			s.responses.Fail(w, wire.ApiErrorCodePromotionConflict, "a save to folder with different settings is already queued for this draft")
+			return
+		}
+	} else if before.Promotion == nil {
 		if _, rootErr := project.DraftPromotionRoot(before); rootErr != nil {
 			s.responses.ProjectRegistryError(w, r, rootErr)
 			return
@@ -47,8 +62,12 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 
 	// The save belongs to the project and outlives the window that asked for it.
 	ctx := context.WithoutCancel(r.Context())
-	if before.Promotion == nil {
-		if _, err := s.PromotionEngine().Create(ctx, id, req.RootPath, req.InitGit); err != nil {
+	var expectedID string
+	if before.Promotion != nil {
+		expectedID = before.Promotion.ID
+	} else {
+		created, err := s.PromotionEngine().Create(ctx, id, req.RootPath, req.InitGit)
+		if err != nil {
 			if errors.Is(err, project.ErrPromotionDestinationNotEmpty) {
 				s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
 				return
@@ -56,6 +75,7 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 			s.responses.ProjectRegistryError(w, r, err)
 			return
 		}
+		expectedID = created.ID
 	}
 
 	type result struct {
@@ -63,7 +83,7 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 		outcome draftPromoteOutcome
 		err     error
 	}
-	expected := &promotionExpectation{destPath: req.RootPath, initGit: req.InitGit}
+	expected := &promotionExpectation{promotionID: expectedID, destPath: req.RootPath, initGit: req.InitGit}
 	done := make(chan result, 1)
 	s.background.Go(ctx, func(ctx context.Context) {
 		defer close(done)

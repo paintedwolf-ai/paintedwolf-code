@@ -154,9 +154,11 @@ const (
 type conflictSide string
 
 const (
-	sideBase    conflictSide = "base"
-	sideProject conflictSide = "project"
-	sideWorker  conflictSide = "worker"
+	sideBase          conflictSide = "base"
+	sideProject       conflictSide = "project"
+	sideWorker        conflictSide = "worker"
+	sideHostStorage   conflictSide = "host_storage"
+	sideProtectedPath conflictSide = "protected_path"
 )
 
 // conflictWhy is one cause of a conflict with the facts that its sentence names.
@@ -188,7 +190,7 @@ var declaredCauses = map[checkpoint.ConflictCause][]conflictSide{
 	checkpoint.CauseWorkerFolderOnly:   {""},
 	checkpoint.CauseProjectNotFile:     {""},
 	checkpoint.CauseLinkPlaceChanged:   {""},
-	checkpoint.CauseNotPermitted:       {""},
+	checkpoint.CauseNotPermitted:       {"", sideHostStorage, sideProtectedPath},
 	checkpoint.CauseFolderHoldsMore:    {""},
 	checkpoint.CauseSamePlace:          {""},
 	checkpoint.CauseSamePlaceKept:      {""},

@@ -34,16 +34,24 @@ type outputStreamClass struct {
 // redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	run     *programRun
-	file    evidence.OriginFile
-	mu      sync.Mutex
-	content evidence.ExternalContent
+	run       *programRun
+	file      evidence.OriginFile
+	mu        sync.Mutex
+	content   evidence.ExternalContent
+	published bool
 }
 
 func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
+	if !content.Held {
+		return
+	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	o.content.Add(content)
+	published := o.published
+	o.mu.Unlock()
+	if published && o.file.Named() {
+		o.run.provenance.origins.add(o.file, content, false)
+	}
 }
 
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
@@ -67,8 +75,10 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	switch {
 	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
 	case published.Appended:
+		o.published = true
 		o.run.provenance.origins.add(o.file, o.content, false)
 	default:
+		o.published = true
 		o.run.provenance.origins.replaceAt(o.file, o.content, false, seqs)
 	}
 	return published, err

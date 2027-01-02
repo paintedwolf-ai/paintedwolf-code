@@ -3,7 +3,7 @@ id: GIT_OPERATION_PRECONDITION
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_nested_repository, paintedwolf.git_operation, paintedwolf.git_ref, paintedwolf.git_replaced_folder, paintedwolf.git_replaced_folder_files, paintedwolf.max_paths, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.git_nested_repository, paintedwolf.git_nested_repository_is_entry, paintedwolf.git_nested_repository_is_link, paintedwolf.git_operation, paintedwolf.git_ref, paintedwolf.git_replaced_folder, paintedwolf.git_replaced_folder_files, paintedwolf.max_paths, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
@@ -80,7 +80,7 @@ x-paintedwolf-reasons:
       cause: 'This would replace a file that Git ignores and that can hold credentials, so the history would keep no copy of it{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
       fix: 'Move it to a new name that Git ignores as well, which `git check-ignore` shows, run the command again, and carry over what the project still needs.'
     folder_holds_repository:
-      cause: 'The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds the Git repository {{ paintedwolf.git_nested_repository }}, whose history would be deleted with it.'
+      cause: '{% if paintedwolf.git_nested_repository_is_link %}The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds the linked Git checkout {{ paintedwolf.git_nested_repository }}, whose `.git` file points to Git storage elsewhere.{% else %}{% if paintedwolf.git_nested_repository_is_entry %}The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds a `.git` entry at {{ paintedwolf.git_nested_repository }}/.git.{% else %}The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds the Git repository {{ paintedwolf.git_nested_repository }}, whose history would be deleted with it.{% endif %}{% endif %}'
       fix: 'Nothing was changed. Once the folder {{ paintedwolf.git_replaced_folder }} is moved elsewhere, the same request can succeed and nothing in the folder is lost. If the task does not cover moving it, report this to the user.'
     folder_holds_many_files:
       cause: 'The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds {{ paintedwolf.git_replaced_folder_files }} files that would be deleted; one request may delete at most {{ paintedwolf.max_paths }} that way.'
@@ -193,6 +193,24 @@ x-paintedwolf-scenarios:
       path: vendor, vendor/library
       git_replaced_folder: vendor
       git_nested_repository: vendor/library
+  - id: folder_holds_linked_worktree
+    vars:
+      tool: git_restore
+      profile: coordinator
+      reason: folder_holds_repository
+      path: vendor, vendor/library
+      git_replaced_folder: vendor
+      git_nested_repository: vendor/library
+      git_nested_repository_is_link: true
+  - id: folder_holds_git_entry
+    vars:
+      tool: git_restore
+      profile: coordinator
+      reason: folder_holds_repository
+      path: vendor, vendor/library
+      git_replaced_folder: vendor
+      git_nested_repository: vendor/library
+      git_nested_repository_is_entry: true
   - id: folder_holds_many_files
     vars:
       tool: git_restore

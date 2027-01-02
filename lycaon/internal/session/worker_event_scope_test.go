@@ -177,7 +177,6 @@ func workflowDomainFixture(v any) *WorkflowDomains {
 	d.Fanout, _ = v.(WorkflowFanout)
 	d.Phases, _ = v.(WorkflowPhases)
 	d.Reports, _ = v.(WorkflowReports)
-	d.Recovery, _ = v.(WorkflowRecovery)
 	d.Cleanup, _ = v.(WorkflowCleanup)
 	return d
 }

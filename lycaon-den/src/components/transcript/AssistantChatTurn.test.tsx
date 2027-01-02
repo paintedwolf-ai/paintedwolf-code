@@ -1,5 +1,7 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { disclosureToggle } from "../../test/transcript-disclosure-fixture.ts";
 import type { Message, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { AssistantChatTurn } from "./AssistantChatTurn.tsx";
@@ -423,7 +425,7 @@ describe("AssistantChatTurn prose citation links", () => {
   });
 });
 
-describe("AssistantChatTurn verification summary", () => {
+describe("AssistantChatTurn checks in grounded dropdown", () => {
   const failedSummary = {
     requested_check: {
       objective_id: "obj-gate",
@@ -450,10 +452,23 @@ describe("AssistantChatTurn verification summary", () => {
     omitted_count: 0,
   };
 
-  it("renders host verification summary immediately above assistant prose even when model prose is overconfident", async () => {
+  it("shows checks inside the opened grounded dropdown after sources and jumps to the call in chat", async () => {
     const messages = [
       groundedMessage({
         content: "All checks passed and the change is ready to ship.",
+        grounding: {
+          traced: true,
+          checks: [
+            {
+              id: "path_citations",
+              label: "Path citations",
+              status: "passed",
+              kind: "citation",
+              summary: "1 citation(s) matched",
+              matched: ["`main.go`"],
+            },
+          ],
+        },
         completion_report: {
           scope: "session",
           verification_summary: failedSummary,
@@ -483,16 +498,17 @@ describe("AssistantChatTurn verification summary", () => {
       ));
       controller.attachStream(container.querySelector<HTMLElement>(".den-chat-stream")!);
 
-      const summary = screen.getByTestId("verification-summary");
-      const prose = container.querySelector(".assistant-prose")!;
-      expect(summary).toBeTruthy();
-      expect(prose).toBeTruthy();
+      const chicklet = screen.getByTestId("citation-evidence-chicklet");
+      flush(() => disclosureToggle(chicklet).click());
+
+      const sources = screen.getByTestId("citation-evidence-chicklet-panel");
+      const checks = screen.getByTestId("citation-evidence-checks");
       expect(
-        Boolean(summary.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING),
+        Boolean(sources.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING),
       ).toBe(true);
-      expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Failed");
+      expect(screen.getByTestId("citation-check-status").getAttribute("data-tone")).toBe("failed");
 
-      fireEvent.click(screen.getByTestId("verification-attempt-reveal"));
+      fireEvent.click(screen.getByTestId("citation-check-reveal"));
       await waitFor(() => {
         expect(pinnedRevealTool()).toEqual({
           sessionId: "s1",
@@ -502,104 +518,6 @@ describe("AssistantChatTurn verification summary", () => {
           { chicklet: "tool", anchorId: "call-gate-1", persistExpansion: true },
           { align: "start" },
         );
-      });
-    } finally {
-      release();
-    }
-  });
-
-  it("omits verification summary for historical reports without verification_summary", () => {
-    const messages = [
-      groundedMessage({
-        completion_report: { scope: "session" },
-      }),
-    ];
-
-    render(() => (
-      <AssistantChatTurn
-        item={{ kind: "assistant", key: "msg-1", text: "Historical reply." }}
-        wireRow={() => messages.find((row) => row.id === "msg-1")}
-      />
-    ));
-
-    expect(screen.queryByTestId("verification-summary")).toBeNull();
-  });
-
-  it("omits verification summary for agent_note rows", () => {
-    const messages = [
-      groundedMessage({
-        kind: "agent_note",
-        completion_report: {
-          scope: "session",
-          verification_summary: failedSummary,
-        },
-      }),
-    ];
-
-    render(() => (
-      <AssistantChatTurn
-        item={{ kind: "assistant", key: "msg-1", text: "Mid-turn note." }}
-        wireRow={() => messages.find((row) => row.id === "msg-1")}
-      />
-    ));
-
-    expect(screen.queryByTestId("verification-summary")).toBeNull();
-  });
-
-  it("uses the same presentation for streaming settlement and transcript reload and reveals long tool output after reload", async () => {
-    const msg = groundedMessage({
-      content: "Done.",
-      completion_report: {
-        scope: "session",
-        verification_summary: failedSummary,
-      },
-    });
-
-    const streamingView = render(() => (
-      <div class="den-chat-stream" data-session-id="s1">
-        <AssistantChatTurn
-          item={{ kind: "assistant", key: "msg-stream", text: "Done." }}
-          wireRow={() => ({ ...msg, status: "streaming" })}
-          sessionId="s1"
-          revealSessionId="s1"
-          streaming
-        />
-      </div>
-    ));
-    const streamingText = streamingView.getByTestId("verification-summary").textContent;
-    streamingView.unmount();
-
-    const controller = createTranscriptViewportController({ sessionId: () => "s1" });
-    const release = registerTranscriptViewport(controller);
-    const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue("revealed");
-    const ensureVisible = vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
-    try {
-      const reloadView = render(() => (
-        <div class="den-chat-stream" data-session-id="s1">
-          <div data-tool-call-id="call-gate-1">{"long output\n".repeat(500)}</div>
-          <AssistantChatTurn
-            item={{ kind: "assistant", key: "msg-reload", text: "Done." }}
-            wireRow={() => ({ ...msg, status: "complete" })}
-            sessionId="s1"
-            revealSessionId="s1"
-          />
-        </div>
-      ));
-      controller.attachStream(reloadView.container.querySelector<HTMLElement>(".den-chat-stream")!);
-      const reloadText = reloadView.getByTestId("verification-summary").textContent;
-
-      expect(streamingText).toBe(reloadText);
-      fireEvent.click(reloadView.getByTestId("verification-attempt-reveal"));
-      await waitFor(() => {
-        expect(pinnedRevealTool()).toEqual({
-          sessionId: "s1",
-          toolCallId: "call-gate-1",
-        });
-        expect(revealAnchor).toHaveBeenCalledWith(
-          { chicklet: "tool", anchorId: "call-gate-1", persistExpansion: true },
-          { align: "start" },
-        );
-        expect(ensureVisible).toHaveBeenCalled();
       });
     } finally {
       release();

@@ -153,6 +153,12 @@ func leftoverDraft(ctx context.Context, p *Project) (string, error) {
 		}
 		return path, nil
 	}
+	if p.Promotion != nil && p.Promotion.ReservationPath != "" {
+		empty, err := dirIsEmpty(p.Promotion.ReservationPath)
+		if err == nil && !empty {
+			return p.Promotion.ReservationPath, nil
+		}
+	}
 	return "", nil
 }
 

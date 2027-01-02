@@ -115,7 +115,13 @@ func (m *Asks) ResolveUserSecret(
 	}
 
 	var answered runstate.CoordinatorAsk
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, current *api.WorkflowRun, currentVars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, runID, func(ctx context.Context, current *api.WorkflowRun, currentVars map[string]any) (map[string]any, bool, error) {
+		if err := runstate.VerifyExpectedRevision(ctx, current); err != nil {
+			return nil, false, err
+		}
+		if current.CurrentPhase != run.CurrentPhase {
+			return nil, false, fmt.Errorf("%w: %q", runstate.ErrFeedbackNotPending, phaseID)
+		}
 		pending, ok := runstate.CoordinatorAskPendingFromVars(currentVars)
 		if !ok || pending.ID != phaseID || pending.ResponseType != api.FeedbackResponseSecret {
 			return nil, false, runstate.ErrFeedbackNotPending

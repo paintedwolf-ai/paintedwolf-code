@@ -145,7 +145,7 @@ func deliverRootsKick(ctx context.Context, t *testing.T, host *session.Host, ses
 	host.SetPromptEngine(engine)
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{ProfileID: profile, Declared: true})
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: profile, Declared: true})
 	testutil.FailErr(t, "reader", err)
 	kicks := host.Coordinator.Runtime.Kicks()
 	kicks.QueueDeferred(sessionID, "coordinator-roots-changed", kick.WithTemplateTarget(kick.PartsInstruction), kick.WithCurrentRoots(), kick.WithVars(data))

@@ -40,16 +40,18 @@ type View struct {
 	rules          Rules
 	review         *ReviewSet
 
-	ctx           context.Context
-	cancel        context.CancelFunc
-	workers       sync.WaitGroup
-	notify        func()
-	closed        bool
-	loading       map[Address]struct{}
-	relistPending map[Address]bool
-	prepareDone   chan struct{}
-	prepareCancel context.CancelFunc
-	prepareError  error
+	ctx             context.Context
+	cancel          context.CancelFunc
+	workers         sync.WaitGroup
+	notify          func()
+	closed          bool
+	loading         map[Address]struct{}
+	relistPending   map[Address]bool
+	prepareDone     chan struct{}
+	prepareCancel   context.CancelFunc
+	prepareError    error
+	prepareSeq      uint64
+	prepareCoverage func(context.Context) error
 	// unread names the folders whose last listing failed.
 	unread unreadFolders
 	// remounting is set while open workers without a mount are leased again.
@@ -114,6 +116,23 @@ func (v *View) Disclose(ctx context.Context, basis *RulesBasis, changes ...Inten
 			rules.limitToRoots(roots)
 		}
 		return changes
+	})
+}
+
+// DiscloseIfUnset applies each change whose address has no explicit rule in
+// this view yet, leaving any rule already chosen by the user untouched.
+func (v *View) DiscloseIfUnset(ctx context.Context, changes ...IntentEntry) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	return v.changeDisclosures(ctx, func(rules *Rules) []IntentEntry {
+		var unset []IntentEntry
+		for _, change := range changes {
+			if !rules.At(change.Address).Explicit {
+				unset = append(unset, change)
+			}
+		}
+		return unset
 	})
 }
 

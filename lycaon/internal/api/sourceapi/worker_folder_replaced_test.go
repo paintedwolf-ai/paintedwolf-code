@@ -30,7 +30,7 @@ func TestOpenWorkerFolderSurvivesItsReplacement(t *testing.T) {
 			return nil
 		},
 		"chat selected": func(ctx context.Context, trees *Trees, view *sourceView, chatID string) error {
-			return trees.selectTreeChat(ctx, view, chatID)
+			return trees.selectTreeChat(ctx, view, chatID, nil)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

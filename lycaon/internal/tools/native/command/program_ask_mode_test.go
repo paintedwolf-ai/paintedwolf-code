@@ -50,8 +50,8 @@ func TestAskProgramEntryRejectsPrunedEnvelopeFields(t *testing.T) {
 			if reject == nil || reject.Code != policycode.SessionAskModeActive {
 				t.Fatalf("reject = %+v, want %s", reject, policycode.SessionAskModeActive)
 			}
-			if reject.Data["tool"] != "command" || reject.Data["field"] != c.field || len(reject.Data) != 2 {
-				t.Fatalf("reject.Data = %#v, want tool=command and field=%s only", reject.Data, c.field)
+			if reject.Data["tool"] != "command" || reject.Data["field"] != c.field || reject.Data["refusal_cause"] != string(toolrejection.RefusalCauseAskMode) || len(reject.Data) != 3 {
+				t.Fatalf("reject.Data = %#v, want tool=command, field=%s, refusal_cause=ask_mode only", reject.Data, c.field)
 			}
 		})
 	}
@@ -174,9 +174,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is unavailable in Ask mode.",
-		"Cause: Ask mode permits only read-only inspection and blocks `mutation`.",
 		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
-		"Next: Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.",
+		"Next: Use what you can read here to answer, and explain that the user can switch to Agent mode if they want this operation to run.",
 	} {
 		if !strings.Contains(outFindDelete.Refusal.Feedback, want) {
 			t.Fatalf("find -delete feedback missing %q:\n%s", want, outFindDelete.Refusal.Feedback)
@@ -214,7 +213,7 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	rawMkdir, err := f.Call(t, t.Context(), "mkdir src/newdir")
 	testutil.FailErr(t, "mkdir in Ask", err)
 	outMkdir := decodeOutcome(t, rawMkdir)
-	if outMkdir.Refusal == nil || outMkdir.Refusal.Details["code_instead"] != nil || !strings.Contains(outMkdir.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+	if outMkdir.Refusal == nil || outMkdir.Refusal.Details["code_instead"] != nil || !strings.Contains(outMkdir.Refusal.Feedback, "Fix: No form of this operation can run here.") {
 		t.Fatalf("mkdir feedback unexpectedly proposed a read form:\n%s", outMkdir.Refusal.Feedback)
 	}
 
@@ -250,7 +249,7 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:22 is unavailable in Ask mode.",
 		"State: Operations started: 1.",
-		"Why: Earlier statements in this program remain authoritative (`observed`); do not replay completed work.",
+		"Earlier statements in this program already completed (`observed`) and remain in place; do not replay them.",
 		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
 	} {
 		if outPartial.Refusal == nil || !strings.Contains(outPartial.Refusal.Feedback, want) {
@@ -265,9 +264,9 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	outDelayed := decodeOutcome(t, rawDelayed)
 	for _, want := range []string{
 		"Rejected: `sed` (`-i`) at 1:1 was refused under launch-time Ask authority.",
-		"Cause: This invocation started while Ask mode was active and kept its launch-time read-only authority across the session upgrade, which blocks `mutation`.",
+		"Cause: This invocation started while Ask mode was active and kept its launch-time read-only authority after the session switched to Agent mode, which blocks `mutation`.",
 		"Fix: Run `sed s/beta/delta/ src/notes.txt` to preview the transformed output on stdout without modifying the file in place.",
-		"Next: Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.",
+		"Next: Agent mode is now active for new calls; if the operation is still needed, issue a fresh Agent-mode call under current permissions.",
 	} {
 		if outDelayed.Refusal == nil || !strings.Contains(outDelayed.Refusal.Feedback, want) {
 			t.Fatalf("delayed refusal feedback missing %q:\n%+v", want, outDelayed.Refusal)
@@ -293,7 +292,7 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	if outNoFindForm.Refusal == nil || strings.Contains(outNoFindForm.Refusal.Feedback, "Run `find src -name '*.tmp'`") || strings.Contains(outNoFindForm.Refusal.Feedback, "Available read-only forms") || outNoFindForm.Refusal.Details["code_instead"] != nil {
 		t.Fatalf("unreachable form still recommended in feedback:\n%s", outNoFindForm.Refusal.Feedback)
 	}
-	if !strings.Contains(outNoFindForm.Refusal.Feedback, "Cause: Ask mode permits only read-only inspection and blocks `mutation`.") || !strings.Contains(outNoFindForm.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+	if !strings.Contains(outNoFindForm.Refusal.Feedback, "Rejected: `find` (`-delete`) at 1:1 is unavailable in Ask mode.") || !strings.Contains(outNoFindForm.Refusal.Feedback, "Fix: No form of this operation can run here.") {
 		t.Fatalf("missing precise cause or grounded fallback when form removed:\n%s", outNoFindForm.Refusal.Feedback)
 	}
 
@@ -309,7 +308,7 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	if outNoProgEvidence.Refusal == nil || strings.Contains(outNoProgEvidence.Refusal.Feedback, "Run `find src -name '*.tmp'`") || strings.Contains(outNoProgEvidence.Refusal.Feedback, "Available read-only forms") || outNoProgEvidence.Refusal.Details["code_instead"] != nil {
 		t.Fatalf("missing program evidence still recommended form:\n%+v", outNoProgEvidence.Refusal)
 	}
-	if !strings.Contains(outNoProgEvidence.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+	if !strings.Contains(outNoProgEvidence.Refusal.Feedback, "Fix: No form of this operation can run here.") {
 		t.Fatalf("missing grounded fallback without program evidence:\n%s", outNoProgEvidence.Refusal.Feedback)
 	}
 
@@ -349,7 +348,7 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	if outAbsent.Refusal == nil || strings.Contains(outAbsent.Refusal.Feedback, "Run `find src -name '*.tmp'`") || strings.Contains(outAbsent.Refusal.Feedback, "Load `command`") || strings.Contains(outAbsent.Refusal.Feedback, "Available read-only forms") || outAbsent.Refusal.Details["code_instead"] != nil {
 		t.Fatalf("absent command still recommended executable remedy or surface availability:\n%+v", outAbsent.Refusal)
 	}
-	if !strings.Contains(outAbsent.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+	if !strings.Contains(outAbsent.Refusal.Feedback, "Fix: No form of this operation can run here.") {
 		t.Fatalf("absent command missing complete grounded fallback text:\n%s", outAbsent.Refusal.Feedback)
 	}
 
@@ -361,7 +360,7 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	if outUnknownReach.Refusal == nil || strings.Contains(outUnknownReach.Refusal.Feedback, "Run `find src -name '*.tmp'`") || strings.Contains(outUnknownReach.Refusal.Feedback, "Load `command`") || strings.Contains(outUnknownReach.Refusal.Feedback, "Available read-only forms") || outUnknownReach.Refusal.Details["code_instead"] != nil || outUnknownReach.Refusal.Details["can_command"] != nil {
 		t.Fatalf("unknown reach still recommended executable remedy or invented availability:\n%+v", outUnknownReach.Refusal)
 	}
-	if !strings.Contains(outUnknownReach.Refusal.Feedback, "Cause: Ask mode permits only read-only inspection and blocks `mutation`.") || !strings.Contains(outUnknownReach.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+	if !strings.Contains(outUnknownReach.Refusal.Feedback, "is unavailable in Ask mode.") || !strings.Contains(outUnknownReach.Refusal.Feedback, "Fix: No form of this operation can run here.") {
 		t.Fatalf("unknown reach lost precise cause or complete grounded fallback:\n%s", outUnknownReach.Refusal.Feedback)
 	}
 	f.noReach = false
@@ -379,7 +378,7 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 		if outNonRead.Refusal == nil || outNonRead.Refusal.Details["code_instead"] != nil || strings.Contains(outNonRead.Refusal.Feedback, "Fix: Run `find") {
 			t.Fatalf("%q unexpectedly recommended a read alternative:\n%+v", nonReadFind, outNonRead.Refusal)
 		}
-		if !strings.Contains(outNonRead.Refusal.Feedback, "Cause: Ask mode permits only read-only inspection and blocks") {
+		if !strings.Contains(outNonRead.Refusal.Feedback, "is unavailable in Ask mode.") {
 			t.Fatalf("%q missing precise cause:\n%s", nonReadFind, outNonRead.Refusal.Feedback)
 		}
 	}
@@ -398,7 +397,7 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	if outDeniedTarget.Refusal == nil || strings.Contains(outDeniedTarget.Refusal.Feedback, "Run `sed s/beta/delta/ src/notes.txt`") || outDeniedTarget.Refusal.Details["code_instead"] != nil {
 		t.Fatalf("unreadable target still recommended in feedback:\n%s", outDeniedTarget.Refusal.Feedback)
 	}
-	if !strings.Contains(outDeniedTarget.Refusal.Feedback, "Cause: Ask mode permits only read-only inspection and blocks `mutation`.") {
+	if !strings.Contains(outDeniedTarget.Refusal.Feedback, "is unavailable in Ask mode.") {
 		t.Fatalf("missing precise cause when target access removed:\n%s", outDeniedTarget.Refusal.Feedback)
 	}
 }
@@ -543,7 +542,7 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedWithForm := decodeOutcome(t, rawMixedWithForm)
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is outside profile **web_research**.",
-		"Fix: Available forms on this surface: find [default-predicates-print].",
+		"Fix: Available forms for this command here: find [default-predicates-print].",
 	} {
 		if outMixedWithForm.Refusal == nil || !strings.Contains(outMixedWithForm.Refusal.Feedback, want) {
 			t.Fatalf("web_research expected_form fallback missing %q:\n%+v", want, outMixedWithForm.Refusal)
@@ -559,7 +558,7 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedNoForm := decodeOutcome(t, rawMixedNoForm)
 	for _, want := range []string{
 		"Rejected: `mkdir` (`each-target`) at 1:1 is outside profile **web_research**.",
-		"Fix: Do not retry this operation on the active surface.",
+		"Fix: No form of this operation can run here.",
 	} {
 		if outMixedNoForm.Refusal == nil || !strings.Contains(outMixedNoForm.Refusal.Feedback, want) {
 			t.Fatalf("web_research no-form fallback missing %q:\n%+v", want, outMixedNoForm.Refusal)

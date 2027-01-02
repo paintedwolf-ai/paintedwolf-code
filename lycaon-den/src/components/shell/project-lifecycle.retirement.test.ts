@@ -424,6 +424,7 @@ describe("removing a folder", () => {
       const waiting = {
         ...base,
         promotion: {
+          promotion_id: "00000000-0000-0000-0000-000000000001",
           destination_path: "/target",
           init_git: false,
           phase: "queued" as const,
@@ -503,6 +504,7 @@ describe("removing a folder", () => {
     const cancelWaiting = {
       ...cancelBase,
       promotion: {
+        promotion_id: "00000000-0000-0000-0000-000000000002",
         destination_path: "/target-cancel",
         init_git: false,
         phase: "queued" as const,

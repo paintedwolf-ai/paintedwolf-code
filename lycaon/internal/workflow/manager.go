@@ -49,7 +49,6 @@ type RunManager struct {
 	Batch           *runstate.Batches
 	Starts          *workflowlifecycle.Admission
 	Controls        *workflowlifecycle.Commands
-	Recovery        *workflowlifecycle.Recovery
 	Store           *runstate.Repository
 	Vars            *runstate.Variables
 	Journal         *runstate.Journal
@@ -81,11 +80,10 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Journal = journal
 	cleanup := &workflowlifecycle.Cleanup{Intents: store.Teardowns, Runs: store.Runs, Resolver: &manager.Resolver}
 	manager.Controls = &workflowlifecycle.Commands{Runs: store.Runs, Trees: store.Commands, Vars: vars, Journal: journal, Resolver: &manager.Resolver, Cleanup: cleanup}
-	manager.Starts = &workflowlifecycle.Admission{Runs: store.Runs, Starts: store.Starts, SessionStore: sessions.Sessions, TurnStore: sessions.Turns, Resolver: &manager.Resolver, Events: pub, Controls: manager.Controls, Cleanup: cleanup}
+	manager.Starts = &workflowlifecycle.Admission{Runs: store.Runs, Starts: store.Starts, SessionStore: sessions.Sessions, Resolver: &manager.Resolver, Events: pub, Controls: manager.Controls, Cleanup: cleanup}
 	manager.Controls.Admission = manager.Starts
 	manager.Controls.Publication = manager.Publication
 	manager.Starts.Publication = manager.Publication
-	manager.Recovery = &workflowlifecycle.Recovery{Runs: store.Runs, SessionStore: sessions.Sessions, TurnStore: sessions.Turns, Resolver: &manager.Resolver, Journal: journal, Cleanup: cleanup}
 
 	manager.Obligations = &Obligations{Runs: store.Runs, Vars: vars, Resolver: &manager.Resolver}
 	questions := manager.buildReviewDomains(store)
@@ -115,14 +113,13 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Starts.Feedback = manager.Feedback
 	manager.Controls.Plans = manager.Blueprints
 	manager.Controls.Asks = manager.Asks
-	manager.Recovery.Requests = manager.Requests
-	manager.Recovery.Approvals = manager.Approvals
 	manager.Children = &Children{Runs: store.Runs, Starts: store.Starts, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Vars: vars, Journal: journal, Blueprints: manager.Blueprints, Approvals: manager.Approvals, Phases: manager.Phases, Entries: entries, Publication: manager.Publication, Cleanup: cleanup, Requests: manager.Requests}
 	journal.Reconcile = manager.Children.ReconcileCommandReplay
 	manager.Approvals.Settlement = manager.Children
 	manager.Starts.Settlement = manager.Children
 	manager.Requests.Settlement = manager.Children
 	manager.Reports = &Reports{Runs: store.Runs, TranscriptStore: sessions.Transcript, Resolver: &manager.Resolver, Vars: vars, Controls: manager.Controls, Phases: manager.Phases}
+	manager.Children.Reports = manager.Reports
 	manager.Ambient = &Ambient{Runs: store.Runs, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Starts: manager.Starts, Controls: manager.Controls}
 	explanations := &Explanations{Sessions: sessions.Sessions, Transcript: manager.Transcript, Obligations: manager.Obligations}
 	reviewEvidence := &workflowreview.ReviewEvidence{Vars: vars, TranscriptStore: sessions.Transcript}
@@ -134,8 +131,6 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Fanout = &Fanout{Runs: store.Runs, Vars: vars, Resolver: &manager.Resolver, Journal: journal, TranscriptStore: sessions.Transcript, Phases: manager.Phases, Questions: questions, Assignments: manager.Assignments}
 	manager.Phases.Settlement = manager.Children
 	manager.Controls.Settlement = manager.Children
-	manager.Recovery.Settlement = manager.Children
-	manager.Recovery.Reports = manager.Reports
 	manager.Phases.Plans = manager.Blueprints
 	manager.Phases.Approvals = manager.Approvals
 	manager.Phases.Feedback = manager.Feedback

@@ -33,6 +33,7 @@ func coordinatorTestReader(t *testing.T, surfaceID string, rootCount int) prompt
 		HasAnyGitRoot:  rootCount > 0,
 		WebSearch:      true,
 		SpawnAllowlist: spawn.AmbientAllowedAgents(),
+		SessionMode:    "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,

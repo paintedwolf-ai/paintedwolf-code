@@ -3,6 +3,7 @@ package portablepython
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"maps"
@@ -23,6 +24,7 @@ import (
 const maxWorkspaceConnections = 16
 
 type workspaceConnection struct {
+	root     string
 	reader   *shell.Reader
 	cursor   *workspaceCursor
 	cursorID string
@@ -31,6 +33,9 @@ type workspaceConnection struct {
 	many    *shell.ManyStmt
 	// unstaged is why a writable database opened for reading only.
 	unstaged error
+	// directCommits is true only for connections whose commits are not decided
+	// by later settlement (session records).
+	directCommits bool
 }
 
 // refusal gives a refused write its real cause: a database that had no room
@@ -71,8 +76,68 @@ type workspaceSession struct {
 	used            map[string]bool
 	discardedWrites int
 	unlisted        []shell.UnlistedValue
+	refusals        databaseRefusalCollector
+	confirmed       int
 	// records is the call that every connection writes records through.
 	records *shell.RecordRequests
+}
+
+// databaseRefusalCollector deduplicates database refusals by rendered text as
+// they occur during a run, preserving first-seen order and occurrence counts
+// while bounding retained text to the run's inline output budget.
+type databaseRefusalCollector struct {
+	budget        int
+	bytes         int
+	entries       []DatabaseRefusal
+	byText        map[string]int
+	omitted       int
+	omittedHashes map[[16]byte]struct{}
+	uncertain     int
+}
+
+func (c *databaseRefusalCollector) record(ref DatabaseRefusal) {
+	if ref.Text == "" {
+		return
+	}
+	if ref.Uncertain {
+		c.uncertain++
+	}
+	if idx, ok := c.byText[ref.Text]; ok {
+		c.entries[idx].Count++
+		return
+	}
+	limit := c.budget
+	if limit <= 0 {
+		limit = DefaultInlineBudgetBytes
+	}
+	if len(c.entries) > 0 && c.bytes+len(ref.Text) > limit {
+		sum := sha256.Sum256([]byte(ref.Text))
+		var key [16]byte
+		copy(key[:], sum[:16])
+		if _, seen := c.omittedHashes[key]; !seen {
+			if c.omittedHashes == nil {
+				c.omittedHashes = make(map[[16]byte]struct{})
+			}
+			c.omittedHashes[key] = struct{}{}
+			c.omitted++
+		}
+		return
+	}
+	if c.byText == nil {
+		c.byText = make(map[string]int)
+	}
+	c.byText[ref.Text] = len(c.entries)
+	c.entries = append(c.entries, DatabaseRefusal{
+		Code:      ref.Code,
+		Text:      ref.Text,
+		Count:     1,
+		Uncertain: ref.Uncertain,
+	})
+	c.bytes += len(ref.Text)
+}
+
+func (c *databaseRefusalCollector) snapshot() (entries []DatabaseRefusal, omitted, uncertain int) {
+	return slices.Clone(c.entries), c.omitted, c.uncertain
 }
 
 // newWorkspaceSession answers a run's requests from d. A view it cannot serve
@@ -94,7 +159,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	if cs == nil {
 		cs = shell.NewCopyState()
 	}
-	return &workspaceSession{records: d.RecordRequests.Begin(d.ToolCallID), access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: cs, stages: map[string]shell.Staging{}, used: map[string]bool{}}
+	return &workspaceSession{records: d.RecordRequests.Begin(d.ToolCallID), access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: cs, stages: map[string]shell.Staging{}, used: map[string]bool{}, refusals: databaseRefusalCollector{budget: d.RefusalBudgetBytes}}
 }
 
 // frozen reports whether d is a complete view of uniquely named databases.
@@ -147,6 +212,9 @@ func (s *workspaceSession) closeConnection(id string) error {
 	}
 	delete(s.connections, id)
 	s.discardedWrites += conn.reader.UncommittedWrites()
+	if conn.directCommits {
+		s.confirmed += conn.reader.Result().Confirmed()
+	}
 	err := conn.reader.Close()
 	s.unlisted = append(s.unlisted, conn.reader.UnlistedValues()...)
 	s.settle(err)
@@ -212,21 +280,36 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		isError = true
 		s.usage.Refused++
 		var code, reason string
-		if s.access.Refusal != nil {
+		conn := s.connections[req.Connection]
+		if errors.Is(err, shell.ErrPartial) {
+			s.usage.Partial++
+			code, reason = "", "partial"
+		} else if s.access.RefusalDetail != nil {
+			var result shell.Result
+			rootName := s.access.name(req.Root)
+			if conn != nil {
+				result = conn.reader.Result()
+				rootName = conn.root
+			}
+			result.Status = 1
+			ref := s.access.RefusalDetail(s.ctx, rootName, result, err)
+			code, reason = ref.Code, ref.Text
+			if ref.Reject != nil {
+				s.refusals.record(ref)
+			}
+		} else if s.access.Refusal != nil {
 			code, reason = s.access.Refusal(err)
 		} else {
 			reason = string(shell.Kind(err))
 		}
-		if errors.Is(err, shell.ErrPartial) {
-			s.usage.Partial++
-			code, reason = "", "partial"
-		}
-		var limit *hardening.Limit
-		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) && limit.Bound == "" {
-			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
+		if s.access.RefusalDetail == nil {
+			var limit *hardening.Limit
+			if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) && limit.Bound == "" {
+				reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
+			}
 		}
 		reply = workspaceReply{Error: reason, Code: code, ErrorClass: errorClass(err)}
-		if conn := s.connections[req.Connection]; conn != nil {
+		if conn != nil {
 			inTx := conn.reader.InTransaction()
 			reply.InTransaction = &inTx
 		}
@@ -450,6 +533,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 	}
 	open := shell.OpenReader
 	var unstaged error
+	directCommits := false
 	if s.access.Writable[rootName] {
 		b, err := s.staged(q.Root)
 		switch {
@@ -465,6 +549,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 		// never shares a transaction with a record change.
 		in.Records = s.records
 		if s.access.writesRecords(rootName) {
+			directCommits = true
 			open = func(ctx context.Context, in shell.Invocation) (*shell.Reader, error) {
 				return shell.OpenSession(ctx, in, false)
 			}
@@ -475,7 +560,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 		return out, err
 	}
 	id := workspaceID()
-	s.connections[id] = &workspaceConnection{reader: r, unstaged: unstaged}
+	s.connections[id] = &workspaceConnection{root: rootName, reader: r, unstaged: unstaged, directCommits: directCommits}
 	out.Connection = id
 	inTx := r.InTransaction()
 	out.InTransaction = &inTx

@@ -145,7 +145,7 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 				return history, nil
 			},
 			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
-				return prompts.HostFacts{Profiles: profiles, RootCount: 1}, nil
+				return prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"}, nil
 			},
 			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},

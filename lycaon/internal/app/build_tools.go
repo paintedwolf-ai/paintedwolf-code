@@ -209,6 +209,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
 		SessionRoots: b.workerRuntime.SessionRoots,
+		PathGrants:   b.sessions.SandboxWriteRoot.PathGrants,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory,
 	}

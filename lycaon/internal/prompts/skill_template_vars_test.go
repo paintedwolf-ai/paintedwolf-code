@@ -44,7 +44,7 @@ func skillTestReader(t *testing.T, host HostFacts, turn TurnProjection) Reader {
 }
 
 func TestSkillVarsCoordinatorSurface(t *testing.T) {
-	reader := skillTestReader(t, HostFacts{RootCount: 2}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
+	reader := skillTestReader(t, HostFacts{RootCount: 2, SessionMode: "agent"}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
 	if vars["is_coordinator"] != true {
@@ -73,7 +73,7 @@ func TestSkillVarsCoordinatorSurface(t *testing.T) {
 
 func TestSkillVarsWorkerProfile(t *testing.T) {
 	offered := []string{"command", "summarize", "recall"}
-	reader := skillTestReader(t, HostFacts{OnWorkerBranch: true, HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "worker_readonly", Offered: offered})
+	reader := skillTestReader(t, HostFacts{OnWorkerBranch: true, HasGit: true, RootCount: 1, SessionMode: "agent"}, TurnProjection{ProfileID: "worker_readonly", Offered: offered})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
 	if vars["is_coordinator"] != false {
@@ -108,13 +108,13 @@ func TestSkillVarsCallerShapeSurvivesMerges(t *testing.T) {
 	}{
 		{
 			name:  "coordinator",
-			host:  HostFacts{OnWorkerBranch: false, HasGit: true, RootCount: 3},
+			host:  HostFacts{OnWorkerBranch: false, HasGit: true, RootCount: 3, SessionMode: "agent"},
 			turn:  TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"},
 			shape: map[string]any{"is_coordinator": true, "on_worker_branch": false, "has_git": true, "root_count": 3},
 		},
 		{
 			name:  "worker",
-			host:  HostFacts{OnWorkerBranch: true, HasGit: false, RootCount: 1},
+			host:  HostFacts{OnWorkerBranch: true, HasGit: false, RootCount: 1, SessionMode: "agent"},
 			turn:  TurnProjection{ProfileID: "worker_readonly"},
 			shape: map[string]any{"is_coordinator": false, "on_worker_branch": true, "has_git": false, "root_count": 1},
 		},
@@ -133,7 +133,7 @@ func TestSkillVarsCallerShapeSurvivesMerges(t *testing.T) {
 
 func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
 	offered := []string{"command", "page_open"}
-	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "implement", Offered: offered})
+	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1, SessionMode: "agent"}, TurnProjection{ProfileID: "implement", Offered: offered})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
 	if vars["profile_has_page_open"] != true {
@@ -148,7 +148,7 @@ func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
 }
 
 func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
-	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_overlay_promote"})
+	reader := skillTestReader(t, HostFacts{RootCount: 1, SessionMode: "agent"}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_overlay_promote"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
 	if vars["profile_has_command"] != true {
