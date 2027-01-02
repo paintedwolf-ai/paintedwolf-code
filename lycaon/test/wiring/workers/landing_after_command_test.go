@@ -54,7 +54,7 @@ func TestLandingRunsAfterCommandAndSaysWhenSameCallReadsIt(t *testing.T) {
 			result := f.result("builder", 1).ResultID
 
 			sameCallCmd := fmt.Sprintf(`sqlite3 "$db/records.db" "INSERT INTO landings(overlay_id) VALUES ('%s')" && cat site/index.html`, result)
-			sameCallOut := f.coordinatorCommand(sameCallCmd)
+			sameCallOut := f.coordinatorCalls(api.ToolCall{ID: "cmd-same", Name: "command", Args: map[string]any{"command": sameCallCmd}})
 			if !strings.Contains(sameCallOut, "ran after this command ended") {
 				t.Fatalf("same-call landing output lacks after-command notice:\n%s", sameCallOut)
 			}
@@ -64,7 +64,7 @@ func TestLandingRunsAfterCommandAndSaysWhenSameCallReadsIt(t *testing.T) {
 			f.wantChange("builder", result, workerrecords.ChangeLanded)
 			f.wantPrimary("site/index.html", tc.landed)
 
-			nextCallOut := f.coordinatorCommand("cat site/index.html")
+			nextCallOut := f.coordinatorCalls(api.ToolCall{ID: "cmd-next", Name: "command", Args: map[string]any{"command": "cat site/index.html"}})
 			if !strings.Contains(nextCallOut, strings.TrimSpace(tc.landed)) {
 				t.Fatalf("next-call read did not see landed file:\n%s", nextCallOut)
 			}
@@ -73,17 +73,4 @@ func TestLandingRunsAfterCommandAndSaysWhenSameCallReadsIt(t *testing.T) {
 			}
 		})
 	}
-}
-
-func (f *workerFlow) coordinatorCommand(cmd string) string {
-	f.t.Helper()
-	f.coordinatorCalls(api.ToolCall{ID: "cmd-" + f.t.Name(), Name: "command", Args: map[string]any{"command": cmd}})
-	msgs := f.h.SessionMessages(f.t, f.session)
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == api.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.Tool == "command" {
-			return msgs[i].ToolResult.Content
-		}
-	}
-	f.t.Fatalf("no command tool result found for %q", cmd)
-	return ""
 }

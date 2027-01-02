@@ -30,14 +30,14 @@ func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
 		{"a committed note settles it", "implement_routing", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, sess, _ := newSynthesisDelayManager(t)
+			mgr, sess, store := newSynthesisDelayManager(t)
 			mgr.Coordinator.Guards.SetSurface(pinnedSurface(tc.surface))
 			history := []api.Message{{Role: api.MessageRoleAssistant, Content: "Still running", ToolCalls: calls}}
 			if tc.noted {
 				history = append(history, api.Message{Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Visible update"})
 			}
 			for _, msg := range history {
-				testutil.FailErr(t, "append history", mgr.Runner.Transcript.AppendMessages(context.Background(), sess.ID, msg))
+				testutil.FailErr(t, "append history", store.Transcript.AppendMessages(context.Background(), sess.ID, msg))
 			}
 			err := mgr.Coordinator.Guards.BeforeWait(context.Background(), sess.ID, "wait-1")
 			refusal, rejected := guidance.RefusalFromError(err)

@@ -59,11 +59,11 @@ func TestAWaitWhoseConditionIsAlreadyMetIsNotRefusedForHiddenText(t *testing.T) 
 	a.Sessions.Manager.Coordinator.Guards.SetSurface(publishingSurface{})
 
 	// Seed a condition that is already met: a plan row exists in the session records.
-	if out := a.run(t, `sqlite3 "$db/records.db" "INSERT INTO plan(label, state) VALUES ('ready', 'done')"`); strings.Contains(out, "Rejected:") {
+	if out := a.run(t, `sqlite3 "$db/records.db" "INSERT INTO plan(label, state) VALUES ('ready', 'pending')"`); strings.Contains(out, "Rejected:") {
 		t.Fatalf("seed plan row failed: %s", out)
 	}
 
-	const metWait = `wait "SELECT label FROM plan WHERE state = 'done'"`
+	const metWait = `wait "SELECT label FROM plan WHERE state = 'pending'"`
 	a.says(t, "Checking whether the item is already done.", metWait)
 	history, err := sessionstore.NewSQL(a.DB).Transcript.GetMessages(t.Context(), a.session.ID)
 	testutil.FailErr(t, "load history", err)

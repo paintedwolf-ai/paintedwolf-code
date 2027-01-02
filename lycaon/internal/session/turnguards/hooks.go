@@ -61,7 +61,7 @@ func (m *Service) BeforeWait(ctx context.Context, sessionID, callID string) erro
 		return nil
 	})
 	if blocked && reject != nil {
-		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code()})
+		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code(), Data: map[string]any{"wait_reached": true}})
 	}
 	return err
 }
