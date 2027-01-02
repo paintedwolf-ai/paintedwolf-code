@@ -24,7 +24,7 @@ type policyDependencies struct {
 }
 
 func dependencyReads(r *invariants.Run) policyDependencies {
-	return invariants.Part(r.Corpus, "vocab-sets compiled policy dependencies", func() (policyDependencies, error) {
+	return invariants.FamilyPart(r.Corpus, "vocab-sets compiled policy dependencies", func() (policyDependencies, error) {
 		result := policyDependencies{proved: map[string]bool{}}
 		profile, err := oar.ParseEngineDeclarationShape(r.Bytes("lycaon/config/" + string(config.OARProfile)))
 		if err != nil {

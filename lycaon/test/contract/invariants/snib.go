@@ -120,6 +120,107 @@ func RunPart[T any](r *Run, name string, load func(*Run) (T, error)) T {
 	return snib.RunPart(r, name, load)
 }
 
+var (
+	familyScopeMu sync.Mutex
+	activeScope   *familyScope
+)
+
+type familyScopeKey struct {
+	corpus *Corpus
+	name   string
+}
+
+type familyScope struct {
+	mu    sync.Mutex
+	parts map[familyScopeKey]any
+}
+
+// WithFamilyScope bounds FamilyPart and FamilyRunPart memoization to the
+// lifetime of fn, releasing family-local indexes as soon as the family ends.
+func WithFamilyScope(fn func()) {
+	scope := &familyScope{parts: map[familyScopeKey]any{}}
+	familyScopeMu.Lock()
+	prev := activeScope
+	activeScope = scope
+	familyScopeMu.Unlock()
+	defer func() {
+		familyScopeMu.Lock()
+		activeScope = prev
+		familyScopeMu.Unlock()
+		scope.mu.Lock()
+		scope.parts = nil
+		scope.mu.Unlock()
+	}()
+	fn()
+}
+
+// FamilyPart memoizes a family-local derived input for the active family scope,
+// or falls back to Corpus-wide Part when no family scope is active.
+func FamilyPart[T any](c *Corpus, name string, load func() (T, error)) T {
+	familyScopeMu.Lock()
+	scope := activeScope
+	familyScopeMu.Unlock()
+	if scope == nil {
+		return snib.Part(c, name, load)
+	}
+	key := familyScopeKey{corpus: c, name: name}
+	scope.mu.Lock()
+	if v, ok := scope.parts[key]; ok {
+		scope.mu.Unlock()
+		return v.(T)
+	}
+	scope.mu.Unlock()
+
+	val, err := load()
+	if err != nil {
+		// Delegate to snib.Part so error handling matches Part's contract.
+		return snib.Part(c, name, func() (T, error) { return val, err })
+	}
+	scope.mu.Lock()
+	if scope.parts != nil {
+		if existing, ok := scope.parts[key]; ok {
+			scope.mu.Unlock()
+			return existing.(T)
+		}
+		scope.parts[key] = val
+	}
+	scope.mu.Unlock()
+	return val
+}
+
+// FamilyRunPart memoizes a family-local Run-derived input for the active family
+// scope, or falls back to Corpus-wide RunPart when no family scope is active.
+func FamilyRunPart[T any](r *Run, name string, load func(*Run) (T, error)) T {
+	familyScopeMu.Lock()
+	scope := activeScope
+	familyScopeMu.Unlock()
+	if scope == nil {
+		return snib.RunPart(r, name, load)
+	}
+	key := familyScopeKey{corpus: r.Corpus, name: "run:" + name}
+	scope.mu.Lock()
+	if v, ok := scope.parts[key]; ok {
+		scope.mu.Unlock()
+		return v.(T)
+	}
+	scope.mu.Unlock()
+
+	val, err := load(r)
+	if err != nil {
+		return snib.RunPart(r, name, func(*Run) (T, error) { return val, err })
+	}
+	scope.mu.Lock()
+	if scope.parts != nil {
+		if existing, ok := scope.parts[key]; ok {
+			scope.mu.Unlock()
+			return existing.(T)
+		}
+		scope.parts[key] = val
+	}
+	scope.mu.Unlock()
+	return val
+}
+
 // Load returns a corpus rooted at root with paintedwolf-code's layout.
 func Load(root string) *Corpus {
 	return snib.Load(root, Layout)

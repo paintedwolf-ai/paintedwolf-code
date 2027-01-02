@@ -56,7 +56,7 @@ func asBool(v any) bool {
 // invariantDoc is the generic view of the OpenAPI document the convention
 // and invariant invariants walk, decoded once per corpus.
 func invariantDoc(r *invariants.Run) *invariantOpenAPIDoc {
-	return invariants.Part(r.Corpus, "openapi document", func() (*invariantOpenAPIDoc, error) {
+	return invariants.FamilyPart(r.Corpus, "openapi document", func() (*invariantOpenAPIDoc, error) {
 		var doc invariantOpenAPIDoc
 		if err := spec(r).Decode(&doc); err != nil {
 			return nil, err
