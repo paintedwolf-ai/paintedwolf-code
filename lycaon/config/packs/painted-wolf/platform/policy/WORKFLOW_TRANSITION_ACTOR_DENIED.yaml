@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_ACTOR_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'This exit of phase `{{ paintedwolf.phase }}` is not yours to take.'
 what: 'This exit of phase `{{ paintedwolf.phase }}` is not yours to take.'
 cause: 'The workflow leaves the choice to somebody else.'

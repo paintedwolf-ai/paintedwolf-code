@@ -10,6 +10,7 @@ when: paintedwolf.pending_user_input && paintedwolf.tool_is_task
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: No worker starts while a user ask is pending
 what: 'No worker can start while a question, workflow feedback request, or decision is still open.'
 cause: The host has an unresolved user question, workflow feedback request, or decision.

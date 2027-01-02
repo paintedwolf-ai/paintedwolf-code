@@ -8,6 +8,7 @@ when: paintedwolf.session_role == "worker" && paintedwolf.page_measure_ungrounde
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: Quantitative layout claim lacks page_geometry evidence
 what: 'A quantitative layout or style finding lacks matching page_geometry evidence.'
 cause: 'The cited evidence does not establish the asserted measurement.'

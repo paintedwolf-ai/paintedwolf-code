@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: This workflow phase requires Agent mode
 what: >-
   {% if paintedwolf.requested %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} phase `{{ paintedwolf.requested }}` requires Agent mode.{% else %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} requires Agent mode.{% endif %}

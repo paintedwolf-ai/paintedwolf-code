@@ -72,6 +72,7 @@ func DeclaredReader(catalog *extpacks.EffectiveCatalog, scopeID string) (Reader,
 		FolderDatabase: true,
 		HasGit:         true,
 		WebSearch:      true,
+		SessionMode:    string(api.SessionModeAgent),
 		WorkerLeg:      profileID != CoordinatorProfileID && profileID != editorturn.ToolProfileID,
 		SpawnAllowlist: spawnAllowlist,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Declared: true})

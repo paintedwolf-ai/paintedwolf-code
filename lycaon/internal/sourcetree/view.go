@@ -40,16 +40,18 @@ type View struct {
 	rules          Rules
 	review         *ReviewSet
 
-	ctx           context.Context
-	cancel        context.CancelFunc
-	workers       sync.WaitGroup
-	notify        func()
-	closed        bool
-	loading       map[Address]struct{}
-	relistPending map[Address]bool
-	prepareDone   chan struct{}
-	prepareCancel context.CancelFunc
-	prepareError  error
+	ctx             context.Context
+	cancel          context.CancelFunc
+	workers         sync.WaitGroup
+	notify          func()
+	closed          bool
+	loading         map[Address]struct{}
+	relistPending   map[Address]bool
+	prepareDone     chan struct{}
+	prepareCancel   context.CancelFunc
+	prepareError    error
+	prepareSeq      uint64
+	prepareCoverage func(context.Context) error
 	// unread names the folders whose last listing failed.
 	unread unreadFolders
 	// remounting is set while open workers without a mount are leased again.

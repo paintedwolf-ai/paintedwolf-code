@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "POLICY_CONTEXT_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: Project guidance prerequisite
 what: 'The reached operation did not run because its applicable project guidance could not be resolved.'
 cause: 'The addressed workspace or a policy source is unavailable.'

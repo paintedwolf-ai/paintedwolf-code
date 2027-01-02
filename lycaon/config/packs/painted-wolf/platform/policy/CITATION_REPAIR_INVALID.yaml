@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "citation_repair_invalid"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-decided-by: host
 message: The citation repair could not be applied
 what: 'The host applied none of this reply: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}.'
 cause: 'A repair changes all its citations or none, and a whole answer replaces the kept one only when it loses nothing.'

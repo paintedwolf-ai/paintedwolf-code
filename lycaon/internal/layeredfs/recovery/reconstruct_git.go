@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -107,43 +106,19 @@ func restoreGitRefs(ctx context.Context, c *Coordinator, viewID, rel, headRef st
 		return fmt.Errorf("recovery: prepare private git on %s: %w", viewID, err)
 	}
 
-	gitExec := privategit.NewGitExecutor(c.cfg.GitManager, viewID)
-	refNames := make([]string, 0, len(refs))
-	for ref := range refs {
-		refNames = append(refNames, ref)
-	}
-	sort.Strings(refNames)
-	for _, ref := range refNames {
-		oid := refs[ref]
+	updates := make(map[string]string, len(refs))
+	for ref, oid := range refs {
 		if oid == "" || ref == checkpoint.DetachedHeadRef {
 			continue
 		}
-		if _, err := gitExec.Run(ctx, rel, "update-ref", ref, oid); err != nil {
-			return fmt.Errorf("recovery: update-ref %s on %s: %w", ref, viewID, err)
-		}
+		updates[ref] = oid
 	}
 	headOID := refs[headRef]
 	if headOID == "" {
 		headOID = refs[checkpoint.DetachedHeadRef]
 	}
-	if headRef != "" {
-		if headOID != "" {
-			if _, err := gitExec.Run(ctx, rel, "update-ref", headRef, headOID); err != nil {
-				return fmt.Errorf("recovery: update-ref %s on %s: %w", headRef, viewID, err)
-			}
-		}
-		if _, err := gitExec.Run(ctx, rel, "symbolic-ref", "HEAD", headRef); err != nil {
-			return fmt.Errorf("recovery: symbolic-ref HEAD %s on %s: %w", headRef, viewID, err)
-		}
-	} else if headOID != "" {
-		if _, err := gitExec.Run(ctx, rel, "update-ref", "--no-deref", "HEAD", headOID); err != nil {
-			return fmt.Errorf("recovery: update-ref HEAD on %s: %w", viewID, err)
-		}
-	}
-	if headOID != "" {
-		if _, err := gitExec.Run(ctx, rel, "read-tree", headOID); err != nil {
-			return fmt.Errorf("recovery: read-tree %s on %s: %w", headOID, viewID, err)
-		}
+	if err := privategit.NewGitExecutor(c.cfg.GitManager, viewID).RestoreRefs(ctx, rel, headRef, headOID, updates); err != nil {
+		return fmt.Errorf("recovery: restore refs on %s: %w", viewID, err)
 	}
 	return nil
 }

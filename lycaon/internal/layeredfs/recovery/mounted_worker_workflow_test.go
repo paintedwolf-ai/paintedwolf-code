@@ -81,13 +81,9 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	}
 	_ = finishPrep()
 
+	gittest.Run(t, mountPath, "add", "README.md", "parent_feature.txt")
+	gittest.Run(t, mountPath, "commit", "-m", "parent commit A over the mount")
 	gitExec := privategit.NewGitExecutor(gitMgr, parentViewID)
-	if _, err := gitExec.Run(t.Context(), ".", "add", "README.md", "parent_feature.txt"); err != nil {
-		t.Fatalf("git add: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "commit", "-m", "parent commit A over the mount"); err != nil {
-		t.Fatalf("git commit: %v", err)
-	}
 	headOIDA, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	testutil.FailErr(t, "gitExec.Run failed", err)
 	headOIDA = strings.TrimSpace(headOIDA)

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_VIEWPORT_BOUNDS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: Requested viewport is outside the emulated range
 what: 'Requested viewport {{ paintedwolf.viewport_width }} × {{ paintedwolf.viewport_height }} is outside the supported range: each edge must be between {{ paintedwolf.viewport_min_edge }} and {{ paintedwolf.viewport_max_edge }}.'
 cause: At least one supplied edge exceeds the managed browser’s emulated viewport range.

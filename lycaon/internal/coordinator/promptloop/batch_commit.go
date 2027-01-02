@@ -283,7 +283,12 @@ func (view toolPresentation) stamp(msg *api.Message, handle, content string) {
 	}
 	msg.Content = content
 	view.frame(msg)
-	msg.Content = guidance.PrependHandleTag(msg.Content, handle)
+	msg.EvidenceHandles = append(append([]string(nil), msg.EvidenceHandles...), handle)
+	if len(msg.EvidenceHandles) > 1 {
+		msg.Content = prependEvidenceHandles(msg.Content, msg.EvidenceHandles)
+	} else {
+		msg.Content = guidance.PrependHandleTag(msg.Content, handle)
+	}
 	if msg.ToolResult != nil {
 		msg.ToolResult.Content = msg.Content
 		if msg.ToolResult.Visual != nil {
@@ -291,7 +296,6 @@ func (view toolPresentation) stamp(msg *api.Message, handle, content string) {
 		}
 		// Evidence handles do not change structured outcome fields.
 	}
-	msg.EvidenceHandles = append(append([]string(nil), msg.EvidenceHandles...), handle)
 }
 
 // compactToolWireOnCommit compacts payloads after evidence handles are minted.

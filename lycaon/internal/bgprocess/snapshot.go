@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -113,6 +114,62 @@ func (r *Registry) RequireRunning(sessionID, handle string) error {
 		return ErrProcessNotRunning
 	}
 	return nil
+}
+
+// ProcessOwnership identifies the launches and direct PIDs belonging to one
+// running background process handle.
+type ProcessOwnership struct {
+	Lineages []string
+	PIDs     []int
+}
+
+// RunningOwnership reports the launch lineages and direct PIDs of a running
+// process in sessionID.
+func (r *Registry) RunningOwnership(sessionID, handle string) (ProcessOwnership, error) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return ProcessOwnership{}, err
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if !proc.running {
+		return ProcessOwnership{}, ErrProcessNotRunning
+	}
+	var out ProcessOwnership
+	if proc.facts.Action != nil {
+		if id := strings.TrimSpace(proc.facts.Action.LineageID()); id != "" {
+			out.Lineages = append(out.Lineages, id)
+		}
+	}
+	for _, id := range proc.program.lineages {
+		if id = strings.TrimSpace(id); id != "" {
+			out.Lineages = append(out.Lineages, id)
+		}
+	}
+	for _, lease := range proc.program.live {
+		if id := strings.TrimSpace(lease.LineageID()); id != "" {
+			out.Lineages = append(out.Lineages, id)
+		}
+	}
+	for _, pid := range r.jobs.pids[proc.Handle] {
+		if pid > 0 {
+			out.PIDs = append(out.PIDs, pid)
+		}
+	}
+	if proc.pty != nil {
+		if pid := proc.pty.Pid(); pid > 0 {
+			out.PIDs = append(out.PIDs, pid)
+		}
+	}
+	if len(out.Lineages) > 0 {
+		slices.Sort(out.Lineages)
+		out.Lineages = slices.Compact(out.Lineages)
+	}
+	if len(out.PIDs) > 0 {
+		slices.Sort(out.PIDs)
+		out.PIDs = slices.Compact(out.PIDs)
+	}
+	return out, nil
 }
 
 // State reports ownership and liveness without reading command output.

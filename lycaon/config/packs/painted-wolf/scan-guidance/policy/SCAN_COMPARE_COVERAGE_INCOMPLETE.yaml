@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_COVERAGE_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-decided-by: outside
 message: Incomplete coverage — comparison cannot prove a source diff
 what: 'The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison.'
 cause: A finding set is missing, coverage is incomplete, or bounded scans disagree about unobserved source boundaries.

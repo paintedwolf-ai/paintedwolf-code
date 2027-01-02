@@ -115,6 +115,7 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 				ID:    prompts.CoordinatorProfileID,
 				Tools: map[string]bool{"command": true},
 			}},
+			SessionMode: "agent",
 		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 		testutil.FailErr(t, "build prompt reader", err)
 		scans := &Scans{

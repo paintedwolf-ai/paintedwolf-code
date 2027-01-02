@@ -22,7 +22,7 @@ A rejection is terminal for that call. The agent adapts its plan or asks the per
 
 The loop guard counts model responses, not calls. An identical call is a repeat only while it stays consecutive among effectful calls: a successful effectful call by another tool resets the count, so rebuilding after an edit is not a repeat, while read-only surveys do not reset it.
 
-Two rules count rejections by code, and they count different things. `DOOM_LOOP_REPEAT` with `data.code` needs consecutive rejections of a byte-identical call. `DOOM_LOOP_CODE_REPEAT` accumulates across every argument shape and survives a success in between, so rewording a rejected call does not reset it.
+Two rules count rejections by code, and they count different things. `DOOM_LOOP_REPEAT` with `data.code` needs consecutive rejections of a byte-identical call. A call in between that may have changed something ends the count, and so does a change from elsewhere: a person's message or approval, a finished job, a worker's result, or other contents in an attached folder. A command whose every step is recorded as without effect does not. `DOOM_LOOP_CODE_REPEAT` accumulates across every argument shape and survives a success in between, so rewording a rejected call does not reset it.
 
 ## Posture and surface
 

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "MCP_TRANSPORT_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mcp
+x-paintedwolf-decided-by: outside
 message: MCP transport unavailable
 what: '{% if paintedwolf.mcp_outcome_unknown %}The connection to {{ paintedwolf.provider }} failed. It is unknown whether the tool ran.{% else %}MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}{% endif %}'
 cause: '{% if paintedwolf.mcp_outcome_unknown %}No reliable result arrived.{% else %}{% if paintedwolf.mcp_probe_in_flight %}The breaker permits one recovery probe and holds concurrent calls.{% else %}Repeated transport failures paused calls to this provider.{% endif %}{% endif %}'

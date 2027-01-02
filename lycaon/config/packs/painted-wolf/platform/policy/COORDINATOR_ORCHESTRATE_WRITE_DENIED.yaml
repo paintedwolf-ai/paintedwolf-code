@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Coordinator attempted a product source write on an orchestrate surface
 what: 'This did not run. While workers hold the changes, this session does not edit the project’s files.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}'

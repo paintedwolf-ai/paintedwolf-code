@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "IMAGE_BYTES_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_image
+x-paintedwolf-decided-by: outside
 message: view_image file exceeds the image byte limit
 what: '{{ tool }} cannot view {{ paintedwolf.path }} because its {{ paintedwolf.bytes }} bytes exceed the {{ paintedwolf.max_bytes }}-byte image limit.'
 cause: The file is larger than the image byte limit, checked before any bytes are read.

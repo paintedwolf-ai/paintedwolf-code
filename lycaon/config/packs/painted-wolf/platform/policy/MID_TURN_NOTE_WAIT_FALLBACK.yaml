@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_wait_fallback"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-decided-by: host
 message: Visibility repair exhausted; wait permitted with the draft unpublished.
 what: 'The user has not received your latest text beside tool calls. The host no longer holds back a wait over it.'
 cause: '{% if paintedwolf.mid_turn_evidence_unreadable %}The host could not read the evidence for the text beside this wait. Nothing in it is at fault.{% else %}{% if paintedwolf.offenders_sample %}The text beside this wait holds something that could not be used: {{ paintedwolf.offenders_sample }}.{% else %}{% if paintedwolf.mid_turn_citations_required %}The text beside this wait cites nothing.{% else %}An earlier notice says why it was not published.{% endif %}{% endif %}{% endif %}'

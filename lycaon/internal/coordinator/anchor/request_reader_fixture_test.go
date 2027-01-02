@@ -25,7 +25,7 @@ func declaredRequestReader(t *testing.T) prompts.Reader {
 			}
 		}
 	}
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, WebSearch: true},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Offered: offered, Declared: true})
 	testutil.FailErr(t, "declared reader", err)
 	return reader

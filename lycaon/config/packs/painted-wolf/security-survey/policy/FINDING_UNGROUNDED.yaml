@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "FINDING_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 what: '{% if paintedwolf.reference_required %}The finding was not saved: it names no source in `ref`.{% else %}{% if paintedwolf.grounding_escalated %}The finding was not saved: findings are paused after several whose source this session had not read.{% else %}The finding was not saved: this session has not read {% if paintedwolf.offenders_sample %}{{ paintedwolf.offenders_sample }}{% else %}the source in `ref`{% endif %}.{% endif %}{% endif %}'
 cause: '{% if paintedwolf.reference_required %}`ref` was empty.{% else %}{% if paintedwolf.grounding_escalated %}Too many findings in this session named a source that it had not read.{% else %}`ref` takes the path of a file that was read, with a line if you like, the handle of a result, or the address of a page that was opened. Several are separated by commas.{% endif %}{% endif %}'
 why: The next worker goes back to the source, so it must be one that was seen.

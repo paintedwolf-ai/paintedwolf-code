@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_image_unobserved"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-decided-by: host
 message: A mid-turn image came from an unobserved source and the text was withheld.
 what: '[HOST: MESSAGE WITHHELD FROM USER] The update embedded {{ paintedwolf.offender_count }} image(s) from a source this chat never observed: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 cause: 'An image URL is presentable only when it was fetched in this chat, and a generated or remote image is not a capture.'

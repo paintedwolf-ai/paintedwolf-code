@@ -45,10 +45,11 @@ func TestPersonaRenderDataCarriesReaderFacts(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("effects=%d/roots=%d/%s", posture, rootCount, agent.ID), func(t *testing.T) {
 					reader, err := NewReader(HostFacts{
-						Profiles:  profiles,
-						RootCount: rootCount,
-						HasGit:    rootCount > 0,
-						WebSearch: true,
+						Profiles:    profiles,
+						RootCount:   rootCount,
+						HasGit:      rootCount > 0,
+						WebSearch:   true,
+						SessionMode: "agent",
 					}, TurnProjection{
 						ProfileID: agent.ToolProfile,
 						Declared:  true,

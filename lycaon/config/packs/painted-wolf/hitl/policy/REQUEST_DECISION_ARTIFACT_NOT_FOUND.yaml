@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "REQUEST_DECISION_ARTIFACT_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: artifact was not found
 what: The question names an artifact that is not available.
 cause: The host could not resolve a usable artifact for this decision. A lookup failure does not prove the artifact never existed.

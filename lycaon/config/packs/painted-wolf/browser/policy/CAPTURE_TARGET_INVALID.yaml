@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_TARGET_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: capture_page requires exactly one of project_dir or url
 what: '{{ tool }} received invalid page arguments.'
 cause: '{% if paintedwolf.capture_actions_required %}The held-page operation has no actions to execute.{% else %}{% if paintedwolf.capture_held_target %}A held page ID was combined with a new navigation target.{% else %}{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The arguments did not identify one valid navigation binding and relative entry path.{% endif %}{% endif %}{% endif %}'

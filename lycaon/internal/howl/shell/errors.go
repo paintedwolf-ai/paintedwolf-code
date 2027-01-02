@@ -474,7 +474,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		relation, _ := coded.RejectData()["database_relation"].(string)
 		return relation, true
 	}
-	if fault, ok := SQLFault(err); ok && fault.HeldBy == recordrelations.RootDatabase {
+	if fault, ok := SQLFault(err); ok && (fault.HeldBy == recordrelations.RootDatabase || fault.HeldBy == recordrelations.RecordsDatabase) {
 		return "", true
 	}
 	return "", reason == ReadOnly || reason.IsRecoverySafe()

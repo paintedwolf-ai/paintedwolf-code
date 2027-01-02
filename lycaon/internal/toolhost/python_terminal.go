@@ -38,15 +38,14 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse, tool string) *to
 }
 
 // pythonTerminalRejectionForTurn answers for a program that did not end well,
-// with what it changed all the same. A refusal that the program saw as an
-// exception is not the cause of what it did next, except for a refused copy.
+// with what it changed all the same.
 func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) *toolrejection.ToolReject {
 	if resp == nil {
 		return nil
 	}
 	var reject *toolrejection.ToolReject
-	if resp.CopyRefused != nil {
-		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
+	if resp.DatabaseEffects.CopyRefused != nil {
+		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.DatabaseEffects.CopyRefused)
 		reject.Data["program_effects_final"] = true
 	} else if reject = pythonRunRejection(resp, tc); reject == nil {
 		return nil
@@ -55,6 +54,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		reject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
 	}
 	completed, uncertain := pythonEffects(resp)
+	reject.Data["tool"] = toolcontract.ToolPython
 	reject.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)
 	reject.Data["program_executed_children"] = int64(1)
 	reject.Data["program_completed_effects"] = int64(completed)
@@ -66,7 +66,12 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 // requests that were answered, and its shared temporary folder.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
-	completed, uncertain = int(changes.saved()+changes.held()), int(changes.unresolved())
+	completed, uncertain = int(changes.saved()+changes.held())+resp.DatabaseEffects.Confirmed, int(changes.unresolved())
+	for _, ref := range resp.DatabaseEffects.Refusals {
+		if ref.Uncertain {
+			uncertain++
+		}
+	}
 	// A settlement that discarded its changes ended before it made any.
 	if settlement := resp.Settlement; settlement != nil && settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 && len(settlement.Discarded) == 0 && uncertain == 0 {
 		uncertain++

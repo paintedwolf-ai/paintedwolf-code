@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: approval is required before removing without recovery
 what: Removing {{ paintedwolf.path }} without recovery needs approval.
 cause: Approval is unavailable for this call.

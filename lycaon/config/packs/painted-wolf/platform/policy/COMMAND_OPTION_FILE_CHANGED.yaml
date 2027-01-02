@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_OPTION_FILE_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_option_file_changed
+x-paintedwolf-decided-by: outside
 message: command option file changed between preparation and execution
 what: '`{{ tool }}()` refused to run because its bound option file changed after approval.'
 cause: The option file bound when the command was prepared no longer matches the bytes on disk when execution began.

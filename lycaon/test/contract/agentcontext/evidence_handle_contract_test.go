@@ -58,9 +58,10 @@ func TestInstructionUnitsNameOnlyReachableToolsAndHandles(t *testing.T) {
 				DeferredTools:  deferred,
 				CommandEffects: toolcontract.AllCommandEffects(),
 			}},
-			RootCount: 1,
-			HasGit:    true,
-			WebSearch: true,
+			RootCount:   1,
+			HasGit:      true,
+			WebSearch:   true,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: profileID,
 			SurfaceID: state.surfaceID,

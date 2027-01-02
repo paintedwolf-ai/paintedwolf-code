@@ -543,6 +543,6 @@ func (r *fakePromptRunner) WorkerRequestReader(_ context.Context, _, _, agentTyp
 	if err != nil {
 		return prompts.Reader{}, err
 	}
-	return prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true},
+	return prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: profileID, Declared: true})
 }

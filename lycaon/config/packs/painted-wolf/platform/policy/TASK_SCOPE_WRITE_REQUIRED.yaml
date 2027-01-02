@@ -8,6 +8,7 @@ when: paintedwolf.tool_is_task && paintedwolf.profile_mutation_capable && painte
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Mutation-capable profiles require scope.mode write
 what: '**{{ paintedwolf.agent_type }}** uses a mutation-capable tool profile and must start with **`scope.mode: write`** so changes land in an isolated worker workspace.'
 cause: You started a mutation-capable worker with read scope or omitted scope (which defaults to read).

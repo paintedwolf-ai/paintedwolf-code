@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_RECORDS_FILTER_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Record read needs a value
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} {% if paintedwolf.records_wrong_type %}passed the wrong type for {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}an argument{% endif %} of {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% else %}read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %}{% endif %} and did not run.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_URL_UNREACHABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: capture_page could not navigate to the target URL
 what: 'The managed browser could not navigate to {{ paintedwolf.navigation_url }}.'
 cause: 'Navigation reported: {{ paintedwolf.navigation_error }}'

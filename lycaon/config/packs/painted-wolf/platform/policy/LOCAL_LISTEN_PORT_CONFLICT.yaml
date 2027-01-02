@@ -1,0 +1,27 @@
+id: LOCAL_LISTEN_PORT_CONFLICT
+emit: banner
+category: informational
+severity: info
+message: >-
+  Port already held before launch{% if paintedwolf.foreign_ports %}: port {{ paintedwolf.foreign_ports }} (another program outside this session){% endif %}{% if paintedwolf.other_session_ports %}{% if paintedwolf.foreign_ports %};{% else %}:{% endif %} port {{ paintedwolf.other_session_ports }} (another process in this session){% endif %}{% if paintedwolf.unreadable_ports %}{% if paintedwolf.foreign_ports %};{% else %}{% if paintedwolf.other_session_ports %};{% else %}:{% endif %}{% endif %} port {{ paintedwolf.unreadable_ports }} (another process whose holder could not be read){% endif %}.
+what: >-
+  Before this command started, another listener already held{% if paintedwolf.foreign_ports %} port {{ paintedwolf.foreign_ports }} (another program outside this session){% endif %}{% if paintedwolf.other_session_ports %}{% if paintedwolf.foreign_ports %};{% endif %} port {{ paintedwolf.other_session_ports }} (another process in this session){% endif %}{% if paintedwolf.unreadable_ports %}{% if paintedwolf.foreign_ports %};{% else %}{% if paintedwolf.other_session_ports %};{% endif %}{% endif %} port {{ paintedwolf.unreadable_ports }} (another process whose holder could not be read){% endif %}.
+cause: >-
+  A process is already listening on one or more ports requested in capability_request.local_listen.
+why: >-
+  Starting a server on a port held by another program can fail to bind or bind only the other address family, causing clients to reach the other program instead.
+fix: >-
+  If this server fails to bind or shares the port across address families, start it on a different free port instead.
+instead: >-
+  Choose a free port rather than competing with an existing listener
+scenarios:
+  - id: single_foreign
+    vars:
+      tool: command
+      foreign_ports: "8090"
+  - id: multiple_conflicts
+    vars:
+      tool: terminal_open
+      foreign_ports: "8090"
+      other_session_ports: "8091"
+      unreadable_ports: "8092"

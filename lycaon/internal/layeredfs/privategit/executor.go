@@ -1,19 +1,26 @@
 package privategit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
 // GitExecutor executes host repository operations against a view's private Git state offline.
-// It never reaches a remote: Git refuses every transport it runs.
+// It never reaches a remote: Git refuses every transport it runs, and it tells Git directly
+// where the repository, worktree, and object stores live rather than trusting worker-writable
+// control files such as objects/info/alternates, commondir, info/grafts, or refs/replace.
+// It is read/ref/index only and never copies newly created objects back into the worker's store.
 type GitExecutor struct {
 	mgr    *Manager
 	viewID string
@@ -26,30 +33,106 @@ func NewGitExecutor(mgr *Manager, viewID string) *GitExecutor {
 
 // Run executes a Git command in repoRel ("." for primary repo or submodule path) within the view.
 func (e *GitExecutor) Run(ctx context.Context, repoRel string, args ...string) (string, error) {
-	return executeViewGitCommand(ctx, e, repoRel, args)
-}
-
-func executeViewGitCommand(
-	ctx context.Context,
-	e *GitExecutor,
-	repoRel string,
-	args []string,
-) (string, error) {
 	if len(args) == 0 {
 		return "", fmt.Errorf("privategit: git subcommand is required")
 	}
-	view, err := getManagedView(e.mgr, e.viewID)
+	staged, err := openStagedViewRepo(ctx, e.mgr, e.viewID, repoRel)
 	if err != nil {
 		return "", err
 	}
+	defer staged.close()
+
+	out, runErr := staged.run(ctx, args, nil)
+	return out, errors.Join(runErr, staged.opened.unchanged())
+}
+
+// RestoreRefs stages the private object store once and atomically updates refs via
+// git update-ref --stdin, then sets HEAD and refreshes the index for headOID.
+func (e *GitExecutor) RestoreRefs(
+	ctx context.Context,
+	repoRel string,
+	headRef string,
+	headOID string,
+	refs map[string]string,
+) error {
+	staged, err := openStagedViewRepo(ctx, e.mgr, e.viewID, repoRel)
+	if err != nil {
+		return err
+	}
+	defer staged.close()
+
+	updates := make(map[string]string, len(refs)+1)
+	for ref, oid := range refs {
+		if ref == "" || oid == "" {
+			continue
+		}
+		updates[ref] = oid
+	}
+	if headRef != "" && headOID != "" {
+		updates[headRef] = headOID
+	} else if headRef == "" && headOID != "" {
+		updates["HEAD"] = headOID
+	}
+
+	var runErr error
+	if len(updates) > 0 {
+		refNames := make([]string, 0, len(updates))
+		for ref := range updates {
+			refNames = append(refNames, ref)
+		}
+		sort.Strings(refNames)
+		var batch bytes.Buffer
+		for _, ref := range refNames {
+			batch.WriteString("update ")
+			batch.WriteString(ref)
+			batch.WriteByte(0)
+			batch.WriteString(updates[ref])
+			batch.WriteByte(0)
+			batch.WriteByte(0)
+		}
+		if _, err := staged.run(ctx, []string{"update-ref", "--stdin", "-z", "--no-deref"}, batch.Bytes()); err != nil {
+			runErr = err
+		}
+	}
+	if runErr == nil && headRef != "" {
+		if _, err := staged.run(ctx, []string{"symbolic-ref", "HEAD", headRef}, nil); err != nil {
+			runErr = err
+		}
+	}
+	if runErr == nil && headOID != "" {
+		if _, err := staged.run(ctx, []string{"read-tree", headOID}, nil); err != nil {
+			runErr = err
+		}
+	}
+	return errors.Join(runErr, staged.opened.unchanged())
+}
+
+type stagedViewRepo struct {
+	targetWT       string
+	privGitDir     string
+	opened         *openedRepo
+	hostObjDir     string
+	hostAlternates []string
+}
+
+func openStagedViewRepo(
+	ctx context.Context,
+	mgr *Manager,
+	viewID string,
+	repoRel string,
+) (*stagedViewRepo, error) {
+	view, err := getManagedView(mgr, viewID)
+	if err != nil {
+		return nil, err
+	}
 	if !view.materialized {
-		if err := verifyActiveMountedView(e.mgr, view, "", ""); err != nil {
-			return "", err
+		if err := verifyActiveMountedView(mgr, view, "", ""); err != nil {
+			return nil, err
 		}
 	}
 	repoRel = cleanSlashRel(repoRel)
-	if err := openForHost(ctx, e.mgr, view, repoRel); err != nil {
-		return "", err
+	if err := openForHost(ctx, mgr, view, repoRel); err != nil {
+		return nil, err
 	}
 
 	targetWT := view.worktreeDir
@@ -57,26 +140,57 @@ func executeViewGitCommand(
 		targetWT = filepath.Join(view.worktreeDir, filepath.FromSlash(repoRel))
 	}
 
-	privGitDir, err := readyPrivateGitDir(ctx, e.mgr, e.viewID, repoRel)
+	privGitDir, err := readyPrivateGitDir(ctx, mgr, viewID, repoRel)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	if err := syncViewGitOverlay(view); err != nil {
-		return "", err
+		return nil, err
 	}
-	execDir := targetWT
-	execArgs := args
-	if privGitDir != filepath.Join(targetWT, ".git") {
-		execDir = filepath.Dir(privGitDir)
-		execArgs = append([]string{"-C", targetWT, "--git-dir=" + privGitDir, "--work-tree=" + targetWT}, args...)
-	}
-	privObjDir := filepath.Join(privGitDir, "objects")
-	beforeObjBytes := measureDirBytes(privObjDir)
 
-	out, code, runErr := gitexec.Run(ctx, execDir, execArgs, gitexec.Opts{
-		Profile: gitexec.ProfileHermetic,
-		Offline: true,
+	opened, err := openViewRepo(mgr, view, privGitDir)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := readBoundedRegularFromRoot(opened.root, "config", maxGitMetadataBytes); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		opened.close()
+		return nil, err
+	}
+
+	hostObjDir, err := os.MkdirTemp(mgr.store.RootDir(), "exec-objects-*")
+	if err != nil {
+		opened.close()
+		return nil, fmt.Errorf("privategit: create host object staging dir: %w", err)
+	}
+
+	if err := stagePrivateObjects(opened.root, hostObjDir); err != nil {
+		opened.close()
+		_ = os.RemoveAll(hostObjDir)
+		return nil, err
+	}
+	hostAlternates := append([]string{mgr.store.ObjectsDir()}, presentObjectDirs(view.projectObjects(repoRel))...)
+	return &stagedViewRepo{
+		targetWT:       targetWT,
+		privGitDir:     privGitDir,
+		opened:         opened,
+		hostObjDir:     hostObjDir,
+		hostAlternates: hostAlternates,
+	}, nil
+}
+
+func (s *stagedViewRepo) run(ctx context.Context, args []string, input []byte) (string, error) {
+	out, code, runErr := gitexec.Run(ctx, s.targetWT, args, gitexec.Opts{
+		Profile:             gitexec.ProfileHermetic,
+		Offline:             true,
+		GitDir:              s.privGitDir,
+		CommonDir:           s.privGitDir,
+		WorkTree:            s.targetWT,
+		ObjectDir:           s.hostObjDir,
+		AlternateObjectDirs: s.hostAlternates,
+		DisableGrafts:       true,
+		NoReplaceObjects:    true,
+		Input:               input,
 		Identity: &gitexec.Identity{
 			Name:      "Painted Wolf Worker",
 			Email:     "worker@paintedwolf.dev",
@@ -87,29 +201,89 @@ func executeViewGitCommand(
 			"gc.auto=0",
 		},
 	})
-
-	afterObjBytes := measureDirBytes(privObjDir)
-	if afterObjBytes > beforeObjBytes {
-		e.mgr.store.RecordPrivateWriteBytes(afterObjBytes - beforeObjBytes)
-	}
-
-	// A failed operation can still have updated refs or the index.
 	if runErr != nil || code != 0 {
-		runErr = fmt.Errorf("git %v failed (exit %d): %w: %s", args, code, runErr, strings.TrimSpace(string(out)))
+		return string(out), fmt.Errorf("git %v failed (exit %d): %w: %s", args, code, runErr, strings.TrimSpace(string(out)))
 	}
-	return string(out), errors.Join(runErr, retainNewPrivateObjects(context.WithoutCancel(ctx), e.mgr, view, repoRel))
+	return string(out), nil
 }
 
-func measureDirBytes(dir string) int64 {
-	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // The size is an estimate; an entry it cannot read adds nothing.
-		}
-		if info, iErr := d.Info(); iErr == nil {
-			total += info.Size()
-		}
+func (s *stagedViewRepo) close() {
+	s.opened.close()
+	_ = os.RemoveAll(s.hostObjDir)
+}
+
+// stagePrivateObjects copies loose object fanouts and packs from the worker's repository into a
+// host-owned directory, skipping objects/info (including alternates) and refusing symlinks.
+func stagePrivateObjects(repoRoot *os.Root, hostObjDir string) error {
+	objects, err := openFolderIn(repoRoot, "objects")
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
-	})
-	return total
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = objects.Close() }()
+
+	entries, err := fs.ReadDir(objects.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "info" {
+			continue
+		}
+		if name != "pack" && (len(name) != 2 || !isHexString(name)) {
+			continue
+		}
+		sub, err := openFolderIn(objects, name)
+		if err != nil {
+			return err
+		}
+		err = stageObjectSubdir(sub, filepath.Join(hostObjDir, name))
+		_ = sub.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func stageObjectSubdir(src *os.Root, dstDir string) error {
+	entries, err := fs.ReadDir(src.FS(), ".")
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dstDir, 0o700); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return errNotFollowed
+		}
+		if entry.IsDir() {
+			continue
+		}
+		f, _, err := openRegularFromRoot(src, entry.Name())
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		dstPath := filepath.Join(dstDir, entry.Name())
+		_, replaceErr := fseffect.Replace(fseffect.ReplaceRequest{
+			Location: fseffect.PathLocation(dstPath),
+			Source:   f,
+			Mode:     0o600,
+			DirMode:  0o700,
+		})
+		if err := errors.Join(replaceErr, f.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
