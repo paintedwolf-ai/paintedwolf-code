@@ -3,8 +3,10 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -321,4 +323,131 @@ func TestRestoreContentRecordsGitModes(t *testing.T) {
 			t.Errorf("%s mode = %v, want %v", name, content.Mode, want)
 		}
 	}
+}
+
+func TestRestoreFolderRefusalsAndValidation(t *testing.T) {
+	t.Parallel()
+
+	seedFileReplacedByFolder := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		gittest.Init(t, dir)
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "place"), []byte("a file\n"), 0o644))
+		gittest.Run(t, dir, "add", "place")
+		gittest.Run(t, dir, "commit", "-m", "with file")
+		gittest.Run(t, dir, "tag", "old")
+		testutil.FailErr(t, "remove file", os.Remove(filepath.Join(dir, "place")))
+		return dir
+	}
+
+	t.Run("checkFolders counts tracked and untracked files together", func(t *testing.T) {
+		t.Parallel()
+		dir := seedFileReplacedByFolder(t)
+		testutil.FailErr(t, "mkdir place", os.MkdirAll(filepath.Join(dir, "place"), 0o755))
+		// Stage more than DefaultGitRestoreMaxPaths tracked files inside place so checkFolders triggers.
+		tracked := DefaultGitRestoreMaxPaths + 1
+		for i := range tracked {
+			name := filepath.Join(dir, "place", fmt.Sprintf("tracked-%02d.txt", i))
+			testutil.FailErr(t, "write tracked", os.WriteFile(name, []byte("tracked\n"), 0o644))
+		}
+		gittest.Run(t, dir, "rm", "-q", "--cached", "place")
+		gittest.Run(t, dir, "add", "place")
+		// Add untracked and ignored files that Git would also delete.
+		testutil.FailErr(t, "exclude", os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("ignored-*.txt\n"), 0o644))
+		extra := 4
+		for i := range 2 {
+			testutil.FailErr(t, "write untracked", os.WriteFile(filepath.Join(dir, "place", fmt.Sprintf("untracked-%d.txt", i)), []byte("u\n"), 0o644))
+			testutil.FailErr(t, "write ignored", os.WriteFile(filepath.Join(dir, "place", fmt.Sprintf("ignored-%d.txt", i)), []byte("i\n"), 0o644))
+		}
+
+		_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+			Source:   "old",
+			Worktree: true,
+			Paths:    []string{"place"},
+		})
+		var opErr *OperationError
+		if !errors.As(err, &opErr) || opErr.Reason != RefusedFolderHoldsManyFiles {
+			t.Fatalf("err = %v, want RefusedFolderHoldsManyFiles", err)
+		}
+		if want := tracked + extra; opErr.Files != want {
+			t.Fatalf("Files = %d, want %d (tracked=%d + extra=%d)", opErr.Files, want, tracked, extra)
+		}
+	})
+
+	t.Run("folder_holds_repository distinguishes directory, linked worktree, and plain file", func(t *testing.T) {
+		t.Parallel()
+		origin := t.TempDir()
+		gittest.Init(t, origin)
+		testutil.FailErr(t, "seed origin", os.WriteFile(filepath.Join(origin, "seed.txt"), []byte("seed\n"), 0o644))
+		gittest.Run(t, origin, "add", "seed.txt")
+		gittest.Run(t, origin, "commit", "-m", "seed")
+
+		for _, tc := range []struct {
+			name  string
+			kind  NestedGitKind
+			setup func(t *testing.T, dir string)
+		}{
+			{
+				name: "directory",
+				kind: NestedGitDirectory,
+				setup: func(t *testing.T, dir string) {
+					gittest.Run(t, dir, "init", "-q", "place/inner")
+				},
+			},
+			{
+				name: "linked worktree",
+				kind: NestedGitLink,
+				setup: func(t *testing.T, dir string) {
+					gittest.Run(t, origin, "worktree", "add", "-q", "--detach", filepath.Join(dir, "place", "inner"))
+				},
+			},
+			{
+				name: "plain file",
+				kind: NestedGitEntry,
+				setup: func(t *testing.T, dir string) {
+					inner := filepath.Join(dir, "place", "inner")
+					testutil.FailErr(t, "mkdir inner", os.MkdirAll(inner, 0o755))
+					testutil.FailErr(t, "write plain .git", os.WriteFile(filepath.Join(inner, ".git"), []byte("plain text\n"), 0o644))
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := seedFileReplacedByFolder(t)
+				tc.setup(t, dir)
+				_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"place"}})
+				var opErr *OperationError
+				if !errors.As(err, &opErr) || opErr.Reason != RefusedFolderHoldsRepository {
+					t.Fatalf("err = %v, want RefusedFolderHoldsRepository", err)
+				}
+				if opErr.NestedKind != tc.kind {
+					t.Fatalf("NestedKind = %q, want %q", opErr.NestedKind, tc.kind)
+				}
+				if data := opErr.Data(); data["git_nested_repository_kind"] != string(tc.kind) {
+					t.Fatalf("Data[git_nested_repository_kind] = %v, want %q", data["git_nested_repository_kind"], tc.kind)
+				}
+			})
+		}
+	})
+
+	t.Run("validateFolders returns repository_changed when empty folder vanishes between review and effect", func(t *testing.T) {
+		t.Parallel()
+		dir := seedFileReplacedByFolder(t)
+		emptyDir := filepath.Join(dir, "place")
+		testutil.FailErr(t, "mkdir empty place", os.Mkdir(emptyDir, 0o755))
+
+		_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+			Paths: []string{"place"},
+			Review: func(_ context.Context, _ []RestoreFile) error {
+				return os.Remove(emptyDir)
+			},
+		})
+		var opErr *OperationError
+		if !errors.As(err, &opErr) || opErr.Reason != RefusedRepositoryChanged {
+			t.Fatalf("err = %v, want RefusedRepositoryChanged", err)
+		}
+		if !slices.Equal(opErr.Paths, []string{"place"}) {
+			t.Fatalf("Paths = %v, want [place]", opErr.Paths)
+		}
+	})
 }

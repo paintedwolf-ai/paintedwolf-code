@@ -80,7 +80,16 @@ func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operati
 	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(proofPath(staged)), Source: bytes.NewReader(proof), Mode: 0o600, DirMode: 0o700,
 	}); err != nil {
-		return err
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		existing, readErr := readProof(proofPath(staged), row.ID)
+		if readErr != nil {
+			return readErr
+		}
+		if existing.ProjectID != row.ID {
+			return fmt.Errorf("project removal proof missing project identity")
+		}
 	}
 	if err := markManagedData(base, original, operationID); err != nil {
 		return errors.Join(err, os.Remove(proofPath(staged)))
@@ -150,7 +159,18 @@ func markManagedData(base, original, operationID string) error {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	f, err := dir.OpenFile(removalMarker(operationID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	marker := removalMarker(operationID)
+	f, err := dir.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrExist) {
+		info, statErr := dir.Lstat(marker)
+		if statErr != nil {
+			return statErr
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("managed project removal marker is not a regular file")
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -216,10 +236,49 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 			}
 		}
 	}
+	if !projectDeleted || state == wire.ManagedFilesStateRetained {
+		if err := unmarkManagedData(root, original, operationID); err != nil {
+			return wire.ManagedFilesStatePending, err
+		}
+	}
 	if err := os.Remove(proofPath(staged)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return wire.ManagedFilesStatePending, err
 	}
 	return state, nil
+}
+
+func unmarkManagedData(root *os.Root, original, operationID string) error {
+	rel, err := filepath.Rel(root.Name(), original)
+	if err != nil {
+		return err
+	}
+	info, err := root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir, err := root.OpenRoot(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	marker := removalMarker(operationID)
+	markerInfo, err := dir.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !markerInfo.Mode().IsRegular()) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := dir.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // readProof returns an empty proof for an operation that recorded none.

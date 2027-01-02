@@ -277,7 +277,7 @@ func shellStartFailure(err error, program, cwd string) (status int, reason strin
 		file = filepath.Join(cwd, file)
 	}
 	if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
-		if interpreter := unusableInterpreter(file); interpreter != "" {
+		if interpreter := unusableInterpreter(file, cwd); interpreter != "" {
 			return statusNotRunnable, path + ": " + interpreter + ": bad interpreter: " + text, true
 		}
 		if status == statusNotFound {
@@ -290,7 +290,7 @@ func shellStartFailure(err error, program, cwd string) (status int, reason strin
 
 // unusableInterpreter is the interpreter on the first line of a script, if the
 // system cannot run it.
-func unusableInterpreter(script string) string {
+func unusableInterpreter(script, cwd string) string {
 	file, err := os.Open(script)
 	if err != nil {
 		return ""
@@ -306,7 +306,11 @@ func unusableInterpreter(script string) string {
 	if !isScript || len(words) == 0 {
 		return ""
 	}
-	if info, err := os.Stat(words[0]); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+	target := words[0]
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	if info, err := os.Stat(target); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
 		return ""
 	}
 	return words[0]
