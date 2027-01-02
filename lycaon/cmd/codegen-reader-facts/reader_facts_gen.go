@@ -63,7 +63,7 @@ func loadReaderFactCatalog(moduleRoot string) (readerFactCatalogFile, error) {
 			return readerFactCatalogFile{}, fmt.Errorf("%s: %w", path, err)
 		}
 		switch fam.Over {
-		case "tools", "receipt_tools", "evidence_kinds", "skills", "command_programs", "database_tables", "record_operations", "delivery_columns":
+		case "tools", "receipt_tools", "evidence_kinds", "skills", "command_programs", "database_tables", "record_operations", "row_columns", "taught_examples":
 		default:
 			return readerFactCatalogFile{}, fmt.Errorf("%s: family %q ranges over unknown domain %q", path, fam.Pattern, fam.Over)
 		}
