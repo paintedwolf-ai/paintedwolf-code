@@ -504,16 +504,41 @@ print("ok")
 	})
 
 	t.Run("distinct-exceeding-cap", func(t *testing.T) {
-		resp, stop := runPy(t, "exceed-cap", `import os, sqlite3
+		const budget = 2048
+		cappedSvc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
+			ScratchRoot:       t.TempDir(),
+			InlineBudgetBytes: budget,
+		})
+		testutil.FailErr(t, "new capped bundled Python service", err)
+		t.Cleanup(func() {
+			testutil.FailErr(t, "close capped bundled Python", cappedSvc.Close(context.WithoutCancel(t.Context())))
+		})
+
+		pyArgs := map[string]any{"code": `import os, sqlite3
 from pathlib import Path
 con = sqlite3.connect(Path(os.environ["db"]) / "records.db")
-for i in range(120):
+for i in range(20):
     try:
-        con.execute(f"SELECT 1 FROM no_such_table_exceeding_refusal_budget_cap_{i:04d}")
+        con.execute(f"SELECT 1 FROM t_{i:04d}_missing")
     except sqlite3.Error:
         pass
 print("ok")
-`)
+`}
+		runner := &portablePythonRunner{service: cappedSvc, boundary: parity.boundary, programs: f.Runtime}
+		var stop *toolrejection.ToolReject
+		raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Identity.Agent = "records-parity"
+			tc.Identity.ToolCallID = "call-dedup-exceed-cap"
+			tc.Host.Databases = frame
+			tc.Effects.ReportTerminalStop = func(s *toolrejection.ToolReject) { stop = s }
+			tc.Effects.RenderRefusal = func(renderCtx context.Context, rej *toolrejection.ToolReject) error {
+				return parity.plane.RejectObservation(renderCtx, "python", "records-parity", pyArgs, rej)
+			}
+			return runner.Run(callCtx, args, tc)
+		})
+		testutil.FailErr(t, "run python exceed-cap", err)
+		var resp portablepython.ToolResponse
+		testutil.FailErr(t, "decode python response exceed-cap", json.Unmarshal([]byte(raw), &resp))
 		if stop != nil {
 			t.Fatalf("exceed-cap produced terminal stop: %+v", stop)
 		}
@@ -523,8 +548,8 @@ print("ok")
 		if resp.DatabaseRefusals == nil || len(resp.DatabaseRefusals.Entries) == 0 || resp.DatabaseRefusals.Omitted == 0 {
 			t.Fatalf("DatabaseRefusals = %+v, want non-empty entries and omitted > 0", resp.DatabaseRefusals)
 		}
-		if len(resp.DatabaseRefusals.Entries)+resp.DatabaseRefusals.Omitted != 120 {
-			t.Fatalf("kept (%d) + omitted (%d) = %d, want 120",
+		if len(resp.DatabaseRefusals.Entries)+resp.DatabaseRefusals.Omitted != 20 {
+			t.Fatalf("kept (%d) + omitted (%d) = %d, want 20",
 				len(resp.DatabaseRefusals.Entries), resp.DatabaseRefusals.Omitted,
 				len(resp.DatabaseRefusals.Entries)+resp.DatabaseRefusals.Omitted)
 		}
@@ -535,8 +560,8 @@ print("ok")
 				t.Fatalf("distinct entry count = %d, want 1", entry.Count)
 			}
 		}
-		if totalBytes > portablepython.DefaultInlineBudgetBytes {
-			t.Fatalf("retained refusal text bytes = %d, exceeds budget %d", totalBytes, portablepython.DefaultInlineBudgetBytes)
+		if totalBytes > budget {
+			t.Fatalf("retained refusal text bytes = %d, exceeds budget %d", totalBytes, budget)
 		}
 	})
 }
