@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_INACTIVE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.requested %}The workflow is no longer in phase `{{ paintedwolf.requested }}`; it is in `{{ paintedwolf.phase }}`.{% else %}No workflow is running that this row could move.{% endif %}'
 what: '{% if paintedwolf.requested %}The workflow is no longer in phase `{{ paintedwolf.requested }}`; it is in `{{ paintedwolf.phase }}`.{% else %}No workflow is running that this row could move.{% endif %}'
 cause: '{% if paintedwolf.requested %}The workflow moved on while the change was waiting.{% else %}There is no run, or the run is paused or has ended.{% endif %}'

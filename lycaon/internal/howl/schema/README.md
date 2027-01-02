@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 3a3de9f45da39871d84d7d28940facd328b3a6eac96a8b51c2b962c146a200ab
+DDL SHA-256 28586b6d7e51c77672598e56fc633a05fca7382ec6f61db9067459170e024bb7
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -27,7 +27,13 @@ CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct 
 ## files
 
 ```sql
-CREATE TABLE files(path TEXT NOT NULL PRIMARY KEY, lang TEXT NOT NULL, digest TEXT NOT NULL);
+CREATE TABLE files(path TEXT NOT NULL PRIMARY KEY, lang TEXT NOT NULL, digest TEXT NOT NULL, content TEXT);
+```
+
+## lines
+
+```sql
+CREATE TABLE lines(path TEXT NOT NULL, line INTEGER NOT NULL, text TEXT NOT NULL, file_version TEXT NOT NULL, PRIMARY KEY(path,line));
 ```
 
 ## nodes
@@ -39,7 +45,7 @@ CREATE TABLE nodes(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT, 
 ## definitions
 
 ```sql
-CREATE TABLE definitions(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, qualified_name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, lang TEXT NOT NULL);
+CREATE TABLE definitions(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, qualified_name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, lang TEXT NOT NULL, body TEXT, file_version TEXT);
 ```
 
 ## refs

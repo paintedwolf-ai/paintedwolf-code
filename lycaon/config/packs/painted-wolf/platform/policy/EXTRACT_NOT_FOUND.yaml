@@ -8,6 +8,7 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: archive path does not exist
 what: The archive extraction could not open {{ paintedwolf.path }} — path does not exist in the attached folders.
 cause: The path must name an existing archive file.

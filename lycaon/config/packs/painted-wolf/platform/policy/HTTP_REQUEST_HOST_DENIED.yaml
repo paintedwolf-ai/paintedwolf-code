@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HTTP_REQUEST_HOST_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request
+x-paintedwolf-decided-by: outside
 message: The HTTP destination was not authorized
 what: >-
   {% if paintedwolf.python_guest %}The host denied the destination of the requests call or one of its redirect hops.{% else %}The HTTP destination was not authorized.{% endif %}

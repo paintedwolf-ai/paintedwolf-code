@@ -12,6 +12,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: 'Worker result has no usable parent-visible brief'
 what: 'The worker result has no usable parent-visible brief.'
 cause: 'The completion report did not supply a nonempty brief for the parent.'

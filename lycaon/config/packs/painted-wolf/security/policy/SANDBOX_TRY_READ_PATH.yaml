@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused a protected read this invocation needed
 what: In `{{ tool }}`, the sandbox refused reads of protected paths {{ paintedwolf.refused_read_paths }}.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "BROWSER_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_browser
+x-paintedwolf-decided-by: outside
 message: Headless browser unavailable for mockup rasterization
 what: The browser could not complete {{ tool }}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.
 cause: '{% if paintedwolf.navigation_pending %}The page was still loading its next document, and it cannot be read until that request ends.{% else %}Browser provisioning, launch, or the active page operation failed; the structured reason identifies the failing stage.{% endif %}'

@@ -66,6 +66,7 @@ type claimGrammar struct {
 	postReach   toolreach.Request
 	curMut      bool
 	postMut     bool
+	readerMut   bool
 }
 
 func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *BacktickVocab, auth ActorAuthority) claimGrammar {
@@ -77,6 +78,7 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 		mints:       auth.Reader.Mints(),
 		postReach:   toolreach.Offered(nil),
 		postMut:     effectsAllowMutation(auth.Reader.Effects()),
+		readerMut:   readerAllowsMutation(auth.Reader),
 	}
 	for _, name := range auth.Reader.Requestable() {
 		g.requestable[name] = true
@@ -130,7 +132,7 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 }
 
 func (g claimGrammar) checkWriteAuthorityClaims(text string, report func(string, int, string)) {
-	if g.curMut || g.postMut || readerAllowsMutation(g.auth.Reader) {
+	if g.curMut || g.postMut || g.readerMut {
 		return
 	}
 	lower := strings.ToLower(text)

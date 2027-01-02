@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_ASSET_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Referenced project asset path does not exist
 what: 'render_view could not serve project asset {{ paintedwolf.path }}: {{ paintedwolf.rejection_reason }}.'
 cause: The asset was unavailable as a readable regular file; the reason distinguishes missing root/path, nonregular input, and filesystem failures.

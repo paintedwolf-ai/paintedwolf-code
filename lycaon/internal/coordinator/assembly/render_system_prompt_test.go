@@ -34,9 +34,10 @@ func TestRenderSystemPromptUnknownAgentFallsBack(t *testing.T) {
 	plan, err := prompts.CompileSurfacePlan("implement_routing", 1)
 	testutil.FailErr(t, "CompileSurfacePlan failed", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    toolProfiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_routing",

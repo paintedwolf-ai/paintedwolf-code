@@ -7,12 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/argv"
 )
 
-// RejectSessionMode is the reported action mode used by rejection guidance.
-const RejectSessionMode = "session_mode"
-
-// RejectModeDenied marks a refusal made under launch-time Ask authority after
-// the session itself has moved to Agent mode.
-const RejectModeDenied = "mode_denied"
+// RejectRefusalCause names the single closed-list cause of a refusal.
+const RejectRefusalCause = "refusal_cause"
 
 // RejectWorkerLeg marks a refusal raised in a worker child session that reports
 // to a coordinator.

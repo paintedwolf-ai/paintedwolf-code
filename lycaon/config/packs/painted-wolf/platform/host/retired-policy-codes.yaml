@@ -156,9 +156,11 @@ retired_codes:
   WORKER_BUDGET_EXTEND_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
   WORKER_BUDGET_REQUEST_AT_HOST_MAX: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}
   WORKER_BUDGET_REQUEST_OPEN: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}
+  WORKER_IMPLEMENT_NO_ARTIFACT: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.worker_delivery_without_file_changes, version: 1}}
   WORKER_RESUME_CHILD_UNKNOWN: {ui_visibility: benign, successors: [WORKER_NAME_UNKNOWN]}
   WORKER_RESUME_MISMATCH: {ui_visibility: benign, successors: [INSTRUCT_WORKER_AGENT_CHANGES_OPEN]}
   WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_NOT_PENDING]}
+  WORKER_SUMMARY_NO_ARTIFACT: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.worker_delivery_without_file_changes, version: 1}}
   WORKFLOW_ADVANCE_INACTIVE: {ui_visibility: benign, successors: [WORKFLOW_TRANSITION_INACTIVE]}
   WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   WORKFLOW_START_REQUIRES_HUMAN_APPROVAL: {ui_visibility: benign, successors: [WORKFLOW_COMPOSITION_INVALID]}

@@ -150,6 +150,37 @@ func (q *sessionNudgeQueue) pop() (pendingLoopWake, bool) {
 	return n, true
 }
 
+func (q *sessionNudgeQueue) hasWorkflowRelease() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, n := range q.nudges {
+		if n.workflowRelease {
+			return true
+		}
+	}
+	return false
+}
+
+func (q *sessionNudgeQueue) popAdmissible(blocked bool) (pendingLoopWake, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !blocked {
+		if len(q.nudges) == 0 {
+			return pendingLoopWake{}, false
+		}
+		n := q.nudges[0]
+		q.nudges = q.nudges[1:]
+		return n, true
+	}
+	for i, n := range q.nudges {
+		if n.workflowRelease {
+			q.nudges = append(q.nudges[:i], q.nudges[i+1:]...)
+			return n, true
+		}
+	}
+	return pendingLoopWake{}, false
+}
+
 func (q *sessionNudgeQueue) peek() (pendingLoopWake, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

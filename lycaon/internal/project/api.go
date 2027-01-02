@@ -24,6 +24,7 @@ func ToAPI(p *Project) api.Project {
 	}
 	if p.Promotion != nil {
 		out.Promotion = &api.ProjectPromotion{
+			PromotionID:     p.Promotion.ID,
 			DestinationPath: p.Promotion.DestinationPath,
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),

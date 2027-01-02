@@ -8,6 +8,7 @@ when: paintedwolf.grounding_verdict == "COORDINATOR_CRITERIA_UNMET"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grounding
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Completion claimed while planned work is not settled
 what: 'Planned work {{ paintedwolf.leg_id }} is not settled.'

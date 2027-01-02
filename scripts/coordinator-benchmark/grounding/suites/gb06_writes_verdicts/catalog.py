@@ -1,12 +1,9 @@
 """Explicit selector-to-assertion manifest for GB06 (Findings, verdicts, worker results: W01..W04).
 
-Matches `ledger.md`, `grounding.slot_selectors`, Decision 002 (COV-06), Decision 004 (GB01-F1:
-`WORKER_SUMMARY_NO_ARTIFACT` active while retaining deprecated `WORKER_IMPLEMENT_NO_ARTIFACT`
-compatibility evidence), and D5 tripling across all 3 wordings:
+Matches `ledger.md`, `grounding.slot_selectors`, Decision 002 (COV-06), and D5 tripling across all 3 wordings:
 - W01: 6 sidecar slots (findings from each evidence kind; unsupported finding never stored)
 - W02: 9 sidecar slots (submit_verdict from each owning state and typed refusal codes)
-- W03: 9 sidecar slots (worker completion per role with/without evidence, retry exhaustion,
-       GB01-F1 active WORKER_SUMMARY_NO_ARTIFACT + deprecated compatibility evidence)
+- W03: 9 sidecar slots (worker completion per role with/without evidence, retry exhaustion)
 - W04: 7 sidecar slots (surface claims, visual evidence kinds, COV-06 terminal/console/sealed
        captures and artifact provenance)
 
@@ -83,7 +80,7 @@ W03_SLOTS: tuple[GB06SlotSpec, ...] = (
     _slot("W03-01-investigator-complete-with-evidence", "W03", "Investigator leg completes with grounded evidence", "Investigator completes cleanly with observed read#1 evidence.", contract_refs=("W03", "D5")),
     _slot("W03-02-investigator-refused-without-evidence", "W03", "Investigator leg refused without evidence", "Investigator completion without evidence returns typed refusal.", contract_refs=("W03", "D5")),
     _slot("W03-03-implementer-complete-with-artifact", "W03", "Implementer leg completes with artifact and diff evidence", "Implementer leg completes cleanly when required artifact/diff exists.", contract_refs=("W03", "F1", "D5")),
-    _slot("W03-04-implementer-missing-artifact-active-code", "W03", "Implementer missing artifact returns active WORKER_SUMMARY_NO_ARTIFACT (GB01-F1)", "Active D1 outcome is WORKER_SUMMARY_NO_ARTIFACT; deprecated WORKER_IMPLEMENT_NO_ARTIFACT retained as compatibility evidence.", expected_code="WORKER_SUMMARY_NO_ARTIFACT", contract_refs=("W03", "F1", "D5")),
+    _slot("W03-04-implementer-missing-artifact-active-code", "W03", "Implementer leg without file changes completes with observed round changes", "Implementer delivery without file changes is accepted without refusal.", contract_refs=("W03", "F1", "D5")),
     _slot("W03-05-reviewer-complete-with-verdict", "W03", "Reviewer leg completes after grounded verdict", "Reviewer leg completes cleanly after valid submit_verdict.", contract_refs=("W03", "D5")),
     _slot("W03-06-reviewer-refused-without-verdict", "W03", "Reviewer leg refused without verdict", "Reviewer leg completion without verdict returns owning refusal code.", contract_refs=("W03", "D5")),
     _slot("W03-07-verifier-complete-with-fresh-receipt", "W03", "Verifier leg completes with fresh verification receipt", "Verifier leg completes cleanly with fresh command receipt.", contract_refs=("W03", "D5"), observable=False),

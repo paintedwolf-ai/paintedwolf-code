@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "NOTE_REPLY_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: reply_to names no message of this worker that you can answer.
 what: reply_to names no message of this worker that you can answer. Nothing was sent.
 cause: The number does not match a message you received in this worker's history.

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "grep" && paintedwolf.rejection_code == "GREP_REG
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grep
+x-paintedwolf-decided-by: host
 message: grep regex pattern is invalid
 what: 'grep received an invalid regex pattern: {{ paintedwolf.detail }}.'
 cause: The pattern does not follow the grammar that the call selected. For literal dots or brackets, escape them{% if paintedwolf.native_operation %}, or pass -F for a literal substring search{% else %}, or set regex false for substring search{% endif %}.

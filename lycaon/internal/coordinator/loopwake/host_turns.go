@@ -53,7 +53,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	ticket, finishClaim := pending.ticket.Attempt()
 	pending.ticket = ticket
 	defer finishClaim()
-	if l.hostTurnBlocked(ctx, sessionID) {
+	if !pending.workflowRelease && l.hostTurnBlocked(ctx, sessionID) {
 		l.Nudges.enqueuePending(sessionID, pending)
 		return false
 	}
@@ -108,7 +108,11 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	if l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return true
 	}
-	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
+	purpose := dispatchWake
+	if pending.workflowRelease {
+		purpose = dispatchWorkflowRelease
+	}
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, purpose)
 	busy := state == api.WakeStateDeferred
 	if busy {
 		l.Nudges.deferPromptWake(ctx, sessionID, pending)
@@ -192,7 +196,7 @@ func (l *HostTurns) runWakeTurn(ctx context.Context, sessionID string, pending *
 	if errors.As(err, &unreadErr) && !errors.Is(err, context.Canceled) {
 		return false, err
 	}
-	if err == nil && pending.ticket.Open() && l.hostTurnBlocked(ctx, sessionID) {
+	if err == nil && pending.ticket.Open() && !pending.workflowRelease && l.hostTurnBlocked(ctx, sessionID) {
 		l.Nudges.enqueuePending(sessionID, *pending)
 		return false, nil
 	}

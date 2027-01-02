@@ -3,9 +3,11 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -29,9 +31,15 @@ type ProgramSurface struct {
 	// heldByStep are the effects that the profile and the posture leave and the
 	// surface withholds.
 	heldByStep toolcontract.CommandEffects
-	profile    string
-	surfaceID  string
-	table      *frozenProgramTable
+	// heldByAskMode are the effects that the profile, posture, and step leave
+	// and Ask mode withholds.
+	heldByAskMode      toolcontract.CommandEffects
+	askMode            bool
+	profile            string
+	surfaceID          string
+	workflowPhase      string
+	laterPhaseSurfaces []string
+	table              *frozenProgramTable
 }
 
 // admitEffects reports whether effects may happen on this surface, and the code
@@ -53,10 +61,13 @@ func (s ProgramSurface) Effects() toolcontract.CommandEffects {
 }
 
 // ReadOnly retains the subset of the surface permitted to inspect sources and
-// use the profile's tokens.
+// use the profile's tokens, attributing removed effects to Ask mode.
 func (s ProgramSurface) ReadOnly() ProgramSurface {
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	s.allowed = s.allowed.RestrictClasses(read)
+	restricted := s.allowed.RestrictClasses(read)
+	s.heldByAskMode |= s.allowed &^ restricted
+	s.allowed = restricted
+	s.askMode = true
 	return s
 }
 
@@ -165,13 +176,40 @@ func (e *Metadata) freezeEffects(ctx context.Context, filter platform.ToolFilter
 	if err != nil {
 		return ctx, ProgramSurface{}, err
 	}
-	surface := ProgramSurface{allowed: allowed, heldByStep: heldByStep, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID)}
+	surface := ProgramSurface{
+		allowed:            allowed,
+		heldByStep:         heldByStep,
+		profile:            filter.ProfileID,
+		surfaceID:          strings.TrimSpace(filter.SurfaceID),
+		workflowPhase:      strings.TrimSpace(filter.WorkflowPhase),
+		laterPhaseSurfaces: slices.Clone(filter.LaterPhaseSurfaces),
+	}
 	if source, ok := e.policy.(interface {
 		EffectsHeldByPosture(context.Context, string) toolcontract.CommandEffects
 	}); ok {
 		surface.heldByPosture = source.EffectsHeldByPosture(frozen, filter.ProfileID)
 	}
+	if source, ok := e.policy.(interface {
+		EffectsHeldByAskMode(context.Context, string) toolcontract.CommandEffects
+	}); ok {
+		rawAsk := source.EffectsHeldByAskMode(frozen, filter.ProfileID)
+		if rawAsk != 0 {
+			surface.askMode = true
+			beforeAsk := allowed | heldByStep | rawAsk
+			stepAllowed, stepErr := surfacecatalog.RestrictCommandEffects(beforeAsk, filter.SurfaceID)
+			if stepErr == nil {
+				surface.heldByStep = beforeAsk &^ stepAllowed
+				surface.heldByAskMode = stepAllowed &^ allowed
+			}
+		}
+	}
 	return frozen, surface, nil
+}
+
+// AdmitTerminalProgram gives a call that starts or drives a program in a
+// terminal the answer that command gives to starting an installed program.
+func (e *Metadata) AdmitTerminalProgram(ctx context.Context, tool, profileID string, tc tools.ToolContext) (*toolrejection.ToolReject, error) {
+	return e.admitTerminalProgram(ctx, tool, profileID, tc)
 }
 
 // admitTerminalProgram gives a call that starts or drives a program in a
@@ -180,9 +218,17 @@ func (e *Metadata) admitTerminalProgram(ctx context.Context, tool, profileID str
 	if !toolcontract.IsClass(tool, toolcontract.ClassTerminalProgram) {
 		return nil, nil
 	}
-	_, surface, err := e.freezeEffects(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: tc.Turn.TurnSurfaceID})
+	_, surface, err := e.freezeEffects(ctx, platform.ToolFilter{
+		ProfileID:          profileID,
+		SurfaceID:          tc.Turn.TurnSurfaceID,
+		WorkflowPhase:      tc.Turn.WorkflowPhase,
+		LaterPhaseSurfaces: tc.Turn.LaterPhaseSurfaces,
+	})
 	if err != nil {
 		return nil, err
+	}
+	if tc.Source.AskMode {
+		surface = surface.ReadOnly()
 	}
 	effects, err := toolcontract.ExternalLaunchEffects()
 	if err != nil {
@@ -194,13 +240,78 @@ func (e *Metadata) admitTerminalProgram(ctx context.Context, tool, profileID str
 	}
 	data := tc.Turn.OrchestrationFacts(profileID, tool)
 	surface.describeDenied(data, effects)
+	if tc.Source.AskMode && data[commandsurface.RejectRefusalCause] == string(toolrejection.RefusalCauseAskMode) {
+		if cause, causeErr := tools.AskModeRefusalCause(ctx, tc, nil); causeErr == nil {
+			data[commandsurface.RejectRefusalCause] = string(cause)
+		}
+	}
 	if e.openTerminals != nil {
 		data = toolrejection.WithOpenHandles(data, e.openTerminals(tc.Identity.SessionID))
 	}
 	return &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, OwnerRef: tc.Invocation.Contract.Owner, Data: data}, nil
 }
 
-// describeDenied names the refused effect classes and what withholds them.
+func (s ProgramSurface) causeForClass(class toolcontract.CommandEffectClass) toolrejection.RefusalCause {
+	bit, err := toolcontract.NewCommandEffects(class)
+	if err != nil || bit == 0 {
+		return toolrejection.RefusalCauseProfile
+	}
+	switch {
+	case s.heldByAskMode&bit != 0:
+		return toolrejection.RefusalCauseAskMode
+	case s.heldByStep&bit != 0:
+		return toolrejection.RefusalCauseStep
+	case s.heldByPosture&bit != 0:
+		return toolrejection.RefusalCausePosture
+	default:
+		return toolrejection.RefusalCauseProfile
+	}
+}
+
+func (s ProgramSurface) laterStepAllows(denied toolcontract.CommandEffects) bool {
+	if len(s.laterPhaseSurfaces) == 0 || denied == 0 {
+		return false
+	}
+	if s.heldByPosture&denied != 0 || s.heldByAskMode&denied != 0 {
+		return false
+	}
+	available := s.allowed | s.heldByStep
+	if s.askMode {
+		ro, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		if err != nil {
+			return false
+		}
+		available = available.RestrictClasses(ro)
+	}
+	if !available.Allows(denied) {
+		return false
+	}
+	cat, err := surfacecatalog.Load()
+	if err != nil {
+		return false
+	}
+	for _, id := range s.laterPhaseSurfaces {
+		id = strings.TrimSpace(id)
+		if id == "" || id == s.surfaceID {
+			continue
+		}
+		row, rowErr := cat.Surface(id)
+		if rowErr != nil {
+			continue
+		}
+		if row.RequiresAgent && s.askMode {
+			continue
+		}
+		laterAllowed, err := surfacecatalog.RestrictCommandEffects(available, id)
+		if err == nil && laterAllowed.Allows(denied) {
+			return true
+		}
+	}
+	return false
+}
+
+// describeDenied names the refused effect classes (or tokens) and the single
+// closed-list cause (or per-effect causes when mixed) that withheld them.
 func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract.CommandEffects) {
 	denied := effects &^ s.allowed
 	names := denied.Names()
@@ -208,11 +319,55 @@ func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract
 		return
 	}
 	data["class"] = strings.Join(names, ", ")
-	switch {
-	case denied&^s.heldByPosture == 0:
-		data["denied_by_posture"] = true
-	case denied&^(s.heldByPosture|s.heldByStep) == 0:
-		data["denied_by_step"] = true
+	if s.surfaceID != "" {
+		data["surface"] = s.surfaceID
+	}
+	if s.workflowPhase != "" {
+		data["phase"] = s.workflowPhase
+	}
+	if allowedClasses := s.allowed.Classes(); len(allowedClasses) > 0 {
+		allowedNames := make([]string, len(allowedClasses))
+		for i, c := range allowedClasses {
+			allowedNames[i] = string(c)
+		}
+		data["allowed_effects"] = strings.Join(allowedNames, ", ")
+	}
+	classes := denied.Classes()
+	if len(classes) == 0 {
+		cause := toolrejection.RefusalCauseProfile
+		switch {
+		case denied&^s.heldByAskMode == 0:
+			cause = toolrejection.RefusalCauseAskMode
+		case denied&^s.heldByStep == 0:
+			cause = toolrejection.RefusalCauseStep
+		case denied&^s.heldByPosture == 0:
+			cause = toolrejection.RefusalCausePosture
+		}
+		data[commandsurface.RejectRefusalCause] = string(cause)
+		return
+	}
+	var firstCause toolrejection.RefusalCause
+	mixed := false
+	perClass := make(map[toolcontract.CommandEffectClass]toolrejection.RefusalCause, len(classes))
+	for i, cls := range classes {
+		cause := s.causeForClass(cls)
+		perClass[cls] = cause
+		if i == 0 {
+			firstCause = cause
+		} else if cause != firstCause {
+			mixed = true
+		}
+	}
+	if mixed {
+		data["refusal_cause_mixed"] = true
+		for cls, cause := range perClass {
+			data["denied_"+string(cls)+"_cause"] = string(cause)
+		}
+		return
+	}
+	data[commandsurface.RejectRefusalCause] = string(firstCause)
+	if firstCause == toolrejection.RefusalCauseStep && s.laterStepAllows(denied) {
+		data["later_step_allows_effect"] = true
 	}
 }
 

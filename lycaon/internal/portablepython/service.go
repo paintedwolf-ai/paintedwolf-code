@@ -546,9 +546,10 @@ type TempLayoutConfig struct {
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                         `json:"workspace"`
 	Databases                *DatabaseSettlement                    `json:"databases,omitempty"`
+	DatabaseRefusals         *DatabaseRefusals                      `json:"database_refusals,omitempty"`
 	Untrusted                bool                                   `json:"untrusted,omitempty"`
-	CopyRefused              *shell.CopyRefusedError                `json:"-"`
 	ReadRefused              *toolrejection.ToolReject              `json:"-"`
+	DatabaseEffects          DatabaseEffects                        `json:"-"`
 	UnlistedValues           []shell.UnlistedValue                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace         `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary      `json:"-"`
@@ -904,8 +905,21 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 	resp.Workspace = workspace.session.usage
 	resp.Untrusted = workspace.session.copyState.Untrusted()
 	resp.UnlistedValues = workspace.session.unlisted
+	confirmed := workspace.session.confirmed
+	for _, conn := range workspace.session.connections {
+		if conn.directCommits {
+			confirmed += conn.reader.Result().Confirmed()
+		}
+	}
+	refusals, omittedRefusals, uncertainRefusals := workspace.session.refusals.snapshot()
+	resp.DatabaseEffects = DatabaseEffects{
+		Refusals:          refusals,
+		OmittedRefusals:   omittedRefusals,
+		UncertainRefusals: uncertainRefusals,
+		Confirmed:         confirmed,
+	}
 	if ref, refused := workspace.session.copyState.Refused(); refused {
-		resp.CopyRefused = ref
+		resp.DatabaseEffects.CopyRefused = ref
 		resp.CleanCompletion = false
 		if resp.Stop == nil {
 			resp.Stop = &pythonruntime.TerminalStop{

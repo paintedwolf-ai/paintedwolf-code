@@ -15,7 +15,7 @@ func TestFormatWorkerCompletionEnvelope(t *testing.T) {
 		ChildSessionID: "child-1",
 		AgentType:      "implementer",
 		State:          "partial",
-		HintCode:       "WORKER_SUMMARY_NO_ARTIFACT",
+		HintCode:       "WORKER_EVIDENCE_HANDLE_UNKNOWN",
 		Body:           "no disk proof",
 	})
 	if strings.Contains(out, "job-1") || strings.Contains(out, "child-1") {
@@ -166,7 +166,7 @@ func TestFormatWorkerCompletionEnvelopeKeepsDistinctTaskResult(t *testing.T) {
 	out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID:    "job-hint",
 		State:    "partial",
-		HintCode: "WORKER_SUMMARY_NO_ARTIFACT",
+		HintCode: "WORKER_EVIDENCE_HANDLE_UNKNOWN",
 		Summary:  "implementer finished",
 		Body:     "no disk proof",
 	})

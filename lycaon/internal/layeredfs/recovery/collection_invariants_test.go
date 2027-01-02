@@ -348,7 +348,7 @@ func publishGitCommitInView(t *testing.T, fx *recoveryFixture, workerID, viewID,
 	testutil.FailErr(t, "prepare view", err)
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // "+checkpointID+"\n"), 0o644)
 	testutil.FailErr(t, "write app.go", err)
-	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-"+checkpointID, "app.go")
+	commitOnBranch(t, fx.gitMgr, view, "primary", "feat-"+checkpointID, "app.go")
 	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, checkpointID)
 	testutil.FailErr(t, "capture git state", err)
 	if commitRetention {

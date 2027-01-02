@@ -97,14 +97,14 @@ func TestMaterializedViewCarriesTheProjectsRepositoriesWithoutTouchingThem(t *te
 		t.Fatalf("submodule history = %q", log)
 	}
 
-	git(".", "commit", "-m", "worker commit")
-	git(".", "stash", "push")
+	gittest.Run(t, view.PrimaryWorkPath, "commit", "-m", "worker commit")
+	gittest.Run(t, view.PrimaryWorkPath, "stash", "push")
 	afterPush, err := os.ReadFile(filepath.Join(view.PrimaryWorkPath, "unstaged.txt"))
 	testutil.FailErr(t, "read unstaged.txt after stash push", err)
 	if string(afterPush) != "unstaged base\n" {
 		t.Fatalf("unstaged.txt after stash push = %q, want %q", string(afterPush), "unstaged base\n")
 	}
-	git(".", "stash", "pop")
+	gittest.Run(t, view.PrimaryWorkPath, "stash", "pop")
 	afterPop, err := os.ReadFile(filepath.Join(view.PrimaryWorkPath, "unstaged.txt"))
 	testutil.FailErr(t, "read unstaged.txt after stash pop", err)
 	if string(afterPop) != "unstaged edit\n" {

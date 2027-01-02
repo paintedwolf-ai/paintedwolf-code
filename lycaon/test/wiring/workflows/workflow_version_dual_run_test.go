@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -98,9 +99,10 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 	testutil.FailErr(t, "load tool profiles", err)
 	plan := toolsurface.Compile([]string{"command", "summarize", "recall"}, nil)
 	noTaskReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker_readonly",
 		Plan:      plan,
@@ -108,9 +110,10 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 	})
 	testutil.FailErr(t, "build no-task reader", err)
 	heldTaskReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

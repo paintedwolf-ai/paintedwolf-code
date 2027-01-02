@@ -62,12 +62,17 @@ func StockToolReach(t testing.TB, names ...string) toolreach.Request {
 // DatabasePrograms is a program table whose turn can run database commands and
 // query the host records under reach, addressed as a turn without a folder
 // labelled db addresses them.
+// DatabasePrograms returns a ProgramTable for sqlite3 over reach.
 func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, modes map[string]map[string]bool) *toolreach.ProgramTable {
+	var writes shell.TurnWrites
+	if len(reach.WriteOperations) > 0 {
+		writes = shell.TurnWrites{Mode: recordrelations.WriteModeNormal, Serves: func(string) bool { return true }}
+	}
 	return toolreach.NewProgramTable(programs, modes).
 		WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
 		WithRecordRelations(func(relation, _ string) bool { return reach.CanRead(recordrelations.Name(relation)) }).
 		WithDatabaseCommands(func(ctx context.Context, words []string) bool {
-			return shell.CanRun(ctx, words, reach, shell.TurnWrites{})
+			return shell.CanRun(ctx, words, reach, writes)
 		})
 }
 
@@ -109,19 +114,9 @@ func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolr
 		writes[operation] = true
 	}
 	reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), WriteOperations: writes}
-	turnWrites := shell.TurnWrites{
-		Mode:   recordrelations.WriteModeNormal,
-		Serves: func(string) bool { return true },
-	}
-	return StockToolReach(t, names...).WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).
-			WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
-			WithRecordRelations(func(relation, _ string) bool { return reach.CanRead(recordrelations.Name(relation)) }).
-			WithRecordWrites(writes).
-			WithDatabaseCommands(func(ctx context.Context, words []string) bool {
-				return shell.CanRun(ctx, words, reach, turnWrites)
-			}),
-	)
+	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}).
+		WithRecordWrites(writes))
 }
 
 // GuidanceRenderer returns a renderer over the bundled guidance templates.

@@ -8,6 +8,7 @@ when: paintedwolf.surface_execution_mode != "investigate" && size(paintedwolf.un
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [citation_repair]
 message: 'Your answer cites URLs not observed in the report evidence'
 what: 'Your answer cites {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report.'

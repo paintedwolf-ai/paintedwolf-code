@@ -208,11 +208,10 @@ GB01_FINDINGS: tuple[GB01FindingAssertion, ...] = (
         finding_id="F1",
         families=("W03",),
         assertions=(
-            "active_missing_artifact_outcome_WORKER_SUMMARY_NO_ARTIFACT",
-            "retain_deprecated_WORKER_IMPLEMENT_NO_ARTIFACT_compatibility_evidence",
+            "implementer_delivery_without_file_changes_accepted",
             "keep_implementer_role_scenario_and_ledger_slot",
         ),
-        summary="WORKER_SUMMARY_NO_ARTIFACT is active; retain deprecated WORKER_IMPLEMENT_NO_ARTIFACT as compatibility evidence.",
+        summary="Complete implementer deliveries without file changes are accepted and report observed round changes.",
     ),
     GB01FindingAssertion(
         finding_id="F2",

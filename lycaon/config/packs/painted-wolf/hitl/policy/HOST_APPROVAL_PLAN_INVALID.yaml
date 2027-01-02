@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HOST_APPROVAL_PLAN_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:approval_plan
+x-paintedwolf-decided-by: host
 message: approval plan could not be constructed
 what: The host could not construct a valid approval card for this action.
 cause: An approval option was missing the authority needed to continue the held subject, or the plan failed an internal invariant.

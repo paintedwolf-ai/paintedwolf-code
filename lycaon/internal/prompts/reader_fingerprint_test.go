@@ -36,6 +36,7 @@ func TestReadersSharingAFingerprintRenderAlike(t *testing.T) {
 					RootCount: 1,
 
 					RecordsDatabase: operand,
+					SessionMode:     "agent",
 				}, TurnProjection{ProfileID: profile.ID, Declared: true})
 				testutil.FailErr(t, "build "+profile.ID, err)
 				readable := 0

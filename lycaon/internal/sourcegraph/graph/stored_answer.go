@@ -271,6 +271,7 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 		a.rows[table] = nil
 	}
 	a.finish()
+	s.defSpans = a.defSpans
 	return visit(a.rows)
 }
 

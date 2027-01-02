@@ -13,11 +13,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+const (
+	// RoundChangesNone states that host observation found no file changes in this round.
+	RoundChangesNone = "changed no files"
+	// RoundChangesUnknown states that host observation of file changes failed.
+	RoundChangesUnknown = "changes not known"
+)
+
 // WorkerCompletionProof is structured host proof compiled from a worker child session.
 type WorkerCompletionProof struct {
 	ChangedPaths   []string                `json:"changed_paths,omitempty"`
 	Changed        *api.ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                    `json:"workspace_dirty,omitempty"`
+	// RoundChanges states the host's file-change observation when no changed-path
+	// summary is present (e.g. "changed no files" or "changes not known").
+	RoundChanges string `json:"round_changes,omitempty"`
 	// ChangesInRecoveryFolder says that a stopped worker's changes are there and not in its result.
 	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
 	// ChangesInWorkspace says that they could not be moved there either and are still in its workspace.

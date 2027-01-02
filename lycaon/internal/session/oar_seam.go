@@ -15,8 +15,8 @@ func (m *Host) SetOARPipeline(p *oar.GuardPipeline, r *oar.Renderer) {
 	}
 	m.Workers.Delivery.SetPipeline(p)
 	m.ToolPolicy.SetPipeline(p)
-	m.Workers.Summaries.SetEvaluation(m.Workers.WorkspaceCheck, m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
-	m.Workers.SetEvaluation(m.Workers.WorkspaceCheck, m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
+	m.Workers.Summaries.SetEvaluation(m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
+	m.Workers.SetEvaluation(m.Coordinator.Completion.Hints, m.ToolPolicy.Pipeline)
 	m.Coordinator.Feedback.SetRenderer(r)
 	m.Coordinator.Guidance.SetRenderer(r)
 	if p != nil {

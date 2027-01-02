@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_CHANGES_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: Changes are incomplete
 what: >-
   The program finished, but {% if paintedwolf.changes_saved %}only part of its changes is saved. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}none of its changes is saved.{% endif %}

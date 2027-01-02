@@ -9,6 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [ungrounded_sample]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
 message: A verdict that ends the review must cite observed results in cited_evidence or cited_urls.
 what: "The terminal verdict cites nothing that can be checked."

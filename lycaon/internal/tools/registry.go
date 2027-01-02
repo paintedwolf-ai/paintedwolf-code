@@ -435,6 +435,11 @@ type InvocationTurn struct {
 	TurnSurfaceID string
 	UserIntentID  string
 	WorkflowRunID string
+	// WorkflowPhase is the active workflow phase name, empty when no workflow runs.
+	WorkflowPhase string
+	// LaterPhaseSurfaces are the coordinator surfaces of non-terminal phases
+	// reachable after WorkflowPhase in the running workflow.
+	LaterPhaseSurfaces []string
 	// TurnOfferedToolNames binds execution to the schemas on this model request.
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
@@ -676,6 +681,9 @@ type InvocationLocal struct {
 type InvocationEffects struct {
 	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
 	ReportTerminalStop func(*toolrejection.ToolReject)
+	// RenderRefusal renders a structured refusal through the invocation's own
+	// policy plane and reject formatter, without inventing a second renderer.
+	RenderRefusal func(context.Context, *toolrejection.ToolReject) error
 	// CheckMutationProgress admits a reached project file creation or edit.
 	// Command programs install it; ReviewFileChanges calls it.
 	CheckMutationProgress func(context.Context, string, string) error

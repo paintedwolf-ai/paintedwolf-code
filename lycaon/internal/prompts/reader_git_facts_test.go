@@ -41,15 +41,16 @@ func TestReaderCommandFactsFollowProfileDenies(t *testing.T) {
 				Profiles: []sandbox.ToolProfile{{
 					ID: id, Tools: toolSet, DeferredTools: deferredSet, CommandEffects: effects, DenyTools: deny,
 				}},
-				RootCount: 1,
-				HasGit:    true,
+				RootCount:   1,
+				HasGit:      true,
+				SessionMode: "agent",
 			},
 			turn: prompts.TurnProjection{ProfileID: id, Plan: toolsurface.Compile(tools, deferred), Offered: tools},
 		}
 	}
 	stock := func(id string) readerCase {
 		return readerCase{
-			host: prompts.HostFacts{Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true},
+			host: prompts.HostFacts{Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: id, Declared: true},
 		}
 	}
@@ -76,6 +77,7 @@ func TestReaderCommandFactsFollowProfileDenies(t *testing.T) {
 		{"coordinator dispatch with one root", readerCase{
 			host: prompts.HostFacts{
 				Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents(),
+				SessionMode: "agent",
 			},
 			turn: prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_dispatch", Plan: dispatchPlan, Offered: dispatchPlan.ImmediateNames(),

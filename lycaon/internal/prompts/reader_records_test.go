@@ -17,7 +17,7 @@ func TestReaderAndExecutionAgreeOnRecordGrants(t *testing.T) {
 			testutil.FailErr(t, "load reader profile", err)
 			profiles := []sandbox.ToolProfile{profile}
 			offered := []string{"command"}
-			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, FolderDatabase: true, RecordsDatabase: recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)}, prompts.TurnProjection{
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, FolderDatabase: true, RecordsDatabase: recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName), SessionMode: "agent"}, prompts.TurnProjection{
 				ProfileID: profile.ID, Plan: toolsurface.Compile(offered, nil), Offered: offered,
 			})
 			testutil.FailErr(t, "build prompt reader", err)

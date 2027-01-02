@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "TOOL_REQUEST_UNMATCHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:request_tools
+x-paintedwolf-decided-by: host
 message: 'No schema loaded for "{{ paintedwolf.need }}" in profile {{ paintedwolf.tool_profile }}. Loadable: {{ paintedwolf.available }}'
 what: 'No schema loaded for the request "{{ paintedwolf.need }}" in profile {{ paintedwolf.tool_profile }}'
 cause: No additional tool was selected for this need

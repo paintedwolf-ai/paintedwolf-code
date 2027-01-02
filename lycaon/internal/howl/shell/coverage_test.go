@@ -18,9 +18,9 @@ func callLedger(t *testing.T, kind string) *testHost {
 	h := graphHost(t)
 	h.facts["calls"] = nil
 	h.facts["definitions"] = [][]any{
-		{"a", "f", "one.f", "function", "a.py", int64(1), int64(1), "python"},
-		{"b", "f", "two.f", "function", "a.py", int64(2), int64(1), "python"},
-		{"c", "f", "two.f", "function", "a.py", int64(3), int64(1), "python"},
+		{"a", "f", "one.f", "function", "a.py", int64(1), int64(1), "python", nil, "v1"},
+		{"b", "f", "two.f", "function", "a.py", int64(2), int64(1), "python", nil, "v1"},
+		{"c", "f", "two.f", "function", "a.py", int64(3), int64(1), "python", nil, "v1"},
 	}
 	complete, bounded := int64(0), int64(1)
 	var omitted driver.Value

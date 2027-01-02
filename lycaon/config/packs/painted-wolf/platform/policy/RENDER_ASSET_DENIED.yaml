@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_ASSET_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Project asset path or content not allowed
 what: 'render_view refused project asset {{ paintedwolf.path }} or its content: {{ paintedwolf.rejection_reason }}.'
 cause: The path escapes the attached folders or sits under .git/, or the file carries active or external content (SVG scripts/foreignObject, CSS @import or url() beyond http://lycaon.asset/).

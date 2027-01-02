@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_COMPOSITION_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'The workflow was refused.'
 what: 'The workflow was refused.'
 cause: '{{ paintedwolf.reason_cause }}'

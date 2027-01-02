@@ -160,6 +160,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, err
 	}
 	applyLocalNetworkPreflight(&tc, listenPreflight, connectPreflight)
+	e.Capabilities.noteLocalListenConflicts(ctx, &tc, listenPreflight, args)
 	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -281,6 +282,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 		return ctx, nil, tc, err
 	}
 	applyLocalNetworkPreflight(&tc, listenPreflight, connectPreflight)
+	e.Capabilities.noteLocalListenConflicts(ctx, &tc, listenPreflight, args)
 	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return ctx, nil, tc, err
 	}

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_MARKUP_FORBIDDEN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Markup contains forbidden network or script constructs
 what: render_view rejected markup with scripts, external fetches, or active content.
 cause: Authored markup included disallowed tags, handlers, or remote URLs.

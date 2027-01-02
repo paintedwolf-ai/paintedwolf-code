@@ -108,7 +108,7 @@ func FinishLanding(ctx context.Context, txn *Transaction, preview *PromotionPrev
 }
 
 func verifyKeptTargets(txn *Transaction, preview *PromotionPreview) error {
-	plan := newTargetPlan(txn.targets)
+	plan := newTargetPlan(txn.targets, txn.cfg.ApprovedWritePaths)
 	for _, obs := range preview.TargetObservations {
 		if obs.ExactName || replacedParent(txn, obs.Path) {
 			continue
