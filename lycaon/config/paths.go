@@ -275,6 +275,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	SecretMintAssignments:    {},
 	SecretMintFixtures:       {},
 	SecretMintProvenance:     {},
+	TaughtExamples:           {},
 	DetectionPackUpstreamDir + "/structured-cloud-actions.yaml": {},
 }
 
