@@ -118,12 +118,12 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	}
 
 	cfg := &scalibr.ScanConfig{
-		Plugins:      plugins,
+		Plugins: plugins,
 		// Chooses no reader: it sees each file that the scan considers.
 		ExtractorOverride: files.observe,
-		ScanRoots:    scalibrfs.RealFSScanRoots(projectDir),
-		UseGitignore: true,
-		Capabilities: capabilities,
+		ScanRoots:         scalibrfs.RealFSScanRoots(projectDir),
+		UseGitignore:      true,
+		Capabilities:      capabilities,
 		DirsToSkip: []string{
 			filepath.Join(projectDir, settingsoverlay.DirName()),
 		},
@@ -347,11 +347,11 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	return &scanoutput.Result{
 		SecretIdentities: identities,
 		// Each target was read or has a gap. Without named files nobody listed them.
-		ScannedPaths:     slices.Clone(req.Paths),
-		FindingsCount:    len(findings),
-		Categories:       g.Categories(),
-		Findings:         findings,
-		Warnings:         unread.gaps(),
+		ScannedPaths:  slices.Clone(req.Paths),
+		FindingsCount: len(findings),
+		Categories:    g.Categories(),
+		Findings:      findings,
+		Warnings:      unread.gaps(),
 	}, nil
 }
 
