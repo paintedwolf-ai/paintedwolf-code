@@ -297,8 +297,9 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 			}
 			if claimed != nil {
 				_, _ = queue.Complete(ctx, claimed, wire.WorkerResult{
-					Status:  "complete",
-					Summary: fmt.Sprintf("%s:%s", visitTag, claimed.ID),
+					Status:           "complete",
+					Summary:          fmt.Sprintf("%s:%s", visitTag, claimed.ID),
+					CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 				})
 			}
 			return topoRuntime.GetUnit(dCtx, batchID, unitID)
