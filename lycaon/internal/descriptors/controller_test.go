@@ -338,3 +338,48 @@ func TestWaitUntilReturnedWakesOnReleaseAndTimesOutWhenHeld(t *testing.T) {
 		}
 	})
 }
+
+func TestCriticalWaitersAreServedHoweverManyWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newController(func() Observation { return Observation{limit: 256, Count: 6, Available: true} }, time.Now)
+		held, ok := c.TryAcquire(Critical, CriticalSlots)
+		if !ok {
+			t.Fatal("critical capacity unavailable")
+		}
+		const turns = maxWaiters + 1
+		done := make(chan error, turns)
+		for range turns {
+			go func() {
+				lease, err := c.Acquire(t.Context(), Critical, CriticalSlots)
+				lease.Release()
+				done <- err
+			}()
+		}
+		synctest.Wait()
+		held.Release()
+		for range turns {
+			if err := <-done; err != nil {
+				t.Errorf("waiting critical caller: %v", err)
+			}
+		}
+	})
+}
+
+func TestCriticalAdmissionRefusesAProcessLimitBelowItsReserve(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newController(func() Observation { return Observation{limit: 48, Count: 6, Available: true} }, time.Now)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { _, err := c.Acquire(ctx, Critical, CriticalSlots); done <- err }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrCapacity) {
+				t.Fatalf("acquire = %v, want %v", err, ErrCapacity)
+			}
+		default:
+			t.Fatal("critical caller waits for capacity that no release can provide")
+		}
+	})
+}

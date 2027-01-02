@@ -707,6 +707,7 @@ func renderWorkerAssignmentAndPreamble(
 	if firstOfReader {
 		for _, pv := range []map[string]any{
 			{"touch_paths": []string{"internal/new/**"}, "scope_mode": "write", "scope_paths": []string{"internal/new/**"}, "scope_absent": true, "linked_checkout": true},
+			{"scope_mode": "write", "scope_paths": []string{"$scratch/list.md"}, "only_scratch": true},
 			{"scope_mode": "read"},
 		} {
 			rawP, pErr := injRenderer.RenderWithReader(ctx, wr.auth.Reader, "worker-task-preamble", pv)

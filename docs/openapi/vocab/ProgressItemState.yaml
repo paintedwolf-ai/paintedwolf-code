@@ -6,6 +6,7 @@ go_const_prefix: ProgressState
 description: The state of one session progress item.
 tool_schemas:
   - lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml
+  - lycaon/config/packs/painted-wolf/platform/policy/TOOL_ARGS_INVALID.yaml
 groups:
   initial: A new row can start in this state.
 values:

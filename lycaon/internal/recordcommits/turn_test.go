@@ -11,9 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func turnEnd(name string, turn recordrelations.TurnRule) []recordrelations.WriteRequest {
+func turnEnd(name string, turn api.TurnEffectKind) []recordrelations.WriteRequest {
 	requests := atEnd(name)
 	requests[0].Turn = turn
 	return requests
@@ -23,7 +24,7 @@ func turnEnd(name string, turn recordrelations.TurnRule) []recordrelations.Write
 // commit, nothing is written after it, and of two that are both sent neither
 // takes effect, however the call ends.
 func TestOneRowDecidesTheTurnOfItsCall(t *testing.T) {
-	question, result := turnEnd("question", recordrelations.TurnParks), turnEnd("result", recordrelations.TurnEnds)
+	question, result := turnEnd("question", api.TurnEffectKindParks), turnEnd("result", api.TurnEffectKindEnds)
 	for _, c := range []struct {
 		name    string
 		commits [][]recordrelations.WriteRequest
@@ -78,9 +79,9 @@ func TestOneRowDecidesTheTurnOfItsCall(t *testing.T) {
 func TestTheTurnIsJudgedBeforeAndAfterApproval(t *testing.T) {
 	b := recordcommitstest.New(t, "s")
 	call := b.Store.Begin("s", "call", "worker")
-	first, err := call.Propose(t.Context(), "first", turnEnd("first", recordrelations.TurnParks), recordcommits.Admission{})
+	first, err := call.Propose(t.Context(), "first", turnEnd("first", api.TurnEffectKindParks), recordcommits.Admission{})
 	testutil.FailErr(t, "propose the first", err)
-	second, err := call.Propose(t.Context(), "second", turnEnd("second", recordrelations.TurnEnds), recordcommits.Admission{})
+	second, err := call.Propose(t.Context(), "second", turnEnd("second", api.TurnEffectKindEnds), recordcommits.Admission{})
 	testutil.FailErr(t, "propose the second", err)
 	_, err = call.Commit(t.Context(), first)
 	testutil.FailErr(t, "commit the first", err)
@@ -95,7 +96,7 @@ func TestTheTurnIsJudgedBeforeAndAfterApproval(t *testing.T) {
 	}
 
 	later := b.Store.Begin("s", "later", "worker")
-	p, err := later.Propose(t.Context(), "row", turnEnd("row", recordrelations.TurnParks), recordcommits.Admission{})
+	p, err := later.Propose(t.Context(), "row", turnEnd("row", api.TurnEffectKindParks), recordcommits.Admission{})
 	testutil.FailErr(t, "propose", err)
 	_, err = later.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)

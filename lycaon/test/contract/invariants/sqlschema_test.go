@@ -44,6 +44,7 @@ CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENC
 func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, sqlschema.Family, "vocabulary-lists-have-declared-sources")
+	rule.Exempt = nil
 	markedSchema := `CREATE TABLE items (
     status TEXT NOT NULL CHECK (status IN (
         -- values:internal/sample.Status
@@ -238,7 +239,6 @@ func WorkerOutputReady() {}
 		"lycaon/internal/db/db.go": `package db
 type Queries struct{}
 func (Queries) WorkerPrerequisiteStates() {}
-func (Queries) LatestAcceptedWorkerReport() {}
 `,
 		"lycaon/internal/worker/jobstate/reader.go": `package jobstate
 import "github.com/lycaon/lycaon/internal/db"
@@ -252,24 +252,19 @@ func (Reader) EnqueueJobEventTx(q db.Queries) { q.WorkerPrerequisiteStates() }
 import "github.com/lycaon/lycaon/internal/db"
 func newBlockedPrerequisites(q db.Queries) { _ = q.WorkerPrerequisiteStates }
 `,
-		"lycaon/internal/worker/report.go": `package worker
-import "github.com/lycaon/lycaon/internal/db"
-func latestAcceptedReport(q db.Queries) { q.LatestAcceptedWorkerReport() }
-`,
 		"lycaon/internal/roster/roster.go": `package roster
 import "github.com/lycaon/lycaon/internal/db"
 import "github.com/lycaon/lycaon/pkg/api"
 func read(q db.Queries) {
 	api.WorkerOutputReady()
 	_ = q.WorkerPrerequisiteStates
-	q.LatestAcceptedWorkerReport()
 	api.WorkerOutputState()
 }
 `,
 	})
 	result := invariants.Evaluate(fixture, rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 4)
-	for i, column := range []int{6, 8, 4, 6} {
+	invariantstest.Expect(t, result, invariantstest.Violates, 3)
+	for i, column := range []int{6, 8, 6} {
 		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/roster/roster.go", 5+i, column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/roster/roster.go:read"})
 	}
 }

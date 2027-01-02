@@ -1184,7 +1184,7 @@
     "GIT_RESTORE_BULK_DENIED": {
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The restore names {{ paintedwolf.requested }} paths; one restore takes at most {{ paintedwolf.max_paths }}."
+      "summary": "This restore would change {{ paintedwolf.requested }} files; one restore changes at most {{ paintedwolf.max_paths }}. Nothing was changed."
     },
     "GIT_RESTORE_PATH_DENIED": {
       "category": "recoverable",

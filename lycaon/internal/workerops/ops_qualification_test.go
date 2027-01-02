@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -299,9 +300,9 @@ func verifyInstructCell(t *testing.T, cell stateCell, view workerstate.View) {
 	}, f.enqueue("job-next"))
 	if view.Admits(workerstate.OpInstruct) {
 		testutil.FailErr(t, "instruct admitted", err)
-		wantOutcome := api.WorkerInstructOutcomeStarted
+		wantOutcome := recordrelations.InstructStarted
 		if view.State == api.WorkerStateWorking {
-			wantOutcome = api.WorkerInstructOutcomeQueued
+			wantOutcome = recordrelations.InstructQueued
 		}
 		if receipt.Outcome != wantOutcome {
 			t.Fatalf("receipt = %+v, want outcome %s", receipt, wantOutcome)
@@ -412,7 +413,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 		Worker: "surveyor", Instructions: "verify clean tree", AgentType: "repo-researcher",
 	}, f.enqueue("job-3"))
 	testutil.FailErr(t, "to read after reject", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 3 {
+	if receipt.Outcome != recordrelations.InstructStarted || receipt.Round != 3 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 

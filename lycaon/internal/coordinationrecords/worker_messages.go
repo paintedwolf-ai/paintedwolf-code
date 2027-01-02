@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // workerMessages calls each for every message of kind that the reader may see,
@@ -68,9 +67,9 @@ func (d Deps) readInstructions(ctx context.Context, req recordrelations.Request)
 	incomplete, err := d.workerMessages(ctx, recordrelations.Instructions, req, workerrecords.MessageInstruction, func(m workerrecords.Message, state workerrecords.MessageState, rounds []workerrecords.Round) {
 		round := cmp.Or(state.OpenedRound, m.RoundOrdinal)
 		// An instruction to a working worker waited for it, also when a later round then began with it.
-		outcome := api.WorkerInstructOutcomeQueued
+		outcome := recordrelations.InstructQueued
 		if state.OpenedRound != 0 && state.OpenedRound == m.RoundOrdinal {
-			outcome = api.WorkerInstructOutcomeStarted
+			outcome = recordrelations.InstructStarted
 		}
 		var job string
 		if i := slices.IndexFunc(rounds, func(r workerrecords.Round) bool { return r.Ordinal == round }); i >= 0 {

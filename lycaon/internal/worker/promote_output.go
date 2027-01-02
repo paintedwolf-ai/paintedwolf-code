@@ -124,6 +124,12 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		if strings.TrimSpace(task.ParentSessionID) != sessionID {
 			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": task.ID})
 		}
+		if task.MergeStatus == api.WorkerMergeStatusApplying {
+			if err := s.recoverInterruptedPromote(ctx, task, task.ID); err != nil {
+				return api.OverlayRejectOutcome{}, err
+			}
+			task.MergeStatus = api.WorkerMergeStatusPending
+		}
 		if !task.MergeStatus.IsUnclaimed() {
 			return api.OverlayRejectOutcome{}, rejectNotPending(s, ctx, task)
 		}
@@ -330,16 +336,47 @@ func (s *MergeService) forgetOpenChange(ctx context.Context, sessionID, jobID st
 }
 
 // DiscardUnreadable gives up the changes of an ended job that cannot be read,
-// once a person confirmed that they are lost with their folder.
+// once a person confirmed that they are lost with their folder. A landing that a
+// crash interrupted is rolled back first; files it cannot put back stay as they are.
 func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID string) error {
 	if s == nil || s.Store == nil {
 		return errors.New("merge service not configured")
 	}
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	task, err := s.Store.ReadableJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	lock, err := s.lockPromotion(ctx, task)
+	if err != nil {
+		return fmt.Errorf("acquire promote lock: %w", err)
+	}
+	defer lock.release()
+	if task, err = s.Store.ReadableJob(ctx, jobID); err != nil {
+		return err
+	}
+	kept := false
+	if task.MergeStatus == api.WorkerMergeStatusApplying {
+		reclaimed, err := s.reclaimOrphanedApply(ctx, task, jobID)
+		switch {
+		case !reclaimed && err != nil:
+			return err
+		case !reclaimed:
+			return s.applyingElsewhere(ctx, jobID)
+		case err != nil:
+			kept = true
+			slog.WarnContext(ctx, "interrupted landing given up with its project files as they are", "job_id", jobID, "err", err)
+		}
+	}
 	commitCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	if err := s.Store.DiscardUnreadable(commitCtx, jobID); err != nil {
 		return err
+	}
+	if kept {
+		if err := s.removeLandingRecord(commitCtx, task); err != nil {
+			slog.WarnContext(ctx, "merge journal of a given up change kept", "job_id", jobID, "err", err)
+		}
 	}
 	s.forgetOpenChange(commitCtx, sessionID, jobID)
 	// A folder that cannot be released now is retained and logged there.

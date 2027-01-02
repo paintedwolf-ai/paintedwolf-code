@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RowWrites is what one write did in one relation. A repeated fact has the same
@@ -31,6 +33,64 @@ func (f ToolResultFacts) WithRowWrites(writes ...RowWrites) ToolResultFacts {
 	}
 	f.RowWrites = out
 	return f
+}
+
+// WithResultWorkers adds the states of workers whose results rows were about.
+func (f ToolResultFacts) WithResultWorkers(states ...api.ResultWorkerState) ToolResultFacts {
+	out := slices.Clone(f.ResultWorkers)
+	for _, state := range states {
+		if state != (api.ResultWorkerState{}) && !slices.Contains(out, state) {
+			out = append(out, state)
+		}
+	}
+	f.ResultWorkers = out
+	return f
+}
+
+// WithScratchWorkers adds workers that were started to write only in their scratch.
+func (f ToolResultFacts) WithScratchWorkers(names ...string) ToolResultFacts {
+	out := slices.Clone(f.ScratchWorkers)
+	for _, name := range names {
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	f.ScratchWorkers = out
+	return f
+}
+
+// RenderRowFacts says what the rows of a call did, what became of them and how
+// the workers stand whose results they were about.
+func RenderRowFacts(f ToolResultFacts) []string {
+	lines := append(RenderRowWrites(f.RowWrites), RenderRecordOutcomeNotices(f.RecordOutcomeNotices)...)
+	if unknown := RenderRecordOutcomeUnknown(f); unknown != "" {
+		lines = append(lines, unknown)
+	}
+	for _, state := range f.ResultWorkers {
+		if state.WorkerStoppedWithWorkLeft {
+			lines = append(lines, strings.ReplaceAll(recordrelations.ResultWorker.Stopped, "{worker}", state.Worker))
+		}
+		if state.WorkerStateUnavailable {
+			lines = append(lines, recordrelations.ResultWorker.Unread)
+		}
+	}
+	for _, name := range f.ScratchWorkers {
+		lines = append(lines, strings.ReplaceAll(recordrelations.ResultWorker.Scratch, "{worker}", name))
+	}
+	return lines
+}
+
+// TakeRowFacts moves out what rows did and what the host says about them.
+func (f *ToolResultFacts) TakeRowFacts() ToolResultFacts {
+	taken := ToolResultFacts{
+		HostNote: f.HostNote, WorkflowAdvanced: f.WorkflowAdvanced, RowWrites: f.RowWrites, RowSecrets: f.RowSecrets,
+		RecordOutcomeNotices: f.RecordOutcomeNotices, RecordOutcomesUnknown: f.RecordOutcomesUnknown, RecordOutcomeUnknownRelations: f.RecordOutcomeUnknownRelations,
+		ResultWorkers: f.ResultWorkers, ScratchWorkers: f.ScratchWorkers,
+	}
+	f.HostNote, f.WorkflowAdvanced, f.RowWrites, f.RowSecrets = "", nil, nil, rowsecrets.Found{}
+	f.RecordOutcomeNotices, f.RecordOutcomesUnknown, f.RecordOutcomeUnknownRelations = nil, false, nil
+	f.ResultWorkers, f.ScratchWorkers = nil, nil
+	return taken
 }
 
 // RenderRowWrites says for each relation what the writes did there, and for each

@@ -40,6 +40,9 @@ func (s *Storage) handleBackup(w http.ResponseWriter, r *http.Request) {
 		SchemaUserVersion: schemaVer,
 	}, archivePath)
 	if err != nil {
+		if s.responses.ConfinementError(w, r, err) {
+			return
+		}
 		if errors.Is(err, backup.ErrCaptureIncomplete) {
 			s.responses.Fail(w, wire.ApiErrorCodeBackupIncomplete, "the backup could not capture every durable file")
 			s.responses.Logger.WarnContext(r.Context(), "backup capture incomplete", "error", err)

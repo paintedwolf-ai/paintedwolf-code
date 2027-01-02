@@ -68,38 +68,6 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 		}
 		return m.retargetDraft(ctx, projectID, blueprintPath, title)
 	}
-	pending, err := m.Scaffold.PendingBlueprintLaunchPathChecked(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	if pending != "" {
-		owned, err := m.pendingPathOwnedByRun(ctx, projectID, sessionID, pending)
-		if err != nil {
-			return "", err
-		}
-		if !owned {
-			if err := m.Creator.ResolveDraft(ctx, projectID, pending); err != nil {
-				if errors.Is(err, blueprint.ErrNotFound) {
-					return "", runstate.ErrPlanNotFound
-				}
-				if errors.Is(err, blueprint.ErrInvalidStatus) {
-					return "", runstate.ErrPlanNotDraft
-				}
-				return "", err
-			}
-			moved, err := m.retargetDraft(ctx, projectID, pending, title)
-			if err != nil {
-				return "", err
-			}
-			if moved != pending {
-				m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, pending, moved)
-			}
-			return moved, nil
-		}
-		if err := m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, pending); err != nil {
-			return "", err
-		}
-	}
 	createPath := strings.TrimSpace(fixedPath) // options keeps a fixed shared file; plan omits → mint
 	path, err := m.Creator.CreateBlueprint(ctx, projectID, title, createPath, sourceWorkflowID)
 	if err != nil {
@@ -108,12 +76,17 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 	return m.retargetDraft(ctx, projectID, path, title)
 }
 
-// ConsumePendingPlanForStart clears a deferred launch seed path after the run commits.
-func (m *Service) ConsumePendingPlanForStart(ctx context.Context, sessionID, path string) error {
-	if m == nil || m.Scaffold == nil {
-		return nil
+// WaitingPlan reads the plan that waits for the chat's next start. One that a run
+// already uses no longer waits.
+func (m *Service) WaitingPlan(ctx context.Context, projectID, sessionID string) (string, error) {
+	path, err := m.Scaffold.PendingBlueprintLaunchPath(ctx, sessionID)
+	if err != nil || path == "" {
+		return "", err
 	}
-	return m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, path)
+	if owned, err := m.pendingPathOwnedByRun(ctx, projectID, sessionID, path); err != nil || owned {
+		return "", err
+	}
+	return path, nil
 }
 
 func (m *Service) pendingPathOwnedByRun(ctx context.Context, projectID, sessionID, pending string) (bool, error) {

@@ -91,8 +91,9 @@ func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease
 		return nil, err
 	}
 	_ = outputWrite.Close()
-	child := &rpcProcess{cleanup: cleanup, attempt: spec.attempt, cmd: cmd, input: input, output: outputRead, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
-	go child.reap()
+	output := &engineOutput{file: outputRead}
+	child := &rpcProcess{cleanup: cleanup, attempt: spec.attempt, cmd: cmd, input: input, output: output, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
+	go child.reap(output)
 	return child, nil
 }
 

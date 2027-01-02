@@ -787,6 +787,13 @@
         "recording"
       ]
     },
+    "AskPurpose": {
+      "values": [
+        "clarify",
+        "review",
+        "compare"
+      ]
+    },
     "AuthorityFormat": {
       "values": [
         "",
@@ -980,6 +987,14 @@
           "wait"
         ]
       }
+    },
+    "CandidateVerdictState": {
+      "values": [
+        "absent",
+        "draft",
+        "invalid",
+        "unavailable"
+      ]
     },
     "CapabilityGrantState": {
       "values": [
@@ -1730,6 +1745,11 @@
         "choice": [
           "single_choice",
           "multi_choice"
+        ],
+        "visible": [
+          "text",
+          "single_choice",
+          "multi_choice"
         ]
       }
     },
@@ -1878,6 +1898,10 @@
         "unresolved_conflicts",
         "marks_of_another_bisect",
         "ignored_files_in_the_way",
+        "ignored_files_not_shown",
+        "ignored_files_unreadable",
+        "ignored_files_too_large",
+        "ignored_files_not_kept",
         "repository_changed",
         "index_entry_invalid",
         "stash_missing",
@@ -1886,6 +1910,7 @@
         "repository_too_large",
         "copy_limit",
         "lfs_change_unsupported",
+        "lfs_content_missing",
         "submodule_change_unsupported",
         "nested_repository_unavailable",
         "sparse_checkout_unsupported",
@@ -2768,6 +2793,13 @@
         "cancel_send"
       ]
     },
+    "RecordQuestionState": {
+      "values": [
+        "waiting",
+        "answered",
+        "withdrawn"
+      ]
+    },
     "RecoveryStorageState": {
       "values": [
         "compact",
@@ -2912,6 +2944,21 @@
         "running",
         "settled"
       ]
+    },
+    "ScanRequestState": {
+      "values": [
+        "requested",
+        "started",
+        "settled",
+        "failed"
+      ],
+      "groups": {
+        "stored": [
+          "requested",
+          "started",
+          "failed"
+        ]
+      }
     },
     "ScanSourceSnapshot": {
       "values": [
@@ -3260,6 +3307,32 @@
           "file_applied",
           "failed",
           "diverged"
+        ]
+      }
+    },
+    "SourceOperationCause": {
+      "values": [
+        "agent_tool",
+        "agent_replacement",
+        "agent_edit_held",
+        "human_edit",
+        "external_observation",
+        "open_observation",
+        "overlay_promote",
+        "version_restore",
+        "version_restore_base",
+        "git_commit_restore",
+        "session_rewind",
+        "session_rewind_rollback",
+        "filesystem_reconcile",
+        "unclaimed_command",
+        "command_window",
+        "git_operation"
+      ],
+      "groups": {
+        "agent_write": [
+          "agent_tool",
+          "agent_replacement"
         ]
       }
     },
@@ -4039,6 +4112,13 @@
         "terminal_failed",
         "interrupted",
         "canceled"
+      ]
+    },
+    "WorkerBlockerClass": {
+      "values": [
+        "decision",
+        "checkpoint",
+        "sandbox"
       ]
     },
     "WorkerDependencyState": {

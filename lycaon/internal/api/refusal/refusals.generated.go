@@ -453,6 +453,27 @@ func (DetectionPackNotRemovable) Code() wire.ApiErrorCode {
 
 func (DetectionPackNotRemovable) Facts() map[string]any { return nil }
 
+// DeviceSettingsNeedRepair refuses with device_settings_need_repair.
+type DeviceSettingsNeedRepair struct {
+	File   string
+	Reason string
+}
+
+func (DeviceSettingsNeedRepair) Code() wire.ApiErrorCode {
+	return wire.ApiErrorCodeDeviceSettingsNeedRepair
+}
+
+func (r DeviceSettingsNeedRepair) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.File != "" {
+		facts["file"] = r.File
+	}
+	if r.Reason != "" {
+		facts["reason"] = r.Reason
+	}
+	return facts
+}
+
 // DiagnosticsExportFailed refuses with diagnostics_export_failed.
 type DiagnosticsExportFailed struct {
 }

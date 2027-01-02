@@ -215,8 +215,8 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 }
 
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
-	allowBlockedParent := file.IndexOnly && !file.After.Exists
-	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, allowBlockedParent, func(path string) error {
+	blocked := projectpaths.BlockedParent{Replaced: file.Blocker, Allow: file.IndexOnly && !file.After.Exists}
+	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, blocked, func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	})
 }
@@ -227,8 +227,28 @@ func resolveGitWriteTarget(
 	boundary *sandbox.Boundary,
 	tool string,
 	relPath string,
-	allowBlockedParent bool,
+	blocked projectpaths.BlockedParent,
 	deny func(string) error,
+) (projectpaths.Resolved, error) {
+	resolved, err := resolveGitEntry(ctx, boundary, tc, relPath, blocked, func(r projectpaths.Resolved) error {
+		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
+	})
+	if err != nil {
+		relSlash := filepath.ToSlash(relPath)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tc, relSlash, tc.ProfileID(), tool, err, deny)
+	}
+	return resolved, nil
+}
+
+// resolveGitEntry resolves a path that Git names in the call's own repository.
+// A worker with several folders has one repository for each, below its write root.
+func resolveGitEntry(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tc tools.ToolContext,
+	relPath string,
+	blocked projectpaths.BlockedParent,
+	check func(projectpaths.Resolved) error,
 ) (projectpaths.Resolved, error) {
 	if tc.Source.WorkerBranchRoot != "" && len(tc.Source.Roots) > 1 {
 		dir, err := projectroot.BranchDirForID(tc.Source.ActiveRootID)
@@ -237,13 +257,9 @@ func resolveGitWriteTarget(
 		}
 		// Joined as written, so a path that leaves its project folder is still refused.
 		relPath = dir + "/" + relPath
+		if blocked.Replaced != "" {
+			blocked.Replaced = dir + "/" + blocked.Replaced
+		}
 	}
-	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, allowBlockedParent, func(r projectpaths.Resolved) error {
-		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
-	})
-	if err != nil {
-		relSlash := filepath.ToSlash(relPath)
-		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tc, relSlash, tc.ProfileID(), tool, err, deny)
-	}
-	return resolved, nil
+	return projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, blocked, check)
 }

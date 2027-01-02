@@ -35,6 +35,13 @@ values:
     comment: is a checkout with bisect marks that were not set there.
   - id: ignored_files_in_the_way
     comment: is a change that would replace files only this folder holds.
+  - id: ignored_files_not_shown
+    comment: is an ignored folder or special file in the way of a reviewed change.
+  - id: ignored_files_unreadable
+  - id: ignored_files_too_large
+    comment: is an ignored file in the way that the history cannot keep.
+  - id: ignored_files_not_kept
+    comment: is an ignored file in the way that can hold credentials.
   - id: repository_changed
     comment: is a repository that is not as it was reviewed.
   - id: index_entry_invalid
@@ -51,6 +58,9 @@ values:
     comment: is a change to more data than a rehearsal copies.
   - id: lfs_change_unsupported
     go: LFSChangeUnsupported
+  - id: lfs_content_missing
+    go: LFSContentMissing
+    comment: is a restore that Git LFS would have to download.
   - id: submodule_change_unsupported
   - id: nested_repository_unavailable
   - id: sparse_checkout_unsupported

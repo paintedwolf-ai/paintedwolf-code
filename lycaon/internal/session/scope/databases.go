@@ -50,7 +50,7 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 
 var errDatabasesClosed = errors.New("session databases are closed or need recovery")
 
-// DatabaseFrame captures the current chat or worker attempt. A failure to
+// DatabaseFrame captures the current chat or worker run. A failure to
 // read the host's own store cannot establish damage or lost access.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	f, err := m.openDatabaseFrame(ctx, sess, profile)
@@ -117,7 +117,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	}
 	scope := workspace.Scope{Project: sess.ProjectID, Session: name, Principal: actor, Actor: fmt.Sprintf("%q/%q/%q/%q/%q", rootSession, actor, b.ID, person, policy)}
 	if assignment.id != "" {
-		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
+		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.run)
 	}
 	// A captured frame may lose a physical checkout but never regain it or
 	// follow a different directory. No lock is held while a folder is read.

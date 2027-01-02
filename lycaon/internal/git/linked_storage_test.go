@@ -256,7 +256,7 @@ func TestARestoreNoticesNewSettingsInLinkedStorage(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "workdir")
 	gittest.NewWorkdir(t, source, dir)
 	operationWrite(t, dir, "shared.txt", "changed\n")
-	review, err := prepareRestoreReview(t.Context(), dir, "", false, true, []string{"shared.txt"})
+	review, err := prepareRestoreReview(t.Context(), dir, "", restoreMode{worktree: true}, []string{"shared.txt"})
 	testutil.FailErr(t, "review restore", err)
 	defer review.close()
 	gittest.Run(t, source, "config", "core.autocrlf", "true")

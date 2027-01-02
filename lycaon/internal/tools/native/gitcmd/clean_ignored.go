@@ -4,16 +4,17 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"io/fs"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // cleanIgnored removes ignored files as rm does. The rehearsal of other changes
@@ -26,6 +27,11 @@ func cleanIgnored(ctx context.Context, p Prepared, tc tools.ToolContext, repo gi
 	if err != nil {
 		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
+	root, err := fseffect.OpenReadRoot(repo.Root)
+	if err != nil {
+		return settleMutationError(err, toolcontract.EffectNone)
+	}
+	defer func() { _ = root.Close() }()
 	var removed []string
 	for _, entry := range untracked {
 		name, folder := strings.CutSuffix(entry, "/")
@@ -36,7 +42,7 @@ func cleanIgnored(ctx context.Context, p Prepared, tc tools.ToolContext, repo gi
 		if !has(p.Argv, "-d") && !slices.Contains(paths, name) {
 			continue
 		}
-		whole, parts, err := withoutRepositories(repo.Root, name)
+		whole, parts, err := withoutRepositories(root, name)
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
@@ -72,8 +78,8 @@ func cleanIgnored(ctx context.Context, p Prepared, tc tools.ToolContext, repo gi
 
 // withoutRepositories splits an untracked folder around the repositories in it,
 // which Git leaves alone. whole is set when it holds none.
-func withoutRepositories(root, folder string) (whole bool, parts []string, err error) {
-	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(folder)))
+func withoutRepositories(root *fseffect.ReadRoot, folder string) (whole bool, parts []string, err error) {
+	entries, err := folderEntries(root, folder)
 	if err != nil {
 		return false, nil, err
 	}
@@ -97,4 +103,15 @@ func withoutRepositories(root, folder string) (whole bool, parts []string, err e
 		whole, parts = whole && inner, append(parts, below...)
 	}
 	return whole, parts, nil
+}
+
+func folderEntries(root *fseffect.ReadRoot, folder string) ([]fs.DirEntry, error) {
+	dir, err := projectpaths.OpenFolder(root, folder)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, err
 }

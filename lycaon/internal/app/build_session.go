@@ -9,7 +9,7 @@ import (
 // wireSessionManager wires the session manager, its authorization, and secret handling.
 func (b *serveBuilder) wireSessionManager() error {
 	s, err := sessions.Build(b.startup.ctx, sessions.Dependencies{
-		Storage:           b.storage,
+		Storage:           &b.storage,
 		Catalog:           b.catalog,
 		Providers:         b.providers,
 		Execution:         b.execution,

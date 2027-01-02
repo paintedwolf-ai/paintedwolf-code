@@ -374,7 +374,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	testutil.FailErr(t, "promote r1", promoteErr)
 	testutil.FailErr(t, "instruct r2", instructErr)
 
-	if round2.Outcome != string(api.WorkerInstructOutcomeStarted) || round2.Round != 2 {
+	if round2.Outcome != string(recordrelations.InstructStarted) || round2.Round != 2 {
 		t.Fatalf("round 2 = %+v", round2)
 	}
 	job2 := e.claimAndBranch(t, round2.JobID, "")
@@ -524,7 +524,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 		}(i, text)
 	}
 	wg.Wait()
-	if startedCount != 1 || staleCount != 1 || round4.Outcome != string(api.WorkerInstructOutcomeStarted) {
+	if startedCount != 1 || staleCount != 1 || round4.Outcome != string(recordrelations.InstructStarted) {
 		t.Fatalf("concurrent idle instructions started=%d stale=%d row=%+v, want one of each", startedCount, staleCount, round4)
 	}
 

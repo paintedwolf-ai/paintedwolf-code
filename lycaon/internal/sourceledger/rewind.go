@@ -18,12 +18,6 @@ type RewindIssue struct {
 
 type RewindBlockedError struct{ Issues []RewindIssue }
 
-// Causes the session rewind writer records on the versions it publishes.
-const (
-	CauseSessionRewind         = "session_rewind"
-	CauseSessionRewindRollback = "session_rewind_rollback"
-)
-
 func (e *RewindBlockedError) Error() string {
 	if len(e.Issues) == 0 {
 		return "rewind is unavailable"
@@ -183,6 +177,10 @@ func (s *Comparisons) checkRewindHead(ctx context.Context, projectID string, out
 	head, err := s.history.ResolveHeadByFile(ctx, projectID, file.BranchID, file.FileID)
 	if err != nil {
 		return err
+	}
+	// A later change that already brought the target back leaves nothing to undo.
+	if head.Path == file.Target.Path && head.RootID == file.Target.RootID && head.State == file.Target.State && head.SHA256 == file.Target.SHA256 {
+		return nil
 	}
 	if head.Path != file.Expected.Path || head.RootID != file.Expected.RootID || head.State != file.Expected.State {
 		out.Issues = append(out.Issues, RewindIssue{RootID: file.Expected.RootID, Path: file.Expected.Path, Code: "later_change"})

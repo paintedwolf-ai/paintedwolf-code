@@ -473,7 +473,7 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 func dispatchedRequest(req modelcall.CompletionRequest, model string) modelcall.CompletionRequest {
 	req.Model = model
 	req.Messages = transcript.Project(req.Messages)
-	return req
+	return req.HoldSources()
 }
 
 // StreamWithSelection streams from the configured provider.

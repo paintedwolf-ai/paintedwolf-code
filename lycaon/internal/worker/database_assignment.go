@@ -25,8 +25,10 @@ func assignmentRead(ctx context.Context, err error) error {
 	return workspace.Unreadable(err)
 }
 
-// DatabaseAssignment binds a worker database to its current live attempt.
-func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, error) {
+// DatabaseAssignment binds a worker's databases to its job and the job's run.
+// The run outlasts a wait, so a command that waits, and whatever it left
+// running, keeps the databases it started with. A lost attempt ends it.
+func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child string) (job string, run int64, err error) {
 	if r == nil || r.store == nil {
 		return "", 0, workspace.ErrUnavailable
 	}
@@ -34,18 +36,32 @@ func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, chi
 	if err != nil {
 		return "", 0, assignmentRead(ctx, err)
 	}
-	valid, err := r.store.validDatabaseJob(row, project, parent, child)
+	if !assignedTo(row, project, parent, child) {
+		return "", 0, workspace.ErrStale
+	}
+	current, err := r.store.queries.GetWorkerRun(ctx, db.GetWorkerRunParams{Attempt: row.Attempt, WorkerJobID: row.ID})
+	if err != nil {
+		return "", 0, assignmentRead(ctx, err)
+	}
+	live, err := r.store.runLives(row, current.Waits == 1)
 	if err != nil {
 		return "", 0, workspace.Unreadable(err)
 	}
-	if !valid {
+	if !live {
 		return "", 0, workspace.ErrStale
 	}
-	return row.ID, row.Attempt, nil
+	return row.ID, current.Run, nil
 }
 
-func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child string) (bool, error) {
-	if row.ID == "" || row.Attempt < 1 || row.CancelRequestedAt.Valid || row.ProjectID != project || row.ParentSessionID.String != parent || row.ChildSessionID.String != child || parent == child || child == "" || parent == "" || project == "" {
+func assignedTo(row db.WorkerJobs, project, parent, child string) bool {
+	return row.ID != "" && row.Attempt >= 1 && project != "" && parent != "" && child != "" && parent != child &&
+		row.ProjectID == project && row.ParentSessionID.String == parent && row.ChildSessionID.String == child
+}
+
+// runLives reports whether the job's run can still act. waits holds if its
+// latest attempt ended in a wait.
+func (s *SQLStore) runLives(row db.WorkerJobs, waits bool) (bool, error) {
+	if row.CancelRequestedAt.Valid {
 		return false, nil
 	}
 	switch api.WorkerStatus(row.Status) {
@@ -55,7 +71,10 @@ func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child st
 		}
 		until, err := db.TimePtrFromNull(row.LeaseExpiresAt)
 		return err == nil && jobstate.LeaseHeld(until, s.now()), err
-	case api.WorkerStatusComplete, api.WorkerStatusPending, api.WorkerStatusWaiting, api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusHeld:
+	case api.WorkerStatusWaiting, api.WorkerStatusPending, api.WorkerStatusHeld:
+		// No claim is held until the wait is over and a runner takes the job again.
+		return waits, nil
+	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		return false, nil
 	default:
 		return false, fmt.Errorf("worker job %s has unknown status %q", row.ID, row.Status)

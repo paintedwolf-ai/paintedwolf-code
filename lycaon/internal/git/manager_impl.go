@@ -236,7 +236,7 @@ func (m *gitDiffStatusManager) UntrackedPaths(ctx context.Context, projectDir st
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"ls-files", "-z", "--others", "--exclude-standard"}
+	args := untrackedFiles()
 	if len(paths) > 0 {
 		args = append(args, "--")
 		for _, p := range paths {
@@ -383,7 +383,7 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 		return nil, -1, err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, leaseDir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, leaseDir, gitstate.MutationPaths{})
 	if err != nil {
 		return nil, -1, err
 	}
@@ -429,7 +429,7 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -477,7 +477,7 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 			return err
 		}
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -583,7 +583,7 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -642,7 +642,7 @@ func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, 
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
