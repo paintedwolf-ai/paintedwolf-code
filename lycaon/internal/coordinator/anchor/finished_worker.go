@@ -23,6 +23,8 @@ type FinishedWorker struct {
 	NextRound int
 	// NextRefused is why a next round called for was not admitted.
 	NextRefused api.WorkerRoundNextRefused
+	// NextRefusedDetail carries the structured host facts explaining NextRefused.
+	NextRefusedDetail workerstate.NextRefusedDetail
 	// ResultHandle names the result to the coordinator; empty when there is none.
 	ResultHandle string
 	Disposition  string
@@ -38,7 +40,7 @@ type FinishedWorker struct {
 
 // Vars are the facts under the names the notice's template reads.
 func (f FinishedWorker) Vars() map[string]any {
-	return map[string]any{
+	vars := map[string]any{
 		"worker":          f.Worker,
 		"round":           f.Round,
 		"leg_id":          f.LegID,
@@ -53,4 +55,12 @@ func (f FinishedWorker) Vars() map[string]any {
 		"changed_omitted": f.ChangedOmitted,
 		"earlier_rounds":  f.EarlierRounds,
 	}
+	if f.NextRefused != "" {
+		desc := workerstate.DescribeNextRefused(f.NextRefused, f.NextRefusedDetail)
+		vars["next_refused_cause"] = desc.Cause
+		vars["next_refused_step"] = desc.CoordinatorStep
+		vars["next_refused_can_instruct"] = desc.CanInstruct
+		vars["next_refused_can_close"] = desc.CanClose
+	}
+	return vars
 }

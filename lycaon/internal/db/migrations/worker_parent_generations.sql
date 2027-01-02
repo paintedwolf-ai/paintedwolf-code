@@ -93,11 +93,12 @@ BEGIN
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id, next_round, next_refused ON worker_rounds
+CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id, next_round, next_refused, next_refused_detail ON worker_rounds
 WHEN OLD.settled_at IS NOT NEW.settled_at
   OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
   OR OLD.next_round IS NOT NEW.next_round
   OR OLD.next_refused IS NOT NEW.next_refused
+  OR OLD.next_refused_detail IS NOT NEW.next_refused_detail
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);

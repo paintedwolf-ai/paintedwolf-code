@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,6 +53,8 @@ type Round struct {
 	NextRound int64 `json:"next_round,omitempty"`
 	// NextRefused is why a next round called for at settlement was not admitted.
 	NextRefused api.WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	// NextRefusedDetail carries the structured host facts explaining NextRefused.
+	NextRefusedDetail workerstate.NextRefusedDetail `json:"next_refused_detail,omitempty"`
 }
 
 // CheckBranchRelease blocks removal while a round is unsettled or the
@@ -110,6 +113,7 @@ func roundFromRow(r db.WorkerRounds) Round {
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
 		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID.String, legacyFolderHolders: r.LegacyFolderHolders, startCheckpointID: r.StartCheckpointID, Brief: r.Brief,
 		StartedBy: api.WorkerRoundStartedBy(r.StartedBy), NextRound: r.NextRound.Int64, NextRefused: api.WorkerRoundNextRefused(r.NextRefused),
+		NextRefusedDetail: workerstate.DecodeNextRefusedDetail(r.NextRefusedDetail),
 	}
 }
 
@@ -157,7 +161,7 @@ func resultRound(r db.ListWorkerRoundsRow) Round {
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderHolders: r.LegacyFolderHolders, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
-		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
+		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused, NextRefusedDetail: r.NextRefusedDetail,
 	})
 	round.ResultID, round.changed, round.FileResult = r.ResultID, r.Changed, r.FileResult
 	return round
@@ -758,7 +762,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderHolders: r.LegacyFolderHolders, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
-		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
+		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused, NextRefusedDetail: r.NextRefusedDetail,
 	})
 	round.ResultID, round.changed, round.FileResult = r.ResultID, r.Changed, r.FileResult
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, UndoneAt: r.UndoneAt, AccountedAt: r.AccountedAt}

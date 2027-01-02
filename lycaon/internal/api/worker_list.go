@@ -284,6 +284,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		StartedBy:           r.StartedBy,
 		NextRound:           int(r.NextRound),
 		NextRefused:         r.NextRefused,
+		NextRefusedReason:   workerstate.DescribeNextRefused(r.NextRefused, r.NextRefusedDetail).DenLabel,
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}

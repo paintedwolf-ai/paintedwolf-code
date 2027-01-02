@@ -59,10 +59,10 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
-	if task.Status == api.WorkerStatusCanceled {
-		return canceledResultForTask(*task), nil
-	}
 	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
+	if task.Status == api.WorkerStatusCanceled {
+		return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), stop)
+	}
 	if _, err := s.Queue.RequestCancellation(ctx, jobID, stop); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -203,12 +203,38 @@ func canceledResultForTask(task api.WorkerTask) api.WorkerCancelResult {
 	return res
 }
 
+func (s *CancelService) followingRoundToStop(ctx context.Context, jobID string, stop workerrecords.Stop) (*api.WorkerTask, bool, error) {
+	sq, ok := s.Queue.(*SQLQueue)
+	if !ok {
+		return nil, false, nil
+	}
+	readCtx := context.WithoutCancel(ctx)
+	nextJobID, err := requestWorkerStopByJob(readCtx, sq, jobID, stop)
+	if err != nil || nextJobID == "" {
+		return nil, false, err
+	}
+	nextTask, found, err := readTaskForCancel(readCtx, s.Tasks, nextJobID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found || nextTask == nil {
+		return nil, false, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": nextJobID})
+	}
+	return nextTask, true, nil
+}
+
 func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
 	if task == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("task required")
 	}
 	jobID := strings.TrimSpace(task.ID)
 	if task.Status == api.WorkerStatusCanceled {
+		if nextTask, ok, err := s.followingRoundToStop(ctx, jobID, stop); err != nil || ok {
+			if err != nil {
+				return api.WorkerCancelResult{}, err
+			}
+			return s.cancelTask(ctx, nextTask, sessionID, stop)
+		}
 		return canceledResultForTask(*task), nil
 	}
 	if task.Status.IsTerminal() {
@@ -254,25 +280,18 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	if ok {
 		task = current
 	}
-	// A task a concurrent stop already canceled still gets this stop's transcript record.
-	if task.Status.IsTerminal() && task.Status != api.WorkerStatusCanceled {
-		if sq, ok := s.Queue.(*SQLQueue); ok {
-			nextJobID, err := requestWorkerStopByJob(settleCtx, sq, jobID, stop)
+	// A task a concurrent stop already canceled still gets this stop's transcript record,
+	// unless settlement already admitted a following round that must be stopped instead.
+	if task.Status.IsTerminal() {
+		if nextTask, ok, err := s.followingRoundToStop(settleCtx, jobID, stop); err != nil || ok {
 			if err != nil {
 				return api.WorkerCancelResult{}, err
 			}
-			if nextJobID != "" {
-				nextTask, found, err := readTaskForCancel(settleCtx, s.Tasks, nextJobID)
-				if err != nil {
-					return api.WorkerCancelResult{}, err
-				}
-				if !found || nextTask == nil {
-					return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": nextJobID})
-				}
-				return s.cancelImmediate(ctx, nextTask, sessionID, stop)
-			}
+			return s.cancelImmediate(ctx, nextTask, sessionID, stop)
 		}
-		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
+		if task.Status != api.WorkerStatusCanceled {
+			return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
+		}
 	}
 	var result api.WorkerResult
 	if task.Status == api.WorkerStatusCanceled && task.Result != nil {

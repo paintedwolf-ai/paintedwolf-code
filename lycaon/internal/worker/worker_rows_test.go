@@ -911,11 +911,11 @@ func TestARowPreparesOnlyWhatItGives(t *testing.T) {
 			pending.Release()
 			testutil.FailErr(t, "recover planned start", f.store().Recover(t.Context(), "coord"))
 			queue := NewSQLServices(f.db, 1).Queue
-			SetSettlementContinuation(queue, workerrecords.New(f.db), func(_ context.Context, req SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			SetSettlementContinuation(queue, workerrecords.New(f.db), func(_ context.Context, req SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
 				if !slices.Equal(req.WritePaths, []string{"plan.go"}) {
 					t.Errorf("settlement admission saw paths %v", req.WritePaths)
 				}
-				return "", nil
+				return workerstate.NextRefusal{}, nil
 			})
 			stored, ok, err := queue.reads.ReadTask(t.Context(), latestJob(t, f.db))
 			testutil.FailErr(t, "read recovered job", err)

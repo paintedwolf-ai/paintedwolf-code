@@ -4,10 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,13 +117,14 @@ func TestCoordinatorNoticesRenderEveryNextRefusedReason(t *testing.T) {
 				if canWrite {
 					reader = fullReader
 				}
+				fw := anchor.FinishedWorker{
+					Worker:       "fixer",
+					LegStatus:    "partial",
+					ResultHandle: "result-1",
+					NextRefused:  refused,
+				}
 				data := map[string]any{
-					"worker_result": map[string]any{
-						"worker":        "fixer",
-						"leg_status":    "partial",
-						"result_handle": "result-1",
-						"next_refused":  string(refused),
-					},
+					"worker_result": fw.Vars(),
 				}
 				prompts.MergeCoordinatorKickVarsForTools(data, reader)
 				out, err := engine.RenderKick(t.Context(), reader, kickName, data)
@@ -130,11 +133,18 @@ func TestCoordinatorNoticesRenderEveryNextRefusedReason(t *testing.T) {
 				if !strings.Contains(out, wantCode) {
 					t.Fatalf("%s (%s, canWrite=%v): missing typed reason %s\n%s", kickName, refused, canWrite, wantCode, out)
 				}
+				desc := workerstate.DescribeNextRefused(refused, workerstate.NextRefusedDetail{})
 				if !canWrite {
-					if strings.Contains(out, "instruct the worker") || strings.Contains(out, "instruct this worker") || strings.Contains(out, "Close this worker") {
+					if strings.Contains(out, "INSERT INTO instructions") || strings.Contains(out, "UPDATE workers SET stop") || strings.Contains(out, "Close this worker") {
 						t.Fatalf("%s (%s, readOnly): offered write action\n%s", kickName, refused, out)
 					}
 				} else {
+					if desc.CanInstruct && !strings.Contains(out, "INSERT INTO instructions(worker_id, text) VALUES ('fixer'") {
+						t.Fatalf("%s (%s): expected act-instruct-worker with worker name\n%s", kickName, refused, out)
+					}
+					if desc.CanClose && !strings.Contains(out, "UPDATE workers SET stop = 'requested' WHERE name = 'fixer'") {
+						t.Fatalf("%s (%s): expected act-stop-worker with worker name\n%s", kickName, refused, out)
+					}
 					if prev, dup := seen[out]; dup {
 						t.Fatalf("%s: %q and %q rendered identical text", kickName, prev, refused)
 					}

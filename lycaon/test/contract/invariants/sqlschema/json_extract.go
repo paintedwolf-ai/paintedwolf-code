@@ -270,5 +270,7 @@ func reviewedExtractions() []invariants.Exemption {
 		"nullif (j . scope_json , '')", "'$.base_overlay_id'", "'$.base_overlay_id'")
 	add("worker/settlement_continuation.go must not miss an unreadable result", "workers.sql:CountWorkerUnhandledResults",
 		"nullif (res . result_json , '')", "'$.provenance'")
+	add("worker/settlement_continuation.go must not miss an unreadable result", "workers.sql:ListWorkerUnhandledResultHandles",
+		"nullif (res . result_json , '')", "'$.provenance'")
 	return out
 }

@@ -41,14 +41,16 @@ type SettlementAdmissionRequest struct {
 
 // SettlementAdmissionCheck evaluates policy gates (spend limit, blueprint
 // approval, workflow runnability, write overlap) for a settlement-admitted
-// round. A non-empty refusal records next_refused; a non-nil error is a
-// storage/infrastructure failure that rolls settlement back.
-type SettlementAdmissionCheck func(ctx context.Context, req SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error)
+// round. A non-empty refusal records next_refused and its structured detail;
+// a non-nil error is a storage/infrastructure failure that rolls settlement back.
+type SettlementAdmissionCheck func(ctx context.Context, req SettlementAdmissionRequest) (workerstate.NextRefusal, error)
 
 // ClaimRefusalError records a policy refusal evaluated when claiming a
-// settlement-admitted round so the stored failure carries the refusal value.
+// settlement-admitted round so the stored failure carries the refusal value
+// and its structured detail.
 type ClaimRefusalError struct {
 	Refusal api.WorkerRoundNextRefused
+	Detail  workerstate.NextRefusedDetail
 }
 
 func (e *ClaimRefusalError) Error() string {
@@ -147,7 +149,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	changedFiles := mergeStatus == api.WorkerMergeStatusPending
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""
 
-	unhandled, err := q.CountWorkerUnhandledResults(ctx, w.ID)
+	unhandledHandles, err := q.ListWorkerUnhandledResultHandles(ctx, w.ID)
 	if err != nil {
 		return settlementOutcome{}, err
 	}
@@ -161,7 +163,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if err != nil {
 		return settlementOutcome{}, err
 	}
-	if withdrawal == nil && stop != nil && stop.ByPerson && roundRow.Ordinal == 1 && !settledRow.StartedAt.Valid {
+	if withdrawal == nil && stop != nil && stop.ByPerson && roundRow.Ordinal == 1 && settledRow.Attempt == 0 {
 		withdrawal = stop.PersonWithdrawal(w)
 	}
 	var opening workerrecords.OutstandingPage
@@ -192,13 +194,14 @@ func (s *SQLStore) settleWorkerRoundTx(
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
 		ResultsAhead:            int(w.ResultsAhead),
-		UnhandledResults:        int(unhandled),
+		UnhandledResults:        len(unhandledHandles),
 	}
 
 	// The next round takes its scope and files from this job.
 	if settledTask.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
 		facts.Refusal = api.WorkerRoundNextRefusedInstructionsUnreadable
 	}
+	var refusalDetail workerstate.NextRefusedDetail
 	pre := workerstate.DecideSettlement(facts)
 	if pre.AdmitNext && s.settlementCheck != nil {
 		scope := settledTask.EffectiveScope()
@@ -214,18 +217,25 @@ func (s *SQLStore) settleWorkerRoundTx(
 		if checkErr != nil {
 			return settlementOutcome{}, checkErr
 		}
-		facts.Refusal = refusal
+		facts.Refusal = refusal.Reason
+		refusalDetail = refusal.Detail
 	}
 
 	decision := workerstate.DecideSettlement(facts)
+	if decision.Refused == "" {
+		refusalDetail = workerstate.NextRefusedDetail{}
+	} else if decision.Refused == api.WorkerRoundNextRefusedResultsWaiting {
+		refusalDetail = workerstate.NextRefusedDetail{WaitingHandles: unhandledHandles}
+	}
 	coordinatorKnows := facts.JobCanceled && stop != nil && stop.ByCoordinator && decision.Refused == ""
 	if !decision.AdmitNext || s.records == nil {
 		if err := settleRoundRow(ctx, q, db.SettleWorkerRoundByJobParams{
-			SettledAt:    db.NullString(completedAt),
-			CheckpointID: checkpointID,
-			NextRound:    sql.NullInt64{},
-			NextRefused:  string(decision.Refused),
-			JobID:        jobID,
+			SettledAt:         db.NullString(completedAt),
+			CheckpointID:      checkpointID,
+			NextRound:         sql.NullInt64{},
+			NextRefused:       string(decision.Refused),
+			NextRefusedDetail: refusalDetail.Encode(),
+			JobID:             jobID,
 		}); err != nil {
 			return settlementOutcome{}, err
 		}

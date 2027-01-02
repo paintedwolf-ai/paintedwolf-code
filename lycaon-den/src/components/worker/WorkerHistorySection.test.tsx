@@ -1859,6 +1859,7 @@ describe("WorkerHistorySection", () => {
           status: "complete",
           started_by: "continuation",
           next_refused: "write_overlap",
+          next_refused_reason: "No next round · write paths overlap with active worker alpha",
           result: {
             summary: "Blocked on sibling changes.",
             completion_report: { leg_status: "blocked" },
@@ -1881,7 +1882,7 @@ describe("WorkerHistorySection", () => {
 
     const refused = screen.getByTestId("worker-round-next-refused");
     expect(refused.getAttribute("data-next-refused")).toBe("write_overlap");
-    expect(refused.textContent).toContain("write paths overlap");
+    expect(refused.textContent).toBe("No next round · write paths overlap with active worker alpha");
 
     const changed = screen.getAllByTestId("worker-round-changed-files");
     expect(changed.map((el) => el.textContent)).toEqual([

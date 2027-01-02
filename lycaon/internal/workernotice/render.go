@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,8 +38,11 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
 		}
 	} else if errors.As(err, &claimRefusal) && claimRefusal.Refusal != "" {
+		desc := workerstate.DescribeNextRefused(claimRefusal.Refusal, claimRefusal.Detail)
 		context = map[string]any{
-			"next_refused": string(claimRefusal.Refusal),
+			"next_refused":        string(claimRefusal.Refusal),
+			"next_refused_cause":  desc.Cause,
+			"next_refused_action": desc.PersonAction,
 		}
 	}
 	if missing, ok := errors.AsType[*workspace.MissingRepositoryError](err); ok {

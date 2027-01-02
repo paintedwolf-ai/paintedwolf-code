@@ -6,7 +6,6 @@ import {
 } from "../../api/enum-registries.ts";
 import {
   COMPLETION_LEG_STATUS,
-  WORKER_ROUND_NEXT_REFUSED,
   WORKER_ROUND_STARTED_BY,
 } from "../../api/vocab.generated.ts";
 import {
@@ -162,14 +161,15 @@ describe("worker-history-model", () => {
     expect(workerRoundStartedByLabel(WORKER_ROUND_STARTED_BY.INSTRUCTION)).toBeUndefined();
     expect(workerRoundStartedByLabel(WORKER_ROUND_STARTED_BY.CONTINUATION)).toBe("Continued on its own");
 
-    expect(workerRoundNextRefusedLabel(undefined)).toBeUndefined();
-    const seen = new Set<string>();
-    for (const reason of Object.values(WORKER_ROUND_NEXT_REFUSED)) {
-      const label = workerRoundNextRefusedLabel(reason);
-      expect(label).toBeTruthy();
-      seen.add(label!);
-    }
-    expect(seen.size).toBe(Object.values(WORKER_ROUND_NEXT_REFUSED).length);
+    expect(workerRoundNextRefusedLabel(base)).toBeUndefined();
+    expect(workerRoundNextRefusedLabel({ ...base, next_refused: "write_overlap" })).toBeUndefined();
+    expect(
+      workerRoundNextRefusedLabel({
+        ...base,
+        next_refused: "write_overlap",
+        next_refused_reason: "No next round · write paths overlap with active worker alpha",
+      }),
+    ).toBe("No next round · write paths overlap with active worker alpha");
 
     expect(workerRoundChangedFiles(base)).toBeUndefined();
     expect(workerRoundChangedFiles({ ...base, result: { change_report: {} } })).toBeUndefined();

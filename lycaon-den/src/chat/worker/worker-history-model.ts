@@ -4,7 +4,6 @@ import type {
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerReplyState,
-  WorkerRoundNextRefused,
   WorkerRoundStartedBy,
 } from "../../api/types.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
@@ -17,7 +16,6 @@ import {
   WORKER_MESSAGE_READ_STATE,
   WORKER_MESSAGE_SENDER_ROLE,
   WORKER_REPLY_STATE,
-  WORKER_ROUND_NEXT_REFUSED,
   WORKER_ROUND_STARTED_BY,
   WORKER_STATUS,
 } from "../../api/vocab.generated.ts";
@@ -110,19 +108,8 @@ export function workerRoundStartedByLabel(startedBy?: WorkerRoundStartedBy): str
   return undefined;
 }
 
-const NEXT_REFUSED_LABEL = {
-  [WORKER_ROUND_NEXT_REFUSED.SPEND_LIMIT]: "No next round · spend limit reached",
-  [WORKER_ROUND_NEXT_REFUSED.WORKFLOW_STOPPED]: "No next round · workflow stopped",
-  [WORKER_ROUND_NEXT_REFUSED.APPROVAL_WITHDRAWN]: "No next round · blueprint approval withdrawn",
-  [WORKER_ROUND_NEXT_REFUSED.RESULTS_WAITING]: "No next round · earlier results waiting",
-  [WORKER_ROUND_NEXT_REFUSED.RESULT_UNSEALED]: "No next round · previous changes could not be sealed",
-  [WORKER_ROUND_NEXT_REFUSED.WRITE_OVERLAP]: "No next round · write paths overlap another worker",
-  [WORKER_ROUND_NEXT_REFUSED.COORDINATION_PROFILE_REQUIRED]: "No next round · coordination profile required",
-  [WORKER_ROUND_NEXT_REFUSED.INSTRUCTIONS_UNREADABLE]: "No next round · saved instructions unreadable",
-} as const satisfies Record<WorkerRoundNextRefused, string>;
-
-export function workerRoundNextRefusedLabel(reason?: WorkerRoundNextRefused): string | undefined {
-  return reason ? NEXT_REFUSED_LABEL[reason] : undefined;
+export function workerRoundNextRefusedLabel(round: WorkerHistoryRound): string | undefined {
+  return round.next_refused_reason?.trim() || undefined;
 }
 
 const ROUND_CHANGED_FILES_SAMPLE_LIMIT = 5;

@@ -116,32 +116,32 @@ WHERE job_id = sqlc.arg(job_id) AND EXISTS (
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetLatestWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE job_id = ?;
 
 -- name: ReadWorkerRoundByJob :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.job_id = ?;
@@ -150,7 +150,7 @@ WHERE r.job_id = ?;
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = ? ORDER BY r.ordinal;
@@ -176,7 +176,8 @@ SET settled_at = sqlc.arg(settled_at),
         ELSE NULL
     END,
     next_round = sqlc.narg(next_round),
-    next_refused = sqlc.arg(next_refused)
+    next_refused = sqlc.arg(next_refused),
+    next_refused_detail = sqlc.arg(next_refused_detail)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
 -- name: InsertWorkerMessage :exec
@@ -534,7 +535,7 @@ WHERE r.job_id = ?;
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
@@ -544,7 +545,7 @@ ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(r.undone_at, '') AS TEXT) AS undone_at,
@@ -816,6 +817,17 @@ WHERE r.worker_id = sqlc.arg(worker_id)
   AND res.status = 'complete'
   AND json_extract(NULLIF(res.result_json, ''), '$.provenance') = 'complete_leg'
   AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''));
+
+-- name: ListWorkerUnhandledResultHandles :many
+SELECT res.id
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.provenance') = 'complete_leg'
+  AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''))
+ORDER BY r.ordinal, res.created_at, res.id;
 
 -- name: IsSettlementAdmittedRoundJob :one
 SELECT CAST(EXISTS (

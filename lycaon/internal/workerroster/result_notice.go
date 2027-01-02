@@ -69,18 +69,19 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (*anchor.Finishe
 	change := workerops.RoundChangeForJob(round, *job, disp)
 	summary := s.resultChangedSummary(job)
 	return &anchor.FinishedWorker{
-		Worker:         w.Name,
-		Round:          int(round.Ordinal),
-		LegID:          strings.TrimSpace(job.LegID),
-		LegStatus:      api.WorkerTaskLegStatus(*job),
-		NextRound:      int(round.NextRound),
-		NextRefused:    round.NextRefused,
-		ResultHandle:   resultID,
-		Disposition:    resultNoticeDisposition(change),
-		Acknowledged:   strings.TrimSpace(disp.AccountedAt) != "",
-		Changed:        summary.Sample,
-		ChangedOmitted: summary.Omitted,
-		CompletedAt:    job.CompletedAt,
+		Worker:            w.Name,
+		Round:             int(round.Ordinal),
+		LegID:             strings.TrimSpace(job.LegID),
+		LegStatus:         api.WorkerTaskLegStatus(*job),
+		NextRound:         int(round.NextRound),
+		NextRefused:       round.NextRefused,
+		NextRefusedDetail: round.NextRefusedDetail,
+		ResultHandle:      resultID,
+		Disposition:       resultNoticeDisposition(change),
+		Acknowledged:      strings.TrimSpace(disp.AccountedAt) != "",
+		Changed:           summary.Sample,
+		ChangedOmitted:    summary.Omitted,
+		CompletedAt:       job.CompletedAt,
 	}, job.Attempt, nil
 }
 

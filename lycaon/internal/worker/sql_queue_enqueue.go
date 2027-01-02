@@ -240,8 +240,8 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 					}
 					continue
 				}
-				if refusal != "" {
-					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal}); failErr != nil {
+				if !refusal.IsZero() {
+					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal.Reason, Detail: refusal.Detail}); failErr != nil {
 						return nil, fmt.Errorf("fail refused continuation claim: %w", failErr)
 					}
 					continue
@@ -253,13 +253,13 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	}
 }
 
-func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *api.WorkerTask) (api.WorkerRoundNextRefused, error) {
+func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *api.WorkerTask) (workerstate.NextRefusal, error) {
 	if store == nil || store.records == nil {
-		return "", nil
+		return workerstate.NextRefusal{}, nil
 	}
 	round, ok, err := store.records.RoundByJob(ctx, task.ID)
 	if err != nil || !ok {
-		return "", err
+		return workerstate.NextRefusal{}, err
 	}
 	scope := task.EffectiveScope()
 	return store.settlementCheck(ctx, SettlementAdmissionRequest{

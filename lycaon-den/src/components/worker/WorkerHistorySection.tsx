@@ -396,7 +396,7 @@ export function WorkerHistorySection(props: {
                 {(round) => {
                   const statusLabel = () => workerRoundStatusLabel(round);
                   const startedByLabel = () => workerRoundStartedByLabel(round.started_by);
-                  const nextRefusedLabel = () => workerRoundNextRefusedLabel(round.next_refused);
+                  const nextRefusedLabel = () => workerRoundNextRefusedLabel(round);
                   const changedFiles = () => workerRoundChangedFiles(round);
                   const disp = () => workerRoundDisposition(round);
                   const canToggleEarlier = () =>

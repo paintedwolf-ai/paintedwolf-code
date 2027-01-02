@@ -71,8 +71,8 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: "missing",
 	})
-	if err != nil || ref != "" {
-		t.Fatalf("without plan = (%q, %v), want none", ref, err)
+	if err != nil || ref.Reason != "" {
+		t.Fatalf("without plan = (%+v, %v), want none", ref, err)
 	}
 
 	deps := plantest.Deps(rt.Records)
@@ -87,21 +87,21 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID, ScopeMode: workerrecords.ScopeWrite,
 	})
-	if err != nil || ref != "" {
-		t.Fatalf("plain worker = (%q, %v), want none", ref, err)
+	if err != nil || ref.Reason != "" {
+		t.Fatalf("plain worker = (%+v, %v), want none", ref, err)
 	}
 
 	for _, denied := range []string{"coordinator", "worker"} {
 		rt.Topology.Coordination.Allows = func(_ context.Context, _ string, profile string, _ bool) (bool, bool) { return profile != denied, true }
 		reason, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID})
-		if err != nil || reason != wire.WorkerRoundNextRefusedCoordinationProfileRequired {
-			t.Errorf("with %s withdrawn: reason %q error %v", denied, reason, err)
+		if err != nil || reason.Reason != wire.WorkerRoundNextRefusedCoordinationProfileRequired {
+			t.Errorf("with %s withdrawn: reason %+v error %v", denied, reason, err)
 		}
 	}
 	rt.Topology.Coordination.Allows = func(context.Context, string, string, bool) (bool, bool) { return false, false }
 	reason, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID})
-	if err == nil || reason != "" {
-		t.Errorf("unavailable profile became a durable refusal: %q, %v", reason, err)
+	if err == nil || reason.Reason != "" {
+		t.Errorf("unavailable profile became a durable refusal: %+v, %v", reason, err)
 	}
 	rt.Topology.Coordination = admissiontest.Allow()
 
@@ -114,16 +114,16 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: bp.WorkerID, ScopeMode: workerrecords.ScopeWrite,
 	})
-	if err != nil || ref != wire.WorkerRoundNextRefusedApprovalWithdrawn {
-		t.Fatalf("unapproved blueprint worker = (%q, %v), want approval_withdrawn", ref, err)
+	if err != nil || ref.Reason != wire.WorkerRoundNextRefusedApprovalWithdrawn {
+		t.Fatalf("unapproved blueprint worker = (%+v, %v), want approval_withdrawn", ref, err)
 	}
 
 	// Missing worker propagates error instead of recording a refusal.
 	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: "no-such-worker",
 	})
-	if err == nil || ref != "" {
-		t.Fatalf("missing worker = (%q, %v), want error", ref, err)
+	if err == nil || ref.Reason != "" {
+		t.Fatalf("missing worker = (%+v, %v), want error", ref, err)
 	}
 	// Infrastructure error from workflow run check propagates instead of recording a refusal.
 	deps2 := plantest.Deps(rt.Records)
@@ -139,8 +139,8 @@ func TestCheckSettlementAdmission(t *testing.T) {
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: wfW.WorkerID,
 		ScopeMode: workerrecords.ScopeWrite, WorkflowRunID: "run-err",
 	})
-	if !errors.Is(err, dbErr) || ref != "" {
-		t.Fatalf("storage error = (%q, %v), want (%q, %v)", ref, err, "", dbErr)
+	if !errors.Is(err, dbErr) || ref.Reason != "" {
+		t.Fatalf("storage error = (%+v, %v), want (%q, %v)", ref, err, "", dbErr)
 	}
 }
 
@@ -298,8 +298,8 @@ func TestCheckSettlementAdmissionUnresolvableRunRefusedWorkflowStopped(t *testin
 				ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID,
 				ScopeMode: workerrecords.ScopeWrite, WorkflowRunID: "run-gone",
 			})
-			if err != nil || ref != wire.WorkerRoundNextRefusedWorkflowStopped {
-				t.Fatalf("unresolvable run = (%q, %v), want (%q, nil)", ref, err, wire.WorkerRoundNextRefusedWorkflowStopped)
+			if err != nil || ref.Reason != wire.WorkerRoundNextRefusedWorkflowStopped {
+				t.Fatalf("unresolvable run = (%+v, %v), want (%q, nil)", ref, err, wire.WorkerRoundNextRefusedWorkflowStopped)
 			}
 		})
 	}

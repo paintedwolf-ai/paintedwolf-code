@@ -862,6 +862,9 @@ components:
         next_refused:
           $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
           description: Why a round called for at settlement was not admitted. Absent when none was refused.
+        next_refused_reason:
+          type: string
+          description: Human-readable reason why a round called for at settlement was not admitted. Absent when none was refused.
         kept_workspace:
           type: string
           description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.

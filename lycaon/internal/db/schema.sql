@@ -5794,6 +5794,8 @@ CREATE TABLE worker_rounds (
         'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable'
         -- codegen:WorkerRoundNextRefused:end
     )),
+    -- Structured facts explaining next_refused (JSON object, or '' when none).
+    next_refused_detail TEXT NOT NULL DEFAULT '' CHECK (next_refused_detail = '' OR json_valid(next_refused_detail)),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_holders IS NULL)),
     CHECK (settled_at IS NULL OR (checkpoint_id IS NULL) != (legacy_folder_holders IS NULL)),
@@ -6255,11 +6257,12 @@ BEGIN
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id, next_round, next_refused ON worker_rounds
+CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id, next_round, next_refused, next_refused_detail ON worker_rounds
 WHEN OLD.settled_at IS NOT NEW.settled_at
   OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
   OR OLD.next_round IS NOT NEW.next_round
   OR OLD.next_refused IS NOT NEW.next_refused
+  OR OLD.next_refused_detail IS NOT NEW.next_refused_detail
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);

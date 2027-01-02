@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -392,7 +393,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	}
 	knobs := []casegen.Knob{
 		repKnob([]string{
-			"can_write.landings_insert", "can_write.instructions_insert", "can_write.workers_insert",
+			"can_write.landings_insert", "can_write.instructions_insert", "can_write.workers_insert", "can_write.workers_stop",
 			"can_write.decision_answers_insert", "can_write.result_acknowledgements_insert",
 			"can_read.result_changes", "can_read.workers", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
@@ -431,7 +432,13 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 				notice["disposition"] = "pending"
 			}
 			if idx := knobValue[int](knobs, set, "next_refused"); idx > 0 {
-				notice["next_refused"] = nextRefusedNames[idx]
+				refused := api.WorkerRoundNextRefused(nextRefusedNames[idx])
+				desc := workerstate.DescribeNextRefused(refused, workerstate.NextRefusedDetail{})
+				notice["next_refused"] = string(refused)
+				notice["next_refused_cause"] = desc.Cause
+				notice["next_refused_step"] = desc.CoordinatorStep
+				notice["next_refused_can_instruct"] = desc.CanInstruct
+				notice["next_refused_can_close"] = desc.CanClose
 			}
 			switch knobValue[int](knobs, set, "changed") {
 			case 0:

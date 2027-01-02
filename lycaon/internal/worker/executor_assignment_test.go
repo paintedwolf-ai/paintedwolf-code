@@ -117,11 +117,11 @@ func newSettlementFixture(t *testing.T, maxRunning int) *settlementFixture {
 		coord:   workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		child:   workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleWorker, PrincipalID: "child"},
 	}
-	SetSettlementContinuation(q, records, func(ctx context.Context, req SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+	SetSettlementContinuation(q, records, func(ctx context.Context, req SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
 		if f.check != nil {
 			return f.check(ctx, req)
 		}
-		return "", nil
+		return workerstate.NextRefusal{}, nil
 	})
 	w, err := records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
 		Name: "w1", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
@@ -344,8 +344,8 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 	} {
 		t.Run("refusal_"+string(ref), func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
-			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-				return ref, nil
+			f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+				return workerstate.NextRefusal{Reason: ref}, nil
 			}
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 			comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
@@ -382,8 +382,8 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 	t.Run("storage_error_rolls_back", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		storageErr := errors.New("sqlite busy")
-		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-			return "", storageErr
+		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			return workerstate.NextRefusal{}, storageErr
 		}
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
@@ -417,8 +417,8 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		testutil.FailErr(t, "mark delivered", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 		// Withdraw approval between admission and claim.
-		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-			return api.WorkerRoundNextRefusedApprovalWithdrawn, nil
+		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			return workerstate.NextRefusal{Reason: api.WorkerRoundNextRefusedApprovalWithdrawn}, nil
 		}
 		_, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 		if !errors.Is(err, ErrNoPendingJobs) {
@@ -708,8 +708,8 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 	t.Helper()
 	f := newSettlementFixture(t, 4)
 	if tc.refusal != "" {
-		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-			return tc.refusal, nil
+		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			return workerstate.NextRefusal{Reason: tc.refusal}, nil
 		}
 	}
 	claimed := f.seedAndClaim(t, api.WorkerTask{
@@ -1659,8 +1659,8 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 		testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 		checkErr := errors.New("admission store unavailable")
-		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-			return "", checkErr
+		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			return workerstate.NextRefusal{}, checkErr
 		}
 		_, err = f.db.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_retry BEFORE UPDATE OF status ON worker_jobs
 			WHEN NEW.id = '%s' AND NEW.status = 'pending'
@@ -1683,8 +1683,8 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 		testutil.FailErr(t, "complete", err)
 		testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
-		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-			return api.WorkerRoundNextRefusedApprovalWithdrawn, nil
+		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			return workerstate.NextRefusal{Reason: api.WorkerRoundNextRefusedApprovalWithdrawn}, nil
 		}
 		_, err = f.db.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_refuse BEFORE UPDATE OF status ON worker_jobs
 			WHEN NEW.id = '%s' AND NEW.status = 'failed'
@@ -1726,11 +1726,11 @@ func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *test
 
 	checkErr := errors.New("admission read failed")
 	failCheck := true
-	f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+	f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
 		if failCheck {
-			return "", checkErr
+			return workerstate.NextRefusal{}, checkErr
 		}
-		return "", nil
+		return workerstate.NextRefusal{}, nil
 	}
 
 	req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}

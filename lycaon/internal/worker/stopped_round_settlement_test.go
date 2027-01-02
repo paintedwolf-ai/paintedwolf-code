@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -162,8 +163,8 @@ func TestARefusedInstructionAfterAStopReachesTheCoordinator(t *testing.T) {
 	for name, instructed := range map[string]bool{"stop alone": false, "refused instruction": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
-			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-				return api.WorkerRoundNextRefusedWriteOverlap, nil
+			f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+				return workerstate.NextRefusal{Reason: api.WorkerRoundNextRefusedWriteOverlap}, nil
 			}
 			f.startReadRound(t)
 			f.requestStop(t)
@@ -261,8 +262,8 @@ func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
 	for name, refused := range map[string]api.WorkerRoundNextRefused{"admitted": "", "refused": api.WorkerRoundNextRefusedWriteOverlap} {
 		t.Run(name, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
-			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-				return refused, nil
+			f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+				return workerstate.NextRefusal{Reason: refused}, nil
 			}
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 
@@ -395,8 +396,8 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 
 	t.Run("next_round_refused", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
-		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-			return api.WorkerRoundNextRefusedSpendLimit, nil
+		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			return workerstate.NextRefusal{Reason: api.WorkerRoundNextRefusedSpendLimit}, nil
 		}
 		f.startReadRound(t)
 		f.requestStop(t)
@@ -503,8 +504,8 @@ func TestCoordinatorStopAccountsForItsResult(t *testing.T) {
 			}
 			f.fence(t)
 			if tc.refused {
-				f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-					return api.WorkerRoundNextRefusedSpendLimit, nil
+				f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+					return workerstate.NextRefusal{Reason: api.WorkerRoundNextRefusedSpendLimit}, nil
 				}
 				f.instruct(t, "after-stop", "new direction")
 			}
@@ -991,8 +992,8 @@ func TestAWithdrawalFinishesHoweverItsRoundSettles(t *testing.T) {
 			}
 			f.q = NewSQLServices(f.db, 4).Queue
 			f.records = workerrecords.New(f.db)
-			SetSettlementContinuation(f.q, f.records, func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-				return "", nil
+			SetSettlementContinuation(f.q, f.records, func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+				return workerstate.NextRefusal{}, nil
 			})
 			_, err := f.q.RecoverExpiredClaims(t.Context())
 			testutil.FailErr(t, "recover after the restart", err)
@@ -1146,6 +1147,13 @@ func TestPersonStopClosesUnstartedWorkerAndKeepsStartedWorkerOpen(t *testing.T) 
 		ctx := t.Context()
 		f := newSettlementFixture(t, 1)
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-asked"}, nil)
+		_, putErr := sessiondecisions.NewSQL(f.db).Put(ctx, api.WorkerDecisionRequest{
+			ChildSessionID: claimed.ChildSessionID,
+			WorkerID:       claimed.ID,
+			Question:       "Choose the contract",
+			Options:        []string{"A", "B"},
+		})
+		testutil.FailErr(t, "put decision", putErr)
 		won, err := f.q.Complete(ctx, claimed, api.WorkerResult{
 			Status:  string(api.WorkerSummaryStatusNeedsDecision),
 			Summary: "Waiting for a decision",
@@ -1194,6 +1202,7 @@ func TestSecondStopWithFirstJobIDStopsFollowingRound(t *testing.T) {
 			f.fence(t)
 			f.instruct(t, "after-stop", "continue with round 2")
 			f.settleStopped(t)
+			testutil.FailErr(t, "deliver job-1", f.q.MarkOutcomeDelivered(ctx, "job-1"))
 
 			nextJobID := NextRoundJobID("job-1")
 			claimedNext, err := f.q.ClaimNext(ctx, ClaimRequest{
