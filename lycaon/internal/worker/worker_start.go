@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -123,7 +124,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
 		return PreparedStart{}, err
 	}
-	if err := s.checkWorkspace(identity.AgentType, home); err != nil {
+	if err := s.checkWorkspace(ctx, identity.AgentType, home); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := checkTaskBaseFolders(ctx, s.deps, tctx, scope); err != nil {
@@ -177,17 +178,17 @@ func (s *WorkerStarts) identify(ctx context.Context, req StartRequest) (workerad
 	if _, err := s.deps.Agents.Get(identity.AgentType); err != nil {
 		return identity, &toolrejection.ToolReject{
 			Code: policycode.WorkerTypeUnavailable,
-			Data: map[string]any{"agent_type": identity.AgentType, "reason": "unknown_agent_type"},
+			Data: map[string]any{"agent_type": identity.AgentType, "reason": "unknown_agent_type", "workflow_allowed_agents": toolpolicy.StartableAgents(ctx)},
 		}
 	}
 	return identity, s.deps.Coordination.Check(ctx, req.tctx.Identity.SessionID, req.tctx.ProfileID(), identity.AgentType)
 }
 
-func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScope) error {
+func (s *WorkerStarts) checkWorkspace(ctx context.Context, agentType string, home project.ProjectScope) error {
 	if !home.HasRoots && !prompts.AgentRunsWithoutWorkspace(agentType) {
 		return &toolrejection.ToolReject{
 			Code: policycode.WorkerWorkspaceRequired,
-			Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required"},
+			Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required", "workflow_allowed_agents": toolpolicy.StartableAgents(ctx)},
 		}
 	}
 	if agentdef.DeclaresAny(agentType, agentdef.CapabilityExternal) && s.deps.WebSearchEnabled != nil && !s.deps.WebSearchEnabled() {

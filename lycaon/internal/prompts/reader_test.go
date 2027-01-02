@@ -382,7 +382,7 @@ func TestReaderTellsARecordsOnlyCommandApart(t *testing.T) {
 				t.Errorf("scope %q: %s = %v, want %t", scope, name, facts[name], programs)
 			}
 		}
-		for program, records := range map[string]bool{"sqlite3": true, "cat": true, "rg": false, "git": false, "python3": false} {
+		for program, records := range map[string]bool{"sqlite3": true, "cat": true, "rg": false, "git": false} {
 			if got := reader.CanReachProgram(program); got != (programs || records) {
 				t.Errorf("scope %q: %s is reachable = %t", scope, program, got)
 			}

@@ -28,6 +28,18 @@ func stateRefusals() []stateRefusal {
 	return []stateRefusal{
 		{code: policycode.PolicyContextChanged, state: "folder entered", tool: "command", data: map[string]any{"path": "src/one.go"}},
 		{code: policycode.PolicyContextChanged, state: "too many folders", tool: "command", data: map[string]any{"path": "src/one.go", "reason": "scope_limit", "count": 70, "limit": 64}, names: []string{"70", "64"}},
+		{code: policycode.SubmitVerdictReviewRequired, state: "not started", tool: "command", role: "coordinator", data: map[string]any{"reason": "review_not_started", "workflow_work_id": "review/skeptic", "agent_type": "skeptic"}, names: []string{"review/skeptic"}},
+		{code: policycode.SubmitVerdictReviewRequired, state: "running", tool: "command", role: "coordinator", data: map[string]any{"reason": "review_running", "workflow_work_id": "question/c1"}, names: []string{"question/c1"}},
+		{code: policycode.WorkerTypeUnavailable, state: "others can start", tool: "command", role: "coordinator", data: map[string]any{"agent_type": "gone", "workflow_allowed_agents": []string{"repo-researcher"}}, names: []string{"gone", "repo-researcher"}},
+		{code: policycode.WorkerTypeUnavailable, state: "none can start", tool: "command", role: "coordinator", data: map[string]any{"agent_type": "gone"}, names: []string{"gone"}},
+		{code: policycode.WorkerWorkspaceRequired, state: "one runs without a folder", tool: "command", role: "coordinator", data: map[string]any{"agent_type": "implementer", "workflow_allowed_agents": []string{"web-researcher"}}, names: []string{"implementer", "web-researcher"}},
+		{code: policycode.WorkerWorkspaceRequired, state: "none runs without a folder", tool: "command", role: "coordinator", data: map[string]any{"agent_type": "implementer"}, names: []string{"implementer"}},
+		{code: policycode.CoordinatorReadOutsideScope, state: "limited step", tool: "command", role: "coordinator", data: map[string]any{"path": "src/one.go", "patterns_list": "- `docs/**`"}, names: []string{"src/one.go", "docs/**"}},
+		{code: policycode.CoordinatorReadOutsideScope, state: "recovery data", tool: "command", role: "coordinator", data: map[string]any{"path": "src/one.go", "patterns_list": ""}, names: []string{"src/one.go"}},
+		{code: policycode.CwdScratchNotVerification, state: "scratch", tool: "command", data: map[string]any{"cwd": "$scratch/a"}, names: []string{"$scratch/a"}},
+		{code: policycode.ToolResultTooLarge, state: "pages left out", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "unpaginated_survey", "unpaginated_survey": true, "missing_args": "offset"}, names: []string{"900", "100", "offset"}},
+		{code: policycode.ToolResultTooLarge, state: "structured", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "structured_spill_cap"}, names: []string{"900", "100"}},
+		{code: policycode.ToolResultTooLarge, state: "text", tool: "command", data: map[string]any{"bytes": 900, "cap": 100, "execution_outcome": "completed", "reason": "opaque_overflow", "opaque_overflow": true}, names: []string{"900", "100"}},
 	}
 }
 
