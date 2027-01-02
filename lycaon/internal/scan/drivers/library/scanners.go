@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fatih/semgroup"
@@ -111,8 +112,15 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	capabilities := scalibrCapabilities()
 	plugins = plugin.FilterByCapabilities(plugins, capabilities)
 
+	files, err := newDependencyFiles(plugins, pluginCfg)
+	if err != nil {
+		return nil, fmt.Errorf("scalibr readers: %w", err)
+	}
+
 	cfg := &scalibr.ScanConfig{
 		Plugins:      plugins,
+		// Chooses no reader: it sees each file that the scan considers.
+		ExtractorOverride: files.observe,
 		ScanRoots:    scalibrfs.RealFSScanRoots(projectDir),
 		UseGitignore: true,
 		Capabilities: capabilities,
@@ -143,10 +151,11 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	}
 	findings, unmatched := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
 	return &scanoutput.Result{
+		ScannedPaths:  files.considered,
 		FindingsCount: len(findings),
 		Categories:    s.Categories(),
 		Findings:      findings,
-		Warnings:      append(gaps, unmatched...),
+		Warnings:      slices.Concat(gaps, files.unread.gaps(), unmatched),
 	}, nil
 }
 
@@ -337,6 +346,8 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	}
 	return &scanoutput.Result{
 		SecretIdentities: identities,
+		// Each target was read or has a gap. Without named files nobody listed them.
+		ScannedPaths:     slices.Clone(req.Paths),
 		FindingsCount:    len(findings),
 		Categories:       g.Categories(),
 		Findings:         findings,

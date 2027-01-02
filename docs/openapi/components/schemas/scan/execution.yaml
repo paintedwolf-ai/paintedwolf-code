@@ -320,9 +320,10 @@ components:
       type: string
       description: >-
         Analysis diagnostics.
-        target_unscanned is a coverage gap: the engine failed on a target
-        (timeout, out of memory, an internal error) so that target was never
-        analyzed, and its absence from the findings proves nothing.
+        target_unscanned is a coverage gap: the target could not be read, the
+        engine failed on it (timeout, out of memory, an internal error) or has
+        no reader for its kind, so it was never analyzed, and its absence from
+        the findings proves nothing.
         source_moved is a coverage gap: the file changed while the engine
         read the tree, so its findings describe neither the generation the
         scan is bound to nor the tree as it is now.

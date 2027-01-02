@@ -3,6 +3,7 @@ package library_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,9 +43,9 @@ func TestSecretScanNamesWhatItCannotRead(t *testing.T) {
 		testutil.FailErr(t, "lock "+locked, os.Chmod(path, 0))
 		t.Cleanup(func() { _ = os.Chmod(path, info.Mode()) })
 	}
-	for name, tc := range map[string]struct{ targets, want []string }{
-		"whole folder": {nil, []string{"open/locked.env", "shut"}},
-		"named files":  {files, []string{"open/locked.env", "shut/inner.env"}},
+	for name, tc := range map[string]struct{ targets, want, read []string }{
+		"whole folder": {nil, []string{"open/locked.env", "shut"}, nil},
+		"named files":  {files, []string{"open/locked.env", "shut/inner.env"}, []string{"open/keys.env"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, err := newGitleaksScanner(t).Run(t.Context(), scan.ScanRequest{ProjectDir: project, Paths: tc.targets})
@@ -62,6 +63,9 @@ func TestSecretScanNamesWhatItCannotRead(t *testing.T) {
 			}
 			if !slices.Equal(unread, tc.want) {
 				t.Errorf("unread = %v, want %v", unread, tc.want)
+			}
+			if read := slices.Collect(maps.Keys(result.ReadFiles())); !slices.Equal(read, tc.read) {
+				t.Errorf("read files = %v, want %v", read, tc.read)
 			}
 		})
 	}

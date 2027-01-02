@@ -47,7 +47,7 @@ func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contrac
 	}
 	var baseFindings []api.SecurityFinding
 	if err == nil {
-		baseFindings, err = r.baseFindings(ctx, job, targets)
+		baseFindings, err = r.baseFindings(ctx, job, contract, targets)
 	}
 	if err != nil {
 		var unavailable *baseComparisonUnavailable
@@ -106,15 +106,16 @@ func baseTargets(ctx context.Context, store *sourcesnapshot.Store, base sourcesn
 
 // cacheCurrentFindings retains results while their verified source versions exist.
 func (r *Runner) cacheCurrentFindings(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, result *scanoutput.Result) {
-	if r.Snapshots == nil || !explicitTargets(contract) || job.ExecutionFingerprint == "" || job.SourceCaptureQuality != string(sourcesnapshot.CaptureExact) {
+	fingerprint := fileCacheKey(job, contract)
+	if r.Snapshots == nil || !explicitTargets(contract) || fingerprint == "" || job.SourceCaptureQuality != string(sourcesnapshot.CaptureExact) {
 		return
 	}
-	if err := r.cacheSnapshotFindings(ctx, job, fileFindingCache(result)); err != nil {
+	if err := r.cacheSnapshotFindings(ctx, job, fingerprint, fileFindingCache(result)); err != nil {
 		slog.WarnContext(ctx, "cache current scan findings", "scan_id", job.ID, "error", err)
 	}
 }
 
-func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, cached map[string][]api.SecurityFinding) error {
+func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, fingerprint string, cached map[string][]api.SecurityFinding) error {
 	if len(cached) == 0 {
 		return nil
 	}
@@ -123,7 +124,7 @@ func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, c
 		return err
 	}
 	root := snapshotRoot(snapshot, job.CanonicalPath)
-	writer := fileFindingCacheWriter{runner: r, fingerprint: job.ExecutionFingerprint, cached: cached}
+	writer := fileFindingCacheWriter{runner: r, fingerprint: fingerprint, cached: cached}
 	// A one-file delta reads one manifest entry, even in a repository with millions.
 	for rel := range cached {
 		entry, found, err := r.Snapshots.Lookup(ctx, job.SourceSnapshotID, root, rel)
