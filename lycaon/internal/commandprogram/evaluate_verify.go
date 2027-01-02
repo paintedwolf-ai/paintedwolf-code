@@ -131,34 +131,54 @@ func (u *upstreamStages) settle(ctx context.Context) (status int, stopped bool, 
 	return status, stageErr != nil || settleErr != nil || !out.Complete, nil //nolint:nilerr // The check is told that its input stopped.
 }
 
-// lastingWriter keeps accepting output after its reader stops, so a later
-// stage that needs no more input cannot end or change a check.
-type lastingWriter struct {
+// checkOutput passes a check's output on. It keeps accepting output after its
+// reader stops, so a later stage that needs no more input cannot end or change
+// a check.
+type checkOutput struct {
 	mu     sync.Mutex
 	w      io.Writer
+	second io.Writer
 	closed bool
+	// taken counts what the reader took.
+	taken int64
 }
 
-func (l *lastingWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		return len(p), nil
+func (o *checkOutput) Write(p []byte) (int, error) {
+	_, _, err := o.pass(p)
+	if err != nil {
+		return 0, err
 	}
-	n, err := l.w.Write(p)
-	if errors.Is(err, ErrConsumerClosed) {
-		l.closed = true
-		return len(p), nil
-	}
-	return n, err
+	return len(p), nil
 }
 
-func (r *CheckRun) output(w io.Writer) io.Writer {
-	lasting := &lastingWriter{w: w}
-	if r.Output == nil {
-		return lasting
+// pass reports how many bytes the reader took and where they start in its
+// stream, or in this output when the stream keeps no place.
+func (o *checkOutput) pass(p []byte) (taken int, start int64, err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	start = o.taken
+	if !o.closed {
+		if located, ok := o.w.(LocatedWriter); ok {
+			taken, start, err = located.WriteLocated(p)
+		} else {
+			taken, err = o.w.Write(p)
+		}
+		o.taken += int64(taken)
+		if errors.Is(err, ErrConsumerClosed) {
+			o.closed, err = true, nil
+		}
+		if err != nil {
+			return taken, start, err
+		}
 	}
-	return io.MultiWriter(lasting, r.Output)
+	if o.second != nil {
+		_, err = o.second.Write(p)
+	}
+	return taken, start, err
+}
+
+func (r *CheckRun) output(w io.Writer) *checkOutput {
+	return &checkOutput{w: w, second: r.Output}
 }
 
 // verifyCommand runs one verify command on behalf of a frame.
@@ -271,13 +291,20 @@ func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int
 		return 2, true, errors.New("a piped check has no pipeline to judge")
 	}
 	output := judged.output(f.io.streams.Output)
+	shown, _ := f.io.streams.Output.(SourceMappingRecorder)
+	lines := NewInputProjection(ctx, f.io.streams.Input, f.e.ports.Memory)
+	defer lines.Close()
+	var read int64
 	buffer := make([]byte, 32<<10)
 	for {
 		n, err := readContext(ctx, f.io.streams.Input, buffer)
 		if n > 0 {
-			if _, writeErr := output.Write(buffer[:n]); writeErr != nil {
+			taken, start, writeErr := output.pass(buffer[:n])
+			if writeErr != nil {
 				return 1, true, writeErr
 			}
+			lines.Copied(read, start, int64(taken))
+			read += int64(n)
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -297,7 +324,7 @@ func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int
 	defer unblock()
 	status, stopped, err := f.upstream.settle(ctx)
 	endReading(ctx, f.upstream.reading)
-	return status, stopped, err
+	return status, stopped, errors.Join(err, lines.Record(shown))
 }
 
 // runText runs the check's own command text as a program of its own: from

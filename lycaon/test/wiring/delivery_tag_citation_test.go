@@ -107,6 +107,53 @@ func TestDeliveryTagsStateCoverageThroughTheRealPath(t *testing.T) {
 	}
 }
 
+// A check passes its input on, so a read that ends in verify proves the lines
+// that the same read proves without it, and the host takes a citation of them.
+func TestAVerifiedReadProvesItsLines(t *testing.T) {
+	reads := []struct{ command, lines string }{
+		{"cat -n notes.txt | verify", "notes.txt:1-2"},
+		{"echo first; cat -n lines.txt | sed -n '2,3p' | verify", "lines.txt:2-3"},
+		{"cat -n body.txt | verify | sed -n '3,4p'", "body.txt:3-4"},
+	}
+	shown := make([]string, len(reads))
+	var steps []CitableStep
+	for i := range reads {
+		step := CitableStep{Command: reads[i].command}
+		if i > 0 {
+			step.Text = func(req modelcall.CompletionRequest) string {
+				shown[i-1] = newestToolContent(req)
+				return ""
+			}
+		}
+		steps = append(steps, step)
+	}
+	script := &CitableScriptLLM{Steps: append(steps, CitableStep{Text: func(req modelcall.CompletionRequest) string {
+		shown[len(reads)-1] = newestToolContent(req)
+		return "The second note stands in [notes.txt:2], and bravo in [lines.txt:2]."
+	}})}
+	h, session := deliveryTagSession(t, script)
+	_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), session, "read the files")
+	testutil.FailErr(t, "prompt", err)
+	for i, read := range reads {
+		if tags := deliveryTagRE.FindAllStringSubmatch(shown[i], -1); len(tags) != 1 || tags[0][2] != read.lines {
+			t.Errorf("%s shows lines %q, want %s: %s", read.command, tags, read.lines, shown[i])
+		}
+	}
+	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), session)
+	testutil.FailErr(t, "read messages", err)
+	traced := map[string]string{}
+	for _, msg := range msgs {
+		if msg.Grounding != nil {
+			for _, cited := range msg.Grounding.CitedEvidence {
+				traced[cited.Path] = string(cited.Verdict)
+			}
+		}
+	}
+	if traced["notes.txt"] != "traced" || traced["lines.txt"] != "traced" {
+		t.Errorf("verdicts of the citations = %v", traced)
+	}
+}
+
 // `cat -n` keeps counting across files, so a later file's printed numbers are not its
 // lines. Its tag states the real range, and a coordinate inside that range is refused
 // until an excerpt verifies it. The script's second answer is reached only by that refusal.
