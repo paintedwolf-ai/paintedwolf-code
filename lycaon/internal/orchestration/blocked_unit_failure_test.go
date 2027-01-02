@@ -143,7 +143,7 @@ func TestFanOutBlockedUnitFailsRunAndCarriesReason(t *testing.T) {
 	workers := &recordingDispatchWorkers{
 		MemoryTopologyWorkers: NewMemoryTopologyWorkers(),
 		onDispatch: func(workID string) (api.LegStatus, string) {
-			if workID == "subtask_1" {
+			if workID == fanOutSubtaskKey(1) {
 				return api.LegStatusFailed, blocker
 			}
 			return api.LegStatusComplete, "ok"

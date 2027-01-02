@@ -134,6 +134,7 @@ func newUnitStateFixture(t *testing.T) *unitStateFixture {
 
 	records := workerrecords.New(sqlDB)
 	services := worker.NewSQLServices(sqlDB, 4)
+	worker.SetSettlementContinuation(services.Queue, records, nil)
 	services.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	overrides := map[string]func(*api.WorkerTask){}
 	tasks := &stubTaskReads{
