@@ -347,7 +347,7 @@ func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID s
 	if err != nil {
 		return err
 	}
-	lock, err := s.lockPromotion(ctx, task)
+	lock, err := s.landings().lock(ctx, task)
 	if err != nil {
 		return fmt.Errorf("acquire promote lock: %w", err)
 	}
@@ -374,7 +374,7 @@ func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID s
 		return err
 	}
 	if kept {
-		if err := s.removeLandingRecord(commitCtx, task); err != nil {
+		if err := s.landings().removeRecord(commitCtx, task); err != nil {
 			slog.WarnContext(ctx, "merge journal of a given up change kept", "job_id", jobID, "err", err)
 		}
 	}

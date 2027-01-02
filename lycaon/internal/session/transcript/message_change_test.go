@@ -47,7 +47,7 @@ func TestTranscriptChangesKeepWhatWasStoredMeanwhile(t *testing.T) {
 		"screening": {row: pass,
 			write: func(svc *Service, sessionID string, read api.Message) error {
 				svc.SetRedactor(redactPassed)
-				_, err := secretSweep{Service: svc, root: sessionID, generation: 1}.rescreenStoredMessage(ctx, sessionID, read)
+				_, err := secretSweep{service: svc, root: sessionID, generation: 1}.rescreenStoredMessage(ctx, sessionID, read)
 				return err
 			},
 			want: func(msg api.Message) bool { return msg.Content == "[REDACTED]" }},
