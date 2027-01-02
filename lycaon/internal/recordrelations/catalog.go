@@ -289,6 +289,9 @@ type Catalog struct {
 	Relations       map[Name]Entry `yaml:"relations"`
 }
 
+// retiredNoEffect is populated by relations.generated.go.
+var retiredNoEffect map[string]bool
+
 // RetiredNoEffect reports whether a released tool is explicitly declared as
 // having no successor effect (its denial and grant translate to nothing).
 func RetiredNoEffect(tool string) bool {
