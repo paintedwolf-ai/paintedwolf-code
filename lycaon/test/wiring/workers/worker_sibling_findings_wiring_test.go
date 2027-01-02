@@ -69,6 +69,8 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 	testutil.FailErr(t, "create child b", err)
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
+	_, err = h.Workers.Queue.Branches.ClaimWorkerBranch(ctx, taskB.ID)
+	testutil.FailErr(t, "claim branch b", err)
 
 	summary := "config resolver lives in internal/config/resolve.go:1"
 	_, err = findingstest.Over(h.DB, findings.NewSQLStore(h.DB)).Append(ctx, parent.ID, taskA.ID, summary, "internal/config/resolve.go:1", "")

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -279,6 +281,11 @@ func runBashArgv(t *testing.T, bashPath, program string) []string {
 	t.Helper()
 	script := `echo() { for __a in "$@"; do printf '%s\0' "$__a"; done; }; ` + program
 	cmd := exec.Command(bashPath, "-c", script)
+	locale := "C.UTF-8"
+	if runtime.GOOS == "darwin" {
+		locale = "en_US.UTF-8"
+	}
+	cmd.Env = append(os.Environ(), "LC_ALL="+locale, "LANG="+locale)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

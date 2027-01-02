@@ -95,6 +95,12 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 	testutil.FailErr(t, "link out", os.Symlink(outside, filepath.Join(f.dir, "leads-out")))
 
 	handed := []string{"$scratch/first.md", "${scratch}/second.md", "@scratch/third.md", filepath.Join(own, "fourth.md"), "$scratch/folder"}
+	existingNamed := []string{
+		".", "main.go", "nested/AGENTS.md",
+		filepath.Join(f.dir, "written", "AGENTS.md"),
+		"@library/deep/AGENTS.md", "$root_library/named/AGENTS.md",
+		filepath.Join(outside, "notes.md"),
+	}
 	named := []string{
 		".", "main.go", "absent/new.go", "nested/*.go", "**/*.go", "main.go/part", "leads-out/notes.md", "../beside.go",
 		filepath.Join(f.dir, "written", "new.go"), filepath.Join(f.dir, "written", "*.go"),
@@ -108,8 +114,10 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 		t.Run(agent, func(t *testing.T) {
 			f.t = t
 			mode := "read"
+			agentNamed := existingNamed
 			if writes, _ := prompts.AgentMutationCapable(agent); writes {
 				mode = "write"
+				agentNamed = named
 			}
 			canOpen, known := prompts.AgentCanOpenFiles(agent)
 			passesFiles := !known || canOpen
@@ -120,8 +128,8 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 			}
 			brief := encoded(map[string]any{"goal": "Look", "done_when": []string{"Looked"}, "context_refs": handed})
 			const most = 12 // entries of one list
-			files := slices.Collect(slices.Chunk(slices.Concat(handed, named), most))
-			scopes := slices.Collect(slices.Chunk(slices.Concat(named, produced), most))
+			files := slices.Collect(slices.Chunk(slices.Concat(handed, agentNamed), most))
+			scopes := slices.Collect(slices.Chunk(slices.Concat(agentNamed, produced), most))
 			count := len(scopes)
 			if passesFiles {
 				count = max(len(files), len(scopes))

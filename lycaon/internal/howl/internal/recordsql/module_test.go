@@ -248,7 +248,11 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 		}
 		got := rec.reqs[rel.Name][0].Equal
 		for _, q := range rel.Pins() {
-			if got[q.Column] != "x" && got[q.Column] != int64(1) {
+			if q.Example != "" {
+				if got[q.Column] != q.Example {
+					t.Errorf("%s example did not pass %s=%q: %v", rel.Name, q.Column, q.Example, got)
+				}
+			} else if got[q.Column] != "x" && got[q.Column] != int64(1) {
 				t.Errorf("%s example did not pass %s: %v", rel.Name, q.Column, got)
 			}
 		}

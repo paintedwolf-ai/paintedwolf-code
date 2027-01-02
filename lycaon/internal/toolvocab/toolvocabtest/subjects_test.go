@@ -94,10 +94,10 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		invalid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "invalid-edit-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Call `request_tools(need=\"secret_generate\")`.",
+			Text:    "Call `request_tools(need=\"terminal_close\")`.",
 		})
 		if len(invalid) == 0 {
-			t.Fatal("expected request_tools(need=\"secret_generate\") to fail when secret_generate is not in Requestable()")
+			t.Fatal("expected request_tools(need=\"terminal_close\") to fail when terminal_close is not in Requestable()")
 		}
 
 		noLoaderAuth := toolvocabtest.AuthorityFromReaderAndMetas(coordAskReader, nil, nil)
@@ -688,45 +688,42 @@ func TestDeferredTaskSpawnAllowlistMatchesPostLoadRequestAndNoProjectionFailsClo
 	}
 	preAuth, err := toolvocabtest.ResolveCoordinatorTurnAuthority(t.Context(), spec)
 	testutil.FailErr(t, "pre-load coordinator authority", err)
-	if slicesContains(preAuth.Reader.Offered(), "task") || !slicesContains(preAuth.Reader.Requestable(), "task") {
-		t.Fatalf("expected task deferred on pre-load observe_investigate Ask turn, offered=%v requestable=%v", preAuth.Reader.Offered(), preAuth.Reader.Requestable())
+	if slicesContains(preAuth.Reader.Offered(), "fetch_url") || !slicesContains(preAuth.Reader.Requestable(), "fetch_url") {
+		t.Fatalf("expected fetch_url deferred on pre-load observe_investigate Ask turn, offered=%v requestable=%v", preAuth.Reader.Offered(), preAuth.Reader.Requestable())
 	}
 
 	postSpec := spec
-	postSpec.Loaded = map[string]bool{"task": true}
+	postSpec.Loaded = map[string]bool{"fetch_url": true}
 	postAuth, err := toolvocabtest.ResolveCoordinatorTurnAuthority(t.Context(), postSpec)
 	testutil.FailErr(t, "post-load coordinator authority", err)
-	if !slicesContains(postAuth.Reader.Offered(), "task") {
-		t.Fatalf("expected task callable on post-load request, offered=%v", postAuth.Reader.Offered())
+	if !slicesContains(postAuth.Reader.Offered(), "fetch_url") {
+		t.Fatalf("expected fetch_url callable on post-load request, offered=%v", postAuth.Reader.Offered())
 	}
-	postTaskSchema := postAuth.Schemas["task"]
-	if !reflect.DeepEqual(preAuth.PostLoadSchemas["task"], postTaskSchema) {
-		t.Fatalf("pre-load deferred task projection disagreed with actual post-load request schema")
-	}
-	if !toolschema.SchemaAcceptsEnumValue(postTaskSchema, "agent_type", "path-explorer") || toolschema.SchemaAcceptsEnumValue(postTaskSchema, "agent_type", "implementer") {
-		t.Fatalf("expected post-load task schema to admit path-explorer and prune implementer")
+	postFetchSchema := postAuth.Schemas["fetch_url"]
+	if !reflect.DeepEqual(preAuth.PostLoadSchemas["fetch_url"], postFetchSchema) {
+		t.Fatalf("pre-load deferred fetch_url projection disagreed with actual post-load request schema")
 	}
 
 	projectedCtx := toolvocabtest.ClaimEvaluationContext{
 		Catalog: catalog, Prunable: prunable, Vocab: vocab, Self: preAuth,
 		SessionMode: api.SessionModeAsk, Posture: api.SessionPostureBuild,
 	}
-	admittedProse := `Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before calling ` + "`task(agent_type=\"path-explorer\", …)`" + `.`
+	admittedProse := `Load ` + "`fetch_url`" + ` via ` + "`request_tools(need=\"fetch_url\")`" + ` before calling ` + "`fetch_url(url=\"https://example.com\", …)`" + `.`
 	if got := toolvocabtest.EvaluateClaimBlock(projectedCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-task-admitted-agent", Subject: toolvocabtest.SubjectSelfNow(), Text: admittedProse,
+		Label: "deferred-fetch-url-admitted", Subject: toolvocabtest.SubjectSelfNow(), Text: admittedProse,
 	}); len(got) > 0 {
-		t.Fatalf("expected admitted post-load task(agent_type=\"path-explorer\") to pass, got %+v", got)
+		t.Fatalf("expected admitted post-load fetch_url(url=...) to pass, got %+v", got)
 	}
 
-	for _, prunedTaskProse := range []string{
-		`Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before calling ` + "`task(agent_type=\"implementer\", …)`" + `.`,
-		`Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before setting ` + "`task.agent_type=\"implementer\"`" + `.`,
+	for _, invalidFetchProse := range []string{
+		`Load ` + "`fetch_url`" + ` via ` + "`request_tools(need=\"fetch_url\")`" + ` before calling ` + "`fetch_url(nonexistent_field=\"x\", …)`" + `.`,
+		`Load ` + "`fetch_url`" + ` via ` + "`request_tools(need=\"fetch_url\")`" + ` before setting ` + "`fetch_url.nonexistent_field=\"x\"`" + `.`,
 	} {
 		got := toolvocabtest.EvaluateClaimBlock(projectedCtx, toolvocabtest.ClaimBlock{
-			Label: "deferred-task-pruned-implementer", Subject: toolvocabtest.SubjectSelfNow(), Text: prunedTaskProse,
+			Label: "deferred-fetch-url-invalid-field", Subject: toolvocabtest.SubjectSelfNow(), Text: invalidFetchProse,
 		})
-		if !hasViolationClaim(got, "agent_type") {
-			t.Fatalf("expected pruned implementer agent_type to fail for %q, got %+v", prunedTaskProse, got)
+		if !hasViolationClaim(got, "nonexistent_field") {
+			t.Fatalf("expected unknown field to fail for %q, got %+v", invalidFetchProse, got)
 		}
 	}
 
@@ -734,13 +731,13 @@ func TestDeferredTaskSpawnAllowlistMatchesPostLoadRequestAndNoProjectionFailsClo
 	noProjCtx.Self = toolvocabtest.AuthorityFromReaderAndMetas(preAuth.Reader, preAuth.ProgramReach, preAuth.Metas)
 	if got := toolvocabtest.EvaluateClaimBlock(noProjCtx, toolvocabtest.ClaimBlock{
 		Label: "no-projection-loader-only", Subject: toolvocabtest.SubjectSelfNow(),
-		Text: `Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + `.`,
+		Text: `Load ` + "`fetch_url`" + ` via ` + "`request_tools(need=\"fetch_url\")`" + `.`,
 	}); len(got) > 0 {
 		t.Fatalf("expected loader-only instruction to pass without post-load projections, got %+v", got)
 	}
 	for _, uncertified := range []string{
 		admittedProse,
-		`Load ` + "`task`" + ` via ` + "`request_tools(need=\"task\")`" + ` before setting ` + "`task.agent_type`" + `.`,
+		`Load ` + "`fetch_url`" + ` via ` + "`request_tools(need=\"fetch_url\")`" + ` before setting ` + "`fetch_url.url`" + `.`,
 	} {
 		if got := toolvocabtest.EvaluateClaimBlock(noProjCtx, toolvocabtest.ClaimBlock{
 			Label: "no-projection-uncertified-followup", Subject: toolvocabtest.SubjectSelfNow(), Text: uncertified,

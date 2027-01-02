@@ -21,7 +21,7 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 		"cat -n FILE":                          toolvocabtest.BacktickCommandForm,
 		"--max-time":                           toolvocabtest.BacktickCommandForm,
 		"capability_request.host_resources":    toolvocabtest.BacktickSchemaToken,
-		"next_worker_done":                     toolvocabtest.BacktickSchemaToken,
+		"viewport":                             toolvocabtest.BacktickSchemaToken,
 		"[read#3]":                             toolvocabtest.BacktickHandleOrRoot,
 		"leg-a:command#1:42":                   toolvocabtest.BacktickHandleOrRoot,
 		"retry.go:7-9":                         toolvocabtest.BacktickHandleOrRoot,

@@ -237,8 +237,10 @@ func (b *rootBinder) coveredByMoves(ctx context.Context, effects []sourceledger.
 		return nil, err
 	}
 	covered := make(map[string]bool, 2*len(unchanged))
-	for move := range unchanged {
-		covered[move.From], covered[move.To] = true, true
+	for move, same := range unchanged {
+		if same {
+			covered[move.From], covered[move.To] = true, true
+		}
 	}
 	return covered, nil
 }

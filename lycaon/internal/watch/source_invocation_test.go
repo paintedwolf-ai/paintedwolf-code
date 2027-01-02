@@ -34,7 +34,7 @@ func BindSourceInvocations(t *testing.T, database db.ReadHandle, projectID, owne
 	testutil.FailErr(t, "settle tool plan", err)
 	testutil.FailErr(t, "project tool plan", st.Transcript.AppendMessages(ctx, run.SessionID, api.Message{ID: out.MessageID, Role: api.MessageRoleAssistant, Content: out.Content}))
 	recorder := invocation.NewSQLRecorder(database)
-	for _, call := range []struct{ id, tool string }{{"write", "write"}, {"format", "command"}, {"delegate", "task"}} {
+	for _, call := range []struct{ id, tool string }{{"write", "command"}, {"format", "command"}, {"delegate", "command"}} {
 		contract, ok := toolcontract.Lookup(call.tool)
 		if !ok {
 			t.Fatalf("unknown tool %s", call.tool)

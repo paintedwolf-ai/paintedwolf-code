@@ -93,8 +93,9 @@ func (f Fixture) hostFacts(ctx context.Context, sess *api.Session) (prompts.Host
 			host.Schemas = view.ToolSchemas
 		}
 	}
-	if sess.Mode == api.SessionModeAsk {
-		host.SessionMode = string(api.SessionModeAsk)
+	host.SessionMode = string(sess.Mode)
+	if host.SessionMode == "" {
+		host.SessionMode = string(api.SessionModeAgent)
 	}
 	if f.WebSearch != nil {
 		host.WebSearch = f.WebSearch()

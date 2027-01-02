@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // narrowingState is one stock profile under one combination of the host facts
@@ -48,11 +49,11 @@ func verifyWarmColdSkillSchemaNarrowing(stock *Stock, loaded []skills.Skill, aud
 			}
 		}
 		offered := readerDeclaredOffer(stock.Profiles, profile.ID, nil, all)
-		for _, mode := range []string{"", "ask"} {
+		for _, mode := range api.AllSessionModeValues() {
 			for _, externalHidden := range []bool{false, true} {
 				label := fmt.Sprintf("%s:mode=%q:external_hidden=%t", profile.ID, mode, externalHidden)
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					SessionMode:           mode,
+					SessionMode:           string(mode),
 					Profiles:              stock.Profiles,
 					Schemas:               stock.Schemas,
 					RootCount:             1,

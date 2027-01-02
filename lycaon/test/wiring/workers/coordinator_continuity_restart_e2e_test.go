@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -56,6 +57,8 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		runID         string
 		askPhaseID    string
 		compactedGen  int
+		beforeGen     int
+		dbFile        string
 	)
 
 	// Phase 1 runs in its own synchronous subtest so BuildForTestAt's t.Cleanup(app.Close)
@@ -124,7 +127,10 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		st := sessionstore.NewSQL(h1.DB)
 		beforeSess, err := st.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "read pre-compaction session", err)
-		beforeGen := beforeSess.CompactionGeneration
+		beforeGen = beforeSess.CompactionGeneration
+		var seq int
+		var name string
+		testutil.FailErr(t, "locate sqlite db path", h1.DB.QueryRowContext(ctx, "PRAGMA database_list").Scan(&seq, &name, &dbFile))
 		bigBody := strings.Repeat("subsystem audit observation payload with distinct repository findings\n", 550)
 		seedMsgs := make([]api.Message, 0, 44)
 		for i := range 22 {
@@ -253,6 +259,20 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 
 	if t.Failed() {
 		return
+	}
+
+	// Read the final CompactionGeneration persisted by h1 after its full shutdown
+	// (including any background compaction synthesis) and before h2 opens.
+	{
+		closedDB := testdbfixture.OpenPath(t, dbFile)
+		stClosed := sessionstore.NewSQL(closedDB)
+		closedSess, err := stClosed.Sessions.Get(t.Context(), sessID)
+		testutil.FailErr(t, "read post-shutdown session", err)
+		testutil.FailErr(t, "close post-shutdown db", closedDB.Close())
+		if closedSess.CompactionGeneration <= beforeGen {
+			t.Fatalf("persisted CompactionGeneration = %d, want > %d", closedSess.CompactionGeneration, beforeGen)
+		}
+		compactedGen = closedSess.CompactionGeneration
 	}
 
 	// Phase 2 opens a fresh harness on the closed stateDir.

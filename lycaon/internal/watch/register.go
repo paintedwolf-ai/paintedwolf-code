@@ -214,13 +214,13 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 
 const standingDraftCursorKey = "_standing_draft"
 
-// DismissedStandingDraft returns the watch ID of a dismissed standing-watch draft
+// DismissedStandingDraft returns the handle of a dismissed standing-watch draft
 // in sessionID with identical normalized conditions, or "" when none matches.
 func (s *Store) DismissedStandingDraft(ctx context.Context, sessionID string, conditions []awaitstore.Condition) (string, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || len(conditions) == 0 {
 		return "", nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT watch_id, conditions_json FROM watch_registrations
+	rows, err := s.db.QueryContext(ctx, `SELECT handle, conditions_json FROM watch_registrations
 		WHERE session_id = ? AND terminal_outcome = 'dismissed'
 		  AND (standing_draft IS NOT NULL OR json_extract(cursors_json, '$._standing_draft') IS NOT NULL)
 		ORDER BY seq DESC`,
@@ -230,13 +230,13 @@ func (s *Store) DismissedStandingDraft(ctx context.Context, sessionID string, co
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var watchID, condJSON string
-		if err := rows.Scan(&watchID, &condJSON); err != nil {
+		var handle, condJSON string
+		if err := rows.Scan(&handle, &condJSON); err != nil {
 			return "", err
 		}
 		var stored []awaitstore.Condition
 		if json.Unmarshal([]byte(condJSON), &stored) == nil && StandingConditionsEqual(stored, conditions) {
-			return watchID, nil
+			return handle, nil
 		}
 	}
 	return "", rows.Err()

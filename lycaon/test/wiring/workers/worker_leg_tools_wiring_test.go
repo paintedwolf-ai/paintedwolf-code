@@ -134,6 +134,10 @@ func bindLegToolsJob(t *testing.T, h *wiring.Harness, child *api.Session, agentT
 		Prompt: "Inspect the offered tools.", Brief: "Worker tool catalog fixture.",
 	})
 	testutil.FailErr(t, "bind worker tool catalog job", err)
+	if mode == api.TaskScopeModeWrite {
+		_, err = h.Workers.Queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+		testutil.FailErr(t, "claim worker branch", err)
+	}
 	return jobID
 }
 

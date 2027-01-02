@@ -14,10 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -87,6 +90,14 @@ func verdictPolicies(t *testing.T) (*oar.RuleSet, *oar.GuardPipeline, toolfeedba
 // verdict has none of the lists it repairs.
 func TestTheRepairARefusalOffersReachesAMissingList(t *testing.T) {
 	_, _, plane := verdictPolicies(t)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
+		SessionMode: string(api.SessionModeAgent),
+		Profiles:    profiles,
+		RootCount:   1,
+	}), prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
+	testutil.FailErr(t, "create coordinator reader", err)
 	for _, tc := range []struct {
 		code                       policycode.Code
 		verdict, cited, path, want string
@@ -95,7 +106,7 @@ func TestTheRepairARefusalOffersReachesAMissingList(t *testing.T) {
 		{policycode.SubmitVerdictInventoryUnaccounted, `{"set_asides":[{"reason":"kept"}]}`, `[]`, `$.set_asides[1].scanner`, "SCANNER"},
 		{policycode.SubmitVerdictCitationsRequired, `{"verdict":"APPROVED"}`, `[]`, `$[0].path`, "PATH"},
 	} {
-		ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
+		ctx := curationctx.WithSession(toolreach.WithRequest(t.Context(), reader.Reach()), curationctx.Session{SessionID: t.Name()})
 		reject := toolrejection.AsToolReject(refuseVerdict(&api.WorkflowRun{CurrentPhase: "review"}, tc.code, map[string]any{"reason": "1 of 1 groups"}))
 		reject.Data["open_verdict"] = "open-1"
 		refusal, ok := guidance.RefusalFromError(plane.RejectObservation(ctx, "command", "coordinator", nil, reject))

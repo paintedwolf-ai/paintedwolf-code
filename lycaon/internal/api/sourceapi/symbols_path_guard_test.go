@@ -50,10 +50,16 @@ func TestHandleListProjectSourceSymbolsPreservesLeadingSpacesInPath(t *testing.T
 		t.Fatalf("leading-space path status = %d, want 404 (body=%s)", spacedRec.Code, spacedRec.Body.String())
 	}
 
-	// Whitespace-only path is still rejected as empty.
+	// Whitespace-only path is a literal non-empty path, not trimmed to empty.
 	blankRec := callSymbols("   ")
-	if blankRec.Code != http.StatusBadRequest {
-		t.Fatalf("blank path status = %d, want 400 (body=%s)", blankRec.Code, blankRec.Body.String())
+	if blankRec.Code != http.StatusNotFound {
+		t.Fatalf("whitespace-only path status = %d, want 404 (body=%s)", blankRec.Code, blankRec.Body.String())
+	}
+
+	// Empty path is rejected as missing.
+	emptyRec := callSymbols("")
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("empty path status = %d, want 400 (body=%s)", emptyRec.Code, emptyRec.Body.String())
 	}
 }
 

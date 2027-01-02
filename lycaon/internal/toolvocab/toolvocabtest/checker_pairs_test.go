@@ -42,8 +42,8 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 	testutil.FailErr(t, "backtick vocab", err)
 
 	cmdMeta, _ := schemas.ToolMeta("command")
-	scanMeta, _ := schemas.ToolMeta("scan_query")
-	recallMeta, _ := schemas.ToolMeta("recall")
+	pageActMeta, _ := schemas.ToolMeta("page_act")
+	webSearchMeta, _ := schemas.ToolMeta("web_search")
 	reqMeta, _ := schemas.ToolMeta("request_tools")
 	pageMeta, _ := schemas.ToolMeta("page_open")
 
@@ -54,19 +54,11 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		roProfiles[i].CommandEffects &= roEffects
 	}
 	roCmdSchema := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: true})
-	narrowScanSchema := map[string]any{
+	narrowPageActSchema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"until_complete": map[string]any{"type": "boolean"},
-			"conditions": map[string]any{
-				"type": "array",
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"kind": map[string]any{"type": "string", "enum": []any{"http_ready", "port_ready"}},
-					},
-				},
-			},
+			"page_id": map[string]any{"type": "string"},
+			"action":  map[string]any{"type": "string", "enum": []any{"click", "press"}},
 		},
 	}
 
@@ -108,6 +100,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 			Schemas:     schemas,
 			RootCount:   1,
 			HasGit:      hasGit,
+			WebSearch:   true,
 		}, prompts.TurnProjection{
 			ProfileID:        prompts.CoordinatorProfileID,
 			Plan:             readerLoadedPlan(plan, loaded),
@@ -131,18 +124,18 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		}
 	}
 
-	buildOffered := []string{"command", "recall", "request_tools", "scan_query"}
+	buildOffered := []string{"command", "web_search", "request_tools", "page_act"}
 	buildSchemas := map[string]map[string]any{
 		"command":       cmdMeta.ArgsSchema,
-		"recall":        recallMeta.ArgsSchema,
+		"web_search":    webSearchMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"scan_query":    narrowScanSchema,
+		"page_act":      narrowPageActSchema,
 	}
 	roSchemas := map[string]map[string]any{
 		"command":       roCmdSchema,
-		"recall":        recallMeta.ArgsSchema,
+		"web_search":    webSearchMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"scan_query":    scanMeta.ArgsSchema,
+		"page_act":      pageActMeta.ArgsSchema,
 	}
 
 	return checkerPairFixture{
@@ -176,7 +169,7 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			name:    "a_mention_claims_reach_whatever_its_polarity",
 			ctxVal:  roGitCtx,
 			ctxInv:  roGitCtx,
-			valid:   "Do not call `recall` here.",
+			valid:   "Do not call `web_search` here.",
 			invalid: "Do not call `secret_generate` here.",
 		},
 		{
@@ -184,14 +177,14 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
 			valid:   "Pass `questions` in `command` to ask the user.",
-			invalid: "Call `recall(nonexistent_field=1)` when querying.",
+			invalid: "Call `web_search(nonexistent_field=1)` when querying.",
 		},
 		{
 			name:    "call_argument_enum_admitted_vs_narrowed",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "Call `scan_query(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
-			invalid: "Call `scan_query(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
+			valid:   "Call `page_act(action=\"click\", …)` to interact.",
+			invalid: "Call `page_act(action=\"fill\", …)` to interact.",
 		},
 		{
 			name:    "angle_placeholder_vs_unquoted_output_redirect_on_readonly",
