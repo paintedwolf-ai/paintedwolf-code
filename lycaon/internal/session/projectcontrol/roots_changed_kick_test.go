@@ -259,6 +259,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 			RootCount:             len(roots),
 			ReviewsConfinedWrites: surface.Posture.ReviewsConfinedWrites(),
 			CommandExternalHidden: surface.CommandExternalHidden,
+			SessionMode:           "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "implement",
 			Declared:  true,
@@ -544,7 +545,7 @@ func postureReader(t *testing.T, reviewsConfinedWrites, externalHidden bool) pro
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, ReviewsConfinedWrites: reviewsConfinedWrites, CommandExternalHidden: externalHidden},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, ReviewsConfinedWrites: reviewsConfinedWrites, CommandExternalHidden: externalHidden, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "reader", err)
 	return reader

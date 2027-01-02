@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "REQUEST_DECISION_ADDRESSED_SESSION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: There is no coordinator above this session to answer a decision request.
 what: There is no coordinator above this session to answer a decision request.
 cause: The user addresses this session directly; no coordinator started it.

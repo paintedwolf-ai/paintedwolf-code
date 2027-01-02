@@ -243,7 +243,7 @@ func sameTargetImageAndObservation(img targetImage, obs TargetObservation) bool 
 func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
-	plan := newTargetPlan(pr.targets)
+	plan := newTargetPlan(pr.targets, pr.cfg.ApprovedWritePaths)
 	for _, obs := range preview.TargetObservations {
 		if obs.ExactName {
 			if strings.TrimSpace(pr.targets.roots[obs.Path.RootID]) == "" {

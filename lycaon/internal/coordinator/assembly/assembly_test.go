@@ -131,9 +131,10 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 		t.Fatalf("CompileToolPlan(%s): %v", promoteSurface, err)
 	}
 	promoteReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: promoteSurface,

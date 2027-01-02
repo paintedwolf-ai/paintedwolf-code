@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chmod" && paintedwolf.rejection_code == "CHMOD_S
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chmod
+x-paintedwolf-decided-by: host
 message: chmod rejected setuid, setgid, or sticky bits
 what: chmod rejected special permission bits in mode {{ paintedwolf.mode }}.
 cause: Setuid, setgid and sticky bits are outside this tool’s permitted modes.

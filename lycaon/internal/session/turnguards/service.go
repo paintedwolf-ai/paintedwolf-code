@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -97,7 +96,6 @@ type Service struct {
 	ProgressClosure     *progressclosure.Service
 	surface             Surface
 	workflows           *WorkflowDomains
-	workspaceCheck      workercompletion.WorkspaceChangeChecker
 	repoProvider        repoinfo.Provider
 	toolLister          tools.ToolProfileLister
 	rules               toolpolicy.RuleEvaluator
@@ -124,13 +122,10 @@ func (m *Service) SetSurface(surface Surface) { m.surface = surface }
 func (m *Service) SetMessages(read func(context.Context, string) ([]api.Message, error)) {
 	m.messages = read
 }
-func (m *Service) SetWorkflow(workflow *WorkflowDomains)         { m.workflows = workflow }
-func (m *Service) SetPlanCloseout(checker PlanCloseoutChecker)   { m.planCloseout = checker }
-func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }
-func (m *Service) SetProgress(progress Progress)                 { m.progress = progress }
-func (m *Service) SetWorkspaceCheck(check workercompletion.WorkspaceChangeChecker) {
-	m.workspaceCheck = check
-}
+func (m *Service) SetWorkflow(workflow *WorkflowDomains)          { m.workflows = workflow }
+func (m *Service) SetPlanCloseout(checker PlanCloseoutChecker)    { m.planCloseout = checker }
+func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger)  { m.workerQueue = workers }
+func (m *Service) SetProgress(progress Progress)                  { m.progress = progress }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider)     { m.repoProvider = provider }
 func (m *Service) SetToolMetadata(lister tools.ToolProfileLister) { m.toolLister = lister }
 

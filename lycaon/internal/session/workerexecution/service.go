@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
@@ -66,20 +65,19 @@ type Service struct {
 	Notes         *workeroutcomes.Notes
 	Rejections    *workeroutcomes.PeerRejectionFeed
 
-	sessionStore   Sessions
-	evidenceStore  Evidence
-	workspace      Workspace
-	deliveries     workerdeliveries.Reader
-	gate           Admission
-	guidance       Guidance
-	router         *llm.StaticModelRouter
-	limits         Limits
-	prompts        prompts.PromptTemplateEngine
-	workflowHints  *guidance.HintConfig
-	WorkspaceCheck workercompletion.WorkspaceChangeChecker
-	pipeline       *oar.GuardPipeline
-	decisions      Decisions
-	requestReader  func(ctx context.Context, sess *api.Session, history []api.Message) (prompts.Reader, error)
+	sessionStore  Sessions
+	evidenceStore Evidence
+	workspace     Workspace
+	deliveries    workerdeliveries.Reader
+	gate          Admission
+	guidance      Guidance
+	router        *llm.StaticModelRouter
+	limits        Limits
+	prompts       prompts.PromptTemplateEngine
+	workflowHints *guidance.HintConfig
+	pipeline      *oar.GuardPipeline
+	decisions     Decisions
+	requestReader func(ctx context.Context, sess *api.Session, history []api.Message) (prompts.Reader, error)
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gate Admission, guidance Guidance, limits Limits, router *llm.StaticModelRouter, peers PeerServices) *Service {
@@ -130,8 +128,7 @@ func (m *Service) NextRequestReader(ctx context.Context, sessionID string, histo
 	return m.requestReader(ctx, sess, history)
 }
 func (m *Service) SetDecisions(decisions Decisions) { m.decisions = decisions }
-func (m *Service) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
-	m.WorkspaceCheck = check
+func (m *Service) SetEvaluation(hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.workflowHints = hints
 	m.pipeline = pipeline
 }

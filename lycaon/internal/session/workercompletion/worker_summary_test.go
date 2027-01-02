@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -45,7 +44,7 @@ func workerSummaryEval(t *testing.T, in workercompletion.WorkerSummaryEvalInput)
 	return withWorkerPipeline(t, in)
 }
 
-func TestEvaluateWorkerSummaryWithoutArtifactIsPartial(t *testing.T) {
+func TestEvaluateWorkerSummaryWithoutFileChangesIsComplete(t *testing.T) {
 	msgs := []api.Message{
 		{
 			Role: api.MessageRoleAssistant,
@@ -58,19 +57,13 @@ func TestEvaluateWorkerSummaryWithoutArtifactIsPartial(t *testing.T) {
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer,
 		Report: workercompletion.WorkerCompletionReport{
-			Brief: "```python\ndef main():\n  pass\n```",
+			Brief: "Inspected the file; no change needed.",
 		},
 		ChildMessages: msgs,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
-		t.Fatalf("eval = %+v", eval)
-	}
-	if eval.Grounding.Traced || eval.Grounding.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
-		t.Fatalf("grounding = %+v", eval.Grounding)
-	}
-	if len(eval.Grounding.Checks) == 0 {
-		t.Fatalf("expected grounding checks on partial eval")
+	if eval.Status != "complete" || !eval.HintCode.IsZero() {
+		t.Fatalf("eval = %+v, want complete without refusal", eval)
 	}
 }
 
@@ -98,37 +91,6 @@ func TestEvaluateWorkerSummaryCompleteAfterWrite(t *testing.T) {
 	if !eval.Grounding.Traced {
 		t.Fatalf("grounding = %+v want traced", eval.Grounding)
 	}
-	foundArtifact := false
-	for _, c := range eval.Grounding.Checks {
-		if c.ID == "implementer_artifact" && c.Status == api.CitationGroundingCheckStatusPassed {
-			foundArtifact = true
-		}
-	}
-	if !foundArtifact {
-		t.Fatalf("checks = %+v want implementer_artifact passed", eval.Grounding.Checks)
-	}
-}
-
-func TestEvaluateWorkerSummaryGitDirtyAloneIsPartial(t *testing.T) {
-	dir := t.TempDir()
-	gittest.Run(t, dir, "init")
-	gittest.Run(t, dir, "config", "user.email", "a@b.c")
-	gittest.Run(t, dir, "config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(dir, "game.py"), []byte("x"), 0o644); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
-	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
-		AgentType:      orchestration.ProfileImplementer,
-		Report:         workercompletion.WorkerCompletionReport{Brief: strings.Repeat("def game():\n", 80)},
-		ChildMessages:  nil,
-		ProjectDir:     dir,
-		WorkspaceCheck: checker,
-	}))
-	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
-		t.Fatalf("eval = %+v want partial when no tool activity (workspace was already dirty)", eval)
-	}
 }
 
 func TestEvaluateWorkerSummaryCommandWithDirtyWorkspaceIsComplete(t *testing.T) {
@@ -148,13 +110,11 @@ func TestEvaluateWorkerSummaryCommandWithDirtyWorkspaceIsComplete(t *testing.T) 
 		},
 		{Role: api.MessageRoleTool, Content: "generated 1 file"},
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
-		AgentType:      orchestration.ProfileImplementer,
-		Report:         workercompletion.WorkerCompletionReport{Brief: "Ran code generator; new file landed on disk."},
-		ChildMessages:  msgs,
-		ProjectDir:     dir,
-		WorkspaceCheck: checker,
+		AgentType:     orchestration.ProfileImplementer,
+		Report:        workercompletion.WorkerCompletionReport{Brief: "Ran code generator; new file landed on disk."},
+		ChildMessages: msgs,
+		ProjectDir:    dir,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 	if eval.Status != "complete" {
@@ -162,7 +122,7 @@ func TestEvaluateWorkerSummaryCommandWithDirtyWorkspaceIsComplete(t *testing.T) 
 	}
 }
 
-func TestEvaluateWorkerSummaryCommandWithoutWorkspaceProofIsPartial(t *testing.T) {
+func TestEvaluateWorkerSummaryCommandWithoutWorkspaceChangesIsComplete(t *testing.T) {
 	msgs := []api.Message{
 		{
 			Role: api.MessageRoleAssistant,
@@ -178,20 +138,8 @@ func TestEvaluateWorkerSummaryCommandWithoutWorkspaceProofIsPartial(t *testing.T
 		ChildMessages: msgs,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
-		t.Fatalf("eval = %+v want partial when command ran with no workspace proof", eval)
-	}
-}
-
-func TestEvaluateWorkerSummaryProseOnlyWithoutLedgerIsPartial(t *testing.T) {
-	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
-		AgentType:     orchestration.ProfileImplementer,
-		Report:        workercompletion.WorkerCompletionReport{Brief: "Implemented the handler and added tests."},
-		ChildMessages: nil,
-	}))
-	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
-		t.Fatalf("eval = %+v want partial for prose-only summary", eval)
+	if eval.Status != "complete" || !eval.HintCode.IsZero() {
+		t.Fatalf("eval = %+v want complete without refusal", eval)
 	}
 }
 

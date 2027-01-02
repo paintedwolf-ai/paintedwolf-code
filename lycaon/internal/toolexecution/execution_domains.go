@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 )
 
@@ -138,6 +139,7 @@ type Capabilities struct {
 	localListenGate     tools.LocalListenGate
 	loopbackConnectGate tools.LoopbackConnectGate
 	localNetworkGate    tools.LocalNetworkGate
+	portInventory       hostprocess.PortInventory
 }
 
 // ProcessAuthority reviews execution privilege and host process access.

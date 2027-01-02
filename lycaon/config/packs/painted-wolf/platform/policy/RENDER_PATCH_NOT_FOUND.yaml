@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_PATCH_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:render_view
+x-paintedwolf-decided-by: host
 message: patch target string not found in handle markup
 what: '{{ tool }} could not find old_string in render handle "{{ paintedwolf.handle }}".'
 cause: The exact target string to replace does not match the handle's stored markup.

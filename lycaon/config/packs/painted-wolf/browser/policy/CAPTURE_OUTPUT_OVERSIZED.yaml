@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_OUTPUT_OVERSIZED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: Captured screenshot exceeds the visual artifact byte cap
 what: '{{ tool }} produced an oversized {% if paintedwolf.capture_output_kind %}{{ paintedwolf.capture_output_kind }}{% else %}browser result{% endif %}: {{ paintedwolf.bytes }} bytes, limit {{ paintedwolf.max_bytes }}.'
 cause: The observed output exceeded its channel-specific byte bound.

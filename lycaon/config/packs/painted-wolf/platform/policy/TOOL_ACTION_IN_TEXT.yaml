@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "text_action_envelope"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: A tool call written in assistant text did not run
 what: '{% if paintedwolf.text_action_fenced %}No tool ran. The response wrote a call to {{ paintedwolf.offenders_sample }} in a code fence labelled with the tool name.{% else %}No tool ran. The response wrote a call to {{ paintedwolf.offenders_sample }} as a text envelope.{% endif %}'
 cause: '{% if paintedwolf.text_action_fenced %}A code fence is assistant text, whatever its label.{% else %}An action envelope in assistant text is not a tool call.{% endif %}'

@@ -66,7 +66,7 @@ func declaredReader(t *testing.T) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "declared reader", err)
 	return reader

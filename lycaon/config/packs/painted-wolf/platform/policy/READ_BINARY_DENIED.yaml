@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "READ_BINARY_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
+x-paintedwolf-decided-by: outside
 message: read refused binary file content
 what: '{{ tool }} could not decode {{ paintedwolf.path }}{% if paintedwolf.bytes %} ({{ paintedwolf.bytes }} input bytes){% endif %} as supported bounded text.'
 cause: 'The text reader reported: {{ paintedwolf.rejection_reason }}.'

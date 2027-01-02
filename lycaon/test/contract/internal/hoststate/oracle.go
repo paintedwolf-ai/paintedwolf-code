@@ -239,11 +239,11 @@ func NarrowProfilesForPosture(
 	if err != nil {
 		return nil, err
 	}
-	var allowed toolcontract.CommandEffects
+	var postureEffects toolcontract.CommandEffects
 	found := false
 	for _, p := range postures {
 		if p.ID == posture {
-			allowed = p.CommandEffects
+			postureEffects = p.CommandEffects
 			found = true
 			break
 		}
@@ -251,6 +251,7 @@ func NarrowProfilesForPosture(
 	if !found {
 		return nil, fmt.Errorf("unknown session posture %q", posture)
 	}
+	allowed := postureEffects
 	if clampReadOnly {
 		ro, roErr := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 		if roErr != nil {
@@ -260,7 +261,13 @@ func NarrowProfilesForPosture(
 	}
 	out := slices.Clone(profiles)
 	for i := range out {
-		out[i].CommandEffects = out[i].CommandEffects.RestrictClasses(allowed)
+		granted := out[i].CommandEffects
+		afterPosture := granted.RestrictClasses(postureEffects)
+		out[i].HeldByPosture = granted &^ afterPosture
+		out[i].CommandEffects = granted.RestrictClasses(allowed)
+		if clampReadOnly {
+			out[i].HeldByAskMode = afterPosture &^ out[i].CommandEffects
+		}
 	}
 	return out, nil
 }

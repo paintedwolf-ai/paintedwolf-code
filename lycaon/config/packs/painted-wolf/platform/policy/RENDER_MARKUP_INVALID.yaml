@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_MARKUP_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: render_view markup or mime is invalid
 what: 'render_view could not prepare the document: {{ paintedwolf.rejection_reason }}.'
 cause: Input shape, viewport, or document preparation failed. A brand stylesheet or kit-document failure is not necessarily an argument error.

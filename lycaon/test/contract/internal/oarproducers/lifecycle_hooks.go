@@ -723,10 +723,6 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell, emi
 				return nil
 			}},
 			{"summary_too_long", func(gc *oar.GuardContext) error { gc.Rejection.RejectObservation = "summary_too_long"; return nil }},
-			{"implement_no_artifact", func(gc *oar.GuardContext) error {
-				gc.Grounding.WorkerArtifactMeasured, gc.Grounding.WorkerArtifactPresent, gc.Workers.WorkerAttemptedMutation = true, false, true
-				return nil
-			}},
 			{"scout_no_survey", func(gc *oar.GuardContext) error {
 				gc.Workers.AgentIsScout = true
 				return nil

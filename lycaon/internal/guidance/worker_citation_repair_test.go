@@ -110,8 +110,8 @@ func TestEveryRefusedCitationIsNamedWithWhatWasObserved(t *testing.T) {
 		t.Fatalf("%d of %d refused citations named: %v", named, len(findings)-1, faults)
 	}
 	for fact, want := range map[string][]string{
-		CitationsOtherText:   {`read#1 a.go:7 ("return nil, nil") (read#1: "return err")`},
-		CitationsOtherLines:  {`read#2 b.go:40 ("func Missing() error") (read#2: 1-1)`},
+		CitationsOtherText:   {`read#1 a.go:7 ("return nil, nil") (read#1: "return err"; quote not shown in this file)`},
+		CitationsOtherLines:  {`read#2 b.go:40 ("func Missing() error") (read#2: 1-1; quote not shown in this file)`},
 		CitationsWithoutFile: {"scan#3"},
 	} {
 		if !slices.Equal(faults[fact], want) {

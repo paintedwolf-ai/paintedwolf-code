@@ -114,7 +114,7 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	}
 
 	gitExec := privategit.NewGitExecutor(gitMgr, viewID)
-	workerHeadOID := commitThroughPrivateGit(t, gitExec, trunkInitialHead)
+	workerHeadOID := commitThroughPrivateGit(t, mountPath, gitExec, trunkInitialHead)
 
 	// Exercise unrestricted shell `git` subprocesses directly inside mountPath (with cwd = mountPath).
 	shellGitCmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
@@ -178,21 +178,15 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	}
 }
 
-func commitThroughPrivateGit(t *testing.T, gitExec *privategit.GitExecutor, trunkInitialHead string) string {
+func commitThroughPrivateGit(t *testing.T, mountPath string, gitExec *privategit.GitExecutor, trunkInitialHead string) string {
 	t.Helper()
 	statusOut, err := gitExec.Run(t.Context(), ".", "status", "--porcelain=v1")
 	if err != nil || !strings.Contains(statusOut, "README.md") || !strings.Contains(statusOut, "pkg/") {
 		t.Fatalf("unexpected git status over mounted view: err=%v\n%s", err, statusOut)
 	}
-	if _, err := gitExec.Run(t.Context(), ".", "add", "README.md", "pkg/feature.go"); err != nil {
-		t.Fatalf("git add over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit over real fuselinux mount"); err != nil {
-		t.Fatalf("git commit over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "branch", "worker/feature"); err != nil {
-		t.Fatalf("git branch over mounted view: %v", err)
-	}
+	gittest.Run(t, mountPath, "add", "README.md", "pkg/feature.go")
+	gittest.Run(t, mountPath, "commit", "-m", "worker commit over real fuselinux mount")
+	gittest.Run(t, mountPath, "branch", "worker/feature")
 	workerHeadOID, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatalf("git rev-parse HEAD in worker view: %v", err)

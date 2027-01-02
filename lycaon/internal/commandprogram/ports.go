@@ -255,6 +255,9 @@ type OperationRequest struct {
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
+	// FailureHandled reports that the program deals with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 	// Process is what an external launch for this request starts with.
 	Process ChildProcess
 	// Check reports that a verify judges the command.
@@ -393,6 +396,9 @@ type OutputDestination struct {
 	Edits bool
 	// Check reports that a verify judges the command that writes there.
 	Check bool
+	// FailureHandled reports that the program deals with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 	// Marks turns the program's marks in the staged text into their secrets.
 	Marks *SecretMarks
 }

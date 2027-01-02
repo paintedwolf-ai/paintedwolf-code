@@ -55,18 +55,32 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 			return proof, workercompletion.WorkspaceChangeObservation{Err: workercompletion.ErrNoSettledObservation}
 		}
 		err = workercompletion.ErrNoSettledObservation
+		proof.RoundChanges = workercompletion.RoundChangesUnknown
 	} else {
 		proof.ChangedPaths = report.ChangedPaths
 		proof.Changed = report.Changed
 		proof.WorkspaceDirty = report.WorkspaceDirty
 		if (report.WorkspaceDirty || len(report.ChangedPaths) > 0) && report.Changed == nil {
 			err = workercompletion.ErrNoSettledObservation
+			if hasOwnFolder(task) {
+				proof.RoundChanges = workercompletion.RoundChangesUnknown
+			}
+		} else if hasOwnFolder(task) && proof.EffectiveChangedSummary() == nil && !proof.WorkspaceDirty {
+			proof.RoundChanges = workercompletion.RoundChangesNone
 		}
 	}
 	if report := unsavedChanges(task); report != nil {
 		// The branch is gone or cannot be used, so its result says what changed.
 		proof.ChangedPaths, proof.Changed, proof.WorkspaceDirty = report.ChangedPaths, report.Changed, report.WorkspaceDirty
 		proof.ChangesInRecoveryFolder, proof.ChangesInWorkspace = report.ChangesInRecoveryFolder, report.ChangesInWorkspace != ""
+		switch {
+		case workercompletion.ChangesUnread(report):
+			proof.RoundChanges = workercompletion.RoundChangesUnknown
+		case hasOwnFolder(task) && proof.EffectiveChangedSummary() == nil && !proof.WorkspaceDirty:
+			proof.RoundChanges = workercompletion.RoundChangesNone
+		default:
+			proof.RoundChanges = ""
+		}
 		return proof.WithSettledChecks(report), workercompletion.WorkspaceChangeObservation{Paths: report.ChangedPaths}
 	}
 	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WEB_SEARCH_PROVIDERS_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:web_search
+x-paintedwolf-decided-by: outside
 message: Every configured web_search provider failed
 what: The selected search providers did not produce web evidence.
 cause: '{{ paintedwolf.detail }}{% if paintedwolf.search_provider_statuses %} Enabled provider status: {{ paintedwolf.search_provider_statuses }}.{% endif %}{% if paintedwolf.web_fallback_empty_count %} Fallback providers without results: {{ paintedwolf.web_fallback_empty_count }}.{% endif %}'

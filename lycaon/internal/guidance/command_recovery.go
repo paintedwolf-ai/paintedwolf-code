@@ -14,7 +14,7 @@ var commandRecoveryCounts = []string{"program_completed_effects", "program_uncer
 // commandRecoveryView exposes consistent producer-stated execution observations.
 func commandRecoveryView(data map[string]any) map[string]any {
 	tool, _ := data["tool"].(string)
-	if !toolcontract.ProgramResultTool(tool) {
+	if !toolcontract.ProgramResultTool(tool) && !toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
 		return nil
 	}
 	stated, _ := data["command_execution"].(string)

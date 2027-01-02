@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SOURCE_VERSION_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:restore_version
+x-paintedwolf-decided-by: outside
 message: content for source version is unavailable
 what: Nothing was restored — {{ paintedwolf.detail }}.
 cause: >-

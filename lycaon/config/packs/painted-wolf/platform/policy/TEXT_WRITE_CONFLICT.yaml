@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TEXT_WRITE_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:text_write_base
+x-paintedwolf-decided-by: outside
 message: text write refused after concurrent disk change
 what: '{% if paintedwolf.text_base_changed %}{{ paintedwolf.path }} no longer matches the validated write base.{% else %}The host could not confirm the current write base for {{ paintedwolf.path }}.{% endif %}'
 cause: '{% if paintedwolf.text_base_changed %}The expected absent path now exists, or the current bytes differ from the opened snapshot.{% else %}The current source could not be read and validated as a regular bounded file; this alone does not prove its contents changed.{% endif %}'

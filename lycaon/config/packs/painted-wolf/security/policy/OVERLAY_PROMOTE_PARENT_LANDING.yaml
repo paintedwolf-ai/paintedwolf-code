@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PARENT_LANDING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land yet: the landing of {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`{% else %}another result{% endif %}, which shares changes with it, is not finished'
 what: 'The landing of {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`{% else %}another result{% endif %} shares changes with {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} and is not finished.'
 cause: That landing was interrupted or is still being applied.

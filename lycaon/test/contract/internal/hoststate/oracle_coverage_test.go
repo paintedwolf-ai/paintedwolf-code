@@ -100,6 +100,7 @@ func buildWidestTupleReader(
 		HasAnyGitRoot:         true,
 		WebSearch:             true,
 		CommandExternalHidden: externalHidden,
+		SessionMode:           "agent",
 	}
 	turn := prompts.TurnProjection{ProfileID: profile.ID, Declared: true}
 	if surfaceID != "" {
@@ -519,8 +520,9 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 				Tools:          map[string]bool{"command": true, "terminal_open": true},
 				CommandEffects: toolcontract.AllCommandEffects(),
 			}},
-			Schemas:   stock.Schemas,
-			RootCount: 1,
+			Schemas:     stock.Schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID:        "asym_runners",
 			Plan:             toolsurface.Compile([]string{"command", "terminal_open"}, nil),

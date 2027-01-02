@@ -140,7 +140,7 @@ type editGrantCell struct {
 
 func renderEditGrantCell(ctx context.Context, s *Stock, texts reachTexts, cell editGrantCell) ([]string, error) {
 	reader, err := prompts.NewReader(
-		prompts.HostFacts{Profiles: cell.profiles, Schemas: s.Schemas, Catalog: s.Catalog, RootCount: 1},
+		prompts.HostFacts{Profiles: cell.profiles, Schemas: s.Schemas, Catalog: s.Catalog, RootCount: 1, SessionMode: "agent"},
 		prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID, SurfaceID: cell.surfaceID,
 			Plan: toolsurface.Compile(cell.offered, nil), Offered: cell.offered,

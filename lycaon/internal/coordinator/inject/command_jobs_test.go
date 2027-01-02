@@ -24,7 +24,7 @@ func TestRenderCommandJobsBlockFollowsItsReader(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
-	host := prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}
+	host := prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}
 	jobs := []bgprocess.JobSnapshot{{
 		Handle: "command-1", Mode: bgprocess.JobModeAwaited, OriginTool: "command",
 		StartedAt: now.Add(-time.Minute), Timeout: 10 * time.Minute,
@@ -57,9 +57,10 @@ func TestCommandJobsBoundCommandPreviewWithoutDroppingHandle(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	coordReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

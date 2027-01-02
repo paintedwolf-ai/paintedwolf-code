@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_PROMPT_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: The question is empty
 what: The question to the user is empty.
 cause: '`question` holds nothing, or only white space.'

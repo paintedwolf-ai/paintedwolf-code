@@ -17,10 +17,11 @@ func TestResearchPromptInventoryFollowsSettingAndFamilyFloor(t *testing.T) {
 		testutil.FailErr(t, "compile plan", err)
 		for _, loaded := range []map[string]bool{nil, {"web_search": true, "fetch_url": true}} {
 			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  profiles,
-				RootCount: 1,
-				HasGit:    true,
-				WebSearch: false,
+				Profiles:    profiles,
+				RootCount:   1,
+				HasGit:      true,
+				WebSearch:   false,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: surface,

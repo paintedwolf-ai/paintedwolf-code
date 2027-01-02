@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block, spec_posture]
 message: Plan stub required before starting a critic
 what: Plan stub required before starting a critic

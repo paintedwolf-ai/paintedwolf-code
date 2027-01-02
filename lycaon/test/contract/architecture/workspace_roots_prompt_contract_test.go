@@ -190,10 +190,11 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 			profiles, err := sandbox.LoadToolProfiles()
 			contractcheck.FailErr(t, "LoadToolProfiles", err)
 			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  sandbox.ProfilesFor(profiles, len(refs) > 0),
-				RootCount: len(refs),
-				HasGit:    len(refs) > 0,
-				WebSearch: true,
+				Profiles:    sandbox.ProfilesFor(profiles, len(refs) > 0),
+				RootCount:   len(refs),
+				HasGit:      len(refs) > 0,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				Declared:  true,

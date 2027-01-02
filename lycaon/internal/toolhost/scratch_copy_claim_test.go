@@ -44,7 +44,7 @@ func TestScratchCopyClaimMatchesDispatch(t *testing.T) {
 				testutil.FailErr(t, "compile surface plan "+surfaceID, err)
 				turn = prompts.TurnProjection{ProfileID: p.ID, SurfaceID: surfaceID, Plan: plan, Offered: plan.ImmediateNames()}
 			}
-			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionScratchDir: f.ScratchDir}, turn)
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionScratchDir: f.ScratchDir, SessionMode: "agent"}, turn)
 			testutil.FailErr(t, "reader "+p.ID+"/"+surfaceID, err)
 			vars, err := prompts.Vars(reader, map[string]any{})
 			testutil.FailErr(t, "reader vars "+p.ID+"/"+surfaceID, err)

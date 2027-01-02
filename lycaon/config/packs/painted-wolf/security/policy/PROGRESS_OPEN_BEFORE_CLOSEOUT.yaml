@@ -8,6 +8,7 @@ when: paintedwolf.workers_idle && paintedwolf.progress_open_items > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Continue unfinished work or record completed results before answering
 what: "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} plan {% if paintedwolf.progress_has_one_open_item %}item{% else %}items{% endif %} still pending{% if paintedwolf.progress_open_labels %}: {{ paintedwolf.progress_open_labels }}{% if paintedwolf.progress_open_omitted %} and {{ paintedwolf.progress_open_omitted }} more{% endif %}{% endif %}."
 cause: 'Work remains unfinished, or completed work has not been recorded.{% if paintedwolf.progress_failed_checks %} Pending items whose check failed: {{ paintedwolf.progress_failed_checks }}.{% endif %}'

@@ -18,6 +18,38 @@ func normalizeForExcerptMatch(s string) string {
 	return strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
 }
 
+// DecodeEscapedExcerpt interprets literal \n and \t escape pairs as line break
+// and tab. It returns ("", false) when excerpt contains neither escape pair.
+func DecodeEscapedExcerpt(excerpt string) (string, bool) {
+	if !strings.Contains(excerpt, `\n`) && !strings.Contains(excerpt, `\t`) {
+		return "", false
+	}
+	var b strings.Builder
+	b.Grow(len(excerpt))
+	changed := false
+	for i := 0; i < len(excerpt); i++ {
+		if excerpt[i] == '\\' && i+1 < len(excerpt) {
+			switch excerpt[i+1] {
+			case 'n':
+				b.WriteByte('\n')
+				i++
+				changed = true
+				continue
+			case 't':
+				b.WriteByte('\t')
+				i++
+				changed = true
+				continue
+			}
+		}
+		b.WriteByte(excerpt[i])
+	}
+	if !changed {
+		return "", false
+	}
+	return b.String(), true
+}
+
 // ExcerptMeaningful reports whether an excerpt is long enough to identify a
 // span; an absent excerpt makes no claim and passes.
 func ExcerptMeaningful(excerpt string) bool {

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_CANCEL_NOT_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: The worker has nothing to stop.
 what: The worker is {{ paintedwolf.state }}, so there is nothing to stop.
 cause: Only a working, asking, waiting or planned worker has a round to stop or a start to withdraw.
