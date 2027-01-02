@@ -395,17 +395,18 @@ func (r *memberReader) artifactAfterHandle(c *Citation) (bool, IssueCode) {
 		return false, ""
 	}
 	word := r.lexeme()
-	trimmed := strings.TrimRight(word, sentenceMarks)
-	if len(trimmed) >= len("artifact:") && strings.EqualFold(trimmed[:len("artifact:")], "artifact:") {
-		id := trimmed[len("artifact:"):]
+	if len(word) >= len("artifact:") && strings.EqualFold(word[:len("artifact:")], "artifact:") {
+		rawID := word[len("artifact:"):]
+		id := strings.TrimRight(rawID, sentenceMarks)
 		if !artifactColonID.MatchString(id) {
 			return false, IssueMalformedCitation
 		}
-		r.at -= len(word) - len(trimmed)
+		r.at -= len(rawID) - len(id)
 		c.ArtifactRef = true
 		c.Artifact = id
 		return true, ""
 	}
+	trimmed := strings.TrimRight(word, sentenceMarks)
 	if strings.EqualFold(trimmed, "artifact") {
 		r.at -= len(word) - len(trimmed)
 		c.ArtifactRef = true

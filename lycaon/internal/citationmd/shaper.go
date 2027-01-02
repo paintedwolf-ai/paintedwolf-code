@@ -241,11 +241,14 @@ func (s *shaper) leadSignLength() int {
 			return 0
 		}
 		return 3
-	case n-floor >= 2 && s.out[n-2] == '-' && s.out[n-1] == '-':
-		if n-2 > floor && (s.out[n-3] == '-' || s.out[n-3] == '\\') {
-			return 0
+	case n-floor >= 2 && s.out[n-2] == '-' && s.out[n-1] == '-' && s.pendingSpace() && n-2 > floor && isSpaceByte(s.out[n-3]):
+		before := n - 3
+		for before > floor && isSpaceByte(s.out[before-1]) {
+			before--
 		}
-		return 2
+		if before > floor {
+			return 2
+		}
 	case s.out[n-1] == '-' && s.pendingSpace() && n-1 > floor && isSpaceByte(s.out[n-2]):
 		before := n - 2
 		for before > floor && isSpaceByte(s.out[before-1]) {
