@@ -629,12 +629,6 @@
       "emit": "guard:command_composition_redirect",
       "summary": "The request asked to skip TLS certificate verification."
     },
-    "COMPLETE_LEG_ADDRESSED_SESSION": {
-      "branch_instruction": "Answer directly, do not retry here",
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "This session has no worker leg to close."
-    },
     "COMPLETE_LEG_COVERAGE_INVALID": {
       "branch_instruction": "Repair the coverage assessment and resubmit within this round.",
       "category": "recoverable",
@@ -1030,35 +1024,11 @@
       "emit": "guard:fetch_url",
       "summary": "fetch_url has used {{ paintedwolf.fetch_budget_used }} session reservations; the cap is {{ paintedwolf.max }} per {{ paintedwolf.window }}."
     },
-    "FETCH_URL_DEST_DENIED": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "fetch_url could not write dest {{ paintedwolf.path }} under project write scope."
-    },
-    "FETCH_URL_DEST_INVALID": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "fetch_url was called with dest while mode was not raw."
-    },
-    "FETCH_URL_DEST_REQUIRED": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "mode=raw fetched a non-image binary resource ({{ paintedwolf.content_type }}) without dest."
-    },
     "FETCH_URL_INVALID_URL": {
       "branch_instruction": "Fix the URL",
       "category": "recoverable",
       "emit": "guard:fetch_url",
       "summary": "fetch_url rejected the URL input."
-    },
-    "FETCH_URL_MODE_INVALID": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "The recorded fetch_url request used unsupported mode {{ paintedwolf.mode }}."
     },
     "FETCH_URL_SECRET_WITHHELD": {
       "branch_instruction": "Do not fetch the same image again",
@@ -1100,12 +1070,6 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.reference_required %}The finding was not saved: it names no source in `ref`.{% else %}{% if paintedwolf.grounding_escalated %}The finding was not saved: findings are paused after several whose source this session had not read.{% else %}The finding was not saved: this session has not read {% if paintedwolf.offenders_sample %}{{ paintedwolf.offenders_sample }}{% else %}the source in `ref`{% endif %}.{% endif %}{% endif %}"
-    },
-    "FIND_PATH_NOT_FOUND": {
-      "branch_instruction": "Pick an existing path before retrying find",
-      "category": "recoverable",
-      "emit": "guard:find",
-      "summary": "find walk root {{ paintedwolf.path }} does not exist."
     },
     "FZF_HISTORY_REFUSED": {
       "branch_instruction": "Run fzf without `--history` or choose a different history file path",
@@ -1268,12 +1232,6 @@
       "category": "recoverable",
       "emit": "guard:grep",
       "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}"
-    },
-    "GREP_PATH_NOT_FOUND": {
-      "branch_instruction": "Pick an existing path before retrying grep",
-      "category": "recoverable",
-      "emit": "guard:grep",
-      "summary": "grep search root {{ paintedwolf.path }} does not exist."
     },
     "GREP_REGEX_INVALID": {
       "branch_instruction": "Fix pattern or search literally",
@@ -2055,11 +2013,6 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution stopped at its work limit."
-    },
-    "READ_ARGS_CONFLICT": {
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "The read operation received mutually exclusive or conflicting arguments: {{ paintedwolf.detail }}."
     },
     "READ_BINARY_DENIED": {
       "branch_instruction": "Diagnose the text-decoding failure; do not invent replacement evidence",
