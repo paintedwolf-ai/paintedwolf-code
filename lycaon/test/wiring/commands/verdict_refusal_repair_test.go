@@ -161,17 +161,21 @@ func TestPausedReviewBlockedRunResumesWithOpenVerdictToRepair(t *testing.T) {
 	testutil.FailErr(t, "marshal bad verdict", err)
 	insertSQL := "INSERT INTO verdicts(verdict) VALUES ('" + strings.ReplaceAll(string(badVerdict), "'", "''") + "');"
 
-	// Three repeated refusals pause the run with review_blocked.
-	for i := range 3 {
+	// Repeated refusals pause the run with review_blocked once the repair allowance is spent.
+	var paused *wire.WorkflowRun
+	for i := range runstate.ReviewRepairMaxAttempts {
 		out := runCoordinatorSQL(t, s, model, "blocked-"+string(rune('1'+i)), insertSQL)
 		if !strings.Contains(out, policycode.SubmitVerdictInvalid.String()) {
 			t.Fatalf("attempt %d did not refuse as %s:\n%s", i+1, policycode.SubmitVerdictInvalid, out)
 		}
+		paused, err = s.h.Workflows.Manager.Store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "read run during repair loop", err)
+		if paused.Status == wire.WorkflowRunStatusPaused {
+			break
+		}
 	}
-	paused, err := s.h.Workflows.Manager.Store.Runs.Get(t.Context(), run.ID)
-	testutil.FailErr(t, "read paused run", err)
 	if paused.Status != wire.WorkflowRunStatusPaused || paused.PauseReason != runstate.ReviewBlockedReason {
-		t.Fatalf("run after 3 repeated refusals = status=%q reason=%q, want paused/%s", paused.Status, paused.PauseReason, runstate.ReviewBlockedReason)
+		t.Fatalf("run after repeated refusals = status=%q reason=%q, want paused/%s", paused.Status, paused.PauseReason, runstate.ReviewBlockedReason)
 	}
 
 	// Person resumes the run.
