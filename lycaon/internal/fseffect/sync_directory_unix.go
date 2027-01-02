@@ -18,7 +18,11 @@ func syncParentFD(fd int) error {
 
 // fsyncFD reports whether the held directory was flushed.
 func fsyncFD(fd int) (synced bool, err error) {
-	err = fssync.FD(fd)
+	return syncFolderFD(fd, fssync.FD)
+}
+
+func syncFolderFD(fd int, sync func(int) error) (synced bool, err error) {
+	err = sync(fd)
 	if !errors.Is(err, unix.EBADF) {
 		return err == nil, err
 	}
@@ -33,7 +37,7 @@ func fsyncFD(fd int) (synced bool, err error) {
 		return false, openErr
 	}
 	defer func() { _ = unix.Close(rfd) }()
-	err = fssync.FD(rfd)
+	err = sync(rfd)
 	return err == nil, err
 }
 

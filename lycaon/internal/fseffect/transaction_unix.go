@@ -191,7 +191,32 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	}
 	ready = true
 	staged := &Replacement{result: result, close: cleanup}
-	staged.publish = func() (Result, error) {
+	setMode := func(targetMode uint32) error {
+		if stagedStatOK && uint32(stagedStat.Mode)&0o7777 == targetMode {
+			return nil
+		}
+		var written unix.Stat_t
+		untouched := stagedStatOK && unix.Fstat(tmpFD, &written) == nil && written.Size == stagedStat.Size &&
+			written.Mtim == stagedStat.Mtim && written.Ctim == stagedStat.Ctim
+		if err := unix.Fchmod(tmpFD, targetMode); err != nil {
+			return fmt.Errorf("chmod replacement: %w", err)
+		}
+		stagedStatOK = untouched && unix.Fstat(tmpFD, &stagedStat) == nil
+		return nil
+	}
+	var stable *unix.Stat_t
+	staged.handText = func() (handedText, bool) {
+		if closed || req.PreserveMode || setMode(posixChmodMode(contentMode(req.Mode))) != nil {
+			return handedText{}, false
+		}
+		// Read first, so a write that the flush may miss shows as a change.
+		var handed unix.Stat_t
+		if unix.Fstat(tmpFD, &handed) != nil || fssync.DriveFD(tmpFD) != nil {
+			return handedText{}, false
+		}
+		return handedText{fd: tmpFD, device: deviceID(&handed), stable: func() { stable = &handed }}, true
+	}
+	staged.publish = func(syncFolder folderSync) (Result, error) {
 		unlock := lockTarget(req.Location)
 		defer unlock()
 		if req.ReviewStaged != nil || req.ExpectedParentIdentity != "" {
@@ -215,20 +240,16 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			return result, err
 		}
 		targetMode := posixChmodMode(contentMode(mode))
-		if !stagedStatOK || uint32(stagedStat.Mode)&0o7777 != targetMode {
-			var written unix.Stat_t
-			untouched := stagedStatOK && unix.Fstat(tmpFD, &written) == nil && written.Size == stagedStat.Size &&
-				written.Mtim == stagedStat.Mtim && written.Ctim == stagedStat.Ctim
-			if err := unix.Fchmod(tmpFD, targetMode); err != nil {
-				return result, fmt.Errorf("chmod replacement: %w", err)
-			}
-			stagedStatOK = untouched && unix.Fstat(tmpFD, &stagedStat) == nil
+		if err := setMode(targetMode); err != nil {
+			return result, err
 		}
 		if err := injectAt(inject, stageModeSet); err != nil {
 			return result, err
 		}
-		if err := fssync.FD(tmpFD); err != nil {
-			return result, fmt.Errorf("sync replacement: %w", err)
+		if !unchangedSince(tmpFD, stable) {
+			if err := fssync.FD(tmpFD); err != nil {
+				return result, fmt.Errorf("sync replacement: %w", err)
+			}
 		}
 		if err := injectAt(inject, stageFileSynced); err != nil {
 			return result, err
@@ -324,9 +345,9 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageRenamed); err != nil {
 			return result, err
 		}
-		synced, err := fsyncFD(parent.fd)
+		synced, err := syncFolder(parent.fd)
 		if err == nil && parent != staging {
-			err = syncParentFD(staging.fd)
+			_, err = syncFolder(staging.fd)
 		}
 		if err != nil {
 			return result, fmt.Errorf("sync replacement directory: %w", err)
