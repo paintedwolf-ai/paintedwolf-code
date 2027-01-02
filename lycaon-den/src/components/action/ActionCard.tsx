@@ -121,9 +121,7 @@ export function ActionCard(props: Props) {
           {(live) => <ActionProcess sessionId={live.sessionId} processId={live.handle} initialRunning={live.record?.running} terminationReason={live.record?.termination_reason} port={port()} />}
         </Show>
         <ActionWatchControls
-          part={props.part}
           sessionId={props.sessionId}
-          projectId={props.projectId}
           processId={process()?.handle}
           client={props.client}
         />

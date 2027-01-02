@@ -203,14 +203,6 @@ func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[stri
 	writeStringArray(b, "STATUS_FROM_ACTION_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.StatusFromAction }))
 	b.WriteString("\n")
 
-	b.WriteString("/** Watch-control role declared by watch-related tools. */\n")
-	writeLocalUnionType(b, "ToolWatchRole", WatchRoleValues())
-	b.WriteString("\n")
-	writeUnionConstants(b, "TOOL_WATCH_ROLE", "ToolWatchRole", WatchRoleValues())
-	b.WriteString("\n")
-	writeTypedStringMap(b, "TOOL_WATCH_ROLES", "ToolWatchRole", cfg.WatchRoles())
-	b.WriteString("\n")
-
 	b.WriteString("/** Specialized argument-title formatter declared by a tool. */\n")
 	writeUnionType(b, "ToolTitleFormat", TitleFormatValues())
 	b.WriteString("\n")
@@ -308,12 +300,7 @@ func tsKey(name string) string {
 }
 
 func writeUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
-	b.WriteString("export ")
-	writeLocalUnionType(b, name, values)
-}
-
-func writeLocalUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
-	b.WriteString("type ")
+	b.WriteString("export type ")
 	b.WriteString(name)
 	b.WriteString(" =")
 	for i, value := range values {
@@ -376,19 +363,7 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 		fmt.Fprintf(&b, "Role%s,", roleIdent(string(role)))
 	}
 	b.WriteString("}\n}\n\n")
-	b.WriteString("var longRunningSet = map[string]struct{}{\n")
-	for _, name := range cfg.ToolsWithVisibility(VisibilityLongRunning) {
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(name))
-		b.WriteString(": {},\n")
-	}
-	b.WriteString("}\n\n")
-	b.WriteString("// IsLongRunning reports whether tool activity is visible before its result.\n")
-	b.WriteString("func IsLongRunning(name string) bool {\n")
-	b.WriteString("\t_, ok := longRunningSet[strings.ToLower(strings.TrimSpace(name))]\n")
-	b.WriteString("\treturn ok\n")
-	b.WriteString("}\n")
-	b.WriteString("\nvar discoverySet = map[string]struct{}{\n")
+	b.WriteString("var discoverySet = map[string]struct{}{\n")
 	for _, name := range cfg.ToolsMatching(func(e Entry) bool { return e.Discovery }) {
 		fmt.Fprintf(&b, "\t%q: {},\n", name)
 	}

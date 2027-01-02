@@ -28,18 +28,6 @@ func AllRoles() []string {
 	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleInterfaceTest, RoleMutation, RoleResearch}
 }
 
-var longRunningSet = map[string]struct{}{
-	"command":        {},
-	"python":         {},
-	"workers_insert": {},
-}
-
-// IsLongRunning reports whether tool activity is visible before its result.
-func IsLongRunning(name string) bool {
-	_, ok := longRunningSet[strings.ToLower(strings.TrimSpace(name))]
-	return ok
-}
-
 var discoverySet = map[string]struct{}{
 	"request_tools": {},
 	"skills_read":   {},

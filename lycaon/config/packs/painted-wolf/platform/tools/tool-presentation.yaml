@@ -42,7 +42,6 @@
 # discovery marks tools that browse the deferred tool or skill catalog.
 # output_read marks a stored call that read the output of a job.
 # wait_tool marks a stored call that waited on host conditions.
-# watch_role classifies watch-related tools (create | control | source).
 # status_from_action marks tools whose card status comes from result.action.
 # title_format selects a specialized argument-title formatter:
 #   pair | command_pipeline | recall | wait | page_act.
@@ -351,6 +350,7 @@ retired_tools:
     title_keys: [name]
     title_fallback: "Worker"
     running_label: "Spawning worker…"
+    visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
   delegate_dispatch: *start_worker
   worker_cancel:
@@ -379,7 +379,6 @@ tools:
     # Visible for the await window and while a yielded/background handle is live.
     visibility: long_running
     program_activity: form
-    watch_role: source
     title_format: command_pipeline
     activity: {headline: "running commands", salience: primary, role: command}
     noun: command

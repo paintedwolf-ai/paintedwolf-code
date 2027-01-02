@@ -76,24 +76,6 @@ var validProgramActivity = map[ProgramActivity]bool{
 // ProgramActivityValues lists every program activity class, sorted.
 func ProgramActivityValues() []ProgramActivity { return sortedMapKeys(validProgramActivity) }
 
-// WatchRole classifies watch-related tools for Den watch controls.
-type WatchRole string
-
-const (
-	WatchRoleCreate  WatchRole = "create"
-	WatchRoleControl WatchRole = "control"
-	WatchRoleSource  WatchRole = "source"
-)
-
-var validWatchRole = map[WatchRole]bool{
-	WatchRoleCreate:  true,
-	WatchRoleControl: true,
-	WatchRoleSource:  true,
-}
-
-// WatchRoleValues lists every watch role, sorted.
-func WatchRoleValues() []WatchRole { return sortedMapKeys(validWatchRole) }
-
 // TitleFormat selects a specialized argument-title formatter.
 type TitleFormat string
 
@@ -205,7 +187,6 @@ type Entry struct {
 	Discovery             bool                    `yaml:"discovery"`
 	OutputRead            bool                    `yaml:"output_read"`
 	WaitTool              bool                    `yaml:"wait_tool"`
-	WatchRole             WatchRole               `yaml:"watch_role"`
 	StatusFromAction      bool                    `yaml:"status_from_action"`
 	TitleFormat           TitleFormat             `yaml:"title_format"`
 	Noun                  string                  `yaml:"noun"`
@@ -301,9 +282,6 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 			problems = append(problems, fmt.Sprintf("tool %q: unknown visibility %q", name, vis))
 		}
 		problems = append(problems, validateBaseEntry(fmt.Sprintf("tool %q", name), entry)...)
-		if entry.WatchRole != "" && !validWatchRole[entry.WatchRole] {
-			problems = append(problems, fmt.Sprintf("tool %q: unknown watch_role %q", name, entry.WatchRole))
-		}
 		if entry.Noun != "" && entry.Noun != strings.TrimSpace(entry.Noun) {
 			problems = append(problems, fmt.Sprintf("tool %q: noun %q has surrounding whitespace", name, entry.Noun))
 		}
@@ -476,10 +454,10 @@ func article(t string) string {
 	return " "
 }
 
-// ToolsWithVisibility lists tools in the given class, sorted.
+// ToolsWithVisibility lists live and retired tools in the given class, sorted.
 func (c Config) ToolsWithVisibility(want Visibility) []string {
 	var out []string
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		vis := entry.Visibility
 		if vis == "" {
 			vis = VisibilityDefault
@@ -495,7 +473,7 @@ func (c Config) ToolsWithVisibility(want Visibility) []string {
 // ToolsWithKind lists tools in the given rendering family, sorted.
 func (c Config) ToolsWithKind(want Kind) []string {
 	var out []string
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		kind := entry.Kind
 		if kind == "" {
 			kind = KindGeneric
@@ -556,21 +534,10 @@ func (c Config) ProgramActivities() map[string]ProgramActivity {
 	return out
 }
 
-// WatchRoles is tool → watch role for tools that declare one.
-func (c Config) WatchRoles() map[string]WatchRole {
-	out := map[string]WatchRole{}
-	for name, entry := range c.Tools {
-		if entry.WatchRole != "" {
-			out[name] = entry.WatchRole
-		}
-	}
-	return out
-}
-
 // TitleFormats is tool → specialized title format for tools that declare one.
 func (c Config) TitleFormats() map[string]TitleFormat {
 	out := map[string]TitleFormat{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.TitleFormat != "" {
 			out[name] = entry.TitleFormat
 		}
@@ -578,10 +545,10 @@ func (c Config) TitleFormats() map[string]TitleFormat {
 	return out
 }
 
-// ToolsMatching lists live tools satisfying predicate, sorted.
+// ToolsMatching lists live and retired tools satisfying predicate, sorted.
 func (c Config) ToolsMatching(predicate func(Entry) bool) []string {
 	var out []string
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if predicate(entry) {
 			out = append(out, name)
 		}

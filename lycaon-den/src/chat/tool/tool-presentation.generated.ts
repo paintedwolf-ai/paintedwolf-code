@@ -429,12 +429,17 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
 /** Parent-chat hidden tools. */
 export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
   "git_status",
+  "pack_board",
+  "update_progress",
 ] as const;
 
 /** Tools visible throughout execution. */
 export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
+  "delegate_dispatch",
   "python",
+  "task",
+  "wait",
   "workers_insert",
 ] as const;
 
@@ -461,34 +466,24 @@ export const DISCOVERY_TOOLS: readonly string[] = [
 
 /** Tools that dispatch a new worker session (derived from native-tools.yaml tool_classes.task_dispatch). */
 export const WORKER_DISPATCH_TOOLS: readonly string[] = [
+  "delegate_dispatch",
   "task",
 ] as const;
 
 /** Tools that read output from a running command handle. */
 export const OUTPUT_READ_TOOLS: readonly string[] = [
+  "command_output",
 ] as const;
 
 /** Tools that wait on host wake conditions. */
 export const WAIT_TOOLS: readonly string[] = [
+  "wait",
 ] as const;
 
 /** Tools whose card status comes from result.action. */
 export const STATUS_FROM_ACTION_TOOLS: readonly string[] = [
   "python",
 ] as const;
-
-/** Watch-control role declared by watch-related tools. */
-type ToolWatchRole = "control" | "create" | "source";
-
-export const TOOL_WATCH_ROLE = {
-  CONTROL: "control",
-  CREATE: "create",
-  SOURCE: "source",
-} as const satisfies Record<string, ToolWatchRole>;
-
-export const TOOL_WATCH_ROLES: Readonly<Record<string, ToolWatchRole>> = {
-  command: "source",
-};
 
 /** Specialized argument-title formatter declared by a tool. */
 export type ToolTitleFormat = "command_pipeline" | "page_act" | "pair" | "recall" | "wait";
@@ -506,6 +501,8 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   diff: "pair",
   git_compare: "pair",
   page_act: "page_act",
+  recall: "recall",
+  wait: "wait",
 };
 
 /** Retired tools their first successor presents, mapped to it. */
