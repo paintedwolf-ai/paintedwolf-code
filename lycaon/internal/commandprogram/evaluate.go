@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -86,6 +87,16 @@ type ProgramOutcome struct {
 	CPUTimeUnmeasured bool
 	// Resume is set for an interrupted program.
 	Resume *Resume
+	// unrecordedLostFailure tracks unhandled nonzero exits of fast local-state
+	// builtins (such as false or non-file test) that skip durable child rows.
+	unrecordedLostFailure *atomic.Bool
+}
+
+// HasUnrecordedLostFailure reports whether any fast local-state builtin (one
+// without a durable child execution row) ended nonzero without being handled
+// by the program.
+func (o ProgramOutcome) HasUnrecordedLostFailure() bool {
+	return o.unrecordedLostFailure != nil && o.unrecordedLostFailure.Load()
 }
 
 // ChildRecord is one dynamic execution: a dispatched operation, an in-process
@@ -102,6 +113,9 @@ type ChildRecord struct {
 	// JobHandle is the registry handle of the job a trailing & statement started.
 	JobHandle                string
 	ConsumerClosedExecutions []string
+	// FailureHandled reports that the program dealt with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 }
 
 // SourceRecord binds a reached source statement to its exact captured bytes.

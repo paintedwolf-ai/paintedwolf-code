@@ -145,10 +145,18 @@ func (r settlementReader) ListCheckRuns(context.Context, string) ([]invocation.P
 	return nil, r, nil
 }
 
+func (r settlementReader) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return progress.Snapshot{}, nil, r, nil
+}
+
 type failingSettlementReader struct{}
 
 func (failingSettlementReader) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
 	return nil, nil, errors.New("settlement store unavailable")
+}
+
+func (failingSettlementReader) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return progress.Snapshot{}, nil, nil, errors.New("settlement store unavailable")
 }
 
 type countingSettlementReader struct {
@@ -158,4 +166,9 @@ type countingSettlementReader struct {
 func (c *countingSettlementReader) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
 	c.calls++
 	return nil, nil, nil
+}
+
+func (c *countingSettlementReader) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	c.calls++
+	return progress.Snapshot{}, nil, nil, nil
 }

@@ -247,11 +247,19 @@ func (r settledRun) ListCheckRuns(context.Context, string) ([]invocation.Program
 	return nil, []invocation.VerificationSettlement{invocation.VerificationSettlement(r)}, nil
 }
 
+func (r settledRun) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return progress.Snapshot{}, nil, []invocation.VerificationSettlement{invocation.VerificationSettlement(r)}, nil
+}
+
 // unreadRuns are check runs that cannot be read.
 type unreadRuns struct{ err error }
 
 func (r unreadRuns) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
 	return nil, nil, r.err
+}
+
+func (r unreadRuns) ReadCheckLedger(context.Context, string) (progress.Snapshot, []invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return progress.Snapshot{}, nil, nil, r.err
 }
 
 // Nothing ends while the runs of its checks cannot be read, and the refusal

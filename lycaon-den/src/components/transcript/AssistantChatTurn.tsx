@@ -12,7 +12,6 @@ import {
 } from "../../chat/markdown/prose-path-opens.ts";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
 import { VisualPresentBlock } from "./VisualPresentBlock.tsx";
-import { VerificationSummaryBlock } from "./VerificationSummaryBlock.tsx";
 import { AssistantProseBody } from "./AssistantProseBody.tsx";
 import {
   REDACTION_FIELD_CONTENT,
@@ -158,16 +157,6 @@ export function AssistantChatTurn(props: Props) {
             rowKey={wireRow()?.id ?? rowKey()}
           />
         </Show>
-        <Show when={verificationSummary()} keyed>
-          {(summary) => (
-            <VerificationSummaryBlock
-              summary={summary}
-              sessionId={props.sessionId}
-              revealSessionId={props.revealSessionId}
-              onExplore={props.onExploreInSearch}
-            />
-          )}
-        </Show>
         <AssistantProseBody
           client={props.client}
           messageId={wireRow()?.id}
@@ -195,6 +184,7 @@ export function AssistantChatTurn(props: Props) {
       <Show when={grounding()}>
         <CitationEvidenceChicklet
           grounding={grounding()}
+          verificationSummary={verificationSummary()}
           projectId={props.projectId}
           rootRefs={props.rootRefs}
           exploreContext={props.exploreContext}
