@@ -7,8 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
@@ -40,11 +38,6 @@ const (
 	MCPMaxOutputBytes = 256 << 10
 	MCPZoomBytes      = 64 << 10
 )
-
-// Confine derives process confinement for an MCP server.
-func Confine(roots []string) (*confine.Confinement, bool) {
-	return confine.DefaultConfinement(confine.Request{Roots: roots})
-}
 
 // Reject constructs a structured tool rejection.
 func Reject(code policycode.Code, data map[string]any) error {

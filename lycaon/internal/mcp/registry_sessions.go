@@ -14,7 +14,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -53,7 +57,12 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 
 	ref := sessionRef{scope: scope.sessionKey(), providerID: entry.ID}
 	stamped := r.Credentials.stampRecipeCredential(entry)
-	wantFingerprint, err := providerConnectionFingerprint(stamped)
+	var confReq *confine.Request
+	if transport, err := stamped.Transport(); err == nil && transport == TransportStdio {
+		req := r.confineRequestFor(ctx, scope)
+		confReq = &req
+	}
+	wantFingerprint, err := providerConnectionFingerprint(stamped, confReq)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +77,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 		r.closeSessionRef(ref)
 	}
 	for {
-		sess, withdrawn, err := r.connect(ctx, scope, ref, entry, wantFingerprint)
+		sess, withdrawn, err := r.connect(ctx, scope, ref, entry, confReq, wantFingerprint)
 		if !withdrawn {
 			return sess, err
 		}
@@ -77,7 +86,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 
 // connect makes and pools one session. withdrawn reports that the provider's
 // sessions were closed meanwhile, so the catalog has to be asked again.
-func (r *ConnectionPool) connect(ctx context.Context, scope CallScope, ref sessionRef, entry MCPProviderEntry, fingerprint string) (sess ProviderSession, withdrawn bool, err error) {
+func (r *ConnectionPool) connect(ctx context.Context, scope CallScope, ref sessionRef, entry MCPProviderEntry, confReq *confine.Request, fingerprint string) (sess ProviderSession, withdrawn bool, err error) {
 	// The attempt is announced before the catalog is read: a change is then
 	// either seen here or withdraws the attempt.
 	attempt := &connectAttempt{ref: ref}
@@ -93,7 +102,7 @@ func (r *ConnectionPool) connect(ctx context.Context, scope CallScope, ref sessi
 	if closed {
 		return nil, false, errPoolClosed
 	}
-	if err := r.verifyCurrent(ctx, scope, entry, fingerprint); err != nil {
+	if err := r.verifyCurrent(ctx, scope, entry, confReq, fingerprint); err != nil {
 		return nil, false, err
 	}
 	entry = r.Credentials.stampRecipeCredential(entry)
@@ -107,6 +116,7 @@ func (r *ConnectionPool) connect(ctx context.Context, scope CallScope, ref sessi
 	made, err := r.connector.Connect(ctx, entry, ConnectOpts{
 		ExtraEnv:          r.spawnEnv(entry),
 		Roots:             r.rootsFor(scope),
+		Confine:           confReq,
 		Lifetime:          lifetime,
 		OnToolListChanged: r.Tools.toolListChangedNotifier(entry.ID),
 		OnHTTPStatus:      authObserver,
@@ -136,12 +146,12 @@ func (r *ConnectionPool) connect(ctx context.Context, scope CallScope, ref sessi
 }
 
 // verifyCurrent refuses an entry the catalog no longer holds for scope.
-func (r *ConnectionPool) verifyCurrent(ctx context.Context, scope CallScope, entry MCPProviderEntry, fingerprint string) error {
+func (r *ConnectionPool) verifyCurrent(ctx context.Context, scope CallScope, entry MCPProviderEntry, confReq *confine.Request, fingerprint string) error {
 	current, err := r.Catalog.resolveForInspection(ctx, scope, entry.ID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errProviderChanged, err)
 	}
-	got, err := providerConnectionFingerprint(r.Credentials.stampRecipeCredential(current))
+	got, err := providerConnectionFingerprint(r.Credentials.stampRecipeCredential(current), confReq)
 	if err != nil {
 		return err
 	}
@@ -151,8 +161,52 @@ func (r *ConnectionPool) verifyCurrent(ctx context.Context, scope CallScope, ent
 	return nil
 }
 
-func providerConnectionFingerprint(entry MCPProviderEntry) (string, error) {
-	raw, err := json.Marshal(entry)
+// confineRequestFor returns the shared confinement request for a local stdio
+// MCP server. Tool invocations supply the request built by ScopeFromToolContext;
+// host-initiated scopes build through the same ActionConfineRequest pipeline.
+func (r *ConnectionPool) confineRequestFor(ctx context.Context, scope CallScope) confine.Request {
+	if scope.Confine != nil {
+		return *scope.Confine
+	}
+	var tc tools.ToolContext
+	tc.Identity.ProjectID = strings.TrimSpace(scope.ProjectID)
+	tc.Source.AskMode = scope.AskMode
+	roots := r.rootsFor(scope)
+	for i, root := range roots {
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{
+			ID:        fmt.Sprintf("mcp-root-%d", i),
+			Path:      root,
+			IsPrimary: i == 0 || root == strings.TrimSpace(scope.ProjectDir),
+		})
+	}
+	r.mu.RLock()
+	pathRulesFn := r.pathRulesFn
+	personalPlacesFn := r.personalPlacesFn
+	r.mu.RUnlock()
+	if pathRulesFn != nil {
+		tc.Files.PathRules = pathRulesFn(ctx, tc.ApprovalScope())
+	}
+	if personalPlacesFn != nil {
+		pctx, ascope := context.WithoutCancel(ctx), tc.ApprovalScope()
+		tc.Files.PersonalPlaces = confine.ReadPersonalPlaces(func() ([]string, []string) {
+			return personalPlacesFn(pctx, ascope), nil
+		})
+	}
+	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil))
+}
+
+type connectionIdentity struct {
+	Entry          MCPProviderEntry `json:"entry"`
+	Confine        *confine.Request `json:"confine,omitempty"`
+	PersonalPlaces []string         `json:"personal_places,omitempty"`
+}
+
+func providerConnectionFingerprint(entry MCPProviderEntry, confReq *confine.Request) (string, error) {
+	id := connectionIdentity{Entry: entry, Confine: confReq}
+	if confReq != nil {
+		id.PersonalPlaces = confReq.PersonalPlaces.Closed()
+	}
+	raw, err := json.Marshal(id)
 	if err != nil {
 		return "", fmt.Errorf("fingerprint mcp provider connection: %w", err)
 	}

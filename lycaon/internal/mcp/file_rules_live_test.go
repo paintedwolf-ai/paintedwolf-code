@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -186,5 +187,70 @@ func TestStdioMCPRestartsWhenFileRulesChange(t *testing.T) {
 	gotAfter, err := reg.Calls.CallTool(t.Context(), closedScope, "files", "read_file", map[string]any{"path": secretFile})
 	if err == nil || strings.Contains(gotAfter, "top-secret") {
 		t.Fatalf("MCP server still read secret after rule change: err=%v out=%q", err, gotAfter)
+	}
+}
+
+func TestStdioMCPAskRuleHoldsUnapprovedAndOpensApproved(t *testing.T) {
+	projectRoot, secretFile, _ := testProjectRoot(t)
+	otherSecret := filepath.Join(projectRoot, "secrets", "other.txt")
+	testutil.FailErr(t, "write other secret", os.WriteFile(otherSecret, []byte("other-secret"), 0o600))
+	reg := newLiveStdioMCPRuntime(t, projectRoot)
+
+	tctx := toolContextForProject(projectRoot)
+	rules := pathrule.For("secrets/**", tctx.RuleFolders())
+	for i := range rules {
+		rules[i].Asks = true
+	}
+	tctx.Files.PathRules = rules
+
+	// Unapproved ask rule holds the path closed.
+	unapprovedScope := ScopeFromToolContext(tctx)
+	pid1, err := reg.Calls.CallTool(t.Context(), unapprovedScope, "files", "pid", nil)
+	testutil.FailErr(t, "pid under unapproved ask rule", err)
+	if out, readErr := reg.Calls.CallTool(t.Context(), unapprovedScope, "files", "read_file", map[string]any{"path": secretFile}); readErr == nil || strings.Contains(out, "top-secret") {
+		t.Fatalf("unapproved ask rule let MCP server read secret: err=%v out=%q", readErr, out)
+	}
+
+	// Once a standing grant answers the ask rule for secretFile, the server restarts
+	// and can read secretFile while other.txt stays closed.
+	approvedCtx := tctx
+	approvedCtx.Files.PathGrants = []pathgrant.Path{{
+		Path:   secretFile,
+		Access: pathgrant.AccessRead,
+		Rules:  []string{rules[0].Key()},
+	}}
+	approvedScope := ScopeFromToolContext(approvedCtx)
+	pid2, err := reg.Calls.CallTool(t.Context(), approvedScope, "files", "pid", nil)
+	testutil.FailErr(t, "pid under approved ask rule", err)
+	if strings.TrimSpace(pid2) == strings.TrimSpace(pid1) {
+		t.Fatalf("MCP server did not restart after path grant opened ask rule: pid stayed %s", strings.TrimSpace(pid1))
+	}
+	gotSecret, err := reg.Calls.CallTool(t.Context(), approvedScope, "files", "read_file", map[string]any{"path": secretFile})
+	testutil.FailErr(t, "read approved secret via MCP", err)
+	if strings.TrimSpace(gotSecret) != "top-secret" {
+		t.Fatalf("approved secret = %q, want top-secret", gotSecret)
+	}
+	if out, readErr := reg.Calls.CallTool(t.Context(), approvedScope, "files", "read_file", map[string]any{"path": otherSecret}); readErr == nil || strings.Contains(out, "other-secret") {
+		t.Fatalf("unrelated secret opened by single-file grant: err=%v out=%q", readErr, out)
+	}
+}
+
+func TestStdioMCPHostScopeUsesPathRulesSource(t *testing.T) {
+	projectRoot, secretFile, publicFile := testProjectRoot(t)
+	reg := newLiveStdioMCPRuntime(t, projectRoot)
+
+	tctx := toolContextForProject(projectRoot)
+	reg.Connections.SetPathRulesSource(func(context.Context, hitl.ActionScope) []pathrule.Rule {
+		return pathrule.For("secrets/**", tctx.RuleFolders())
+	})
+
+	scope := ProjectScope("proj-host-scope", projectRoot, []string{projectRoot})
+	gotPublic, err := reg.Calls.CallTool(t.Context(), scope, "files", "read_file", map[string]any{"path": publicFile})
+	testutil.FailErr(t, "read public file under host scope", err)
+	if strings.TrimSpace(gotPublic) != "hello" {
+		t.Fatalf("public file = %q, want hello", gotPublic)
+	}
+	if out, readErr := reg.Calls.CallTool(t.Context(), scope, "files", "read_file", map[string]any{"path": secretFile}); readErr == nil || strings.Contains(out, "top-secret") {
+		t.Fatalf("host-scoped MCP server read closed secret: err=%v out=%q", readErr, out)
 	}
 }

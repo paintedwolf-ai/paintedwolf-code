@@ -12,6 +12,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -231,6 +233,8 @@ type ConnectionPool struct {
 	connector          SessionConnector
 	apiToken           string
 	deviceProbeRootsFn func() []string
+	pathRulesFn        func(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule
+	personalPlacesFn   func(ctx context.Context, scope hitl.ActionScope) []string
 	lifeCtx            context.Context
 	lifeCancel         context.CancelFunc
 	closed             bool

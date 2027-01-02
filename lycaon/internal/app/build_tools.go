@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
@@ -344,6 +345,12 @@ func (b *serveBuilder) wireMCP() error {
 	b.server.MCP.Connections.SetAPIAccess(b.identity.Token)
 	if b.execution.Host != nil {
 		b.execution.Host.Authority.SetMCPToolPinSource(b.server.MCP.Tools)
+		if ruleSource, ok := b.execution.Host.Authority.ApprovalGate().(hitl.PathRuleReader); ok {
+			b.server.MCP.Connections.SetPathRulesSource(ruleSource.PathRules)
+		}
+		if placeSource, ok := b.execution.Host.Authority.ApprovalGate().(hitl.PersonalPlaceReader); ok {
+			b.server.MCP.Connections.SetPersonalPlacesSource(placeSource.ClosedPersonalPlaces)
+		}
 	}
 	b.server.MCP.Catalog.SetProjectOverlayGate(b.settings.ProjectSurfaceGate(projectcontrib.SurfaceProjectMCP, b.storage.Projects).AppliesPath)
 	if err := wireDestinationConfig(b); err != nil {

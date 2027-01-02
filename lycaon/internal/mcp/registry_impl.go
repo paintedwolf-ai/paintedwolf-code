@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -182,6 +184,22 @@ func (r *ConnectionPool) SetAPIAccess(token string) {
 func (r *ConnectionPool) SetDeviceProbeRoots(fn func() []string) {
 	r.mu.Lock()
 	r.deviceProbeRootsFn = fn
+	r.mu.Unlock()
+}
+
+// SetPathRulesSource supplies user path rules for local stdio MCP spawns that
+// do not arrive through a tool invocation context.
+func (r *ConnectionPool) SetPathRulesSource(fn func(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule) {
+	r.mu.Lock()
+	r.pathRulesFn = fn
+	r.mu.Unlock()
+}
+
+// SetPersonalPlacesSource supplies closed personal folders for local stdio MCP
+// spawns that do not arrive through a tool invocation context.
+func (r *ConnectionPool) SetPersonalPlacesSource(fn func(ctx context.Context, scope hitl.ActionScope) []string) {
+	r.mu.Lock()
+	r.personalPlacesFn = fn
 	r.mu.Unlock()
 }
 

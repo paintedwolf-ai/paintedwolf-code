@@ -16,7 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/version"
 )
 
@@ -38,6 +38,9 @@ type ConnectOpts struct {
 	ExtraEnv []string
 	// Roots advertise the MCP roots capability and confine local stdio processes.
 	Roots []string
+	// Confine, when set, is the shared confinement request for a local stdio child.
+	// When nil, a request is built from Roots through hitl.ActionConfineRequest.
+	Confine *confine.Request
 	// Lifetime bounds a local stdio process. Nil leaves Close as the bound.
 	Lifetime context.Context
 	// OnToolListChanged fires when the server sends notifications/tools/list_changed.
@@ -125,7 +128,8 @@ func (c SDKConnector) connectStdio(ctx context.Context, entry MCPProviderEntry, 
 	if lifetime == nil {
 		lifetime = context.Background()
 	}
-	spawn, err := prepareStdioCommand(lifetime, entry.ID, bin, args, spawnEnvFor(entry.Env, opts.ExtraEnv), opts.Roots) //nolint:contextcheck // lifetime is the server-lifetime root, not the connect ctx
+	confReq := stdioConfineRequest(opts)
+	spawn, err := prepareStdioCommand(lifetime, entry.ID, bin, args, spawnEnvFor(entry.Env, opts.ExtraEnv), confReq) //nolint:contextcheck // lifetime is the server-lifetime root, not the connect ctx
 	if err != nil {
 		return nil, fmt.Errorf("mcp provider %q: %w", entry.ID, err)
 	}
@@ -153,6 +157,13 @@ type stdioSpawn struct {
 	cleanup func()
 }
 
+func stdioConfineRequest(opts ConnectOpts) confine.Request {
+	if opts.Confine != nil {
+		return *opts.Confine
+	}
+	return hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: cleanRootPaths(opts.Roots)})
+}
+
 // prepareStdioCommand builds a local MCP process under available confinement.
 // lifetime spans the provider session.
 func prepareStdioCommand(
@@ -160,13 +171,14 @@ func prepareStdioCommand(
 	providerID, bin string,
 	args []string,
 	env stdioEnv,
-	roots []string,
+	req confine.Request,
 ) (stdioSpawn, error) {
 	noop := func() {}
-	if err := confine.ValidateAttachedWriteRoots(cleanRootPaths(roots)); err != nil {
+	req.Roots = cleanRootPaths(req.Roots)
+	if err := confine.ValidateAttachedWriteRoots(req.Roots); err != nil {
 		return stdioSpawn{}, fmt.Errorf("validate stdio MCP roots: %w", err)
 	}
-	conf, ok := stdioConfinement(roots)
+	conf, ok := stdioConfinement(req)
 	if ok {
 		releaseEgress, err := bindStdioEgress(lifetime, providerID, conf)
 		if err != nil {
@@ -184,8 +196,11 @@ func prepareStdioCommand(
 		hardenSpawn(cmd)
 		return stdioSpawn{cmd: cmd, releaseEgress: releaseEgress, cleanup: cleanup}, nil
 	}
-	if confine.Available() && !confine.BypassEnabled() && !confine.SandboxDisabled() && len(cleanRootPaths(roots)) == 0 {
-		return stdioSpawn{}, fmt.Errorf("stdio MCP spawn requires project roots for confinement")
+	if confine.Available() && !confine.BypassEnabled() && !confine.SandboxDisabled() {
+		if len(req.Roots) == 0 && !req.ReadOnlyProject {
+			return stdioSpawn{}, fmt.Errorf("stdio MCP spawn requires project roots for confinement")
+		}
+		return stdioSpawn{}, fmt.Errorf("stdio MCP spawn could not prepare confinement")
 	}
 	cmd, cleanup, err := execpkg.PrepareCommand(lifetime, bin, args, execpkg.ExecOpts{
 		Launch:    execpkg.AgentLaunch(execpkg.LaunchLocalMCP, providerID, nil),
@@ -219,20 +234,15 @@ func bindStdioEgress(ctx context.Context, providerID string, conf *confine.Confi
 }
 
 // stdioConfinement confines local MCP whenever the host boundary is available.
-func stdioConfinement(roots []string) (*confine.Confinement, bool) {
-	clean := cleanRootPaths(roots)
-	if confine.ValidateAttachedWriteRoots(clean) != nil {
+func stdioConfinement(req confine.Request) (*confine.Confinement, bool) {
+	req.Roots = cleanRootPaths(req.Roots)
+	if confine.ValidateAttachedWriteRoots(req.Roots) != nil {
 		return nil, false
 	}
-	if confine.BypassEnabled() || confine.SandboxDisabled() || !confine.Available() || len(clean) == 0 {
+	if confine.BypassEnabled() || confine.SandboxDisabled() || !confine.Available() {
 		return nil, false
 	}
-	// Preserve the configured network posture.
-	if c, ok := safecmd.Confine(clean); ok && c != nil {
-		return c, true
-	}
-	c := &confine.Confinement{Roots: clean, Network: confine.NetworkDeny}
-	return c, true
+	return confine.DefaultConfinement(req)
 }
 
 func cleanRootPaths(roots []string) []string {

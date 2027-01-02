@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -21,11 +23,19 @@ type CallScope struct {
 	ProjectDir string
 	// Roots advertise the MCP roots capability and confine local stdio processes.
 	Roots []string
+	// Confine, when set, is the shared confinement request built for this
+	// invocation through hitl.ActionConfineRequest.
+	Confine *confine.Request
 }
 
 // ScopeFromToolContext builds the scope for the invoking tool session.
 func ScopeFromToolContext(tctx tools.ToolContext) CallScope {
-	scope := CallScope{ProjectID: strings.TrimSpace(tctx.Identity.ProjectID), AskMode: tctx.Source.AskMode}
+	req := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, tools.UniqueRoots(tctx.Files.GrantedWriteRoots)))
+	scope := CallScope{
+		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
+		AskMode:   tctx.Source.AskMode,
+		Confine:   &req,
+	}
 	for _, root := range tctx.Source.Roots {
 		p := strings.TrimSpace(root.Path)
 		if p == "" {
