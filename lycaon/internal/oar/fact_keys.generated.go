@@ -352,6 +352,8 @@ var (
 	KeyDatabaseText                             = NewFactKey[string]("paintedwolf.database_text", oarcore.TypeString)
 	KeyDatabaseTrigger                          = NewFactKey[string]("paintedwolf.database_trigger", oarcore.TypeString)
 	KeyDatabaseUnresolvedCalls                  = NewFactKey[int64]("paintedwolf.database_unresolved_calls", oarcore.TypeInt)
+	KeyDatabaseValuePairs                       = NewFactKey[string]("paintedwolf.database_value_pairs", oarcore.TypeString)
+	KeyDatabaseValuesFromSelect                 = NewFactKey[bool]("paintedwolf.database_values_from_select", oarcore.TypeBool)
 	KeyDatabaseValuesGiven                      = NewFactKey[int64]("paintedwolf.database_values_given", oarcore.TypeInt)
 	KeyDatabaseVisible                          = NewFactKey[[]string]("paintedwolf.database_visible", oarcore.TypeListString)
 	KeyDatabaseVisibleMore                      = NewFactKey[int64]("paintedwolf.database_visible_more", oarcore.TypeInt)
