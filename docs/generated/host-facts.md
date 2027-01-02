@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1145 |
+| OAR host facts | 1146 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 89 |
 | Reader fact families | 9 |
@@ -1137,6 +1137,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.unread_removed` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `UNREAD_CHANGE_REPLACED (copy)` |
 | `paintedwolf.unread_replaced` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `UNREAD_CHANGE_REPLACED (copy)` |
 | `paintedwolf.unread_saved_during_run` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `UNREAD_CHANGE_REPLACED (copy)` |
+| `paintedwolf.unread_staged_unknown` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `UNREAD_CHANGE_REPLACED (copy)` |
 | `paintedwolf.unread_unstaged` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `UNREAD_CHANGE_REPLACED (copy)` |
 | `paintedwolf.unsandboxed_refusals` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TERMINAL_OPERATION_REFUSED`, `SANDBOX_TERMINAL_OPERATION_REFUSED (copy)`, `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_HOST_EXECUTION`, `SANDBOX_TRY_HOST_EXECUTION (copy)` |
 | `paintedwolf.unset_variable` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VARIABLE_UNSET (copy)` |

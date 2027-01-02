@@ -98,13 +98,13 @@ func newRealScratchCommandFixture(
 						return command.NativePrepared{
 							Review: bound.Review("write"),
 							Invoke: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-								if err := applyAgentFile(ctx, tc, testMutationTarget(composePath), []byte("services: {}\n"), nil, ""); err != nil {
+								if err := applyAgentFile(ctx, tc, nothingUnread(composePath), testMutationTarget(composePath), []byte("services: {}\n"), nil, ""); err != nil {
 									return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, err
 								}
-								if err := applyAgentFile(ctx, tc, testMutationTarget(promPath), []byte("global: {}\n"), nil, ""); err != nil {
+								if err := applyAgentFile(ctx, tc, nothingUnread(promPath), testMutationTarget(promPath), []byte("global: {}\n"), nil, ""); err != nil {
 									return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, err
 								}
-								if err := applyAgentFile(ctx, tc, testMutationTarget(dashPath), []byte("{}\n"), nil, ""); err != nil {
+								if err := applyAgentFile(ctx, tc, nothingUnread(dashPath), testMutationTarget(dashPath), []byte("{}\n"), nil, ""); err != nil {
 									return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, err
 								}
 								return toolcontract.ProducerResult{

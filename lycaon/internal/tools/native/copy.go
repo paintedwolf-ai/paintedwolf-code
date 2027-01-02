@@ -300,8 +300,8 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 	return stage, result, nil
 }
 
-func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolContext, source projectpaths.Resolved, target mutationTarget, maximum int64) (fseffect.Result, error) {
-	staged, result, err := op.stageCopyFileWithinLimit(ctx, tc, source, target, maximum, nil, false)
+func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolContext, checked sourceview.Checked, source projectpaths.Resolved, target mutationTarget, maximum int64) (fseffect.Result, error) {
+	staged, result, err := op.stageCopyFileWithinLimit(ctx, tc, checked, source, target, maximum, nil)
 	if err != nil {
 		return result, err
 	}

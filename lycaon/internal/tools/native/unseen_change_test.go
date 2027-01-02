@@ -15,9 +15,16 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// nothingUnread is the check of a path in a session without a record of reading.
+func nothingUnread(path string) sourceview.Checked {
+	checked, _ := sourceview.CheckReplaced(context.Background(), tools.ToolContext{}, path)
+	return checked
+}
 
 // readOnce is a session that read one content of every file.
 type readOnce string
