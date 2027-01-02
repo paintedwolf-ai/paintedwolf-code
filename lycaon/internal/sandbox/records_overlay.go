@@ -182,6 +182,9 @@ func TranslateReleasedSelectors(
 			}
 			for _, succ := range ret.Successors {
 				if succ == "command" {
+					if hasReleasedRead(relations, matched) {
+						continue
+					}
 					if _, noRow := recordrelations.CommandForms(matched); noRow {
 						continue
 					}
@@ -209,6 +212,15 @@ func TranslateReleasedSelectors(
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func hasReleasedRead(relations []recordrelations.Relation, tool string) bool {
+	for _, rel := range relations {
+		if len(rel.ReleasedReads[tool]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // releasedCommandTokens carries what a profile says of the released wait tool

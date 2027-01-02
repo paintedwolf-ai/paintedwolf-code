@@ -190,3 +190,31 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 		t.Fatalf("other denials name the record writes %v", none)
 	}
 }
+
+// Every tool shipped in v1.0.2 must translate when denied without falling away
+// silently or failing with missing_permission_successor.
+func TestEveryReleasedV102ToolTranslatesWhenDenied(t *testing.T) {
+	for _, tool := range toolcontract.ReleasedV102ToolInventory() {
+		if _, err := TranslateReleasedSelectors([]string{tool}, nil, nil, nil); err != nil {
+			t.Errorf("released v1.0.2 tool %q failed denial translation: %v", tool, err)
+		}
+	}
+	wantWritePredecessors := map[string][]string{
+		"delegate_dispatch":           {"instructions.insert", "workers.insert"},
+		"request_budget":              {"deliveries.insert"},
+		"extend_worker_budget":        {"workers.stop"},
+		"decline_worker_budget":       {"workers.stop"},
+		"delegate_init":               {"blueprint_plans.insert"},
+		"delegate_decompose":          {"blueprint_plans.insert", "fanout_legs.insert"},
+		"parse_decomposition":         {"blueprint_plans.insert", "fanout_legs.insert"},
+		"parse_delegation_plan":       {"blueprint_plans.insert", "fanout_legs.insert"},
+		"plan_append_review_evidence": {"verdicts.insert", "verdicts.repair"},
+	}
+	for tool, want := range wantWritePredecessors {
+		got, err := TranslateReleasedSelectors([]string{tool}, nil, nil, nil)
+		testutil.FailErr(t, "TranslateReleasedSelectors("+tool+")", err)
+		if !slices.Equal(got, want) {
+			t.Errorf("denied %q = %v, want %v", tool, got, want)
+		}
+	}
+}

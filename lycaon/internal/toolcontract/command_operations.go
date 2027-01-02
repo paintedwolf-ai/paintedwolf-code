@@ -60,17 +60,20 @@ func StoredProgramResultTool(name string) bool {
 // RetiredCommandForms returns the native forms that replaced a retired tool, and
 // whether name is one. A retired tool may have no direct form.
 func RetiredCommandForms(name string) ([]string, bool) {
-	if !IsCommandOperation(name) {
-		return nil, false
-	}
 	catalog, err := ReadOnlyLanguageV1()
 	if err != nil {
-		return nil, true
+		return nil, IsCommandOperation(name)
 	}
 	for _, disposition := range catalog.Tools {
-		if disposition.Tool == name {
+		if disposition.Disposition != RoutineSchemaRetired {
+			continue
+		}
+		if disposition.Tool == name || slices.Contains(disposition.RetiredJobNames, name) {
 			return slices.Clone(disposition.CommandForms), true
 		}
 	}
-	return nil, true
+	if name == "verify" && slices.Contains(catalog.RequiredCommands, name) {
+		return []string{"verify"}, true
+	}
+	return nil, false
 }

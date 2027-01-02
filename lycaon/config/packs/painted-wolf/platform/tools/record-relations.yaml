@@ -547,6 +547,12 @@ relations:
           where:
             - { column: blueprint_path, argument: plan, optional: true }
           oldest: attention_rank
+      delegate_status:
+        - select: [name, state, reason, about, round]
+          oldest: attention_rank
+      handoff_health:
+        - select: [name, state, reason, about, round]
+          oldest: attention_rank
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
@@ -646,7 +652,7 @@ relations:
               Shared context: {shared_context}
               Results it may run ahead of: {results_ahead}
             if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
-          released_tools: [task]
+          released_tools: [task, delegate_dispatch]
         - id: workers.stop
           several: Stop workers
           chat: { step: true }
@@ -667,7 +673,7 @@ relations:
             text: |-
               Worker: {name}
               Reason: {stop_reason}
-          released_tools: [worker_cancel]
+          released_tools: [worker_cancel, extend_worker_budget, decline_worker_budget]
           released_calls:
             worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
@@ -778,7 +784,7 @@ relations:
             text: |-
               State: {leg_status}
               {summary}
-          released_tools: [complete_leg]
+          released_tools: [complete_leg, request_budget]
           released_calls:
             complete_leg: { columns: { summary: brief } }
   worker_paths:
@@ -1003,6 +1009,11 @@ relations:
       - { column: overlay_id, from: { relation: worker_rounds, column: overlay_id, order: created_at } }
     subject: workers
     reader: none
+    released_reads:
+      preview_overlay:
+        - select: [path, status, reason, hunk_count, conflict_tier]
+          where:
+            - { column: overlay_id, argument: overlay_id }
   landings:
     label: Read landed results
     database: records
@@ -1777,6 +1788,10 @@ relations:
     persistable: false
     completeness: retained_body
     subject: workflows
+    released_reads:
+      workflow_catalog_summaries:
+        - select: [id, source, version, name, summary, trigger]
+          oldest: id
     fields:
       - { field: api.WorkflowSummary.description, column: summary }
       - { field: api.WorkflowSummary.scope, column: source }
@@ -1857,7 +1872,7 @@ relations:
           id_column: id
           permanent_rows: true
           immutable_rows: true
-          released_tools: [fanout_plan]
+          released_tools: [fanout_plan, delegate_decompose, parse_decomposition, parse_delegation_plan]
           released_calls:
             fanout_plan: { each: legs }
           facts: [needs_folder]
@@ -1959,7 +1974,7 @@ relations:
           stable_key: [id]
           id_column: id
           permanent_rows: true
-          released_tools: [submit_verdict]
+          released_tools: [submit_verdict, plan_append_review_evidence]
           released_calls:
             submit_verdict: {}
           facts: [defers_phase_exit, needs_folder]
@@ -1984,7 +1999,7 @@ relations:
           ask: allowed
           stable_key: [id]
           permanent_rows: true
-          released_tools: [submit_verdict]
+          released_tools: [submit_verdict, plan_append_review_evidence]
           facts: [defers_phase_exit, needs_folder]
           approval:
             tier: reversible
@@ -2166,7 +2181,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
-          released_tools: []
+          released_tools: [delegate_init, delegate_decompose, parse_decomposition, parse_delegation_plan]
           facts: [delegates, needs_folder]
           approval:
             tier: reversible
