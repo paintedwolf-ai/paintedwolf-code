@@ -361,7 +361,7 @@ func TestPromotionLegacyWorkPathsRecoverAndCancel(t *testing.T) {
 			// Rewrite stage_path/reservation_path on disk and in SQLite to legacy names.
 			oldStage, oldReservation := legacyPromotionPaths(f.projectID, f.destination)
 			testutil.FailErr(t, "rename stage to legacy", os.Rename(promo.StagePath, oldStage))
-			_, err = f.store.DB().ExecContext(ctx,
+			_, err = f.store.ExecContext(ctx,
 				`UPDATE project_promotions SET stage_path = ?, reservation_path = ? WHERE project_id = ?`,
 				oldStage, oldReservation, f.projectID,
 			)
