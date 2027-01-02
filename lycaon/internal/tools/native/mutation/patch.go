@@ -34,14 +34,27 @@ type patchSection struct {
 	effect    PatchEffect
 }
 
+// patchRun is one patch command: its files, the folder and names they are found by, and the
+// sections of its input.
+type patchRun struct {
+	*invocation
+	dir      string
+	operands []string
+	strip    int
+	stripSet bool
+	dryRun   bool
+	sections []*patchSection
+}
+
 // runPatch is GNU patch over the mutation owners: every section is parsed,
 // captured and computed before the first file publishes, and each file then
 // lands through the pinned write door at its captured revision. It never
 // writes .rej or .orig files; failed hunks go to stderr in GNU's wording and
 // to the receipt's evidence.
 func runPatch(inv *invocation) error {
-	strip, stripSet, err := inv.count("-p")
-	if err != nil {
+	p := &patchRun{invocation: inv, operands: inv.operands(), dryRun: inv.flag("--dry-run")}
+	var err error
+	if p.strip, p.stripSet, err = inv.count("-p"); err != nil {
 		return err
 	}
 	fuzz, fuzzSet, err := inv.count("-F")
@@ -51,12 +64,11 @@ func runPatch(inv *invocation) error {
 	if !fuzzSet {
 		fuzz = 2
 	}
-	operands := inv.operands()
-	if len(operands) > 2 {
-		return inv.usage(operands[2], "at most ORIGFILE and PATCHFILE")
+	if len(p.operands) > 2 {
+		return inv.usage(p.operands[2], "at most ORIGFILE and PATCHFILE")
 	}
-	dir, _ := inv.value("-d")
-	input, err := inv.patchInput(dir, operands)
+	p.dir, _ = inv.value("-d")
+	input, err := p.readInput()
 	if err != nil {
 		return err
 	}
@@ -71,7 +83,7 @@ func runPatch(inv *invocation) error {
 		inv.status = 2
 		return nil
 	}
-	sections := make([]*patchSection, 0, len(parsed.Files))
+	p.sections = make([]*patchSection, 0, len(parsed.Files))
 	for _, file := range parsed.Files {
 		if file.IsBinary {
 			return inv.unsupportedForm("GIT binary patch", "git apply for Git binary patches")
@@ -84,62 +96,66 @@ func runPatch(inv *invocation) error {
 				return err
 			}
 		}
-		section, err := inv.bindPatchSection(file, dir, operands, strip, stripSet)
+		section, err := p.bindSection(file)
 		if err != nil {
 			return err
 		}
-		sections = append(sections, section)
+		p.sections = append(p.sections, section)
 	}
-	if !inv.flag("--dry-run") {
-		targets := make([]PatchTarget, 0, len(sections))
-		for _, section := range sections {
-			targets = append(targets, section.target)
-		}
-		if inv.tc, err = inv.owners.OpenPatch(inv.ctx, inv.tc, targets); err != nil {
+	if !p.dryRun {
+		if inv.tc, err = inv.owners.OpenPatch(inv.ctx, inv.tc, p.targets()); err != nil {
 			return err
 		}
 	}
-	if err := inv.capturePatch(sections); err != nil {
+	if err := p.captureSections(); err != nil {
 		return err
 	}
 	failures := []patchapply.Failure{}
-	for _, section := range sections {
-		inv.computePatchSection(section, patchapply.Options{Fuzz: fuzz})
+	for _, section := range p.sections {
+		p.compute(section, patchapply.Options{Fuzz: fuzz})
 		failures = append(failures, section.text.Failures(section.display)...)
 	}
 	if len(failures) > 0 {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
-	if !inv.flag("--dry-run") {
-		if err := inv.reviewPatch(sections); err != nil {
+	if !p.dryRun {
+		if err := p.review(); err != nil {
 			return err
 		}
 	}
-	inv.searchUnmatched(sections)
-	for _, section := range sections {
-		if err := inv.publishPatchSection(section); err != nil {
+	p.searchUnmatched()
+	for _, section := range p.sections {
+		if err := p.publish(section); err != nil {
 			return err
 		}
 	}
-	inv.reportUnmatched(sections)
+	p.reportUnmatched()
 	return nil
+}
+
+func (p *patchRun) targets() []PatchTarget {
+	targets := make([]PatchTarget, 0, len(p.sections))
+	for _, section := range p.sections {
+		targets = append(targets, section.target)
+	}
+	return targets
 }
 
 // searchUnmatched keeps what is known of each existing file in which a hunk
 // found no place, before this patch writes it.
-func (inv *invocation) searchUnmatched(sections []*patchSection) {
-	for _, section := range sections {
+func (p *patchRun) searchUnmatched() {
+	for _, section := range p.sections {
 		if section.skipped == "" && section.text.Failed > 0 && section.from == nil && section.target.Exists {
-			file := sourceview.SearchedText(inv.ctx, inv.tc, section.target.OldAbs, section.display, section.target.Before, sourceview.Extent{Part: section.text.PartSearched})
+			file := sourceview.SearchedText(p.ctx, p.tc, section.target.OldAbs, section.display, section.target.Before, sourceview.Extent{Part: section.text.PartSearched})
 			section.unmatched = &file
 		}
 	}
 }
 
 // reportUnmatched reports those files that are still at their paths.
-func (inv *invocation) reportUnmatched(sections []*patchSection) {
+func (p *patchRun) reportUnmatched() {
 	wrote, removed := map[string]bool{}, map[string]bool{}
-	for _, section := range sections {
+	for _, section := range p.sections {
 		if section.effect.Wrote {
 			wrote[section.target.NewAbs] = true
 		}
@@ -148,28 +164,27 @@ func (inv *invocation) reportUnmatched(sections []*patchSection) {
 		}
 	}
 	var files []sourceview.Unmatched
-	for _, section := range sections {
+	for _, section := range p.sections {
 		if section.unmatched == nil || removed[section.target.OldAbs] {
 			continue
 		}
 		section.unmatched.Rewritten = wrote[section.target.OldAbs]
 		files = append(files, *section.unmatched)
 	}
-	sourceview.ReportUnmatched(inv.tc, files...)
+	sourceview.ReportUnmatched(p.tc, files...)
 }
 
-// capturePatch pins every section's input and destination before anything
+// captureSections pins every section's input and destination before anything
 // is computed. A later section on a file an earlier one produces continues
 // from that result: it takes over the earlier capture and publication.
-func (inv *invocation) capturePatch(sections []*patchSection) error {
-	dryRun := inv.flag("--dry-run")
-	if !dryRun {
+func (p *patchRun) captureSections() error {
+	if !p.dryRun {
 		// Every target must be known before even a draft can be saved.
 		saved := map[string]bool{"": true}
-		for _, section := range sections {
+		for _, section := range p.sections {
 			for _, abs := range []string{section.target.OldAbs, section.target.NewAbs} {
 				if !saved[abs] {
-					if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, abs, false); err != nil {
+					if err := p.owners.Revisions.SaveDrafts(p.ctx, p.tc, abs, false); err != nil {
 						return err
 					}
 					saved[abs] = true
@@ -177,28 +192,24 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 			}
 		}
 	} else {
-		targets := make([]PatchTarget, 0, len(sections))
-		for _, section := range sections {
-			targets = append(targets, section.target)
-		}
-		if err := AdmitPatchTrial(inv.tc, targets); err != nil {
+		if err := AdmitPatchTrial(p.tc, p.targets()); err != nil {
 			return err
 		}
 	}
 	produced := map[string]*patchSection{}
-	execution := inv.request.Invocation.Identity.ExecutionID
-	for _, section := range sections {
+	execution := p.request.Invocation.Identity.ExecutionID
+	for _, section := range p.sections {
 		if earlier, ok := produced[section.target.OldAbs]; ok && section.target.OldAbs != "" {
 			section.from = earlier
 			section.target = PatchTarget{OldAbs: earlier.target.OldAbs, NewAbs: section.target.NewAbs, Exists: earlier.target.Exists, source: earlier.target.source, destination: earlier.target.destination}
-		} else if dryRun {
-			target, err := inv.captureDryRunPatchTarget(execution, section.target.OldAbs, section.target.NewAbs)
+		} else if p.dryRun {
+			target, err := p.captureDryRun(execution, section.target.OldAbs, section.target.NewAbs)
 			if err != nil && !errors.Is(err, ErrPatchTargetMissing) {
 				return err
 			}
 			section.target = target
 		} else {
-			target, err := inv.owners.CapturePatchTarget(inv.ctx, inv.tc, execution, section.target.OldAbs, section.target.NewAbs)
+			target, err := p.owners.CapturePatchTarget(p.ctx, p.tc, execution, section.target.OldAbs, section.target.NewAbs)
 			if err != nil && !errors.Is(err, ErrPatchTargetMissing) {
 				return err
 			}
@@ -211,11 +222,11 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 	return nil
 }
 
-// captureDryRunPatchTarget pins a dry-run section without saving open drafts.
-func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs string) (PatchTarget, error) {
+// captureDryRun pins a dry-run section without saving open drafts.
+func (p *patchRun) captureDryRun(executionID, oldAbs, newAbs string) (PatchTarget, error) {
 	target := PatchTarget{OldAbs: oldAbs, NewAbs: newAbs}
 	if oldAbs != "" {
-		captured, err := inv.owners.Revisions.CaptureBytes(inv.ctx, inv.tc, oldAbs, inv.owners.limit("stream_bytes"))
+		captured, err := p.owners.Revisions.CaptureBytes(p.ctx, p.tc, oldAbs, p.owners.limit("stream_bytes"))
 		if err != nil {
 			if _, ok := ordinary(err); ok {
 				return target, errors.Join(ErrPatchTargetMissing, err)
@@ -223,13 +234,13 @@ func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs stri
 			return target, err
 		}
 		defer captured.Close()
-		if err := inv.owners.Pins.AppendRevisionPin(inv.ctx, executionID, captured.Revision); err != nil {
+		if err := p.owners.Pins.AppendRevisionPin(p.ctx, executionID, captured.Revision); err != nil {
 			return target, err
 		}
 		target.Exists, target.Before, target.source = true, append([]byte(nil), captured.Bytes...), captured.Revision
 	}
 	if newAbs != "" {
-		pinned, err := inv.owners.pinDestination(inv.ctx, inv.tc, executionID, newAbs)
+		pinned, err := p.owners.pinDestination(p.ctx, p.tc, executionID, newAbs)
 		if err != nil {
 			return target, err
 		}
@@ -239,10 +250,10 @@ func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs stri
 	return target, nil
 }
 
-// computePatchSection applies one section to its captured bytes and decides
+// compute applies one section to its captured bytes and decides
 // GNU's outcome: applied, partly failed, skipped as already applied, or
 // skipped for a missing or already existing file.
-func (inv *invocation) computePatchSection(section *patchSection, opts patchapply.Options) {
+func (p *patchRun) compute(section *patchSection, opts patchapply.Options) {
 	file, target := section.file, section.target
 	hunks := len(file.TextFragments)
 	if from := section.from; from != nil {
@@ -256,7 +267,7 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 	}
 	switch {
 	case section.from != nil:
-	case file.IsNew && target.NewExists && !inv.emptyFile(target.NewAbs):
+	case file.IsNew && target.NewExists && !emptyFile(target.NewAbs):
 		section.skipped = fmt.Sprintf("The next patch would create the file %s,\nwhich already exists!  Skipping patch.", section.display)
 		section.text = ignoredHunks(file)
 		return
@@ -266,13 +277,13 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 		return
 	}
 	text, _ := file.Apply(target.Before, opts)
-	if hunks > 0 && !text.Hunks[0].Applied && !inv.flag("-f") {
+	if hunks > 0 && !text.Hunks[0].Applied && !p.flag("-f") {
 		if reversed, err := patchapply.Reverse(file); err == nil && patchapply.Applies(target.Before, reversed.TextFragments[:1], opts) {
 			prefix := "Reversed"
-			if inv.flag("-R") {
+			if p.flag("-R") {
 				prefix = "Unreversed"
 			}
-			if !inv.flag("-t") || inv.flag("-N") {
+			if !p.flag("-t") || p.flag("-N") {
 				section.skipped = prefix + " (or previously applied) patch detected!  Skipping patch."
 				section.text = ignoredHunks(file)
 				return
@@ -287,7 +298,7 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 	if text.Failed == hunks && hunks > 0 {
 		return
 	}
-	remove := file.IsDelete || (inv.flag("-E") && len(text.Content) == 0)
+	remove := file.IsDelete || (p.flag("-E") && len(text.Content) == 0)
 	if file.IsDelete && len(text.Content) > 0 {
 		section.keepReason = fmt.Sprintf("Not deleting file %s as content differs from patch", section.display)
 		remove = false
@@ -300,7 +311,7 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 }
 
 // emptyFile reports an existing empty file, which a creation may fill.
-func (inv *invocation) emptyFile(abs string) bool {
+func emptyFile(abs string) bool {
 	info, err := os.Stat(abs)
 	return err == nil && info.Mode().IsRegular() && info.Size() == 0
 }
@@ -313,10 +324,10 @@ func ignoredHunks(file patchapply.File) patchapply.Text {
 	return text
 }
 
-// reviewPatch asks once for everything the patch changes, before its first file.
+// review asks once for everything the patch changes, before its first file.
 // A file that it only reads, or leaves as it is, is on that card where a path
 // rule covers it.
-func (inv *invocation) reviewPatch(sections []*patchSection) error {
+func (p *patchRun) review() error {
 	type step struct {
 		target PatchTarget
 		change PatchResult
@@ -324,7 +335,7 @@ func (inv *invocation) reviewPatch(sections []*patchSection) error {
 	}
 	var reads []PatchStep
 	var steps []step
-	for _, section := range sections {
+	for _, section := range p.sections {
 		if !section.change.Write && !section.change.RemoveOld || section.file.IsCopy {
 			reads = append(reads, PatchStep{Target: section.target})
 		}
@@ -338,45 +349,45 @@ func (inv *invocation) reviewPatch(sections []*patchSection) error {
 	if len(reads) > 0 {
 		steps = append([]step{{reads: reads}}, steps...)
 	}
-	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+	ctx, err := native.ReviewBatch(p.ctx, p.tc, steps, func(tc tools.ToolContext, next step) error {
 		if next.reads != nil {
-			_, err := inv.owners.ReviewPatch(inv.ctx, tc, next.reads)
+			_, err := p.owners.ReviewPatch(p.ctx, tc, next.reads)
 			return err
 		}
-		_, err := inv.owners.PublishPatchTarget(inv.ctx, tc, next.target, next.change)
+		_, err := p.owners.PublishPatchTarget(p.ctx, tc, next.target, next.change)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	inv.ctx = ctx
-	inv.tc, err = inv.owners.ReviewPatch(inv.ctx, inv.tc, reads)
+	p.ctx = ctx
+	p.tc, err = p.owners.ReviewPatch(p.ctx, p.tc, reads)
 	return err
 }
 
-// publishPatchSection reports one section in GNU's wording and, outside
+// publish reports one section in GNU's wording and, outside
 // --dry-run, lands its result.
-func (inv *invocation) publishPatchSection(section *patchSection) error {
-	quiet := inv.flag("-s")
+func (p *patchRun) publish(section *patchSection) error {
+	quiet := p.flag("-s")
 	verb := "patching"
-	if inv.flag("--dry-run") {
+	if p.dryRun {
 		verb = "checking"
 	}
 	if !quiet {
-		_, _ = fmt.Fprintf(inv.stdout, "%s file %s\n", verb, section.display)
+		_, _ = fmt.Fprintf(p.stdout, "%s file %s\n", verb, section.display)
 	}
-	_, _ = io.WriteString(inv.stderr, section.reversed)
+	_, _ = io.WriteString(p.stderr, section.reversed)
 	text := section.text
 	hunks := len(text.Hunks)
 	if section.skipped != "" {
-		_, _ = fmt.Fprintf(inv.stderr, "%s\n%d out of %d %s ignored\n", section.skipped, hunks, hunks, plural(hunks, "hunk"))
-		inv.status = max(inv.status, 1)
+		_, _ = fmt.Fprintf(p.stderr, "%s\n%d out of %d %s ignored\n", section.skipped, hunks, hunks, plural(hunks, "hunk"))
+		p.status = max(p.status, 1)
 		return nil
 	}
 	for _, hunk := range text.Hunks {
 		switch {
 		case !hunk.Applied:
-			_, _ = fmt.Fprintf(inv.stderr, "Hunk #%d FAILED at %d.\n", hunk.Number, hunk.Line)
+			_, _ = fmt.Fprintf(p.stderr, "Hunk #%d FAILED at %d.\n", hunk.Number, hunk.Line)
 		case (hunk.Fuzz > 0 || hunk.Offset != 0) && !quiet:
 			var msg bytes.Buffer
 			fmt.Fprintf(&msg, "Hunk #%d succeeded at %d", hunk.Number, hunk.Line)
@@ -386,24 +397,24 @@ func (inv *invocation) publishPatchSection(section *patchSection) error {
 			if hunk.Offset != 0 {
 				fmt.Fprintf(&msg, " (offset %d %s)", hunk.Offset, plural(abs(hunk.Offset), "line"))
 			}
-			_, _ = fmt.Fprintf(inv.stdout, "%s.\n", msg.String())
+			_, _ = fmt.Fprintf(p.stdout, "%s.\n", msg.String())
 		}
 	}
 	if text.Failed > 0 {
-		_, _ = fmt.Fprintf(inv.stderr, "%d out of %d %s FAILED\n", text.Failed, hunks, plural(hunks, "hunk"))
-		inv.status = max(inv.status, 1)
+		_, _ = fmt.Fprintf(p.stderr, "%d out of %d %s FAILED\n", text.Failed, hunks, plural(hunks, "hunk"))
+		p.status = max(p.status, 1)
 	}
 	if section.keepReason != "" {
-		_, _ = fmt.Fprintln(inv.stderr, section.keepReason)
-		inv.status = max(inv.status, 1)
+		_, _ = fmt.Fprintln(p.stderr, section.keepReason)
+		p.status = max(p.status, 1)
 	}
-	if inv.flag("--dry-run") || (!section.change.Write && !section.change.RemoveOld) {
+	if p.dryRun || (!section.change.Write && !section.change.RemoveOld) {
 		return nil
 	}
-	effect, err := inv.owners.PublishPatchTarget(inv.ctx, inv.tc, section.target, section.change)
+	effect, err := p.owners.PublishPatchTarget(p.ctx, p.tc, section.target, section.change)
 	section.effect = effect
 	if effect.Wrote || effect.Removed {
-		inv.effects++
+		p.effects++
 	}
 	return err
 }

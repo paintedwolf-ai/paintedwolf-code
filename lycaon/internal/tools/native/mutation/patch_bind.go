@@ -30,43 +30,44 @@ func inDir(paths *projectpaths.ProgramPaths, dir, name string) string {
 	return path.Join(dir, name)
 }
 
-// patchInput reads the patch from -i FILE, the PATCHFILE operand, or stdin.
+// readInput reads the patch from -i FILE, the PATCHFILE operand, or stdin.
 // A file input is pinned like any other captured source.
-func (inv *invocation) patchInput(dir string, operands []string) ([]byte, error) {
-	name, ok := inv.value("-i")
-	if !ok && len(operands) == 2 {
-		name, ok = operands[1], true
+func (p *patchRun) readInput() ([]byte, error) {
+	name, ok := p.value("-i")
+	if !ok && len(p.operands) == 2 {
+		name, ok = p.operands[1], true
 	}
 	if !ok || name == "-" {
-		return inv.stdinBounded("stream_bytes")
+		return p.stdinBounded("stream_bytes")
 	}
-	bound, err := inv.bind(inDir(inv.paths, dir, name), false)
+	bound, err := p.bind(inDir(p.paths, p.dir, name), false)
 	if err != nil {
 		return nil, err
 	}
-	return inv.owners.CapturePatchInput(inv.ctx, inv.tc, inv.request.Invocation.Identity.ExecutionID, bound.Resolved.Abs)
+	return p.owners.CapturePatchInput(p.ctx, p.tc, p.request.Invocation.Identity.ExecutionID, bound.Resolved.Abs)
 }
 
-// bindPatchSection resolves a section's names: ORIGFILE when given, the
+// bindSection resolves a section's names: ORIGFILE when given, the
 // names with -p N components removed, or with no -p a Git section's names
 // past a/ and b/ and a traditional name as written when its directory
 // exists, otherwise its base name (GNU's default).
-func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operands []string, strip int, stripSet bool) (*patchSection, error) {
-	if !stripSet && file.Git {
+func (p *patchRun) bindSection(file patchapply.File) (*patchSection, error) {
+	strip := p.strip
+	if !p.stripSet && file.Git {
 		strip = 1
 	}
 	oldName, newName, err := file.Names(strip)
 	if err != nil {
-		return nil, inv.usage(file.NewName, "a name with enough components for -p")
+		return nil, p.usage(file.NewName, "a name with enough components for -p")
 	}
 	for _, name := range []*string{&oldName, &newName} {
 		if *name == "" {
 			continue
 		}
-		if len(operands) > 0 {
-			*name = operands[0]
-		} else if !stripSet && !file.Git {
-			selected, err := inv.defaultPatchName(dir, *name)
+		if len(p.operands) > 0 {
+			*name = p.operands[0]
+		} else if !p.stripSet && !file.Git {
+			selected, err := p.defaultName(*name)
 			if err != nil {
 				return nil, selectionError(*name, err)
 			}
@@ -81,8 +82,8 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 		if *name == "" {
 			continue
 		}
-		operand := inDir(inv.paths, dir, *name)
-		bound, err := inv.bindStructured(operand)
+		operand := inDir(p.paths, p.dir, *name)
+		bound, err := p.bindStructured(operand)
 		if err != nil {
 			return nil, err
 		}
@@ -96,13 +97,13 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 	return section, nil
 }
 
-func (inv *invocation) defaultPatchName(dir, name string) (string, error) {
+func (p *patchRun) defaultName(name string) (string, error) {
 	parent := path.Dir(name)
-	if parent == "." || path.IsAbs(name) || filepath.IsAbs(name) || projectpaths.DatabaseAddress(inv.paths, name) {
+	if parent == "." || path.IsAbs(name) || filepath.IsAbs(name) || projectpaths.DatabaseAddress(p.paths, name) {
 		return name, nil
 	}
-	info, found, err := inv.paths.LookupOperand(inv.ctx, inDir(inv.paths, dir, parent))
-	if projectpaths.Reviewable(inv.tc, err, inv.paths.Absolute(inDir(inv.paths, dir, parent)), true) {
+	info, found, err := p.paths.LookupOperand(p.ctx, inDir(p.paths, p.dir, parent))
+	if projectpaths.Reviewable(p.tc, err, p.paths.Absolute(inDir(p.paths, p.dir, parent)), true) {
 		return name, nil
 	}
 	if err != nil {
