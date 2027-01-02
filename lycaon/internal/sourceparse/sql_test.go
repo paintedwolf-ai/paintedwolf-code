@@ -253,16 +253,16 @@ func TestDefinitionsNameNodesAcrossAllGrammars(t *testing.T) {
 	}
 	c := managed(t, w)
 	const projection = "SELECT path,name,qualified_name,kind,line,col,lang FROM definitions ORDER BY 1,2,3,4,5,6,7;"
-	cold := c.query(t, projection, 3)
+	cold := c.query(t, projection, 0)
 	initial := c.parses.Load()
-	warm := c.query(t, projection, 3)
+	warm := c.query(t, projection, 0)
 	if cold != warm || c.parses.Load() != initial {
 		t.Fatalf("inconsistent projection: cold=%q warm=%q stats=%+v", cold, warm, c.cache.Stats())
 	}
 	// Definitions carry the IDs that nodes have in the same generation, alone
 	// and together with them.
 	const missing = "SELECT count(*) FROM definitions d LEFT JOIN nodes n ON d.id=n.id WHERE n.id IS NULL OR n.path!=d.path OR n.line!=d.line OR n.col!=d.col;"
-	if got := c.query(t, "SELECT count(DISTINCT path) FROM definitions; "+missing, 3); got != fmt.Sprintf("%d\n0\n", len(grammar.Samples)) || c.parses.Load() != initial {
+	if got := c.query(t, "SELECT count(DISTINCT path) FROM definitions; "+missing, 0); got != fmt.Sprintf("%d\n0\n", len(grammar.Samples)) || c.parses.Load() != initial {
 		t.Fatalf("definitions and nodes disagree: %q", got)
 	}
 	w["invalid.py"] = "def broken(: pass\n"

@@ -219,7 +219,7 @@ func enumerated(lang, rel string) (string, string, string) {
 	if rel == "nodes" {
 		return "syntax", relation.SupportSupported, ""
 	}
-	if d.definesLabels() && rel == "definitions" {
+	if rel == "definitions" {
 		return d.construct, relation.SupportSupported, ""
 	}
 	if d.construct == "imported_message" && rel == "imports" {
@@ -240,7 +240,7 @@ func enumerated(lang, rel string) (string, string, string) {
 	if d.scope == structural && has("calls unresolved_calls call_candidates parameters arguments returns", rel) {
 		return d.construct, relation.SupportInapplicable, "no ordinary callable model"
 	}
-	if d.scope == lexical && has("calls unresolved_calls call_candidates definitions imports", rel) {
+	if d.scope == lexical && has("calls unresolved_calls call_candidates imports", rel) {
 		return d.construct, relation.SupportSupported, ""
 	}
 	if d.scope == structural && has("refs edges", rel) {
@@ -266,7 +266,7 @@ func (a *analysis) scoped(lang string, direct, directImports bool) bool {
 }
 
 func (a *analysis) partlyRead(lang, rel string, direct bool) bool {
-	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
+	if direct && has("calls imports unresolved_calls call_candidates", rel) {
 		return false
 	}
 	_, status, _ := enumerated(lang, rel)

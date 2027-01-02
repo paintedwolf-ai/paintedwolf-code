@@ -129,7 +129,7 @@ func TestChangeIdentityAcrossGrammars(t *testing.T) {
 				c := managed(t, workspace{"load.promql": "rate(metric[10m])"})
 				c.base = workspace{"load.promql": "rate(metric[5m])"}
 				const query = "SELECT DISTINCT x.kind,n.path FROM changes x JOIN definitions n ON n.id=x.after_id WHERE n.kind='module';"
-				if got := c.query(t, query, 3); got != "modified|load.promql\n" {
+				if got := c.query(t, query, 0); got != "modified|load.promql\n" {
 					t.Fatalf("selector edit was lost: %q", got)
 				}
 				return

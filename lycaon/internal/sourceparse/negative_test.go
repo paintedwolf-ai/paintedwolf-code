@@ -106,7 +106,7 @@ func TestAmbiguousInvocationEvidence(t *testing.T) {
 			c := managed(t, tc.files)
 			for range 2 {
 				const targets = "SELECT path,line FROM definitions WHERE name='f' ORDER BY path,line"
-				if got := c.query(t, targets, 3); got != tc.defs {
+				if got := c.query(t, targets, 0); got != tc.defs {
 					t.Fatalf("candidate locations %q want %q", got, tc.defs)
 				}
 				if got := c.query(t, "SELECT path,line,callee FROM calls", 3); got != "" {

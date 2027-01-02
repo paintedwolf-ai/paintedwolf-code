@@ -146,7 +146,7 @@ func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
 	c := managed(t, files)
 
 	// Each field function must have exactly one definition row of kind function.
-	defs := c.query(t, "SELECT name,kind FROM definitions WHERE name IN ('f','g','p','h','u') ORDER BY name", 3)
+	defs := c.query(t, "SELECT name,kind FROM definitions WHERE name IN ('f','g','p','h','u') ORDER BY name", 0)
 	const wantDefs = "f|function\ng|function\nh|function\np|function\nu|function\n"
 	if defs != wantDefs {
 		t.Errorf("definitions:\n%s\nwant:\n%s", defs, wantDefs)
@@ -183,4 +183,74 @@ func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
 	if modCalls != "0" {
 		t.Errorf("got %s calls attributed to module, want 0", modCalls)
 	}
+}
+
+// TestDefinitionsCompleteForEverySupportedLanguage verifies that querying
+// definitions over any well-formed file in every supported language completes
+// with status 0 (no partial_provider gap), while malformed files still report
+// incomplete (status 3) and unsupported files (Markdown, CSS, SQL) are omitted
+// from folder listings per docs/supported-languages.md.
+func TestDefinitionsCompleteForEverySupportedLanguage(t *testing.T) {
+	samples := make(map[string]struct{ path, text string }, len(grammar.Samples))
+	for _, s := range grammar.Samples {
+		samples[s.Lang] = struct{ path, text string }{s.Path, s.Text}
+	}
+	for _, lang := range filekind.SupportedLanguages() {
+		s, ok := samples[lang]
+		if !ok {
+			t.Errorf("grammar %s missing from grammar.Samples", lang)
+			continue
+		}
+		t.Run(lang, func(t *testing.T) {
+			w := workspace{"dir/" + s.path: s.text}
+			requireWellFormed(t, w)
+			c := managed(t, w)
+			got := c.query(t, "SELECT path, line, kind, name FROM definitions WHERE path LIKE 'dir/%' ORDER BY path, line", 0)
+			if got == "" {
+				t.Fatalf("empty definitions for %s", lang)
+			}
+			gaps := strings.TrimSpace(c.query(t, "SELECT count(*) FROM diagnostics WHERE relation='definitions' AND reason='partial_provider'", 0))
+			if gaps != "0" {
+				t.Fatalf("partial_provider diagnostics for %s definitions = %s, want 0", lang, gaps)
+			}
+		})
+	}
+
+	t.Run("mixed_java_php_and_unsupported_files", func(t *testing.T) {
+		w := workspace{
+			"mix/Greeter.java": "package demo;\npublic class Greeter {\n  private final String prefix = \"hi\";\n  public String greet(String name) {\n    if (name == null) return prefix;\n    return prefix + \" \" + name;\n  }\n}\n",
+			"mix/greeter.php":  "<?php\nnamespace Demo;\nfunction greet(string $name): string {\n  return \"hi \" . $name;\n}\n",
+			"mix/greeter.go":   "package demo\nfunc greet(name string) string { return name }\n",
+			"mix/README.md":    "# Demo\n\n## Section\n",
+			"mix/style.css":    ".btn { color: red; }\n",
+			"mix/schema.sql":   "CREATE TABLE items (id INTEGER PRIMARY KEY);\n",
+		}
+		c := managed(t, w)
+		got := c.query(t, "SELECT path, line, kind, name FROM definitions WHERE path LIKE 'mix/%' ORDER BY path, line", 0)
+		for _, want := range []string{
+			"mix/Greeter.java|2|class|Greeter",
+			"mix/Greeter.java|4|function|greet",
+			"mix/greeter.php|3|function|greet",
+			"mix/greeter.go|2|function|greet",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in definitions:\n%s", want, got)
+			}
+		}
+		for _, absent := range []string{"README.md", "style.css", "schema.sql"} {
+			if strings.Contains(got, absent) {
+				t.Errorf("unsupported file %s unexpectedly present in definitions:\n%s", absent, got)
+			}
+		}
+
+		byName := c.query(t, "SELECT path, kind, name FROM definitions WHERE name = 'greet' ORDER BY path", 0)
+		const wantByName = "mix/Greeter.java|function|greet\nmix/greeter.go|function|greet\nmix/greeter.php|function|greet\n"
+		if byName != wantByName {
+			t.Errorf("definitions by name:\n%s\nwant:\n%s", byName, wantByName)
+		}
+
+		// A malformed file in the same folder must still mark definitions incomplete.
+		w["mix/Broken.java"] = "public class Broken { void f( }\n"
+		_ = c.query(t, "SELECT path, line, kind, name FROM definitions WHERE path LIKE 'mix/%' ORDER BY path, line", 3)
+	})
 }
