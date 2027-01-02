@@ -207,44 +207,53 @@ var literalDBRef = regexp.MustCompile(`\$db\b`)
 // sample_values / example blocks in command-language-v1 JSON).
 func packsNoLiteralDB(r *invariants.Run) {
 	checked := 0
-	for _, ext := range []string{".md", ".yaml", ".json"} {
-		for _, f := range r.Tree("lycaon/config/packs", ext) {
-			checked++
-			text := f.Text()
-			lines := strings.Split(text, "\n")
-			inScenarios := false
-			inJSONExample := false
-			jsonDepth := 0
-			for i, line := range lines {
-				if ext == ".yaml" && strings.HasPrefix(line, "x-paintedwolf-scenarios:") {
-					inScenarios = true
-				}
-				if inScenarios {
+	for _, f := range r.Tree("lycaon/config/packs") {
+		var ext string
+		switch {
+		case strings.HasSuffix(f.Rel, ".md"):
+			ext = ".md"
+		case strings.HasSuffix(f.Rel, ".yaml"):
+			ext = ".yaml"
+		case strings.HasSuffix(f.Rel, ".json"):
+			ext = ".json"
+		default:
+			continue
+		}
+		checked++
+		text := f.Text()
+		lines := strings.Split(text, "\n")
+		inScenarios := false
+		inJSONExample := false
+		jsonDepth := 0
+		for i, line := range lines {
+			if ext == ".yaml" && strings.HasPrefix(line, "x-paintedwolf-scenarios:") {
+				inScenarios = true
+			}
+			if inScenarios {
+				continue
+			}
+			if ext == ".json" {
+				trimmed := strings.TrimSpace(line)
+				if !inJSONExample && (strings.HasPrefix(trimmed, `"sample_values":`) || strings.HasPrefix(trimmed, `"example":`)) {
+					inJSONExample = true
+					jsonDepth = strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
+					if jsonDepth <= 0 {
+						inJSONExample = false
+					}
 					continue
 				}
-				if ext == ".json" {
-					trimmed := strings.TrimSpace(line)
-					if !inJSONExample && (strings.HasPrefix(trimmed, `"sample_values":`) || strings.HasPrefix(trimmed, `"example":`)) {
-						inJSONExample = true
-						jsonDepth = strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
-						if jsonDepth <= 0 {
-							inJSONExample = false
-						}
-						continue
+				if inJSONExample {
+					jsonDepth += strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
+					if jsonDepth <= 0 {
+						inJSONExample = false
 					}
-					if inJSONExample {
-						jsonDepth += strings.Count(line, "{") + strings.Count(line, "[") - strings.Count(line, "}") - strings.Count(line, "]")
-						if jsonDepth <= 0 {
-							inJSONExample = false
-						}
-						continue
-					}
+					continue
 				}
-				if loc := literalDBRef.FindStringIndex(line); loc != nil {
-					rel := "config/packs/" + f.Rel
-					r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Line: i + 1, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel},
-						"%s hardcodes literal $db; take database addresses from host facts", rel)
-				}
+			}
+			if loc := literalDBRef.FindStringIndex(line); loc != nil {
+				rel := "config/packs/" + f.Rel
+				r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Line: i + 1, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel},
+					"%s hardcodes literal $db; take database addresses from host facts", rel)
 			}
 		}
 	}

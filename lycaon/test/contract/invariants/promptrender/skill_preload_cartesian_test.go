@@ -83,8 +83,6 @@ func (s preloadWorkerTasks) ReadTask(_ context.Context, id string) (*api.WorkerT
 func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 	stock, err := LoadStock(t.Context())
 	testutil.FailErr(t, "LoadStock", err)
-	allSkills, err := StockSkills(stock)
-	testutil.FailErr(t, "StockSkills", err)
 	root := configlayout.FindModuleRoot()
 	stockVocab := toolvocab.StockCatalog()
 	if stockVocab == nil {
@@ -131,23 +129,26 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 	testutil.FailErr(t, "create parent session", err)
 
 	type recipient struct {
-		name      string
-		agentType string
-		loadTools []string
+		name        string
+		agentType   string
+		toolProfile string
+		loadTools   []string
 	}
 	recipients := []recipient{
-		{name: "coordinator", agentType: ""},
-		{name: "coordinator-with-web-loaded", agentType: "", loadTools: []string{"web_search", "fetch_url"}},
+		{name: "coordinator", agentType: "", toolProfile: prompts.CoordinatorProfileID},
+		{name: "coordinator-with-web-loaded", agentType: "", toolProfile: prompts.CoordinatorProfileID, loadTools: []string{"web_search", "fetch_url"}},
 	}
+	profileByAgent := map[string]string{}
 	var workerKinds []string
 	for _, prof := range agents.List() {
 		if prof.ID != prompts.CoordinatorProfileID {
 			workerKinds = append(workerKinds, prof.ID)
+			profileByAgent[prof.ID] = prof.ToolProfile
 		}
 	}
 	sort.Strings(workerKinds)
 	for _, kind := range workerKinds {
-		recipients = append(recipients, recipient{name: kind, agentType: kind})
+		recipients = append(recipients, recipient{name: kind, agentType: kind, toolProfile: profileByAgent[kind]})
 	}
 
 	preloadedPairs := 0
@@ -176,7 +177,10 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 				mgr.Coordinator.Loading.SetWorkers(nil)
 			}
 
-			for idx, sk := range allSkills {
+			roster, _, err := mgr.Profiles.EffectiveSkillsForProfile(t.Context(), sess, rec.toolProfile, []string{repoDir})
+			testutil.FailErr(t, "EffectiveSkillsForProfile", err)
+
+			for idx, sk := range roster {
 				if sk.Project {
 					continue
 				}

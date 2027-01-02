@@ -344,7 +344,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		string(api.BackgroundProcessTerminationReasonStoppedByUser),
 		"visual_artifact_ids", "superseded_by", "obligations", "scan", "scan_ids", "per_scan",
 		"initialization_required", "off_menu", "review_work_id", "source_evidence",
-		"gates_satisfied", "fixed_versions",
+		"gates_satisfied", "fixed_versions", "multi_choice",
 		"evidence_passed:", "evidence_passed:*", "hitl_consulted:", "hitl_consulted:*", "resolved_by:user",
 		"invoked:false", "invoked:true", "status:rejected", "Cause:", "Fix:",
 	} {
@@ -472,6 +472,12 @@ func (v *BacktickVocab) classifyToolOrCall(s string) (BacktickKind, string, bool
 		callee := m[1]
 		if v.catalog.KnownName(callee) || v.operations[callee] || v.retiredTools[callee] || v.commands[callee] {
 			return BacktickToolOrOperation, "tool call example", true
+		}
+		if callee == "json_array" || callee == "json_object" {
+			return BacktickSchemaToken, "sqlite json function call", true
+		}
+		if _, known := v.tables[callee]; known {
+			return BacktickSchemaToken, "session database table-valued function", true
 		}
 		return BacktickUnclassified, fmt.Sprintf("unknown callable %q in call span", callee), true
 	}
