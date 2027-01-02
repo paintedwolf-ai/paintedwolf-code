@@ -99,6 +99,7 @@ func runRowRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					faults[i] = errors.Join(faults[i], fmt.Errorf("%s: the refusal does not name the column %s: %+v", label, column, obs))
 				}
 			}
+			part.Violations = append(part.Violations, remedyMissing(label, obs)...)
 			part.Violations = append(part.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 		}
 		return nil
