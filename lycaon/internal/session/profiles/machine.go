@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -38,7 +39,8 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	if err != nil {
 		return inject.Machine{}, err
 	}
-	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
+	loaded, diags := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
+	logSkillDiagnostics(ctx, sess.ProjectID, diags)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
 	return inject.Machine{
 		ProfileID:  profileID,
@@ -82,29 +84,46 @@ func (m *Service) EffectiveSkillsForProfile(
 	sess *api.Session,
 	profileID string,
 	roots []string,
-) ([]skills.Skill, []extpacks.Diagnostic) {
+) ([]skills.Skill, []extpacks.Diagnostic, error) {
 	projectID := ""
 	projectDir := ""
+	var overlayRoots []string
 	if sess != nil {
 		projectID = sess.ProjectID
-		projectDir, _ = m.workspace.ActivePath(ctx, sess)
+		var err error
+		projectDir, err = m.workspace.ActivePath(ctx, sess)
+		if err != nil {
+			return nil, nil, err
+		}
+		overlayRoots, err = m.workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if projectDir == "" && len(roots) > 0 {
 		projectDir = roots[0]
 	}
 	project := hostresources.ProjectContext{ID: projectID, Dir: projectDir}
-	var overlayRoots []string
-	if sess != nil {
-		var err error
-		overlayRoots, err = m.workspace.SettingsRoots(ctx, sess)
-		if err != nil {
-			return nil, nil
-		}
-	}
 	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
 	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 	loaded, diags := m.effectiveSkillsForReach(ctx, projectID, roots, reach, snapshot)
-	return m.SkillSelector(ctx, sess).Select(loaded), diags
+	logSkillDiagnostics(ctx, projectID, diags)
+	return m.SkillSelector(ctx, sess).Select(loaded), diags, nil
+}
+
+func logSkillDiagnostics(ctx context.Context, projectID string, diags []extpacks.Diagnostic) {
+	for _, d := range diags {
+		if extpacks.SeverityForCode(d.Code) != extpacks.SeverityError {
+			continue
+		}
+		slog.WarnContext(ctx, "skill catalog diagnostic",
+			"project_id", projectID,
+			"code", d.Code,
+			"unit_id", d.UnitID,
+			"pack_id", d.PackID,
+			"message", d.Message,
+		)
+	}
 }
 
 func SkillReadRoots(loaded []skills.Skill) []string {

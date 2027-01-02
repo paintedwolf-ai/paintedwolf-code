@@ -3,7 +3,6 @@ package loading
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -124,6 +123,7 @@ type Decision struct {
 	loadable   []string
 	decision   turnload.Decision
 	ranking    turnload.Ranking
+	reader     prompts.Reader
 	skill      *skills.Skill
 	skillScore float64
 	preload    *turnload.SkillPreload
@@ -131,6 +131,15 @@ type Decision struct {
 	revision   string
 	started    time.Time
 	opening    turnload.TurnOpening
+	hasOpening bool
+}
+
+// Reader returns the turn reader built for this decision, if any.
+func (d *Decision) Reader() prompts.Reader {
+	if d == nil {
+		return prompts.Reader{}
+	}
+	return d.reader
 }
 
 // turnToolSets lists what a turn offers on every call and what it could load,
@@ -325,9 +334,6 @@ func (m *Service) Begin(
 	if m.screenText != nil {
 		decision.storedUser = turnload.BoundUser(m.screenText(ctx, sessionID, text), catalog.State.UserTextChars)
 	}
-	finishDeciding := m.beginDeciding(ctx, sess, sessionID, api.TurnLoadTriggerTurn, "")
-	m.decideTurn(ctx, sess, profileID, text, decision, candidates)
-	finishDeciding()
 	decidedBefore := m.DecidedBefore(ctx, sessionID)
 	decision.opening = turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
@@ -339,7 +345,10 @@ func (m *Service) Begin(
 		Boundary:         m.Boundary(ctx, sess, decidedBefore),
 		HistoryEpoch:     epoch,
 	}
-	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
+	decision.hasOpening = true
+	finishDeciding := m.beginDeciding(ctx, sess, sessionID, api.TurnLoadTriggerTurn, "")
+	m.decideTurn(ctx, sess, profileID, text, decision, candidates)
+	finishDeciding()
 	m.Ledger.ExposeCatalog(sessionID, decision.ranking.Failure)
 	return decision, nil
 }
@@ -351,17 +360,10 @@ func (m *Service) decideTurn(ctx context.Context, sess *api.Session, profileID, 
 	release := d.HoldPriority(ctx)
 	defer release()
 	decision.decision = turnload.Decide(ctx, d, decision.catalog.Turn, decision.state, candidates)
-	m.selectSkillPreload(ctx, sess, profileID, text, decision)
-}
-
-func nameSet(names []string) map[string]bool {
-	out := make(map[string]bool, len(names))
-	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
-			out[name] = true
-		}
+	if m.Ledger != nil && sess != nil && decision.hasOpening {
+		m.Ledger.BeginTurn(sess.ID, decision.opening, decision.decision)
 	}
-	return out
+	m.selectSkillPreload(ctx, sess, profileID, text, decision)
 }
 
 // Finish writes the turn's receipt.
