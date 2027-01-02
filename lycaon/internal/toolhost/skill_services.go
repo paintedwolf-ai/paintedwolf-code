@@ -28,7 +28,7 @@ func (r *SkillServices) SetSkillsCatalog(fn func(ctx context.Context, tctx tools
 	r.skillsReadTool.Skills = fn
 }
 
-func (r *SkillServices) SetSkillTemplateVars(fn func(ctx context.Context, tctx tools.ToolContext) map[string]any) {
+func (r *SkillServices) SetSkillTemplateVars(fn func(ctx context.Context, tctx tools.ToolContext) (map[string]any, error)) {
 	if r == nil || r.skillsReadTool == nil {
 		return
 	}

@@ -21,7 +21,7 @@ import (
 // SkillsReadTool renders instructions and reads approved resources.
 type SkillsReadTool struct {
 	Skills       func(ctx context.Context, tctx tools.ToolContext) []skills.Skill
-	TemplateVars func(ctx context.Context, tctx tools.ToolContext) map[string]any
+	TemplateVars func(ctx context.Context, tctx tools.ToolContext) (map[string]any, error)
 	// PackConfiguration resolves settings for the skill's provider pack.
 	PackConfiguration func(ctx context.Context, tctx tools.ToolContext, packID string) map[string]any
 	// Lookup ranks described needs; without it, exact names resolve and other
@@ -141,8 +141,12 @@ func (t *SkillsReadTool) renderPackBody(ctx context.Context, tctx tools.ToolCont
 	if err != nil {
 		return "", skillTemplateInvalid(sk.Name, err)
 	}
-	vars := map[string]any{}
-	for name, value := range t.policyVars(ctx, tctx) {
+	policyVars, err := t.policyVars(ctx, tctx)
+	if err != nil {
+		return "", skillTemplateInvalid(sk.Name, err)
+	}
+	vars := make(map[string]any, len(policyVars)+1)
+	for name, value := range policyVars {
 		vars[name] = value
 	}
 	vars["configuration"] = t.packConfiguration(ctx, tctx, sk.PackID)
@@ -167,14 +171,19 @@ func (t *SkillsReadTool) packConfiguration(
 	return values
 }
 
-func (t *SkillsReadTool) policyVars(ctx context.Context, tctx tools.ToolContext) map[string]any {
-	if t != nil && t.TemplateVars != nil {
-		if vars := t.TemplateVars(ctx, tctx); vars != nil {
-			spawn.RefreshSizingHintVars(vars)
-			return vars
-		}
+func (t *SkillsReadTool) policyVars(ctx context.Context, tctx tools.ToolContext) (map[string]any, error) {
+	if t == nil || t.TemplateVars == nil {
+		return nil, fmt.Errorf("skill template variables not configured")
 	}
-	return spawn.PolicyTemplateVars()
+	vars, err := t.TemplateVars(ctx, tctx)
+	if err != nil {
+		return nil, err
+	}
+	if vars == nil {
+		return nil, fmt.Errorf("skill template variables unavailable")
+	}
+	spawn.RefreshSizingHintVars(vars)
+	return vars, nil
 }
 
 // stateSkillResolution tells the action card whether the skill was named

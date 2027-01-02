@@ -161,10 +161,8 @@ func TestReadSkillForToolReadsTheCarryingRequest(t *testing.T) {
 		},
 	}
 	readTool := &skilltools.SkillsReadTool{
-		TemplateVars: func(_ context.Context, tctx tools.ToolContext) map[string]any {
-			vars, err := prompts.SkillVars(tctx.Turn.Reader)
-			testutil.FailErr(t, "SkillVars", err)
-			return vars
+		TemplateVars: func(_ context.Context, tctx tools.ToolContext) (map[string]any, error) {
+			return prompts.SkillVars(tctx.Turn.Reader)
 		},
 	}
 	m.SetSkillBodyRenderer(readTool.RenderBody)

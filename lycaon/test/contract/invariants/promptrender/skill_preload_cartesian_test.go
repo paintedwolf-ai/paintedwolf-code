@@ -8,22 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -116,17 +114,7 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 			testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
 			mgr.Profiles.SetAgentRegistry(agents)
 
-			rt.Skills.SetSkillTemplateVars(func(_ context.Context, tctx tools.ToolContext) map[string]any {
-				reader := tctx.Turn.Reader
-				if !reader.Valid() {
-					return spawn.PolicyTemplateVars()
-				}
-				vars, vErr := prompts.SkillVars(reader)
-				if vErr != nil {
-					return spawn.PolicyTemplateVars()
-				}
-				return vars
-			})
+			sessions.WireSkillServices(mgr, rt.Skills)
 			mgr.Coordinator.Loading.SetSkillBodyRenderer(rt.Skills.RenderSkillBody)
 			mgr.Coordinator.Loading.SetDecider(preloadCellDecider{skill: cell.skill, loadTools: cell.loadTools})
 			mgr.Coordinator.Loading.SetWorkerBriefs(func(context.Context, string) (string, bool, error) {
@@ -171,10 +159,20 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 						cell.name, held["web_search"], slices.Contains(requestable, "web_search"), preload.Body)
 				}
 			}
+			if !held["web_search"] && slices.Contains(requestable, "web_search") && cell.skill == "research-current-information" {
+				if !strings.Contains(preload.Body, `request_tools(need="web_search")`) {
+					t.Errorf("%s: web_search is loadable via request_tools but skill did not say how to load it:\n%s", cell.name, preload.Body)
+				}
+			}
 			if held["fetch_url"] || slices.Contains(requestable, "fetch_url") {
 				if strings.Contains(preload.Body, "Fetching is not offered") {
 					t.Errorf("%s: preloaded skill says fetching is not offered, but fetch_url is held=%t requestable=%t:\n%s",
 						cell.name, held["fetch_url"], slices.Contains(requestable, "fetch_url"), preload.Body)
+				}
+			}
+			if !held["fetch_url"] && slices.Contains(requestable, "fetch_url") && cell.skill == "research-current-information" {
+				if !strings.Contains(preload.Body, `request_tools(need="fetch_url")`) {
+					t.Errorf("%s: fetch_url is loadable via request_tools but skill did not say how to load it:\n%s", cell.name, preload.Body)
 				}
 			}
 			if unheld := toolvocab.UnheldCalls(stockVocab, preload.Body, held, requestable); len(unheld) > 0 {

@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -11,15 +12,22 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,5 +121,62 @@ func TestPreparationBuildPreloadsSkillWithReaderFacts(t *testing.T) {
 	}
 	if !strings.Contains(preload.Body, "Run `web_search`") || !strings.Contains(preload.Body, "with `fetch_url`") {
 		t.Fatalf("web-researcher preloaded skill did not instruct offered web tools:\n%s", preload.Body)
+	}
+}
+
+func TestWiredSkillRenderRejectsInvalidReaderWithoutFallback(t *testing.T) {
+	rt, sessionID := newWiredSkillHost(t)
+	sk := skills.Skill{
+		Name:   "research-current-information",
+		PackID: "painted-wolf/web-research",
+		Body:   "{% if profile_has_web_search %}ok{% else %}Search is not offered{% endif %}",
+	}
+	_, err := rt.Skills.RenderSkillBody(t.Context(), tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sessionID},
+	}, sk)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.SkillTemplateInvalid {
+		t.Fatalf("RenderSkillBody with invalid reader = %v, want SKILL_TEMPLATE_INVALID", err)
+	}
+}
+
+func TestResearchSkillNamesRequestToolsWhenWebToolsAreLoadable(t *testing.T) {
+	rt, sessionID := newWiredSkillHost(t)
+	cat := extpackstest.StockCatalog(t)
+	var research skills.Skill
+	for _, sk := range cat.Skills {
+		if sk.Name == "research-current-information" {
+			research = sk
+			break
+		}
+	}
+	if research.Name == "" {
+		t.Fatal("research-current-information skill not found in stock catalog")
+	}
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	plan := toolsurface.Compile([]string{"command", "request_tools", "skills_read"}, []string{"web_search", "fetch_url"})
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_routing",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	testutil.FailErr(t, "new reader", err)
+
+	body, err := rt.Skills.RenderSkillBody(t.Context(), tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sessionID},
+		Turn:     tools.InvocationTurn{Reader: reader, TurnSurfaceID: "implement_routing"},
+	}, research)
+	testutil.FailErr(t, "RenderSkillBody", err)
+	if strings.Contains(body, "Search is not offered") || strings.Contains(body, "Fetching is not offered") {
+		t.Fatalf("loadable web tools were described as not offered:\n%s", body)
+	}
+	if !strings.Contains(body, `request_tools(need="web_search")`) || !strings.Contains(body, `request_tools(need="fetch_url")`) {
+		t.Fatalf("loadable web tools did not instruct request_tools:\n%s", body)
 	}
 }

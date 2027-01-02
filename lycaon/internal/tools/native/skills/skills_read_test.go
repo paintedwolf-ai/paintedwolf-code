@@ -26,9 +26,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func testPolicyVars(context.Context, tools.ToolContext) (map[string]any, error) {
+	return spawn.PolicyTemplateVars(), nil
+}
+
 func TestSkillsReadHappyPath(t *testing.T) {
 	body := "# Guide\n\nDo the thing.\n"
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{{
 				Name: "verify-a-change",
@@ -63,6 +68,7 @@ func TestSkillsReadRequiresNeed(t *testing.T) {
 
 func TestSkillsReadResourceEnvelope(t *testing.T) {
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{
 				{Name: "empty", Body: "body\n", Dir: "/d/empty"},
@@ -102,8 +108,10 @@ func TestSkillsReadResourceTemplateBoundary(t *testing.T) {
 			sk := skills.Skill{Name: "example", PackID: "example/pack", Project: tc.project}
 			sk.BindResources(resourceFS, ".", skills.DiscoverBundledResources(resourceFS, "."), "")
 			tool := &skilltools.SkillsReadTool{
-				Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
-				TemplateVars: func(context.Context, tools.ToolContext) map[string]any { return map[string]any{"test_budget": 7} },
+				Skills: func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
+				TemplateVars: func(context.Context, tools.ToolContext) (map[string]any, error) {
+					return map[string]any{"test_budget": 7}, nil
+				},
 				PackConfiguration: func(context.Context, tools.ToolContext, string) map[string]any {
 					return map[string]any{"mode": "bounded"}
 				},
@@ -149,7 +157,8 @@ func TestSkillsReadFindsTheSkillByTheFileItLists(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var ranked []string
 			tool := &skilltools.SkillsReadTool{
-				Skills: func(context.Context, tools.ToolContext) []skills.Skill { return catalog },
+				TemplateVars: testPolicyVars,
+				Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return catalog },
 				Lookup: func(_ context.Context, _ tools.ToolContext, _ string, roster []skills.Skill) turnload.LookupOutcome {
 					for _, sk := range roster {
 						ranked = append(ranked, sk.Name)
@@ -183,8 +192,10 @@ func TestSkillsReadProjectSkillRemainsLiteral(t *testing.T) {
 	sk := skills.Skill{Name: "project-flow", Project: true, Body: body}
 	sk.BindResources(resourceFS, ".", skills.DiscoverBundledResources(resourceFS, "."), "")
 	tool := &skilltools.SkillsReadTool{
-		Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
-		TemplateVars: func(context.Context, tools.ToolContext) map[string]any { return map[string]any{"max_in_flight": 4} },
+		Skills: func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
+		TemplateVars: func(context.Context, tools.ToolContext) (map[string]any, error) {
+			return map[string]any{"max_in_flight": 4}, nil
+		},
 		PackConfiguration: func(context.Context, tools.ToolContext, string) map[string]any {
 			return map[string]any{"mode": "bounded"}
 		},
@@ -210,9 +221,12 @@ func TestSkillsReadReturnsListedResource(t *testing.T) {
 	}
 	sk := skills.Skill{Name: "example", Body: "instructions\n"}
 	sk.BindResources(resourceFS, ".", skills.DiscoverBundledResources(resourceFS, "."), "")
-	tool := &skilltools.SkillsReadTool{Skills: func(context.Context, tools.ToolContext) []skills.Skill {
-		return []skills.Skill{sk}
-	}}
+	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
+		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
+			return []skills.Skill{sk}
+		},
+	}
 	got, err := tool.Run(context.Background(), map[string]any{
 		"need": "example", "resource": "references/guide.md",
 	}, tools.ToolContext{})
@@ -290,6 +304,7 @@ func TestSkillsReadStampsSkillProjection(t *testing.T) {
 func TestSkillsReadProjectionCopiesResources(t *testing.T) {
 	resources := []string{"references/FORMAT.md"}
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{{Name: "s", Body: "b", Dir: "/d", Resources: resources}}
 		},
@@ -325,6 +340,7 @@ func TestSkillsReadUnknownLeavesProjectionUnstamped(t *testing.T) {
 // nil Out; stamping is optional and does not panic the tool.
 func TestSkillsReadWithoutCaptureChannel(t *testing.T) {
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{{Name: "s", Body: "b\n", Dir: "/d"}}
 		},
@@ -338,6 +354,7 @@ func TestSkillsReadWithoutCaptureChannel(t *testing.T) {
 
 func TestSkillsReadUnknownAndCase(t *testing.T) {
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{{Name: "foo", Body: "x", Dir: "/d/foo"}}
 		},
@@ -362,7 +379,10 @@ func TestSkillsReadNeedOpensOneSkill(t *testing.T) {
 		{Name: "publish-a-hugo-site", Description: "Build and launch a Hugo site locally.", Body: "Publish safely.\n"},
 		{Name: "commit-in-logical-groups", Description: "Stage and commit related changes together.", Body: "Commit carefully.\n"},
 	}
-	tool := &skilltools.SkillsReadTool{Skills: func(context.Context, tools.ToolContext) []skills.Skill { return catalog }}
+	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
+		Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return catalog },
+	}
 	got, err := tool.Run(context.Background(), map[string]any{"need": "commit-in-logical-groups"}, tools.ToolContext{})
 	testutil.FailErr(t, "exact read", err)
 	if !strings.HasPrefix(got, "Skill: commit-in-logical-groups\n\nCommit carefully.") {
@@ -399,7 +419,8 @@ func TestSkillsReadIgnoresUnlistedDiskFilesInSkillDir(t *testing.T) {
 	sk := skills.Skill{Name: "demo", Dir: skillDir, Body: "IN-MEMORY-BODY\n"}
 	sk.BindResources(resourceFS, ".", skills.DiscoverBundledResources(resourceFS, "."), "")
 	tool := &skilltools.SkillsReadTool{
-		Skills: func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
+		TemplateVars: testPolicyVars,
+		Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
 	}
 
 	got, err := tool.Run(t.Context(), map[string]any{"need": "demo"}, tools.ToolContext{})
@@ -428,6 +449,7 @@ func TestSkillsReadIgnoresUnlistedDiskFilesInSkillDir(t *testing.T) {
 
 func TestSkillsReadRendersPackBody(t *testing.T) {
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{{
 				Name:   "orchestrate-a-large-task",
@@ -511,6 +533,7 @@ func TestSkillsReadTemplateInvalid(t *testing.T) {
 func TestSkillsReadTreatsSelfReferentialSkillMarkdownAsMainBody(t *testing.T) {
 	body := "# Prepare a release\n\nCheck version files.\n"
 	tool := &skilltools.SkillsReadTool{
+		TemplateVars: testPolicyVars,
 		Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 			return []skills.Skill{{
 				Name: "prepare-a-release",
@@ -580,12 +603,12 @@ func TestSkillsReadUsesCallerAgentProfile(t *testing.T) {
 				Skills: func(context.Context, tools.ToolContext) []skills.Skill {
 					return []skills.Skill{sk}
 				},
-				TemplateVars: func(_ context.Context, _ tools.ToolContext) map[string]any {
+				TemplateVars: func(_ context.Context, _ tools.ToolContext) (map[string]any, error) {
 					reader, err := prompts.NewReader(tc.host, tc.turn)
-					testutil.FailErr(t, "new reader", err)
-					vars, err := prompts.SkillVars(reader)
-					testutil.FailErr(t, "skill vars", err)
-					return vars
+					if err != nil {
+						return nil, err
+					}
+					return prompts.SkillVars(reader)
 				},
 				PackConfiguration: func(context.Context, tools.ToolContext, string) map[string]any {
 					return nil
@@ -595,6 +618,38 @@ func TestSkillsReadUsesCallerAgentProfile(t *testing.T) {
 			testutil.FailErr(t, "read skill", err)
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("rendered body missing %q:\n%s", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestSkillsReadRejectsMissingOrErroredTemplateVars(t *testing.T) {
+	sk := skills.Skill{
+		Name:   "research-current-information",
+		PackID: "painted-wolf/web-research",
+		Body:   "{% if profile_has_web_search %}search{% else %}not offered{% endif %}",
+	}
+	for _, tc := range []struct {
+		name string
+		fn   func(context.Context, tools.ToolContext) (map[string]any, error)
+	}{
+		{"nil provider", nil},
+		{"provider error", func(context.Context, tools.ToolContext) (map[string]any, error) {
+			return nil, errors.New("invalid turn reader")
+		}},
+		{"nil map", func(context.Context, tools.ToolContext) (map[string]any, error) {
+			return nil, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &skilltools.SkillsReadTool{
+				Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
+				TemplateVars: tc.fn,
+			}
+			_, err := tool.Run(t.Context(), map[string]any{"need": sk.Name}, tools.ToolContext{})
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != policycode.SkillTemplateInvalid {
+				t.Fatalf("err = %v, want SKILL_TEMPLATE_INVALID", err)
 			}
 		})
 	}

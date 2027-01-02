@@ -45,6 +45,7 @@ func (m *Service) selectSkillPreload(ctx context.Context, sess *api.Session, pro
 	if err != nil {
 		return
 	}
+	decision.reader = reader
 	roster, _ := m.skills(ctx, sess, profileID, roots)
 	roster = eligibleSkillsForReader(roster, reader)
 	decision.ranking = turnload.RankSkills(ctx, m.Decider(), decision.catalog.Turn.Deadline(), text, roster)
@@ -70,23 +71,22 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 			return prompts.Reader{}, err
 		}
 	}
-	loaded := nameSet(decision.loadable)
+	promoted := map[string]bool{}
 	if m.Ledger != nil && sess != nil {
 		for name := range m.Ledger.Active(sess.ID) {
-			loaded[name] = true
+			promoted[name] = true
 		}
 	}
 	for name := range decision.decision.Tools {
-		loaded[name] = true
+		promoted[name] = true
 	}
-	loadable := sortedToolSet(loaded)
 	surfaceID := ""
 	if decision.host == promptunit.HostCoordinator || guard.IsCoordinatorProfile(profileID) {
 		if cand := strings.TrimSpace(decision.state.Surface); prompts.IsCoordinatorSurfaceID(cand) {
 			surfaceID = cand
 		}
 	}
-	plan := toolsurface.Compile(decision.floor, loadable).Promote(loadable...)
+	plan := toolsurface.Compile(decision.floor, decision.loadable).Promote(sortedToolSet(promoted)...)
 	return prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: profileID,
 		SurfaceID: surfaceID,
@@ -109,9 +109,16 @@ func (m *Service) renderSkillPreload(ctx context.Context, sessionID string, tctx
 	if decision.skill == nil || m.skillBody == nil {
 		return
 	}
+	if decision.reader.Valid() {
+		tctx.Turn.Reader = decision.reader
+	}
+	if !tctx.Turn.Reader.Valid() {
+		turnLoadLog.Warn("skill preload has no valid reader; skill withheld", "session_id", sessionID, "skill", decision.skill.Name)
+		return
+	}
 	body, err := m.skillBody(ctx, tctx, *decision.skill)
 	if err != nil {
-		turnLoadLog.Warn("skill preload render failed", "skill", decision.skill.Name, "error", err)
+		turnLoadLog.Warn("skill preload render failed", "session_id", sessionID, "skill", decision.skill.Name, "error", err)
 		return
 	}
 	if strings.TrimSpace(body) == "" {
