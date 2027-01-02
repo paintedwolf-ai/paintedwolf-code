@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -105,6 +106,9 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 		out = append(out, SubjectViolation{Label: block.Label, Subject: block.Subject, Claim: claim, Line: lineAt(off), Reason: reason})
 	}
 	for _, name := range toolvocab.UnreachableNames(g.cat, b.Text, g.reachable) {
+		if name == toolreach.ProgramTool && g.reachable[toolreach.ProgramTool] && onlyCheckedCommandCalls(g.cat, b.Text, pb.examples, g.reachable) {
+			continue
+		}
 		report(name, strings.Index(b.Text, strings.TrimSuffix(name, "#")), fmt.Sprintf("names unreachable tool, operation, or handle %q", name))
 	}
 	for _, ex := range pb.examples {
@@ -285,4 +289,27 @@ func claimOf(iss AttributedClaimIssue) string {
 		return iss.Path
 	}
 	return iss.Span
+}
+
+// onlyCheckedCommandCalls reports whether every mention of "command" in text
+// belongs to a parsed command(...) call example whose inner program is checked
+// by checkCall against the reader's actual program table.
+func onlyCheckedCommandCalls(cat *toolvocab.Catalog, text string, examples []CallExample, reachable map[string]bool) bool {
+	buf := []byte(text)
+	found := false
+	for _, ex := range examples {
+		if ex.Tool != toolreach.ProgramTool {
+			continue
+		}
+		found = true
+		lo := max(ex.Start, 0)
+		hi := min(ex.End, len(buf))
+		for i := lo; i < hi; i++ {
+			buf[i] = ' '
+		}
+	}
+	if !found {
+		return false
+	}
+	return !slices.Contains(toolvocab.UnreachableNames(cat, string(buf), reachable), toolreach.ProgramTool)
 }

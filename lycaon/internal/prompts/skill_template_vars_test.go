@@ -148,7 +148,7 @@ func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
 }
 
 func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
-	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
+	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_overlay_promote"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
 	if vars["profile_has_command"] != true {
