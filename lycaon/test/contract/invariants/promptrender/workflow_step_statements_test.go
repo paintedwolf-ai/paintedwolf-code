@@ -132,7 +132,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 					"fanout_plan":      "1. Area: **security-reviewer** [workflow_work_id=leg-1] — Trace boundary.",
 				})
 				testutil.FailErr(t, "vars "+m.ID+"/"+p.ID, err)
-				rendered, err := injRenderer.RenderWithReader(ctx, inj.Render, reader, vars)
+				rendered, err := injRenderer.RenderWithReader(ctx, reader, inj.Render, vars)
 				testutil.FailErr(t, "render inject "+inj.Render, err)
 				combined.WriteString(rendered)
 				combined.WriteByte('\n')
