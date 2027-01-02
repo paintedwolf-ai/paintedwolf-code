@@ -58,6 +58,7 @@ func TestRestoringAFileOverAFolderShowsWhatTheFolderHolds(t *testing.T) {
 				}
 				want, got := setup(), setup()
 				want.git(args...)
+				got.tc.Source.GitMutations = keptContent{}
 				shown := map[string]string{}
 				got.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 					for _, change := range changes {
