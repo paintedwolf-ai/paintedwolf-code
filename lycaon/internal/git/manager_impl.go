@@ -102,7 +102,7 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 		return nil, fmt.Errorf("paths are required for ignored status")
 	}
 	// A status read must not write the index.
-	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored=matching", "--"}
+	args := append(gitstate.StatusArgs(), "--ignored=matching", "--")
 	for _, p := range paths {
 		args = append(args, filepath.ToSlash(p))
 	}
@@ -721,7 +721,7 @@ func renameSource(entry porcelainEntry) string {
 
 func readPorcelainStatus(ctx context.Context, dir string, branch bool) (string, []porcelainEntry, error) {
 	// A status read must not write the index.
-	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	args := gitstate.StatusArgs()
 	if branch {
 		args = append(args, "-b")
 	}
