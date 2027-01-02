@@ -148,9 +148,10 @@ func TestRestartOpenChatKeepsRunningWorkflowsAndContinues(t *testing.T) {
 	// Put a real worker job into waiting status for runWorker.
 	jobID, err := h.Workers.Queue.EnqueueWithProjectID(ctx, projectID, api.WorkerTask{
 		ID:              uuid.NewString(),
+		Label:           "inspect repository layout",
 		ParentSessionID: sessWorker.ID,
 		WorkflowRunID:   runWorker.ID,
-		Profile:         "repo_researcher",
+		AgentType:       "repo_researcher",
 		WorkerName:      "reader-1",
 		Prompt:          "inspect repository layout",
 		ExecutionTarget: api.ExecutionTargetLocal,
