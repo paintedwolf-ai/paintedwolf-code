@@ -88,26 +88,6 @@ func (l *ActionLease) Approved(reads, writes []string) (*Confinement, func() err
 	}, nil
 }
 
-// ShowingAttributes returns the admitted boundary for a process that finds out
-// which files changed, and a check that it is still what was admitted. The path
-// rules keep what a file holds closed, and not its size and dates.
-func (l *ActionLease) ShowingAttributes() (*Confinement, func() error, error) {
-	boundary, err := l.admitted()
-	if err != nil {
-		return nil, nil, err
-	}
-	for i := range boundary.PathRules {
-		boundary.PathRules[i].ShowsAttributes = true
-	}
-	admitted := boundary.frozen()
-	return boundary, func() error {
-		if l.closed.Load() || !reflect.DeepEqual(admitted, boundary) {
-			return fmt.Errorf("launch action changed")
-		}
-		return nil
-	}, nil
-}
-
 // admitted is a copy of the boundary that the action was admitted with.
 func (l *ActionLease) admitted() (*Confinement, error) {
 	if l == nil || l.closed.Load() || l.launch.snapshot == nil || !reflect.DeepEqual(l.launch.snapshot, l.launch.boundary) {

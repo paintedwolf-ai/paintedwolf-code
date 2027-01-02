@@ -115,13 +115,6 @@ func Approved(ctx context.Context, reads, writes []string) (context.Context, err
 	})
 }
 
-// FindingChanges runs every Git process under ctx so that it can tell that a file
-// under a path rule changed. A file whose attributes are closed counts as
-// unchanged for Git, and then nobody is asked about it.
-func FindingChanges(ctx context.Context) (context.Context, error) {
-	return within(ctx, (*confine.ActionLease).ShowingAttributes)
-}
-
 // within replaces the boundary of the launch on ctx with one derived from it.
 func within(ctx context.Context, derive func(*confine.ActionLease) (*confine.Confinement, func() error, error)) (context.Context, error) {
 	launch, ok := AgentLaunchFrom(ctx)

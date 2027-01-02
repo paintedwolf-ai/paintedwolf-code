@@ -58,6 +58,7 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 	copies := false
 	for _, change := range changes {
 		r.op, r.before, r.after, r.found = change.Op, change.Before, change.After, change.Found
+		r.entryOnly = change.Op == api.SourceChangeOpWrite && !change.Whole
 		if change.Op == api.SourceChangeOpCreate && !copies {
 			// The files that a copy names were asked about before it started,
 			// and what it reads from them stays as the call has it.
@@ -160,11 +161,14 @@ func ruledFilesIn(ctx context.Context, tc tools.ToolContext, memory *toolcontrac
 // a rule denies. Of a moved folder it also collects the files that steer agents
 // before or after the move, which the approval gate asks about by their place.
 type ruledReview struct {
-	tc               tools.ToolContext
-	memory           *toolcontract.ProgramMemory
-	op               api.SourceChangeOp
-	before, after    []byte
-	found            bool
+	tc            tools.ToolContext
+	memory        *toolcontract.ProgramMemory
+	op            api.SourceChangeOp
+	before, after []byte
+	found         bool
+	// entryOnly leaves what lies below a place on the card closed. A folder that
+	// an archive makes says nothing of the files that it puts there.
+	entryOnly        bool
 	sources, targets *pathrule.Closed
 	// steersAgents classifies a place, and steers reports that a walk found one.
 	steersAgents func(string) (hitl.AgentPolicyTarget, bool)
@@ -179,6 +183,16 @@ type ruledReview struct {
 type ruledPlace struct {
 	path   string
 	access pathrule.Access
+	// alone opens the place without what lies below it.
+	alone bool
+}
+
+// in returns the closed places after the approval of this one.
+func (p ruledPlace) in(closed *pathrule.Closed) *pathrule.Closed {
+	if p.alone {
+		return closed.OpenEntry(p.path, p.access)
+	}
+	return closed.Open(p.path, p.access)
 }
 
 func newRuledReview(tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp) ruledReview {
@@ -224,11 +238,11 @@ func (r *ruledReview) take(ctx context.Context, from, to string, info os.FileInf
 	if err := r.show(ctx, from, to, info); err != nil {
 		return err
 	}
-	r.sources = r.sources.Open(from, r.taken())
-	r.opened = append(r.opened, ruledPlace{from, r.taken()})
+	r.opened = append(r.opened, ruledPlace{from, r.taken(), r.entryOnly})
+	r.sources = r.opened[len(r.opened)-1].in(r.sources)
 	if to != "" {
 		r.targets = r.targets.Open(to, pathrule.Write)
-		r.opened = append(r.opened, ruledPlace{to, pathrule.Write})
+		r.opened = append(r.opened, ruledPlace{to, pathrule.Write, false})
 	}
 	return nil
 }
@@ -341,7 +355,7 @@ func ruleDenies(path string, rule pathrule.Rule) *toolrejection.ToolReject {
 func (r *ruledReview) open() tools.ToolContext {
 	tc := r.tc
 	for _, place := range r.opened {
-		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(place.path, place.access)
+		tc.Files.ClosedPlaces = place.in(tc.Files.ClosedPlaces)
 	}
 	return tc
 }
