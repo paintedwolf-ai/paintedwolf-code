@@ -50,6 +50,7 @@ type View struct {
 	prepareDone     chan struct{}
 	prepareCancel   context.CancelFunc
 	prepareError    error
+	prepareSeq      uint64
 	prepareCoverage func(context.Context) error
 	// unread names the folders whose last listing failed.
 	unread unreadFolders

@@ -47,8 +47,13 @@ type Presentation struct {
 }
 
 func (v *View) Capture(ctx context.Context) (*Presentation, error) {
+	return v.capture(ctx, true)
+}
+
+func (v *View) capture(ctx context.Context, consume bool) (*Presentation, error) {
 	v.mu.Lock()
 	preparationError := v.prepareError
+	preparationSeq := v.prepareSeq
 	intent := v.revision
 	v.mu.Unlock()
 	frame, err := v.snapshot(ctx)
@@ -58,10 +63,26 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 	defer frame.Close()
 	if !frame.complete {
 		if preparationError != nil {
+			if consume {
+				v.mu.Lock()
+				if v.prepareSeq == preparationSeq && v.revision == intent {
+					v.prepareError = nil
+				}
+				v.mu.Unlock()
+			}
 			return nil, &PreparationError{Err: preparationError}
 		}
-		v.Prepare()
+		if consume {
+			v.Prepare()
+		}
 		return nil, pagedview.ErrPreparing
+	}
+	if preparationError != nil && consume {
+		v.mu.Lock()
+		if v.prepareSeq == preparationSeq && v.revision == intent {
+			v.prepareError = nil
+		}
+		v.mu.Unlock()
 	}
 	result := &Presentation{revision: frame.revision, extent: pagedview.Extent{Rows: frame.total(), Complete: true}}
 	result.refs.Store(1)

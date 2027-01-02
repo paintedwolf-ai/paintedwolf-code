@@ -222,6 +222,7 @@ func (v *View) resetPreparationLocked() {
 		v.prepareCancel()
 	}
 	v.prepareDone, v.prepareCancel, v.prepareError = nil, nil, nil
+	v.prepareSeq++
 }
 
 //nolint:contextcheck,nolintlint // Shared preparation follows the retained view lifetime.
@@ -231,6 +232,8 @@ func (v *View) Prepare() <-chan struct{} {
 	if v.prepareDone != nil {
 		return v.prepareDone
 	}
+	v.prepareError = nil
+	v.prepareSeq++
 	done := make(chan struct{})
 	v.prepareDone = done
 	if v.closed {
@@ -255,6 +258,7 @@ func (v *View) Prepare() <-chan struct{} {
 			v.prepareError = err
 			v.prepareDone = nil
 			v.prepareCancel = nil
+			v.prepareSeq++
 		}
 		v.mu.Unlock()
 		if current && v.notify != nil {
