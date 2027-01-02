@@ -23,7 +23,7 @@ func TestProviderProjectionCatalogRequiredFieldsAreLocal(t *testing.T) {
 				t.Fatal("catalog metadata missing")
 			}
 			projected := ProjectProviderToolMeta(ToolMeta{Name: name, Description: meta.Description, ArgsSchema: meta.ArgsSchema})
-			testutil.FailErr(t, "provider root", ValidateFunctionParametersRoot(projected.ArgsSchema))
+			testutil.FailErr(t, "provider root", toolschema.ValidateFunctionParametersRoot(projected.ArgsSchema))
 			assertLocalRequired(t, projected.ArgsSchema)
 			if want := strings.TrimSpace(meta.Description); projected.Description != want {
 				t.Fatalf("description = %q, want %q", projected.Description, want)

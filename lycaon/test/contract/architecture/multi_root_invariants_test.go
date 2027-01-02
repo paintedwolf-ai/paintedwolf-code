@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -23,7 +24,7 @@ import (
 
 func TestMultiRootEveryBootToolClassified(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	for name := range registered {
 		if !multiRootClassified(name) {
 			t.Errorf("boot tool %q is not classified — add it to multi_root in native-tools.yaml", name)
@@ -33,7 +34,7 @@ func TestMultiRootEveryBootToolClassified(t *testing.T) {
 
 func TestMultiRootExemptionHygiene(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	for _, name := range multiRootProbeExemptNames() {
 		reason, _ := multiRootProbeExemption(name)
 		if strings.TrimSpace(reason) == "" {
@@ -51,7 +52,7 @@ func TestMultiRootExemptionHygiene(t *testing.T) {
 
 func TestMultiRootCapabilityDeclaredNamesAreBootTools(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	schemas := contractToolSchemas(t)
 	manifest, err := nativemanifest.Load()
 	contractcheck.FailErr(t, "load native manifest", err)
@@ -75,7 +76,7 @@ func TestMultiRootPathDiscoveryToolsRejectUnknownLabel(t *testing.T) {
 	fix := newMultiRootFixture(t)
 	ctx := context.Background()
 	probe := "@missing/secondary-sentinel.txt"
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	program := toolfixture.NewProgramFixture(t)
 	for _, name := range multiRootProbeNames(t, registered) {
 		cap := multiRootCapabilityOf(name)
@@ -138,7 +139,7 @@ func TestMultiRootZeroRootsStructuredReject(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: "implement",
 			SessionID: "s1"},
 	}
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	program := toolfixture.NewProgramFixture(t)
 	for _, name := range multiRootProbeNames(t, registered) {
 		cap := multiRootCapabilityOf(name)

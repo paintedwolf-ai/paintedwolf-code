@@ -75,7 +75,7 @@ func TestCoordinatorTrimmedCatalogRootsAreProviderSafe(t *testing.T) {
 		if err := toolstest.ValidateProviderArgsSchema(trimmed); err != nil {
 			contractcheck.FailErr(t, "validate trimmed "+name, err)
 		}
-		if err := tools.ValidateFunctionParametersRoot(trimmed.ArgsSchema); err != nil {
+		if err := toolschema.ValidateFunctionParametersRoot(trimmed.ArgsSchema); err != nil {
 			contractcheck.FailErr(t, "trimmed "+name+" function root", err)
 		}
 	}

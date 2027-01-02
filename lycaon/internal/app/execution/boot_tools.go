@@ -1,12 +1,14 @@
-package tools
+package execution
 
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // RegisteredToolSet returns a set of registered tool names from metadata.
-func RegisteredToolSet(reg *DefaultRegistry) map[string]bool {
+func RegisteredToolSet(reg *tools.DefaultRegistry) map[string]bool {
 	out := make(map[string]bool)
 	if reg == nil {
 		return out
@@ -24,7 +26,7 @@ var bootToolClaimNames = []string{
 }
 
 // ValidateBootToolClaimsHonest fails when a boot claim is not registered on the registry.
-func ValidateBootToolClaimsHonest(reg *DefaultRegistry) error {
+func ValidateBootToolClaimsHonest(reg *tools.DefaultRegistry) error {
 	registered := RegisteredToolSet(reg)
 	var missing []string
 	for _, name := range bootToolClaimNames {

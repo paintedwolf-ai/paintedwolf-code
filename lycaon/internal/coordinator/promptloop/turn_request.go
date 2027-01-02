@@ -20,6 +20,7 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -422,7 +423,7 @@ func validateTurnToolFunctionRoots(metas []tools.ToolMeta) error {
 		if meta.ArgsSchema == nil {
 			continue
 		}
-		if err := tools.ValidateFunctionParametersRoot(meta.ArgsSchema); err != nil {
+		if err := toolschema.ValidateFunctionParametersRoot(meta.ArgsSchema); err != nil {
 			name := strings.TrimSpace(meta.Name)
 			if name == "" {
 				name = "unnamed"

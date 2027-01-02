@@ -11,11 +11,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/processfixture"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -27,7 +27,7 @@ func TestBootToolClaimsHonestOnTheServedRegistry(t *testing.T) {
 	if h.ToolRegistry == nil || len(h.ToolRegistry.List()) == 0 {
 		t.Fatal("served app has no registered tools")
 	}
-	testutil.FailErr(t, "validate boot tool claims", tools.ValidateBootToolClaimsHonest(h.ToolRegistry))
+	testutil.FailErr(t, "validate boot tool claims", execution.ValidateBootToolClaimsHonest(h.ToolRegistry))
 }
 
 // A release has no configuration tree on disk: it stages schemas in the engine

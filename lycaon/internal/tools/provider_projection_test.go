@@ -185,7 +185,7 @@ func TestProjectProviderToolMetaDropsEveryRootForbiddenKey(t *testing.T) {
 					},
 				},
 			})
-			if err := ValidateFunctionParametersRoot(out.ArgsSchema); err != nil {
+			if err := toolschema.ValidateFunctionParametersRoot(out.ArgsSchema); err != nil {
 				t.Fatalf("trimmed root: %v", err)
 			}
 			if _, has := out.ArgsSchema[key]; has {

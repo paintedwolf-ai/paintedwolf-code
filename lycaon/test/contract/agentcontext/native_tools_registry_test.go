@@ -4,8 +4,8 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/tools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
@@ -22,7 +22,7 @@ func loadNativeToolsManifestFlat(t *testing.T) []string {
 func TestNativeToolsManifestMatchesServeRegistry(t *testing.T) {
 	manifest := loadNativeToolsManifestFlat(t)
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	for _, tool := range manifest {
 		if !registered[tool] {
 			t.Fatalf("native-tools.yaml lists %q but serve registry has no handler", tool)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -261,7 +262,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
-	if err := tools.ValidateBootToolClaimsHonest(b.execution.Host.Registry); err != nil {
+	if err := execution.ValidateBootToolClaimsHonest(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("boot tool claims: %w", err)
 	}
 	profileByID := make(map[string]sandbox.ToolProfile, len(b.agents.ToolProfiles))

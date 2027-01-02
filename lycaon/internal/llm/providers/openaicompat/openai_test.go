@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -635,7 +636,7 @@ func TestEncodeOpenAIToolsUsesTrimmedFunctionRoots(t *testing.T) {
 	}, provider, false, controlOpts{})
 	testutil.FailErr(t, "encode OpenAI tools", err)
 	params := openAIWireFunctionParameters(t, body, "fixture_edit")
-	if err := tools.ValidateFunctionParametersRoot(params); err != nil {
+	if err := toolschema.ValidateFunctionParametersRoot(params); err != nil {
 		t.Fatalf("wire function root: %v\n%s", err, body)
 	}
 }

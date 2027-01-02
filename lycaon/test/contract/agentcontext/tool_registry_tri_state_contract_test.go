@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
@@ -61,7 +61,7 @@ func loadNativeManifestNames(t *testing.T, root string) map[string]struct{} {
 func TestToolRegistryTriStateHandlersMatchSchemas(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	schemas := loadToolSchemaNames(t, root)
 
 	var missingHandler []string
@@ -86,7 +86,7 @@ func TestToolRegistryTriStateHandlersMatchSchemas(t *testing.T) {
 
 func TestToolRegistryTriStateProfilesReferenceRegisteredTools(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	profiles := loadProfileToolNames(t, contractcheck.RepoRoot(t))
 
 	var violations []string
@@ -110,7 +110,7 @@ func TestToolRegistryTriStateProfilesReferenceRegisteredTools(t *testing.T) {
 func TestToolRegistryTriStateExemptMapsStale(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := tools.RegisteredToolSet(reg)
+	registered := execution.RegisteredToolSet(reg)
 	schemas := loadToolSchemaNames(t, root)
 	profiles := loadProfileToolNames(t, root)
 	native := loadNativeManifestNames(t, root)

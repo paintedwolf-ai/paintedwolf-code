@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -173,7 +174,7 @@ func TestCoordinatorToolsForTurnTrimsEveryDiscoveredProfile(t *testing.T) {
 		}
 		offered++
 		for _, meta := range got {
-			if err := tools.ValidateFunctionParametersRoot(meta.ArgsSchema); err != nil {
+			if err := toolschema.ValidateFunctionParametersRoot(meta.ArgsSchema); err != nil {
 				t.Fatalf("profile %q tool %q: %v", id, meta.Name, err)
 			}
 		}
@@ -207,7 +208,7 @@ func TestBuildTurnRequestSendsOnlyTrimmedFunctionRoots(t *testing.T) {
 				t.Fatal("request offered no tools")
 			}
 			for _, meta := range turn.Req.Tools {
-				if err := tools.ValidateFunctionParametersRoot(meta.ArgsSchema); err != nil {
+				if err := toolschema.ValidateFunctionParametersRoot(meta.ArgsSchema); err != nil {
 					t.Fatalf("tool %q reached the provider untrimmed: %v", meta.Name, err)
 				}
 			}
