@@ -57,6 +57,16 @@ func measureAgentRemoval(ctx context.Context, tc tools.ToolContext, target mutat
 	if _, ok := recoverableRemoval(tc, *mutation); !ok {
 		return nil
 	}
+	if mutation.Memory == nil {
+		// A program's own changes come without one, and a folder is measured.
+		limits, err := toolcontract.CatalogProgramMemoryLimits()
+		if err != nil {
+			return err
+		}
+		if mutation.Memory, err = toolcontract.NewProgramMemory(limits); err != nil {
+			return err
+		}
+	}
 	canMoveAside, err := tc.Source.SourceMutations.CanMoveAside(ctx, target.Location)
 	if err != nil {
 		return err
@@ -177,6 +187,19 @@ func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target
 	}
 	tc.RemovedPath(target.Abs)
 	return nil
+}
+
+// checkMovedRepositories refuses a move that would take a repository away from a
+// folder that uses it, before anything is asked about the move.
+func checkMovedRepositories(ctx context.Context, tc tools.ToolContext, from projectpaths.Resolved, path string) error {
+	if info, err := os.Lstat(from.Abs); err != nil || !info.IsDir() {
+		return nil // The move itself reports a missing source.
+	}
+	stores, err := storesIn(ctx, from.Abs)
+	if err != nil {
+		return err
+	}
+	return checkStoresUnused(tc, from.Abs, treeDisplay(from, path), stores)
 }
 
 // reviewMovedRepositories asks about the repositories in a folder before a move

@@ -87,6 +87,9 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		}
 		tctx := tctx
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
+			if err := checkMovedRepositories(ctx, tctx, srcResolved, pair.From); err != nil {
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+			}
 			// The copy and the removal are one move to a person.
 			if tctx, err = ReviewRuledChanges(ctx, tctx, in.Memory, []RuledChange{{Op: api.SourceChangeOpRename, From: srcResolved, To: dstResolved.Abs, Whole: in.Directories}}); err != nil {
 				return result, err

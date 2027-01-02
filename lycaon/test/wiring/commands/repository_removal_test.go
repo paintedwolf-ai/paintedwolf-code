@@ -1,15 +1,20 @@
 package commands
 
 import (
+	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -170,18 +175,26 @@ func TestAMoveOverARepositoryAsks(t *testing.T) {
 func TestARepositoryWithInstructionsAsksOnce(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
-	c := newRemovalChat(t, newProgramHost(t))
-	dir := filepath.Join(c.project, "clone")
+	project := realTempDir(t)
+	seedRepository(t, project)
+	dir := filepath.Join(project, "clone")
 	seedRepository(t, dir)
 	testutil.FailErr(t, "write instructions", os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("Guidance.\n"), 0o644))
-	tool, args := shellCall(`rm -rf '` + dir + `'`)
 	// The first call only brings the folder's instructions to the model.
-	cards := c.run(t, "first", tool, args)
-	if present(dir) {
-		cards += c.run(t, "second", tool, args)
-	}
-	if present(dir) || cards != 1 {
-		t.Errorf("present %t, %d questions", present(dir), cards)
+	var step atomic.Int32
+	client := llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{Fallback: func(context.Context, llmtest.Snapshot) modelcall.Completion {
+		n := step.Add(1)
+		if n > 2 {
+			return modelcall.Completion{Content: "Done."}
+		}
+		tool, args := shellCall(`rm -rf '` + dir + `'`)
+		return modelcall.Completion{ToolCalls: []wire.ToolCall{{ID: fmt.Sprintf("remove-%d", n), Name: tool, Args: args}}}
+	}})
+	s := newProgramHost(t).withClientAt(t, project, client, wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+	promptDeciding(t, s, approveCard)
+	if cards := approvalCards(t, s); present(dir) || cards != 1 {
+		t.Errorf("present %t, %d questions: %s", present(dir), cards, storedCards(t, s))
 	}
 }
 
