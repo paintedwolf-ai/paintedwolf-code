@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -271,13 +272,21 @@ func (f *overlaySQLFixture) seedPendingWorker(
 func overlayRequireRejectCode(t *testing.T, err error, wantCode string) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) {
-		t.Fatalf("expected ToolReject(%s), got %T: %v", wantCode, err, err)
+	if errors.As(err, &reject) {
+		if reject.Code.String() != wantCode {
+			t.Fatalf("reject code = %q, want %q (err=%v)", reject.Code, wantCode, err)
+		}
+		return reject
 	}
-	if reject.Code.String() != wantCode {
-		t.Fatalf("reject code = %q, want %q (err=%v)", reject.Code, wantCode, err)
+	var refused *recordrelations.RequestRefusedError
+	if errors.As(err, &refused) {
+		if refused.Code.String() != wantCode {
+			t.Fatalf("reject code = %q, want %q (err=%v)", refused.Code, wantCode, err)
+		}
+		return &toolrejection.ToolReject{Code: refused.Code, Data: refused.Data}
 	}
-	return reject
+	t.Fatalf("expected ToolReject or RequestRefusedError(%s), got %T: %v", wantCode, err, err)
+	return nil
 }
 
 func overlayCountWorkerResults(t *testing.T, sqlDB *db.Store, jobID string) int {

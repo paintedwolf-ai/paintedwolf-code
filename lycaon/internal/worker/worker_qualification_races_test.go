@@ -722,9 +722,8 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Stale/unknown result handle returns structured recovery facts.
 	_, _, err = e.decide(t, recordrelations.Landings, "stale-handle", map[string]any{"overlay_id": "result-nonexistent"})
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Data["overlay_id"] != "result-nonexistent" {
-		t.Fatalf("unknown handle reject data = %+v", reject)
+	if data := rejectData(err); data == nil || data["overlay_id"] != "result-nonexistent" {
+		t.Fatalf("unknown handle reject data = %+v", data)
 	}
 }
 

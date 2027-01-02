@@ -341,7 +341,21 @@ func TestWatchFiresOnChangeInPreviouslyMissingTable(t *testing.T) {
 		t.Fatalf("registration: refusal %v, deliveries %+v", refusal, f.fired)
 	}
 	settled = 1
-	f.engine.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "wait_leases", ProjectID: f.route.ProjectID})
+	drain := func() []db.WakeWorkRow {
+		tx, err := f.store.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "begin wake drain", err)
+		rows, err := db.DrainWakeWork(t.Context(), tx, 1000)
+		testutil.FailErr(t, "drain wake work", err)
+		testutil.FailErr(t, "commit wake drain", tx.Commit())
+		return rows
+	}
+	drain()
+	_, err := f.store.ExecContext(t.Context(), `INSERT INTO wait_leases (id, session_id, project_id, tool_call_id, profile_id, status, until_complete, conditions_json, created_at, updated_at)
+		VALUES ('watched-wait-1', ?1, ?2, 'call', 'coordinator', 'armed', 1, '[]', '2026-12-23T11:00:00Z', '2026-12-23T11:00:00Z')`, f.route.SessionID, f.route.ProjectID)
+	testutil.FailErr(t, "insert wait_leases row", err)
+	for _, row := range drain() {
+		f.engine.SignalHostAdvance(row)
+	}
 	var wg sync.WaitGroup
 	f.engine.StartEvaluations(t.Context(), &wg)
 	wg.Wait()

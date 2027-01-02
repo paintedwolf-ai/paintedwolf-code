@@ -423,9 +423,9 @@ func TestWorkerToolRejections(t *testing.T) {
 	wantReject(t, err, "WORKER_TYPE_UNAVAILABLE")
 	_, err = f.shelve(t, "call-3", "result-job-1", "later")
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	changeReject := toolrejection.AsToolReject(err)
-	if changeReject == nil || changeReject.Data["result_change"] != "none" || changeReject.Data["later_round_unsettled"] != false || changeReject.Data["promotion_in_flight"] != false {
-		t.Fatalf("RESULT_CHANGES_NOT_ADMITTED data = %v, want result_change=none later_round_unsettled=false promotion_in_flight=false", changeReject.Data)
+	changeData := rejectData(err)
+	if changeData == nil || changeData["result_change"] != "none" || changeData["later_round_unsettled"] != false || changeData["promotion_in_flight"] != false {
+		t.Fatalf("RESULT_CHANGES_NOT_ADMITTED data = %v, want result_change=none later_round_unsettled=false promotion_in_flight=false", changeData)
 	}
 	_, err = f.shelve(t, "call-4", "result-missing", "later")
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
@@ -465,10 +465,25 @@ func latestJob(t *testing.T, database *db.Store) string {
 
 func wantReject(t *testing.T, err error, code string) {
 	t.Helper()
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code.String() != code {
-		t.Fatalf("err = %v, want %s", err, code)
+	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code.String() == code {
+		return
 	}
+	var refused *recordrelations.RequestRefusedError
+	if errors.As(err, &refused) && refused.Code.String() == code {
+		return
+	}
+	t.Fatalf("err = %v, want %s", err, code)
+}
+
+func rejectData(err error) map[string]any {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return reject.Data
+	}
+	var refused *recordrelations.RequestRefusedError
+	if errors.As(err, &refused) {
+		return refused.Data
+	}
+	return nil
 }
 
 // The job's result and its round's settlement commit together: a finished
