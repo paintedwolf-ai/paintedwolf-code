@@ -323,6 +323,7 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 // inProcess runs a native host builtin as its own dynamic execution.
 func (f *frame) inProcess(ctx context.Context, s commandsurface.Statement, name string, run func(context.Context, toolcontract.OperationInvocation) (toolcontract.ProducerResult, error)) error {
 	child := f.activeHost
+	local := false
 	if child != nil && child.inv.Identity.NodeID == string(s.ID) && child.inv.SourceUnitID == f.parent.SourceUnitID {
 		f.activeHost = nil
 	} else {
@@ -331,10 +332,16 @@ func (f *frame) inProcess(ctx context.Context, s commandsurface.Statement, name 
 		if err != nil {
 			return err
 		}
+		local = true
 	}
 	result, err := run(ctx, child.inv)
 	if err != nil && result.Validate() != nil {
 		result = ownerResult(err)
+	}
+	if local && !f.failureHandled && !f.errexitIgnored && result.Status != 0 &&
+		!(result.Terminal == toolcontract.ProducerCompleted && result.Complete && result.PublicationEligible) &&
+		!(f.producerPipe != nil && consumerClosedStream(f.producerPipe, err)) {
+		f.e.unrecordedLostFailure.Store(true)
 	}
 	return f.settle(ctx, child, CallOutcome{Producer: result}, err)
 }
@@ -409,7 +416,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if len(fields) > 0 && fields[0].Value != "" {
 		child.displayName = f.e.ports.SecretMarks.Shown(fields[0].Value)
 	}
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, StreamPreparation: streams,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, FailureHandled: f.failureHandled || f.errexitIgnored, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
 	request.Marks = f.e.ports.SecretMarks
 	if f.producerPipe != nil {

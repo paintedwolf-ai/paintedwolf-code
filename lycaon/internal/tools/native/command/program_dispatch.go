@@ -766,11 +766,12 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 }
 
 type programChild struct {
-	id        string
-	reference string
-	bound     toolcontract.BoundOperation
-	review    toolcontract.ReviewedOperationInputs
-	release   func()
+	id             string
+	reference      string
+	bound          toolcontract.BoundOperation
+	review         toolcontract.ReviewedOperationInputs
+	release        func()
+	failureHandled bool
 }
 
 func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, command string, request commandprogram.OperationRequest, cause error) (toolcontract.ProducerResult, error) {
@@ -837,7 +838,9 @@ func (d *ProgramDispatcher) prepareDefinition(ctx context.Context, definition to
 	if err != nil {
 		return programChild{}, err
 	}
-	return d.prepareInvocation(ctx, definition, request.Invocation, display, inputs, request.Gap)
+	child, err := d.prepareInvocation(ctx, definition, request.Invocation, display, inputs, request.Gap)
+	child.failureHandled = request.FailureHandled
+	return child, err
 }
 
 func (d *ProgramDispatcher) prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error) {
@@ -895,6 +898,7 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	if settlement.Result.Evidence.Kind == toolcontract.AcceptedUnpublishedWrite {
 		settlement.AcceptedRevision = settlement.Result.Evidence.EvidenceRef
 	}
+	settlement.FailureHandled = settlement.FailureHandled || child.failureHandled
 	settlement.DetailReference = child.reference
 	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
 		missing := &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}

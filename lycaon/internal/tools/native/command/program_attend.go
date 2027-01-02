@@ -643,7 +643,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
+	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions, evaluated.HasUnrecordedLostFailure)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		checked(context.WithoutCancel(ctx))
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
@@ -731,6 +731,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(err, abandonErr)
 	}
+	outcome.hasLostFailure = outcome.hasLostFailure || evaluated.HasUnrecordedLostFailure()
 	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
@@ -825,12 +826,16 @@ func (l *programLifetime) settled() {
 }
 
 // programOutcomeVerdict settles a program's verdict from its structured exit
-// facts. A program whose final status is zero still failed when any execution
-// inside it ended nonzero (excluding commands stopped early by a closed
-// downstream reader, which NonzeroExecutions already omits).
+// facts. A program whose final status is zero still failed when an unhandled
+// execution inside it failed and its status was lost (excluding handled
+// failures, catalog comparison/nothing-found exits, and consumer-closed pipes).
+// When the settled failure facts could not be read, the verdict is unverifiable.
 func programOutcomeVerdict(outcome ProgramOutcome) string {
-	if outcome.Status != 0 || len(outcome.NonzeroExecutions) > 0 || outcome.OmittedNonzeroExecutions > 0 {
+	if outcome.Status != 0 || outcome.hasLostFailure {
 		return api.SourceVerdictFailed
+	}
+	if outcome.verdictUnreadable {
+		return api.SourceVerdictUnverifiable
 	}
 	return api.SourceVerdictPassed
 }
@@ -901,15 +906,16 @@ func toObjectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool) object
 // delayedVerificationHook settles verification and objectives for a program
 // whose & jobs outlive its call, from the state settleProgram recorded.
 type delayedVerificationHook struct {
-	mu         sync.Mutex
-	run        *programRun
-	paths      *projectpaths.ProgramPaths
-	sources    *checkSources
-	checks     *programChecks
-	binding    *invocation.ProgramObjectiveBinding
-	settler    objective.Settler
-	sourceRuns SourceRunRecorder
-	sessions   SessionOwners
+	mu                    sync.Mutex
+	run                   *programRun
+	paths                 *projectpaths.ProgramPaths
+	sources               *checkSources
+	checks                *programChecks
+	binding               *invocation.ProgramObjectiveBinding
+	settler               objective.Settler
+	sourceRuns            SourceRunRecorder
+	sessions              SessionOwners
+	unrecordedLostFailure func() bool
 	// hasAdmittedActivity belongs to outcome.
 	hasAdmittedActivity bool
 	outcome             *ProgramOutcome
@@ -922,16 +928,18 @@ func newDelayedVerificationHook(
 	settler objective.Settler,
 	sourceRuns SourceRunRecorder,
 	sessions SessionOwners,
+	unrecordedLostFailure func() bool,
 ) *delayedVerificationHook {
 	return &delayedVerificationHook{
-		run:        run,
-		paths:      eval.paths,
-		sources:    eval.sources,
-		checks:     eval.checks,
-		binding:    eval.objectiveBinding,
-		settler:    settler,
-		sourceRuns: sourceRuns,
-		sessions:   sessions,
+		run:                   run,
+		paths:                 eval.paths,
+		sources:               eval.sources,
+		checks:                eval.checks,
+		binding:               eval.objectiveBinding,
+		settler:               settler,
+		sourceRuns:            sourceRuns,
+		sessions:              sessions,
+		unrecordedLostFailure: unrecordedLostFailure,
 	}
 }
 
@@ -972,9 +980,16 @@ func (h *delayedVerificationHook) settle(ctx context.Context, out ProgramOutcome
 	}
 	settleCtx := context.WithoutCancel(ctx)
 	tc := h.run.tc
-	if out.Status == 0 && len(out.NonzeroExecutions) == 0 && out.OmittedNonzeroExecutions == 0 && h.settler.Recorder != nil {
-		if projection, err := h.settler.Recorder.ProjectProgram(settleCtx, tc.Identity.SessionID, out.ProgramID, 1); err == nil {
-			out.OmittedNonzeroExecutions = projection.NonzeroExecutions
+	if out.Status == 0 && !out.hasLostFailure {
+		if h.unrecordedLostFailure != nil && h.unrecordedLostFailure() {
+			out.hasLostFailure = true
+		} else if h.settler.Recorder == nil {
+			out.verdictUnreadable = true
+		} else if lost, err := h.settler.Recorder.CountProgramLostFailures(settleCtx, out.ProgramID); err != nil {
+			slog.WarnContext(settleCtx, "delayed verification lost-failure read failed", "program_id", out.ProgramID, "error", err)
+			out.verdictUnreadable = true
+		} else if lost > 0 {
+			out.hasLostFailure = true
 		}
 	}
 	tc.Effects.Out = &tools.ToolInvocationOut{}

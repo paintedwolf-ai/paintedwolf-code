@@ -187,6 +187,7 @@ func projectProgramOutcome(programID string, projection invocation.ProgramProjec
 		UncertainEffects:         projection.UncertainEffects,
 		NativeGaps:               projection.NativeGaps,
 		OmittedNonzeroExecutions: projection.OmittedNonzero,
+		hasLostFailure:           projection.LostFailures > 0,
 	}
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)

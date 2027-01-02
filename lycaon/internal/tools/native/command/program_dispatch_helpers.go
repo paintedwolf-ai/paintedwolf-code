@@ -226,6 +226,7 @@ func (d *ProgramDispatcher) SettleExecution(ctx context.Context, invocation tool
 	settlement.JobHandle = record.JobHandle
 	settlement.Conflict = revisionConflict(record.Diagnostic)
 	settlement.ConsumerClosedExecutions = record.ConsumerClosedExecutions
+	settlement.FailureHandled = record.FailureHandled
 	return d.settleWith(ctx, entry.child, settlement)
 }
 

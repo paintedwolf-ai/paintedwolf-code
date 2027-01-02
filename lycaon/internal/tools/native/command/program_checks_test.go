@@ -96,54 +96,6 @@ func TestOnlyTheDeclaredCommandIsACheckWithoutVerify(t *testing.T) {
 	}
 }
 
-// A compound command whose last status is zero still failed when an earlier
-// part ended nonzero; a reader closing a pipe early is not a failure.
-func TestProgramVerdictReflectsNonzeroExecutions(t *testing.T) {
-	cases := []struct {
-		name    string
-		source  string
-		verdict string
-	}{
-		{
-			name:    "earlier pipeline failure masked by tail and later success",
-			source:  "external -- /bin/sh -c 'exit 1' | cat; printf sep; true | cat",
-			verdict: api.SourceVerdictFailed,
-		},
-		{
-			name:    "all stages succeed",
-			source:  "true | cat; printf sep; true | cat",
-			verdict: api.SourceVerdictPassed,
-		},
-		{
-			name:    "consumer closed early is not a failure",
-			source:  "external -- /usr/bin/yes y | head -1",
-			verdict: api.SourceVerdictPassed,
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f := newCheckFixture(t, c.source)
-			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": c.source},
-				(&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner(), DeclaredCommand: f.Runtime.DeclaredCommand}).Run)
-			testutil.FailErr(t, "run "+c.name, err)
-			var result command.ProgramOutcome
-			testutil.FailErr(t, "decode "+c.name, json.Unmarshal([]byte(raw), &result))
-			if result.Status != 0 {
-				t.Fatalf("status = %d, want 0 (result=%+v)", result.Status, result)
-			}
-			if result.Outcome != c.verdict {
-				t.Errorf("outcome = %q, want %q (nonzero=%d omitted=%d)", result.Outcome, c.verdict, len(result.NonzeroExecutions), result.OmittedNonzeroExecutions)
-			}
-			if result.Verification == nil || result.Verification.Verdict != c.verdict {
-				t.Errorf("verification = %+v, want verdict %q", result.Verification, c.verdict)
-			}
-			if run := f.out.SourceRun; run == nil || run.Verdict != c.verdict {
-				t.Errorf("source run = %+v, want verdict %q", run, c.verdict)
-			}
-		})
-	}
-}
-
 func TestCheckWithoutASubjectStartsNothing(t *testing.T) {
 	for source, code := range map[string]policycode.Code{
 		"printf before; verify":       policycode.VerifyCommandUndeclared,

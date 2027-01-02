@@ -15,17 +15,20 @@ import (
 // Static counts never predict future loop or function invocations.
 // Nonzero lists each failure once, at the command that failed.
 type ProgramProjection struct {
-	ParentToolCallID    string
-	ParentTool          string
-	ParentSessionID     string
-	RootSourceUnitID    string
-	Program             api.CommandProgramReceipt
-	Effects             []ExecutionProjection
-	Unknown             []ExecutionProjection
-	Stopped             *ExecutionProjection
-	Nonzero             []ExecutionProjection
-	NonzeroExecutions   int
-	OmittedNonzero      int
+	ParentToolCallID  string
+	ParentTool        string
+	ParentSessionID   string
+	RootSourceUnitID  string
+	Program           api.CommandProgramReceipt
+	Effects           []ExecutionProjection
+	Unknown           []ExecutionProjection
+	Stopped           *ExecutionProjection
+	Nonzero           []ExecutionProjection
+	NonzeroExecutions int
+	OmittedNonzero    int
+	// LostFailures counts unhandled failures that were neither consumer-closed
+	// pipes nor complete catalog comparison/nothing-found exits.
+	LostFailures        int
 	CompletedEffects    int
 	UncertainEffects    int
 	ExecutedChildren    int
@@ -99,6 +102,10 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 		return out, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND `+failedExecution, programID).Scan(&out.NonzeroExecutions)
+	if err != nil {
+		return out, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND `+lostFailure, programID).Scan(&out.LostFailures)
 	if err != nil {
 		return out, err
 	}
@@ -213,6 +220,12 @@ var executionProjectionKinds string
 //go:embed failed_execution.sql
 var failedExecution string
 
+// lostFailure selects each unhandled failure that was neither closed early by
+// its reader nor a complete catalog comparison/nothing-found exit.
+//
+//go:embed lost_failure.sql
+var lostFailure string
+
 // executionProjectionSelection takes the program first and then the kind once
 // for each kind it knows.
 var executionProjectionSelection = "(" + executionProjectionKinds + " OR (?='nonzero' AND " + failedExecution + "))"
@@ -240,4 +253,15 @@ func (r *SQLRecorder) StartedProgramExecutions(ctx context.Context, programID st
 	var started int64
 	err := r.database.QueryRowContext(ctx, `SELECT COALESCE(MAX(ordinal),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&started)
 	return started, err
+}
+
+// CountProgramLostFailures counts unhandled failures in the program that were
+// neither closed early by a reader nor complete catalog comparison exits.
+func (r *SQLRecorder) CountProgramLostFailures(ctx context.Context, programID string) (int, error) {
+	if r == nil || r.database == nil {
+		return 0, fmt.Errorf("invocation recorder is not configured")
+	}
+	var count int
+	err := r.database.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND `+lostFailure, programID).Scan(&count)
+	return count, err
 }

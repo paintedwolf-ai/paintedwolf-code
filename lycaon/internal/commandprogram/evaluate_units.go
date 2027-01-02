@@ -184,6 +184,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID, s.Span)
 	// A job answers for itself; the program sees its status only through wait.
 	job.check, job.work, job.upstream = nil, nil, nil
+	job.failureHandled, job.errexitIgnored = false, false
 	job.leave(s)
 	statement := s
 	statement.Background = false
