@@ -328,9 +328,11 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		})
 		clock.Advance(toolcontract.ProgramInlineWait)
 		testutil.WaitFor(t, "the wait for the running program can park", func() bool {
-			return contClient.observedHandle.Load() != nil && slices.Contains(clock.TimersDue(), toolcontract.ProgramParkThreshold)
+			return len(promptDone) > 0 || (contClient.observedHandle.Load() != nil && slices.Contains(clock.TimersDue(), toolcontract.ProgramParkThreshold))
 		})
-		clock.Advance(toolcontract.ProgramParkThreshold)
+		if len(promptDone) == 0 {
+			clock.Advance(toolcontract.ProgramParkThreshold)
+		}
 		select {
 		case err := <-promptDone:
 			testutil.FailErr(t, "continued turn parks on wait", err)
