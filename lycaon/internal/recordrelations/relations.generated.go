@@ -230,6 +230,10 @@ var UnmatchedRows = UnmatchedText{Change: "`{form} {relation}` found no row to c
 // ResultWorker is what a result says of the worker that a row started or whose result it took.
 var ResultWorker = ResultWorkerText{Stopped: "The worker `{worker}` behind this result has stopped with work left.", Unread: "Whether the worker behind this result has stopped with work left could not be read. `workers` shows its state.", Scratch: "The worker `{worker}` writes only in its own `$scratch`. You cannot open that folder, and nothing in it can be landed. What it writes reaches you as text in its delivery and notes."}
 
+func init() {
+	AfterCommand = AfterCommandText{Outcome: "{notice} (ran after this command ended)", ReadBeforeLanding: "Read before the landing ran after this command ended: {paths}. Read again in a new call to see the landed files."}
+}
+
 var databaseLabels = map[Database]DatabaseLabels{
 	"records": {Use: StepLabel{Label: "Use chat records", Group: "Using chat records"}, Read: StepLabel{Label: "Read chat records", Group: "Reading chat records"}, Change: StepLabel{Label: "Change chat records", Group: "Changing chat records"}},
 	"root":    {Use: StepLabel{Label: "Use project records", Group: "Using project records"}, Read: StepLabel{Label: "Read project records", Group: "Reading project records"}, Change: StepLabel{Label: "Change project records", Group: "Changing project records"}},

@@ -3557,7 +3557,7 @@
       "branch_instruction": "Send the same row with those findings changed and everything else as it was.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed. The round stays open."
+      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this worker observed. The round stays open."
     },
     "WORKER_EXCERPT_HANDLE_MISMATCH": {
       "branch_instruction": "Traced findings complete the leg; prefer verbatim excerpts to reduce reviewer-confirm noise",
