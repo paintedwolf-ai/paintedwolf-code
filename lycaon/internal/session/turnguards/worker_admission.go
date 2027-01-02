@@ -40,7 +40,7 @@ func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
 		RosterHasFileReader: func(ctx context.Context, sess *api.Session) bool {
 			var declared []string
 			if m.coordinatorFrame != nil && sess != nil {
-				if frame, ok, err := m.coordinatorFrame.ActiveCoordinatorTurnFrame(ctx, sess.ID); err == nil && ok {
+				if frame, err := m.coordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess); err == nil {
 					declared = frame.RunContext.AllowedAgents
 				}
 			}

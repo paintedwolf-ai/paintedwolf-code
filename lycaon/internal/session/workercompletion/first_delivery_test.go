@@ -15,6 +15,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type firstDeliveryLedger struct{ ev evidence.Ledger }
+
+func (l firstDeliveryLedger) LoadLedger(context.Context, string) (evidence.Ledger, error) {
+	return l.ev, nil
+}
+
 func TestFirstDeliveryStoresDecodedExcerptAndOverTwelveFindings(t *testing.T) {
 	lines := make([]string, 0, 20)
 	for i := 1; i <= 16; i++ {
@@ -58,7 +64,7 @@ func TestFirstDeliveryStoresDecodedExcerptAndOverTwelveFindings(t *testing.T) {
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: "code-reviewer",
 		Report:    report,
-		Ledger:    staticLedgerReader{ev: ev},
+		Ledger:    firstDeliveryLedger{ev: ev},
 	}))
 	if err != nil {
 		t.Fatalf("EvaluateWorkerSummary: %v", err)
@@ -130,10 +136,10 @@ func TestWritingWorkerRoundChangesEnvelopeMatrix(t *testing.T) {
 			{
 				name: "with_changes",
 				proof: workercompletion.WorkerCompletionProof{
-					Changed:        &api.ChangedPathSummary{Files: 1, Groups: []api.ChangedPathGroup{{Folder: ".", Files: 1, Paths: []string{"main.go"}}}},
+					Changed:        &api.ChangedPathSummary{Files: 1, Groups: []api.ChangedPathGroup{{Segment: "pkg", Files: 1, InScope: 1}}},
 					WorkspaceDirty: true,
 				},
-				wantContains:     `"main.go"`,
+				wantContains:     `"segment": "pkg"`,
 				wantRoundChanges: "",
 			},
 			{

@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func emptyScratch(context.Context, string) (bool, error) { return false, nil }
+
 type fakeArtifactGit struct {
 	git.GitManager
 	status      *git.GitStatus

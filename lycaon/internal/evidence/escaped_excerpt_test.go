@@ -40,6 +40,9 @@ func TestEscapedExcerptVerification(t *testing.T) {
 		"func run() error {",
 		"\treturn fmt.Errorf(\"failed\\nretry\")",
 		"}",
+		"// trailing comment 1",
+		"// trailing comment 2",
+		"// trailing comment 3",
 	}
 	records := map[string]evidence.Record{
 		"source_delivery": evidencetest.NumberedDelivery(t, "read#1", path, line, lines...),
@@ -95,7 +98,7 @@ func TestEscapedExcerptVerification(t *testing.T) {
 		},
 		{
 			name:        "escaped newline reanchors to unique line",
-			citeLine:    line + 1,
+			citeLine:    line + 5,
 			excerpt:     `func run() error {\n\treturn fmt.Errorf`,
 			wantGround:  true,
 			wantExcerpt: "func run() error {\n\treturn fmt.Errorf",
