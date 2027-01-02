@@ -25,10 +25,9 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 	t.Parallel()
 
 	ctx := context.Background()
-	stock, err := loadStock()
+	stock, err := LoadStock(ctx)
 	testutil.FailErr(t, "load stock", err)
-	injRenderer, err := prompts.NewInjectRendererWithCatalog(stock.Catalog)
-	testutil.FailErr(t, "inject renderer", err)
+	injRenderer := prompts.NewInjectRenderer(stock.Engine())
 	gateCfg, err := feedback.LoadGateFeedbackCatalogWithCatalog(stock.Catalog)
 	testutil.FailErr(t, "gate feedback catalog", err)
 	wfReg, err := workflowdef.RegistryFromDirs("")
@@ -50,7 +49,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 			recipients := byBinding[b.Key()]
 			var agentCR *coordRep
 			for i := range recipients {
-				if recipients[i].state.SessionMode == api.SessionCapabilityModeAgent {
+				if recipients[i].state.SessionMode == api.SessionModeAgent {
 					agentCR = &recipients[i]
 					break
 				}

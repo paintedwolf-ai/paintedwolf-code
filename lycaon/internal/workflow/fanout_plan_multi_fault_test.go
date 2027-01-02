@@ -27,7 +27,7 @@ func TestPlanValidationCollectsAllFaultsAtOnce(t *testing.T) {
 	faults = append(faults, PlanFault{Leg: 2, Field: "rationale", Reason: "differs"})
 	for i, leg := range plan.Legs {
 		var legFaults []PlanFault
-		plan.Legs[i], legFaults = completeLeg(i, leg)
+		plan.Legs[i], legFaults = completeLegFaults(i, leg)
 		faults = append(faults, legFaults...)
 	}
 	limits := legLimits{
@@ -37,7 +37,7 @@ func TestPlanValidationCollectsAllFaultsAtOnce(t *testing.T) {
 		threatModel: true,
 		doneWhen:    true,
 	}
-	faults = append(faults, limits.check(plan)...)
+	faults = append(faults, limits.checkAll(plan)...)
 
 	err := planRefusal(faults)
 	rej := toolrejection.AsToolReject(err)

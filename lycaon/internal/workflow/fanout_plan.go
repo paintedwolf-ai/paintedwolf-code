@@ -102,14 +102,14 @@ func (f *Fanout) decidePlan(ctx context.Context, q FanoutRequest) (*FanoutDecisi
 	faults := slices.Clone(q.Faults)
 	for i, leg := range q.Legs {
 		var legFaults []PlanFault
-		plan.Legs[i], legFaults = completeLeg(i, leg)
+		plan.Legs[i], legFaults = completeLegFaults(i, leg)
 		faults = append(faults, legFaults...)
 	}
 	limits := legLimits{
 		allowed: f.Policy.RosterFor(run, manifest), reviewers: runstate.ReviewLoopFanoutExcludedAgents(manifest),
 		max: FanoutPlanMaxLegsForPhase(manifest, def), threatModel: def.Fanout.RequireThreatModel, doneWhen: def.Fanout.RequireTaskCharter,
 	}
-	faults = append(faults, limits.check(plan)...)
+	faults = append(faults, limits.checkAll(plan)...)
 	if len(faults) > 0 {
 		return nil, planRefusal(faults)
 	}
@@ -225,9 +225,19 @@ func describePlanFault(f PlanFault) string {
 	}
 }
 
-// completeLeg gives a leg its work ID and its stored form, and collects all
+// completeLeg gives a leg its work ID and its stored form, and checks what the leg
+// says by itself.
+func completeLeg(i int, leg runstate.FanoutPlanLeg) (runstate.FanoutPlanLeg, error) {
+	completed, faults := completeLegFaults(i, leg)
+	if len(faults) > 0 {
+		return completed, planRefusal(faults)
+	}
+	return completed, nil
+}
+
+// completeLegFaults gives a leg its work ID and its stored form, and collects all
 // faults the leg has by itself.
-func completeLeg(i int, leg runstate.FanoutPlanLeg) (runstate.FanoutPlanLeg, []PlanFault) {
+func completeLegFaults(i int, leg runstate.FanoutPlanLeg) (runstate.FanoutPlanLeg, []PlanFault) {
 	var faults []PlanFault
 	leg.ID = fmt.Sprintf("leg-%d", i+1)
 	leg.AgentType = strings.TrimSpace(leg.AgentType)
@@ -275,7 +285,14 @@ type legLimits struct {
 	doneWhen           bool
 }
 
-func (l legLimits) check(plan runstate.FanoutPlan) []PlanFault {
+func (l legLimits) check(plan runstate.FanoutPlan) error {
+	if faults := l.checkAll(plan); len(faults) > 0 {
+		return planRefusal(faults)
+	}
+	return nil
+}
+
+func (l legLimits) checkAll(plan runstate.FanoutPlan) []PlanFault {
 	var faults []PlanFault
 	if len(plan.Legs) > l.max {
 		faults = append(faults, planFault(-1, "", "too_many_legs", map[string]any{"count": len(plan.Legs), "limit": l.max}))

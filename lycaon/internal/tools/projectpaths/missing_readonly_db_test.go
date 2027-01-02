@@ -18,9 +18,9 @@ func TestMissingReadOnlyDatabaseFile(t *testing.T) {
 	testutil.FailErr(t, "write existing db", os.WriteFile(existing, []byte("sqlite"), 0o600))
 
 	tc := tools.ToolContext{}
-	tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Label: "app", Variable: "app", Path: dir, Active: true}}
+	tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Label: "app", Variable: "app", Path: dir}}
 	tc.Source.ActiveRootID = "r1"
-	paths, err := NewProgramPaths(t.Context(), tc, nil, "")
+	paths, err := NewProgramPaths(t.Context(), nil, tc, "")
 	testutil.FailErr(t, "program paths", err)
 
 	if !MissingReadOnlyDatabaseFile(paths, []string{"-readonly", "missing.db", "SELECT 1"}) {
