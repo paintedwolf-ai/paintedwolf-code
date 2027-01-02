@@ -3,12 +3,14 @@ package projectsource
 import (
 	"bytes"
 	"errors"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sourceblob"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
