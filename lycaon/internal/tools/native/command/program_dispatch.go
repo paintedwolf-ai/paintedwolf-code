@@ -504,6 +504,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
+					opTrackerFromContext(ctx).addReadableOrigins(d.run.externalReadableOrigins(ctx, cwd.Abs))
 					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, NotStarted: func() { d.noteNotStarted(request) }, window: d.run.window})
 				})
 			}}, nil
