@@ -160,17 +160,7 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 		names = slices.DeleteFunc(names, func(n string) bool { return n == "lines" })
 	}
 	if len(names) == 0 && wantLines {
-		snapID := ts.SnapshotID()
-		if snapID == "" || (root.id != "" && root.id != snapID) {
-			return relation.Snapshot{}, ErrGeneration
-		}
-		root.id = snapID
-		m.scans[tableKey{alias, "lines"}] = &scan{
-			streaming:    true,
-			textSource:   ts,
-			explicitPath: scope.Path,
-		}
-		return relation.Snapshot{ID: snapID, Tables: map[string][][]any{}}, nil
+		return m.loadStreamingLines(alias, root, ts, scope)
 	}
 	key := strings.Join(names, "/")
 	load := root.source.Load
@@ -300,6 +290,20 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 		}
 	}
 	return snapshot, nil
+}
+
+func (m *Module) loadStreamingLines(alias string, root *scope, ts relation.TextSource, scope evidence.Scope) (relation.Snapshot, error) {
+	snapID := ts.SnapshotID()
+	if snapID == "" || (root.id != "" && root.id != snapID) {
+		return relation.Snapshot{}, ErrGeneration
+	}
+	root.id = snapID
+	m.scans[tableKey{alias, "lines"}] = &scan{
+		streaming:    true,
+		textSource:   ts,
+		explicitPath: scope.Path,
+	}
+	return relation.Snapshot{ID: snapID, Tables: map[string][][]any{}}, nil
 }
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) {
