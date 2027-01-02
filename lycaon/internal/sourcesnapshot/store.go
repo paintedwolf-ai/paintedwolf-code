@@ -33,8 +33,7 @@ const (
 // an entry names its content, and Bytes finds them in the retained revision
 // store, in git's object store, or in the live file.
 type Store struct {
-	db      db.Handle
-	queries *db.Queries
+	generationReader
 	// blobs is the retained revision store, read when a consumer needs the
 	// bytes of a version the ledger captured.
 	blobs        *sourceblob.Store
@@ -56,8 +55,6 @@ type Store struct {
 	// next holds, for each kind of read, the capture that has not begun to read.
 	next map[string]*sharedcall.Call[Snapshot]
 
-	// pins keep manifests and chunks in use safe from the sweep.
-	pins        *pinSet
 	sweepMu     sync.Mutex
 	sweepCursor sweepCursor
 	sweepLimits sweepLimits
@@ -80,9 +77,10 @@ func New(sqlDB db.Handle, blobs *sourceblob.Store, observationPath string, broke
 	}
 	watcher := processWatcher()
 	s := &Store{
-		db: sqlDB, queries: db.New(sqlDB), blobs: blobs, gitObject: gitBlob, observations: sourceobservation.New(observationPath), broker: broker,
+		generationReader: generationReader{db: sqlDB, queries: db.New(sqlDB), pins: newPinSet()},
+		blobs:            blobs, gitObject: gitBlob, observations: sourceobservation.New(observationPath), broker: broker,
 		next: make(map[string]*sharedcall.Call[Snapshot]), takeProof: takeTreeProof,
-		scopes: defaultScopes(), watcher: watcher, deltas: newDeltaTracker(watcher), pins: newPinSet(),
+		scopes: defaultScopes(), watcher: watcher, deltas: newDeltaTracker(watcher),
 	}
 	s.deltas.admit = func(ctx context.Context, root string) func(string) bool {
 		scope := s.scopeFor(ctx, Request{}, Root{Path: root})

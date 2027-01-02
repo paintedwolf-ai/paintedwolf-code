@@ -5,17 +5,17 @@ import "context"
 // Diff reports every path that differs between two generations, reading
 // only the chunks their manifests do not share. An empty previous id makes
 // every entry of current an addition.
-func (s *Store) Diff(ctx context.Context, previousID, currentID string, fn func(Change) error) error {
+func (g *generationReader) Diff(ctx context.Context, previousID, currentID string, fn func(Change) error) error {
 	var previous *snapshotView
 	if previousID != "" {
-		view, err := s.open(ctx, previousID)
+		view, err := g.open(ctx, previousID)
 		if err != nil {
 			return err
 		}
 		defer view.release()
 		previous = view
 	}
-	current, err := s.open(ctx, currentID)
+	current, err := g.open(ctx, currentID)
 	if err != nil {
 		return err
 	}
@@ -30,7 +30,7 @@ func (s *Store) Diff(ctx context.Context, previousID, currentID string, fn func(
 		if before == after {
 			continue
 		}
-		if err := s.diffManifests(ctx, rootPath, before, after, fn); err != nil {
+		if err := g.diffManifests(ctx, rootPath, before, after, fn); err != nil {
 			return err
 		}
 	}
@@ -49,19 +49,19 @@ func diffRoots(previous, current *snapshotView) []Root {
 // manifestCursor walks one manifest's entries a chunk at a time and can
 // skip a chunk whole when it starts exactly where the cursor stands.
 type manifestCursor struct {
-	store    *Store
+	reader   *generationReader
 	rootPath string
 	layout   []manifestChunk
 	next     int
 	entries  []Entry
 }
 
-func (s *Store) newManifestCursor(ctx context.Context, manifest, rootPath string) (*manifestCursor, error) {
-	c := &manifestCursor{store: s, rootPath: rootPath}
+func (g *generationReader) newManifestCursor(ctx context.Context, manifest, rootPath string) (*manifestCursor, error) {
+	c := &manifestCursor{reader: g, rootPath: rootPath}
 	if manifest == "" {
 		return c, nil
 	}
-	layout, err := s.manifestLayout(ctx, manifest)
+	layout, err := g.manifestLayout(ctx, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (c *manifestCursor) head(ctx context.Context) (*Entry, error) {
 		if c.next >= len(c.layout) {
 			return nil, nil
 		}
-		entries, err := c.store.chunkEntries(ctx, c.layout[c.next].id, c.rootPath)
+		entries, err := c.reader.chunkEntries(ctx, c.layout[c.next].id, c.rootPath)
 		if err != nil {
 			return nil, err
 		}
@@ -94,12 +94,12 @@ func (c *manifestCursor) head(ctx context.Context) (*Entry, error) {
 
 func (c *manifestCursor) advance() { c.entries = c.entries[1:] }
 
-func (s *Store) diffManifests(ctx context.Context, rootPath, before, after string, fn func(Change) error) error {
-	left, err := s.newManifestCursor(ctx, before, rootPath)
+func (g *generationReader) diffManifests(ctx context.Context, rootPath, before, after string, fn func(Change) error) error {
+	left, err := g.newManifestCursor(ctx, before, rootPath)
 	if err != nil {
 		return err
 	}
-	right, err := s.newManifestCursor(ctx, after, rootPath)
+	right, err := g.newManifestCursor(ctx, after, rootPath)
 	if err != nil {
 		return err
 	}
