@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -296,7 +297,11 @@ func (s Skill) ReadResource(name string) ([]byte, error) {
 	if len(body) > ResourceMax {
 		return nil, fmt.Errorf("resource is over the size limit")
 	}
-	if s.expand != nil && s.TemplatesResource(name) {
+	if !s.TemplatesResource(name) {
+		return body, nil
+	}
+	body = config.ExpandOverlayDir(body)
+	if s.expand != nil {
 		text, err := s.expand(string(body))
 		return []byte(text), err
 	}
