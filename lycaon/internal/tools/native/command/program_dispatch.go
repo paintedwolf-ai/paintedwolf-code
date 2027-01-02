@@ -302,6 +302,16 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
 	}
+	if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && spec.Name != "sqlite3" {
+		rootAbs := d.run.tc.ActiveRootPath()
+		if rootAbs == "" {
+			rootAbs = d.run.tc.Source.WorkspacePath
+		}
+		if rootAbs == "" {
+			rootAbs = d.paths.Cwd().Abs
+		}
+		recordPendingLandingReads(d.run.programOut, rootAbs, d.paths.Cwd().Abs, nil, request.Argv.Values()[1:])
+	}
 	switch {
 	case launches:
 		result, err = d.invokeExternal(ctx, request, streams)
@@ -482,9 +492,6 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				beginCheckedCommand(ctx, true)
-				if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && len(argv) > 0 && argv[0] != "sqlite3" {
-					recordPendingLandingReads(d.run.programOut, admitted.ActiveRootPath(), cwd.Abs, nil, argv[1:])
-				}
 				return d.runProducer(ctx, request, admitted, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
@@ -720,9 +727,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			return toolexecution.PreparedNativeEffect{Operation: bound, CheckAdmission: actual.CheckAdmission, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
-				}
-				if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && spec.Name != "sqlite3" {
-					recordPendingLandingReads(d.run.programOut, tc.ActiveRootPath(), frame.Cwd().Abs, actual.Review.PathTargets, request.Argv.Values()[1:])
 				}
 				return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(ctx, request.Argv.Values())

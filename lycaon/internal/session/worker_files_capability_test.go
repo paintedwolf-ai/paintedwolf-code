@@ -144,14 +144,17 @@ func TestEmptyRepoRosterTextMentionsFilesHandover(t *testing.T) {
 	frame.RunContext.WorkflowID = "wf"
 	frame.RunContext.AllowedAgents = declared
 	data := inject.BuildActiveWorkflowInjectData(frame)
-	rendered, err := prompts.RenderTemplate("guidance/active-workflow.md", inject.ActiveWorkflowTemplateVars(data))
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	rendered, err := engine.Render(context.Background(), "guidance/active-workflow.md", map[string]any{
+		"excluded_agents": inject.ExcludedAgentRows(data.ExcludedAgents),
+	})
 	if err != nil {
 		t.Fatalf("render active-workflow.md: %v", err)
 	}
 	if !strings.Contains(rendered, "admitted only when you hand over files in `files`") {
 		t.Fatalf("active-workflow.md missing files handover note for empty repo:\n%s", rendered)
 	}
-	spawnRendered, err := prompts.RenderTemplate("guidance/implement-spawn.md", map[string]any{
+	spawnRendered, err := engine.Render(context.Background(), "inject/implement-spawn.md", map[string]any{
 		"root_count":       1,
 		"repo_known_empty": true,
 		"surface_id":       "implement_investigate",

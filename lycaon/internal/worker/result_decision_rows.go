@@ -415,9 +415,13 @@ func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolConte
 		tc.RecordChangedFile(ctx, path)
 	}
 	if readPaths := tc.Effects.Out.ReadsAfterPendingLanding(); len(readPaths) > 0 && len(out.LandedPaths) > 0 {
+		rootAbs := tc.ActiveRootPath()
+		if rootAbs == "" {
+			rootAbs = tc.Source.WorkspacePath
+		}
 		var overlapped []string
 		for _, landed := range out.LandedPaths {
-			cleanLanded := filepath.ToSlash(strings.TrimSpace(landed))
+			cleanLanded := relativeLandedPath(rootAbs, landed)
 			if cleanLanded == "" {
 				continue
 			}
@@ -456,6 +460,36 @@ func noteDecision(tc tools.ToolContext, notes ...string) {
 			tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts.HostNote += "\n\n" + note })
 		}
 	}
+}
+
+func relativeLandedPath(rootAbs, landed string) string {
+	p := strings.TrimSpace(landed)
+	if p == "" {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		return filepath.ToSlash(p)
+	}
+	if rootAbs == "" {
+		return filepath.ToSlash(p)
+	}
+	cleanRoot := filepath.Clean(rootAbs)
+	rel, err := filepath.Rel(cleanRoot, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		if evalRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+			if evalTarget, err2 := filepath.EvalSymlinks(p); err2 == nil {
+				if r2, err3 := filepath.Rel(evalRoot, evalTarget); err3 == nil && filepath.IsLocal(r2) {
+					rel = r2
+					err = nil
+				}
+			}
+		}
+	}
+	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(p)
 }
 
 func settlement(outcome resultdecisions.Outcome, report any) (resultdecisions.Settlement, error) {
