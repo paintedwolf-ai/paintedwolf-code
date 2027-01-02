@@ -16,6 +16,7 @@ type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
 	List(ctx context.Context) ([]*api.Session, error)
 	ReassignSessionsWorkspaceRoot(ctx context.Context, projectID, fromRootID, toRootID string) error
+	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 }
 
 type Projects interface {
