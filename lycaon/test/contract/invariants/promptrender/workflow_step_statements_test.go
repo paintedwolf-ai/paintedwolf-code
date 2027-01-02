@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -28,6 +27,8 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 	stock, err := LoadStock(ctx)
 	testutil.FailErr(t, "load stock", err)
 	injRenderer := prompts.NewInjectRenderer(stock.Engine())
+	unitCat, err := prompts.UnitCatalogForEngine(stock.Engine())
+	testutil.FailErr(t, "unit catalog", err)
 	gateCfg, err := feedback.LoadGateFeedbackCatalogWithCatalog(stock.Catalog)
 	testutil.FailErr(t, "gate feedback catalog", err)
 	wfReg, err := workflowdef.RegistryFromDirs("")
@@ -61,33 +62,38 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 			reader := agentCR.auth.Reader
 
 			var required []recordrelations.Name
-			addIfWritable := func(opID string, rel recordrelations.Name) {
-				if reader.CanWriteRecordOperation(opID) {
+			addIfWritable := func(rel recordrelations.Name) {
+				if reader.CanWriteRecordRelation(rel, recordrelations.WriteFormInsert) {
 					required = append(required, rel)
 				}
 			}
 			if workflowdef.PhaseHasGate(p, "fanout_planned") {
-				addIfWritable("fanout_legs.insert", recordrelations.FanoutLegs)
+				addIfWritable(recordrelations.FanoutLegs)
 			}
-			if workflowdef.PhaseHasGate(p, "worker_cycle_ready") || p.ReviewLoop != nil || reader.CanWriteRecordOperation("workers.insert") {
-				addIfWritable("workers.insert", recordrelations.Workers)
+			if workflowdef.PhaseHasGate(p, "worker_cycle_ready") || p.ReviewLoop != nil || reader.CanWriteRecordRelation(recordrelations.Workers, recordrelations.WriteFormInsert) {
+				addIfWritable(recordrelations.Workers)
 			}
 			for _, g := range p.Gates {
 				if strings.HasPrefix(g, "evidence_passed:") {
-					addIfWritable("verdicts.insert", recordrelations.Verdicts)
+					addIfWritable(recordrelations.Verdicts)
 					break
 				}
 			}
-			addIfWritable("blueprint_plans.insert", recordrelations.BlueprintPlans)
-			addIfWritable("plan.insert", recordrelations.Plan)
+			addIfWritable(recordrelations.BlueprintPlans)
+			addIfWritable(recordrelations.Plan)
 
 			if len(required) == 0 {
 				continue
 			}
 
-			// Assemble the turn's prompt blocks: standing tool procedures,
-			// active workflow block, and phase guidance injects.
+			// Assemble the turn's prompt blocks: standing prompt, standing tool
+			// procedures, active workflow block, and phase guidance injects.
 			var combined strings.Builder
+			standing, _, _, err := renderCoordinatorStanding(ctx, stock, stock.Engine(), unitCat, agentCR.state, agentCR.auth, nil, 0, nil)
+			testutil.FailErr(t, "standing "+m.ID+"/"+p.ID, err)
+			combined.WriteString(standing)
+			combined.WriteByte('\n')
+
 			procBlock, err := inject.RenderToolProceduresBlock(ctx, injRenderer, "sess-wf", reader)
 			testutil.FailErr(t, "tool procedures "+m.ID+"/"+p.ID, err)
 			combined.WriteString(procBlock)
@@ -108,7 +114,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 
 			// Render phase-entered / phase-active guidance templates declared on the workflow.
 			for _, inj := range m.Injects {
-				if inj.Selector.Phase != "" && inj.Selector.Phase != p.ID {
+				if inj.Selector.Phase != nil && *inj.Selector.Phase != "" && *inj.Selector.Phase != p.ID {
 					continue
 				}
 				if inj.Render == "" {
@@ -127,22 +133,12 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 				combined.WriteString(rendered)
 				combined.WriteByte('\n')
 			}
-			// Also include the surface's own prompt (e.g. coordinator-mode-plan-execute).
-			if agentCR.state.SurfaceID != "" {
-				vars, err := prompts.Vars(reader, nil)
-				testutil.FailErr(t, "surface vars "+m.ID+"/"+p.ID, err)
-				if rendered, err := anchor.RenderInformWithReader(ctx, anchor.InjectSurfacePrompt,
-					anchor.MatchContext{Surface: "coordinator", Profile: agentCR.state.SurfaceID, SessionID: "sess-wf"}, injRenderer, reader, vars); err == nil {
-					combined.WriteString(rendered)
-					combined.WriteByte('\n')
-				}
-			}
 
 			offered := writtenTablesInText(combined.String())
 			for _, rel := range required {
 				if !offered[rel] {
 					t.Errorf("workflow %s@%s phase %q (surface=%q, mode=%q) allows/requires writing %q, but its rendered turn holds no SQL write statement for %q (found writes: %v)",
-						m.ID, m.Version, p.ID, agentCR.state.SurfaceID, reader.Selection().Mode, rel, rel, offered)
+						m.ID, m.Version, p.ID, reader.SurfaceID(), reader.Selection().Mode, rel, rel, offered)
 				}
 			}
 		}
